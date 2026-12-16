@@ -1,5 +1,10 @@
 namespace screen;
 import games.arena.presentation.gleam;
+import games.arena.presentation.brace;
+import games.arena.presentation.gait;
+import games.arena.presentation.signature;
+import games.arena.presentation.choreography;
+import games.arena.presentation.tracing;
 import games.arena.presentation.roll;
 import games.arena.domain.agility;
 import games.arena.domain.footwork;
@@ -95,6 +100,9 @@ fn init() {
     }
     roll::init();
     stride::init();
+    brace::init();
+    gait::init(art[4..23]);
+    signature::init();
     gleam::init(art[4..23]);
     tumble::init(art[4..23]);
     expression::init();
@@ -232,16 +240,17 @@ fn audio_status(enabled: bool, opened: bool) {
 fn guide(n: i64, step: i64) {
     panel(109, 27, 742, 669);
     label(480, 45, "操作与招式", gold, 1);
-    label(480, 94, "W A S D 移动     J 轻击     K 跳跃     L 重击     I 格挡", white);
-    label(480, 129, "双击左右奔跑   跑动 J 或 L 滑击   W+K 快步   S+K 转身", white);
+    label(480, 94, "A D 移动    W 上移    S 蹲下    S+A 或 S+D 斜下移", white);
+    label(480, 129, "J 轻击   K 跳跃   L 重击   I 格挡   W+K 快步   S+K 转身", white);
     label(480, 164, "J+K 闪身       左右加 J+K 翻滚       W+J+K 扑跃", white);
     label(480, 199, "S+I 集气   W+I 爆气震开   J+L 绝技   满气 下上L 超杀", gold);
     label(480, 234, "下上J 挑空   下前J 追击   上下J 击倒   后前L 旋转   S+L 远程", jade);
     label(480, 269, "下前上J 挑空    上下下J 或 上下上下J 追击    挑空后连按 J", white);
-    label(480, 304, "前J 突进   下J 低扫   J J L 专属招式   W+L 逐段辅助", white);
+    label(480, 302, "前J 突进    下J 低扫    J J L 招式    W+L 辅助", white);
+    label(480, 332, "双击 A 或 D 按住奔跑    J 向前突击    S+J 滑铲    L 重滑击", gold);
     if n >= 0 {
-        label(480, 352, str(catalog::name[n], "    ", catalog::move[n], "    ", catalog::finish[n], "    ", range_names::name[n]), gold, 1);
-        label(480, 397, str(technique_names::rising[n], "     ", technique_names::rush[n], "     ", technique_names::reverse[n], "     ", spin_names::name[n]), jade);
+        label(480, 364, str(catalog::name[n], "    ", catalog::move[n], "    ", catalog::finish[n], "    ", range_names::name[n]), gold, 1);
+        label(480, 405, str(technique_names::rising[n], "     ", technique_names::rush[n], "     ", technique_names::reverse[n], "     ", spin_names::name[n]), jade);
         route(364, 442, n, step);
         label(480, 493, str("首击命中间隔    J ", 50 * footwork::interval(n, 0, false, true), " ms    L ", 50 * footwork::interval(n, 0, true, true), " ms"), gold);
         label(480, 551, "L 切换木桩（单人）    A 托管    K 退出对战", white);
@@ -467,6 +476,8 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
     let hang = if mode == 5 && a.air > 0 { motion::pulse(hit, 83, 220) * 13 / 100 } else { 0 };
     let foot = y - jump - hang - flow.lift - (if spinning { cyclone::lift(n, turn) } else { 0 });
     let pose = if spinning && motion::hero(n) && turn >= 132 && turn < 227 { 26 } else if spinning { stride::combat(n, cyclone::pose(n, turn)) } else { stride::cel(a, n, age, motion::pose(a, n, clock)) };
+    let walking = (mode == 1 || mode == duel::RUN) && a.air == 0 && !active && (pose % 12 == 4 || pose % 12 == 5);
+    let accent = active && kind == duel::FORM && signature::has(n) && age >= motion::contact(kind) && age < 215;
     let flash = hit >= 0 && hit < 72 && mode == 5;
     let reach = flow.forward + motion::pulse(age, motion::contact(kind), 150) * a.coast / 100;
     let recoil = if mode == 5 { motion::pulse(hit, 50, 150) * a.side / 9 } else { 0 };
@@ -477,7 +488,7 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
             burst(x, foot - 86, 56 + (now - a.step) / 2, 18, gold);
         }
     }
-    if advance::active(mode) {
+    if advance::active(mode) || (walking && mode == duel::RUN) {
         let speed = flow.trail;
         for j in 3 {
             let px = x - dir * (31 + j * 9);
@@ -485,8 +496,11 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
             streak(px, py, px - dir * (15 + speed * 3 / 4), py + j * 3, 2, aura::fade(aura::hue(n), speed));
         }
     }
+    if active && duel::running_attack(kind) {
+        tracing::rush(c, n, ox + center, oy + foot, dir, age, kind == duel::DASH_STRIKE);
+    }
     if spinning { cyclone::draw(c, n, ox + center, oy + foot, dir, turn, false); }
-    if flow.trail > 12 && mode != 5 {
+    if flow.trail > 12 && mode != 5 && !walking && !accent {
         // A short exposure samples the previous pose along the arc, so
         // the afterimage follows take-off, reversal and landing.
         if spinning || a.air > 0 {
@@ -502,27 +516,17 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
     }
     let normal = if status[3] > 0 && now / 70 % 2 == 0 { ui::rgba(172, 225, 255, 157) } else { ui::rgb(255, 255, 255) };
     let form = sequence::variant(n, kind, a.series);
-    figure(n, center, foot, height, dir, pose, if flash { ui::rgb(255, 161, 111) } else { normal });
-    if active {
+    if mode == 4 && stride::slot(n) >= 0 { brace::draw(c, n, ox + center, oy + foot, height, dir, normal); }
+    else if walking { gait::draw(c, n, ox + center, oy + foot, height, dir, mode == duel::RUN, now - a.step, normal); }
+    else if accent { signature::draw(c, n, ox + center, oy + foot, height, dir, normal); }
+    else { figure(n, center, foot, height, dir, pose, if flash { ui::rgb(255, 161, 111) } else { normal }); }
+    if active && !accent {
         gleam::draw(c, n, pose, ox + center, oy + foot, height, dir, age - motion::contact(kind));
-    }
-    if mode == 4 {
-        aura::ribbon(c, ox + x + dir * 26, oy + foot - 87, dir, 50, 82, -1.19, 2.38, if hit >= 0 && hit < 165 { 11 } else { 4 }, jade, if hit >= 0 && hit < 165 { 245 } else { 157 });
-    }
-    let parryAge = now - a.parry;
-    if parryAge >= 0 && parryAge < 265 {
-        let alpha = 255 - motion::ease(parryAge - 135, 130) * 255 / 100;
-        let span = motion::ease(parryAge, 200);
-        aura::ribbon(c, ox + x + dir * 23, oy + foot - 87, dir, 52 + span / 3, 87 + span / 4, -1.45, 2.9, 14 - span / 10, jade, alpha);
-        if parryAge < 126 { burst(x + dir * 65, foot - 94, 38 + span / 3, 12, gold); }
-        label(duel::clamp(x + dir * 58, 63, 897), foot - height - 32 - span / 5, "完美格挡", jade);
-    } else if mode == 4 && hit >= 0 && hit < 165 {
-        burst(x + dir * 54, foot - 98, 29 + hit / 4, 10, jade);
     }
     if spinning {
         cyclone::draw(c, n, ox + center, oy + foot, dir, turn, true);
     } else if active && sequence::basic(kind) {
-        sequence::trail(c, n, ox + center, oy + foot, dir, age, form, kind == duel::FORM || kind == 6);
+        tracing::trail(c, n, ox + center, oy + foot, dir, age, form, kind == duel::FORM || kind == 6, choreography::accent(n, kind, a.series));
     } else if kind == projectile::CAST && active {
         if age < 124 { aura::glow(c, ox + center + dir * 58, oy + foot - 87, 24 + age / 5, aura::hue(n), 180 - age); }
     } else if active && technique::active(kind) && age >= motion::contact(kind) && age < 185 {
@@ -539,7 +543,7 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
         if rise || slam {
             aura::ribbon(c, ox + center + dir * 28, oy + foot - 88, dir, 108, span - 16, start, sweep * (t + 70) / 172.0, 5, gold, 197);
         }
-    } else if kind != 3 && active && age >= 25 && age < 130 {
+    } else if kind != 3 && !duel::running_attack(kind) && active && age >= 25 && age < 130 {
         let color = if kind == 6 { ui::rgb(255, 152, 40) } else { ui::rgb(68, 204, 255) };
         let span = if n == 12 { 160 } else { 134 };
         if kind == duel::SWEEP {
@@ -551,13 +555,6 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
             let arc = if a.streak >= 6 { 2.7 } else { 1.72 };
             aura::ribbon(c, ox + center + dir * 21, oy + foot - 81, dir, 107, 88,
                 -1.04 * sign, sign * arc * (age + 76) / 154.0, if a.streak >= 6 { 14 } else { 8 }, aura::hue(n), 235 - age);
-        } else if kind == duel::RUSH {
-            let hue = aura::hue(n);
-            aura::ribbon(c, ox + center + dir * 14, oy + foot - 36, dir, span, 29, -1.72, 2.95 * (age + 68) / 157.0, 8, hue, 255 - age);
-            for i in 3 {
-                let py = foot - 7 - i * 10;
-                streak(x - dir * (54 + i * 22 + age / 3), py, x + dir * (58 - i * 17), py - i * 2, 2, aura::fade(hue, 200 - age));
-            }
         } else if kind == 6 {
             effect(1, (age - 25) / 29, x + dir * 70, foot - 111, 205, 212, dir > 0, white);
         } else {
@@ -612,6 +609,7 @@ fn weather(map: i64, t: i64) {
 fn battle(s: const i64[:], actors: const motion::Track[:], xy: const i64[:], now: i64, blend: i64, shake: i64, line: i64, endAge: i64, finishing: bool) {
     let a = s[match_state::LEFT..match_state::RIGHT];
     let b = s[match_state::RIGHT..match_state::STATUS];
+    gait::retain(a[8], b[8]);
     let pan = (960 - xy[0] - xy[2]) / 42;
     ox += shake;
     ui::draw_image(c, bounds(-28 + pan, -15, 1016, 762), ui::texture_image(art[23 + s[3]]), ui::rgb(235, 234, 244));
@@ -674,7 +672,15 @@ fn battle(s: const i64[:], actors: const motion::Track[:], xy: const i64[:], now
             if ms >= 35 { missile::draw(c, hero, px, oy + s[index + 1] * 4 / 3 - 87, dir, ms); }
         }
         let age = now - actors[i].impact;
-        if age >= 0 && age < 152 && actors[i].last == 5 {
+        let defender = actors[i];
+        if defender.guardFace != 0 && age >= 0 && age < 216 {
+            let n = s[match_state::actor(i) + 8];
+            let h = appearance::looks[n].height + (defender.guardY - 560) / 10;
+            let point = brace::point(n, defender.guardX, defender.guardY, h, defender.guardFace);
+            let precise = defender.parry == defender.impact;
+            brace::sparks(c, ox + point[0], oy + point[1], defender.guardFace, age, precise);
+            if precise { label(duel::clamp(point[0], 63, 897), defender.guardY - h - 27 - age / 13, "完美格挡", gold); }
+        } else if age >= 0 && age < 152 && actors[i].last == 5 {
             spark(actors[i].impactX, actors[i].impactY, age, actors[i].weight > 10);
         }
         oy -= layer[i];

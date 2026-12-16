@@ -93,7 +93,7 @@ fn motion_button(key: i64, now: i64, boosted: bool) -> i64 {
 }
 
 fn single(key: i64, held: i64, now: i64, boosted: bool) -> i64 {
-    let coast = if running == 0 && now - released <= 140 && held == 0 { slide } else { 0 };
+    let coast = if running == 0 && now - released <= 140 && (held == 0 || (held == 8 && key == 16)) { slide } else { 0 };
     slide = 0; tap = 0;
     let motion = motion_button(key, now, boosted);
     if motion != 0 { return motion; }
@@ -105,7 +105,7 @@ fn single(key: i64, held: i64, now: i64, boosted: bool) -> i64 {
         if (held & 8) != 0 { return projectile::BUTTON; }
         if (held & 4) != 0 { return 1024; }
     }
-    if coast != 0 && key != 32 { return key | coast | duel::DASH; }
+    if coast != 0 && key != 32 { return key | held | coast | duel::DASH; }
     return key | held | (if running != 0 { duel::DASH } else { 0 });
 }
 
@@ -149,7 +149,7 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
             let bit = bits[i];
             if i < 4 {
                 if e.down && (arrows & bit) == 0 {
-                    slide = 0;
+                    if bit != 8 { slide = 0; }
                     if bit > 2 { tap = 0; }
                     direction_edge(bit, now, face);
                     if bit <= 2 {
@@ -157,10 +157,17 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
                         slide = running; tap = bit; stamp = now;
                     }
                     arrows |= bit;
+                    // The two keys of a running S+J may arrive in either
+                    // order. Preserve the direction captured on the J edge.
+                    if bit == 8 && first == 16 && (command & duel::DASH) != 0 {
+                        command |= 8;
+                        prefix = 0;
+                    }
                     if defense == 128 && bit >= 4 && now - guard_time <= CHORD { defend(pending, now); }
                 } else if !e.down {
                     arrows &= ~bit;
                     if running == bit { running = 0; released = now; }
+                    if bit == 8 && running == 0 { slide = 0; }
                     if bit == 8 && defense == duel::CHARGE { defense = 0; }
                 }
             } else if bit == 128 {
@@ -171,6 +178,8 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
         }
     }
     held = arrows | (if running != 0 { duel::DASH } else { 0 });
+    // Don't change lanes during the chord window before the slide starts.
+    if first == 16 && (command & duel::DASH) != 0 { held &= ~8; }
     if defense == 128 || now < guard_until {
         held = 128 | (arrows & 3);
         stop_motion(); pending.clear(); first = 0;

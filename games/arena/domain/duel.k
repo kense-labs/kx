@@ -53,13 +53,37 @@ let PRACTICE: i64 = 4096;
 
 // These poses reuse the normal route tokens. A running thrust, for example,
 // counts as forward-J even if the dash key is released before the next tick.
-let DASH:       i64 = 2048;
-let RUN:        i64 = 7;
-let RUSH:       i64 = 8;
-let SLIDE:      i64 = 25; // Running attack with contact still pending.
-let AIR_STRIKE: i64 = 9;
-let THRUST:     i64 = 10;
-let SWEEP:      i64 = 11;
+let DASH:         i64 = 2048;
+let RUN:          i64 = 7;
+let RUSH:         i64 = 8;
+let SLIDE:        i64 = 25; // Running attack with contact still pending.
+let AIR_STRIKE:   i64 = 9;
+let THRUST:       i64 = 10;
+let SWEEP:        i64 = 11;
+let CROUCH:       i64 = 30;
+let DASH_STRIKE:  i64 = 31;
+let DASH_PENDING: i64 = 32;
+
+// Keep the height of a running attack through its two delayed contact
+// checks. The pose is in the match snapshot, so neither peer needs to
+// sample held keys again to finish an attack.
+fn running_pose(mode: i64) -> i64 {
+    if mode == DASH_PENDING { return DASH_STRIKE; }
+    return if mode == SLIDE { RUSH } else { mode };
+}
+
+fn running_attack(mode: i64) -> bool {
+    let pose = running_pose(mode);
+    return pose == DASH_STRIKE || pose == RUSH;
+}
+
+// Only an opponent ahead can shorten a running attack. Keep the original
+// direction even if a later input or a crossover changes the target side.
+fn run_stride(x: i64, other: i64, facing: i64, stride: i64, stop: i64) -> i64 {
+    let dir = if facing == 1 { 1 } else { -1 };
+    let gap = dir * (other - x);
+    return x + dir * (if gap < 0 { stride } else { clamp(gap - stop, 0, stride) });
+}
 
 fn skill(hero: i64) -> roster::Skill { return roster::skill(hero); }
 
@@ -89,7 +113,7 @@ fn interval(hero: i64, step: i64, mode: i64, token: i64, landed: bool) -> i64 {
     }
     if landed { return if token == 2 { 4 } else { 3 }; }
     if token == 2 { return 8; }
-    return if mode == RUSH || mode == SLIDE { 6 } else { 5 };
+    return if running_attack(mode) { 6 } else { 5 };
 }
 
 fn clear_supply(w: ecs::World&) {
@@ -171,18 +195,16 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             ecs::emit(w, 2, id, ecs::Value { x: mode, .. });
         }
         if old.x == AIR_STRIKE && jump > 0 { x += horizontal * speed / 2; }
-        if old.x == SLIDE {
+        if old.x == SLIDE || old.x == DASH_PENDING {
             // Heavy slide starts at recovery 8, J at 6. Each keeps its original
             // token for exactly two more contact checks, even after release.
             let first = t.x == 8 || t.x == 6;
             let token = if t.x >= 7 { 2 } else { 3 };
-            mode = if first { SLIDE } else { RUSH };
-            if facing == toward {
-                let stride = if first { speed * 2 } else { speed * 4 / 3 };
-                x += dir * clamp(distance(other.x - p.x) - 78, 0, stride);
-                ecs::emit(w, 2, id, ecs::Value { x: token, .. });
-            }
-        } else if old.x == RUSH && facing == toward && combo.y >= 16 {
+            mode = if first { old.x } else { running_pose(old.x) };
+            let stride = if first { speed * 2 } else { speed * 4 / 3 };
+            x = run_stride(x, other.x, facing, stride, 78);
+            ecs::emit(w, 2, id, ecs::Value { x: token, .. });
+        } else if running_attack(old.x) && facing == toward && combo.y >= 16 {
             // After a hit only the body coasts. Never emit another hit,
             // even when the target is still inside attack range.
             let coast = if combo.y == 17 { speed } else { speed / 2 };
@@ -239,10 +261,15 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         mana = clamp(v.y + 2, 0, 100);
         mode = CHARGING;
         protection = 0;
+    } else if jump == 0 && (keys & ~PRACTICE) == 8 {
+        // Down alone is a stance. Diagonals still change lanes, and the
+        // next input can stand, guard, or attack without a recovery tick.
+        mode = CROUCH;
     } else {
         if horizontal != 0 { facing = if horizontal == 1 { 1 } else { 2 }; }
         if (keys & 32) != 0 && jump == 0 { jump = 14; }
         let running = jump == 0 && (keys & DASH) != 0 && horizontal != 0;
+        let sprint = running && (keys & 528) != 0;
         if old.x == agility::POUNCE && jump > 0 {
             mode = agility::POUNCE;
             facing = toward;
@@ -256,7 +283,7 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         // The farthest heavy rush lands at 134 and pushes another 28.
         // Its route may close that gap only while the target is stunned.
         let follow = if stunned { 162 } else { 148 };
-        if path.x > 0 && combo.y > 1 && (keys & 592) != 0 &&
+        if (!sprint || horizontal == dir) && path.x > 0 && combo.y > 1 && (keys & 592) != 0 &&
            distance(other.x - x) <= follow && distance(other.y - y) <= 54 {
             let direction = if other.x > x { 1 } else { -1 };
             x += direction * clamp(distance(other.x - x) - 90, 0, 48);
@@ -271,7 +298,7 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             mode = old.x;
         }
         let charged = stance.y > 0 || power;
-        let action = technique::select(keys, old.x, combo.y > 1 && stunned, mana, d.y > 0);
+        let action = technique::select(keys, old.x, !sprint && combo.y > 1 && stunned, mana, d.y > 0);
         if keys == projectile::BUTTON && d.y == 0 && jump == 0 &&
            mana >= projectile::COST && ecs::get(w, id, projectile::FLIGHT).x == 0 {
             facing = toward;
@@ -325,12 +352,12 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             facing = if x <= other.x { 1 } else { 2 };
             ecs::emit(w, 3, id, ecs::Value { x: if charged { 6 } else { 5 }, .. });
         } else if (keys & 528) != 0 {
-            facing = toward;
+            if !sprint { facing = toward; }
             protection = 0;
             var token: i64 = 1;
             if (keys & 512) != 0 { token = 2; }
-            else if (keys & 8) != 0 { token = 4; }
-            else if sliding || horizontal == dir { token = 3; }
+            else if !sprint && (keys & 8) != 0 { token = 4; }
+            else if sprint || sliding || horizontal == dir { token = 3; }
             mode = if token == 2 { 6 } else { 2 };
             if jump > 0 {
                 mode = AIR_STRIKE;
@@ -339,7 +366,10 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
                 }
             }
             else if token == 4 { mode = SWEEP; }
-            else if sliding || (running && horizontal == dir) { mode = RUSH; }
+            else if sprint {
+                mode = if token == 3 && (keys & 8) == 0 { DASH_PENDING } else { SLIDE };
+            }
+            else if sliding { mode = RUSH; }
             else if token == 3 { mode = THRUST; }
             else if token == 2 && combo.x == 2 && combo.y > 1 && d.y == 0 {
                 mode = FORM;
@@ -348,12 +378,13 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             if mode == 2 || mode == 6 {
                 let step = footwork::advance(h.x, combo.x, mode == 6);
                 x += dir * clamp(dir * (other.x - x) - 90, 0, step);
+            } else if sprint {
+                x = run_stride(x, other.x, facing, speed * 3, 64);
             } else if mode == RUSH || mode == THRUST {
-                let stride = if mode == RUSH { speed * 3 } else { speed };
+                let stride = if mode == THRUST { speed } else { speed * 3 };
                 x += dir * clamp(dir * (other.x - x) - 64, 0, stride);
             }
             lock = interval(h.x, combo.x, mode, token, false);
-            if mode == RUSH && running && !sliding { mode = SLIDE; }
             ecs::emit(w, 2, id, ecs::Value { x: token, .. });
         }
     }
@@ -424,6 +455,10 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
     var hit = Hit { token: if token == BURSTING { 0 } else { token }, .. };
     if protected(w, target) { return hit; }
     if distance(p.x - q.x) > range || distance(p.y - q.y) > depth { return hit; }
+    if running_attack(mode) {
+        let forward = if ecs::get(w, id, STANCE).x == 1 { 1 } else { -1 };
+        if (q.x - p.x) * forward <= 0 { return hit; }
+    }
     if pose.y > 0 && mode == SWEEP { return hit; }
     if pose.y >= 4 && pose.y <= 11 && mode != AIR_STRIKE && mode != technique::LAUNCH && !((technique_hit || spin::active(token)) && ecs::get(w, id, POSE).y > 0) && !(special && s.style == 8) { return hit; }
     let dir = if p.x < q.x { 1 } else { -1 };
@@ -451,7 +486,7 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
         hit.stun = 4;
         hit.push = dir * (22 + form.advance / 6);
     }
-    if mode == RUSH || mode == SLIDE {
+    if running_attack(mode) {
         hit.damage += 3;
         hit.push = dir * (if token == 2 { 28 } else { 14 });
     }
@@ -652,10 +687,11 @@ fn flight(w: ecs::World&, id: i64, hit: Hit&) {
 }
 
 // A guarded strike also consumes the contact. Check before merging a
-// projectile so an unrelated ranged hit cannot end a slide.
-fn confirm_slide(w: ecs::World&, id: i64, hit: Hit&) {
-    if ecs::get(w, id, POSE).x != SLIDE { return; }
-    if hit.damage > 0 || hit.parried { ecs::put(w, id, POSE, RUSH); }
+// projectile so an unrelated ranged hit cannot end a running attack.
+fn confirm_run(w: ecs::World&, id: i64, hit: Hit&) {
+    let pose = ecs::get(w, id, POSE).x;
+    if pose != SLIDE && pose != DASH_PENDING { return; }
+    if hit.damage > 0 || hit.parried { ecs::put(w, id, POSE, running_pose(pose)); }
     else { hit.token = 0; }
 }
 
@@ -671,8 +707,8 @@ fn settle(w: ecs::World&) {
     // interrupts a nearby strike, while simultaneous bursts push both out.
     if a.wave && !b.wave { b = Hit { .. }; }
     if b.wave && !a.wave { a = Hit { .. }; }
-    confirm_slide(w, 1, a);
-    confirm_slide(w, 2, b);
+    confirm_run(w, 1, a);
+    confirm_run(w, 2, b);
     flight(w, 1, a);
     flight(w, 2, b);
     resolve(w, 1, a, b);

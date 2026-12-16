@@ -1,5 +1,6 @@
 namespace stride;
 import games.arena.presentation.regalia;
+import games.arena.presentation.choreography;
 import games.arena.presentation.sequence;
 
 import gfx;
@@ -80,7 +81,7 @@ fn action(a: const motion::Track&, n: i64, age: i64, base: i64) -> i64 {
     let m = a.move;
     if m == projectile::CAST && age < motion::span(a) { return if base == 2 { 14 } else { base }; }
     if age < motion::span(a) {
-        if sequence::basic(m) || m >= technique::FIRST && m <= technique::THIRD { return sequence::pose(sequence::variant(n, m, a.series), age, motion::contact(m), true); }
+        if sequence::basic(m) || m >= technique::FIRST && m <= technique::THIRD { return choreography::pose(n, m, a.series, age, motion::contact(m), true); }
         if m == technique::LAUNCH {
             if age < 28 { return 15; }
             if age < 118 { return 25; }
@@ -92,10 +93,7 @@ fn action(a: const motion::Track&, n: i64, age: i64, base: i64) -> i64 {
             if age < 203 { return 15; }
             return 20;
         }
-        if m == duel::AIR_STRIKE {
-            if age >= 28 && age < 108 { return if a.streak >= technique::AIR_LIMIT { 27 } else { [24, 25, 26, 27, 18][sequence::variant(n, 2, (a.streak + 2) % 4)] }; }
-            return combat(n, base);
-        }
+        if m == duel::AIR_STRIKE { return choreography::pose(n, m, a.streak, age, motion::contact(m), true); }
         if m == 3 {
             // The second accent releases through each officer's signature
             // path. The closing movement returns the hands to a ready pose.
@@ -103,7 +101,7 @@ fn action(a: const motion::Track&, n: i64, age: i64, base: i64) -> i64 {
             if age >= 385 && age < 480 { return if n == 30 || n == 12 { 27 } else { 15 }; }
             return combat(n, base);
         }
-        if m == duel::RUSH { return if age < 22 { 16 } else { if age < 130 { 15 } else { 13 } }; }
+        if duel::running_attack(m) { return motion::running_cel(m, base); }
         if m == duel::SWEEP { return if age < 31 { 13 } else { 24 }; }
         if m == 6 && age < 36 { return base; }
         if age < 22 { return 13; }

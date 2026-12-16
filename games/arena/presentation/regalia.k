@@ -58,6 +58,19 @@ fn fill_cloth(dst: u8[:], ty: i64, tx: i64, mid: i64, r: i64) {
         }
     }
 }
+// Coordinates are local to a row in the prop atlas. Attack and
+// guard sample the very same painted strip, including its alpha.
+fn texel(src: const u8[:], id: i64, u: f64, v: f64) -> i64 {
+    let a = (24.0 + u) as! i64;
+    let b = (baseline[id] + v) as! i64;
+    if a < 24 || a > end[id] { return -1; }
+    let top = [0, 194, 342, if a > 1330 { 450 } else { 500 }, 644, 736][id];
+    let bottom = [186, 327, if a > 1330 { 450 } else { 500 }, 643, 735, 935][id];
+    if b < top || b >= bottom { return -1; }
+    let from = (b * 1681 + a) * 4;
+    return if src[from + 3] >= 80 { from } else { -1 };
+}
+
 fn compose(dst: u8[:], src: const u8[:], id: i64, k: i64, row: i64, unit: i64) {
     let m = registration::marks[id][k];
     let axis = placement(id, k, unit);
@@ -114,14 +127,8 @@ fn compose(dst: u8[:], src: const u8[:], id: i64, k: i64, row: i64, unit: i64) {
             let v = (y - axis.y) * axis.dx - (x - axis.x) * axis.dy;
             let behind = k == 14 && rear && dst[p + 3] > 128;
             if !behind && u >= 0.0 && u <= axis.extent && v >= -56 && v <= 57 && !hand(m, x, y) {
-                let a = (24.0 + u * sample) as! i64;
-                let b = (baseline[id] + v * scale) as! i64;
-                if b >= [0, 194, 342, if a > 1330 { 450 } else { 500 }, 644, 736][id] && b < [186, 327, if a > 1330 { 450 } else { 500 }, 643, 735, 935][id] {
-                    let from = (b * 1681 + a) * 4;
-                    if src[from + 3] >= 80 {
-                        for channel in 4 { dst[p + channel] = src[from + channel]; }
-                    }
-                }
+                let from = texel(src, id, u * sample, v * scale);
+                if from >= 0 { for channel in 4 { dst[p + channel] = src[from + channel]; } }
             }
             let q = ((ty + y + 1) * stride - 1 - tx) * 4;
             for channel in 4 { dst[q + channel] = dst[p + channel]; }

@@ -54,5 +54,5 @@ fn interval(hero: i64, step: i64, heavy: bool, landed: bool) -> i64 {
     if hero == 10 { extra = 0; } // Zhao Yun keeps an even rhythm.
     else if movement == DROP || (if heavy { movement == CROSS } else { movement == BOUND }) { extra += 1; }
     let recovery = if landed { 0 } else { if heavy { 4 } else { 2 } };
-    return (if heavy { 4 + extra } else { 3 + min(extra, 2) }) + recovery;
+    return (if heavy { 5 + extra } else { 4 + min(extra, 2) }) + recovery;
 }

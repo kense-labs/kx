@@ -70,12 +70,14 @@ Press keys joined by `+` together. Enter a sequence in order. ↑ and ↓ mean W
 
 | Action | Input |
 | --- | --- |
-| Move, sprint, slide | WASD. Double-tap and hold A or D to run. Press J or L while running toward the opponent to slide |
+| Move, crouch | A/D move left/right, W moves up. Hold S to crouch. S+A or S+D moves diagonally down |
+| Run | Double-tap A or D within 245 ms and hold the second press |
+| Running attacks | Attacks follow your running direction. J lunges forward, S+J slides low, L performs a heavy slide |
 | Light attack, jump, heavy attack | J, K, L. Press J or L in the air for an aerial attack |
-| Thrust, low sweep, turn | Forward+J, S+J, S+K |
+| Basic moves, turn | Forward+J thrusts, S+J sweeps low, S+K turns in place |
 | Quick step | W+K, up to twice in succession |
 | Dodge, roll, pounce | J+K to dodge, A+J+K or D+J+K to roll, W+J+K to pounce. After 200 ms of a pounce, press J or L in the air |
-| Frontal guard | Hold I. A perfect guard in the first 50 ms awards 12 spirit. Release and press again at least 300 ms after the last attempt |
+| Frontal guard | Hold I to block with your weapon. Xu Chu and Zhou Tai use bracers, and Cao Ren uses a shield. A perfect guard in the first 50 ms awards 12 spirit. Release and press again at least 300 ms after the last attempt |
 | Charge, burst | Hold S+I to charge. At 100 spirit, W+I pushes nearby opponents away |
 | Special, super | J+L for a special. For a super, enter ↓↑L at full spirit or press J+L within 5 seconds of bursting |
 | Signature technique, combo assist | Land J J L on the ground. W+L enters one assisted combo step |
@@ -85,9 +87,11 @@ Press keys joined by `+` together. Enter a sequence in order. ↑ and ↓ mean W
 | Two-hit spin, 10 spirit | Back, forward, L on the ground or in the air |
 | Ranged attack, 15 spirit | S+L on the ground. Guard from the front, jump or switch lanes to avoid it |
 
+**Combo timing.** After a standing hit, the next strike can start in 200–300 ms for J or 250–400 ms for L, depending on the officer and combo step. You can tap the next attack early.
+
 **Try a six-hit combo.** In solo practice, hold A+D for 400 ms, release and press L to switch to a stationary target. Start close in the same lane. All 40 officers can land `J J ↓↑J J J J` (`J J S W J J J J`). Use `↓↑J J L` for an early knockdown. Each officer has 200 health and up to 100 spirit.
 
-The desktop game uses K’s `gfx` for the native window and `ui` for the interface and sprites. It opens in a resizable 1440 × 1080 window and preserves a 4∶3 playfield in full screen. Each officer has a distinct attack sequence, 12 base poses and separate roll and knockdown illustrations. [Zhao Yun, Guan Yu, Lü Bu](docs/poses-right.jpg), [Zhang Fei, Huang Zhong and Ma Chao](docs/poses-left.jpg) each have four additional attack poses. Their weapons use a separate layer with a consistent scale across poses. Guo Jia, Zhuge Liang and Chen Gong appear with swords in their combat animations.
+The desktop game uses K’s `gfx` for the native window and `ui` for the interface and sprites. It opens in a resizable 1440 × 1080 window and preserves a 4∶3 playfield in full screen. All 40 officers have eight-phase walk and run cycles, distinct attack sequences and individual roll and knockdown poses. [Zhao Yun, Guan Yu, Lü Bu](docs/poses-right.jpg), [Zhang Fei, Huang Zhong and Ma Chao](docs/poses-left.jpg) each have four extra attack poses and a fixed-scale weapon layer. The other 34 each have a dedicated pose for the [third hit of J J L](docs/contact.jpg). Guo Jia, Zhuge Liang and Chen Gong fight with swords.
 
 The client draws [seven elemental effects](games/arena/presentation/element.k) depicting ground fissures, rock pillars, wind, fire, rain, snow and lightning. Each stage has a musical variation. Hit sounds change as the combo builds. All audio plays locally.
 

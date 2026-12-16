@@ -2,6 +2,7 @@ import games.arena.domain.footwork;
 import games.arena.domain.technique;
 import games.arena.domain.spin;
 import games.arena.presentation.sequence;
+import games.arena.presentation.choreography;
 import games.arena.application.snapshot;
 import games.arena.presentation.motion;
 import games.arena.presentation.stance;
@@ -64,6 +65,47 @@ fn contact_time() {
     assert(motion::pose(pair[0], 10, 135) == 1 && motion::pose(pair[0], 10, 136) == 2);
     assert(motion::sample(pair[0], attacker, 200, true));
     assert(motion::local(pair[0], 200) == 200);
+}
+
+// The initial run and either delayed sample can produce the same hit.
+// Keep one animation clock, then bridge to the next command 150 ms later.
+fn running_contact(n: i64, pending: i64, delay: i64) {
+    let high = pending == duel::DASH_PENDING;
+    let hit = if high { duel::DASH_STRIKE } else { duel::RUSH };
+    assert(sequence::visual_mode(pending) == hit && sequence::attack(pending));
+    var pair: motion::Track[2]        = [motion::Track { .. }; 2];
+    var a:    i64[match_state::WIDTH] = [0; match_state::WIDTH];
+    var b:    i64[match_state::WIDTH] = [0; match_state::WIDTH];
+    a[0] = 320; a[2] = duel::MAX_HP; a[6] = duel::RUN; a[8] = n;
+    b[0] = 456; b[1] = 420; b[2] = duel::MAX_HP; b[8] = n;
+    let _ = motion::sample(pair[0], a, 0, true);
+    let _ = motion::sample(pair[1], b, 0, true, -1);
+    for tick in delay + 1 {
+        let now = 100 + tick * 50;
+        a[6] = if tick == delay { hit } else { pending };
+        a[4] = if tick == delay { 3 } else { 6 - tick };
+        if tick == delay { a[14] = 1; b[6] = 5; b[2] -= 9; b[9] = 3; }
+        assert(motion::sample(pair[0], a, now, false) == (tick == 0));
+        assert(!motion::sample(pair[1], b, now, false, -1));
+        motion::synchronize(pair, now);
+        assert(pair[0].at == 100 && pair[0].step == 100 && pair[0].move == hit);
+    }
+    let impact = 100 + (if delay == 0 { motion::contact(hit) } else { delay * 50 });
+    assert(pair[1].impact == impact && pair[1].impactY == (if high { 469 } else { 537 }));
+    assert(motion::local(pair[0], impact + 10) == impact);
+    let pose = motion::pose(pair[0], n, impact);
+    assert(pose == (if high { 2 } else { 3 }));
+    let expected = if !high && stride::slot(n) >= 0 { 24 } else { stride::combat(n, pose) };
+    assert(stride::cel(pair[0], n, impact - 100, pose) == expected);
+    let drive = motion::flow(pair[0], n, 190);
+    assert(drive.forward >= 18 && (if high { drive.lift >= 12 } else { drive.lift <= -6 }));
+    let next = 100 + delay * 50 + 150;
+    let prior = motion::local(pair[0], next);
+    let bridge = stride::cel(pair[0], n, prior - 100, motion::pose(pair[0], n, prior));
+    a[6] = 2; a[4] = 3; a[14] = 2;
+    assert(motion::sample(pair[0], a, next, false));
+    assert(pair[0].linked && pair[0].series == 1);
+    assert(stride::cel(pair[0], n, 0, motion::pose(pair[0], n, next)) == bridge);
 }
 
 fn numbered_hits(n: i64) {
@@ -166,7 +208,123 @@ fn fixed_proportions() {
     }
 }
 
+fn contact_drawing(n: i64, mode: i64, step: i64, wide: bool) -> i64 {
+    let onset = motion::contact(mode);
+    return choreography::pose(n, mode, step, onset, onset, wide);
+}
+
+// Compare the actual sets, not only their order. A simple permutation
+// would pass numbered_hits while still showing the same four drawings.
+fn gestures(n: i64) {
+    let wide = stride::slot(n) >= 0;
+    var j:       i64 = 0;
+    var l:       i64 = 0;
+    var air:     i64 = 0;
+    var pursuit: i64 = 0;
+    for step in 4 {
+        let light = contact_drawing(n, 2, step, wide);
+        let heavy = contact_drawing(n, 6, step, wide);
+        let form = footwork::form(n, step, false);
+        assert(light == (if wide { [24, 25, 26, 27, 18][form] } else { [3, 11, 2, 10, 6][form] }));
+        assert(light != heavy);
+        j |= 1 << light;
+        l |= 1 << heavy;
+        for m in [2, 6, duel::FORM, technique::FIRST, technique::SECOND, technique::THIRD] {
+            let a = motion::Track { at: 0, move: m, series: step, last: m, .. };
+            let age = motion::contact(m);
+            let base = motion::pose(a, n, age);
+            assert(base == contact_drawing(n, m, step, false));
+            assert(stride::cel(a, n, age, base) == contact_drawing(n, m, step, wide));
+        }
+    }
+    assert(j != l);
+    let finish = contact_drawing(n, duel::FORM, 2, wide);
+    assert(finish != contact_drawing(n, 2, 0, wide) && finish != contact_drawing(n, 2, 1, wide));
+    for k in 3 {
+        let hit = contact_drawing(n, technique::FIRST + k, k, wide);
+        assert((pursuit & (1 << hit)) == 0);
+        pursuit |= 1 << hit;
+    }
+    for k in 2..(technique::AIR_LIMIT + 1) {
+        let hit = contact_drawing(n, duel::AIR_STRIKE, k, wide);
+        let a = motion::Track { at: 0, move: duel::AIR_STRIKE, last: duel::AIR_STRIKE, streak: k, .. };
+        let age = motion::contact(duel::AIR_STRIKE);
+        let base = motion::pose(a, n, age);
+        assert(base == contact_drawing(n, duel::AIR_STRIKE, k, false));
+        assert(stride::cel(a, n, age, base) == hit);
+        if k == 2 { assert(hit != (if wide { 25 } else { 11 })); }
+        assert((air & (1 << hit)) == 0);
+        air |= 1 << hit;
+        if k == technique::AIR_LIMIT { assert(hit == (if wide { 27 } else { 10 })); }
+    }
+}
+
+// Compare sampled movement as well as contact drawings. Two officers
+// with the same timing and travel should fail even if their art differs.
+fn phrasing() {
+    assert(motion::duration(2) == 269 && motion::duration(6) == 334);
+    var samples: i64[4][40] = [[0; 4]; 40];
+    for n in 40 {
+        let wide = stride::slot(n) >= 0;
+        gestures(n);
+        var reach:  i64 = 0;
+        var height: i64 = 0;
+        for m in [2, 6, duel::FORM, duel::THRUST, duel::AIR_STRIKE, technique::FIRST, technique::SECOND, technique::THIRD] {
+            let onset = motion::contact(m);
+            let end = motion::duration(m);
+            var hits: i64 = 0;
+            let count = if m == duel::AIR_STRIKE { technique::AIR_LIMIT + 1 } else { 4 };
+            for step in count {
+                let lead = choreography::pose(n, m, step, onset - 1, onset, wide);
+                let hit = choreography::pose(n, m, step, onset, onset, wide);
+                assert(lead != hit && hit == choreography::pose(n, m, step, 57, onset, wide));
+                if m == 2 || m == 6 {
+                    assert((hits & (1 << hit)) == 0);
+                    hits |= 1 << hit;
+                }
+                var released: i64 = 0;
+                var passing:  i64 = 0;
+                var prior = choreography::flow(n, m, step, 0, onset, end, false);
+                for tick in 1..(end / 10 + 1) {
+                    let age = tick * 10;
+                    let frame = choreography::pose(n, m, step, age, onset, wide);
+                    assert(frame >= 0 && frame < 28 && (frame >= 12) == wide);
+                    assert(frame != 7 && frame != 8 && frame != 19 && frame != 20);
+                    let local = frame - (if wide { 12 } else { 0 });
+                    passing = if local == 4 || local == 5 || local == 9 { passing + 1 } else { 0 };
+                    assert(passing <= 4);
+                    if age > onset && frame != hit && released == 0 { released = age; }
+                    if released > 0 { assert(frame != hit); }
+                    let p = choreography::flow(n, m, step, age, onset, end, false);
+                    if m == 2 || m == 6 {
+                        reach = max(reach, p.forward);
+                        height = max(height, p.lift);
+                    }
+                    assert(p.forward >= -10 && p.forward <= 26 && p.lift >= -10 && p.lift <= 46);
+                    assert(p.trail >= 0 && p.trail <= 100);
+                    assert(duel::distance(p.forward - prior.forward) <= 5);
+                    assert(duel::distance(p.lift - prior.lift) <= 6);
+                    if m == 2 && age == 90 { samples[n][step] = (p.forward + 10) * 64 + p.lift + 10; }
+                    prior = p;
+                }
+                assert(released > onset && released < end);
+                if m == 2 { assert(released - onset >= 75); samples[n][step] += released * 4096; }
+                if m == 6 { assert(released - onset >= 59); }
+                let neutral = choreography::flow(n, m, step, end, onset, end, true);
+                assert(neutral.forward == 0 && neutral.lift == 0 && neutral.trail == 0);
+            }
+        }
+        assert(reach >= 16 && height >= 20);
+        for prior in n {
+            var unique = false;
+            for i in 4 { if samples[n][i] != samples[prior][i] { unique = true; } }
+            assert(unique);
+        }
+    }
+}
+
 fn main() {
+    phrasing();
     fixed_proportions();
     elements();
     contact_time();
@@ -177,6 +335,10 @@ fn main() {
         assert(look.height >= 160 && look.height <= 192 && look.radius >= 80 && look.radius <= 160);
         for other in n { assert(look.dress != appearance::looks[other].dress); }
         flow_checks(n);
+        for delay in 3 {
+            running_contact(n, duel::DASH_PENDING, delay);
+            running_contact(n, duel::SLIDE, delay);
+        }
         numbered_hits(n);
         transitions(n);
         var a = motion::Track { .. };
@@ -198,7 +360,7 @@ fn main() {
         let _ = motion::sample(a, d, 250, false);
         assert(motion::pose(a, n, 250) == 6);
         d[7] = 0;
-        let actions: i64[7] = [2, 6, duel::RUSH, duel::THRUST, duel::SWEEP, duel::AIR_STRIKE, 3];
+        let actions: i64[8] = [2, 6, duel::RUSH, duel::THRUST, duel::SWEEP, duel::AIR_STRIKE, 3, duel::DASH_STRIKE];
         for i in actions.len {
             d[6] = actions[i]; d[4] = 3;
             let t = 500 + i * 500;
@@ -214,8 +376,8 @@ fn main() {
                 assert(pose >= 0 && pose < 12);
                 if pose == 9 { turns += 1; }
                 let f = motion::flow(a, n, time);
-                assert(f.trail >= 0 && f.trail <= 100 && f.forward >= -5 && f.forward <= 14);
-                assert(f.lift >= -5 && f.lift <= 31);
+                assert(f.trail >= 0 && f.trail <= 100 && f.forward >= -10 && f.forward <= 26);
+                assert(f.lift >= -10 && f.lift <= 46);
                 let next = motion::flow(a, n, time + 10);
                 assert(duel::distance(next.lift - f.lift) <= 6 && duel::distance(next.forward - f.forward) <= 5);
             }

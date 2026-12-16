@@ -121,14 +121,22 @@ fn update(c: ui::Context, a: Track&, map: i64, x: i64, y: i64, dir: i64, mode: i
             emit(a, now - elapsed, x + dir * 22, y, dir, 3);
         } else if mode == 1 || mode == duel::RUN {
             let running = mode == duel::RUN;
-            let interval = if running { 83 } else { 124 };
+            let interval = if running { 166 } else { 248 };
             let phase = elapsed % interval;
             let far = (elapsed / interval) % 2 == 0;
             let heel = if far { 31 } else { 9 };
             if phase < 65 {
                 emit(a, now - phase, x - dir * heel, y + (if far { -3 } else { 3 }), -dir, if running { 2 } else { 1 });
             }
-        } else if elapsed < 80 && (advance::active(mode) || mode == duel::RUSH || mode == duel::THRUST) {
+        } else if duel::running_attack(mode) {
+            // A high drive kicks up one clump at takeoff. The low slide
+            // drags a thinner line of grit along the floor.
+            if duel::running_pose(mode) == duel::DASH_STRIKE {
+                if elapsed < 70 { emit(a, now - elapsed, x - dir * 37, y, -dir, 5); }
+            } else if elapsed < 150 {
+                emit(a, now - elapsed % 50, x + dir * (28 - elapsed / 4), y, -dir, if elapsed < 50 { 4 } else { 2 });
+            }
+        } else if elapsed < 80 && (advance::active(mode) || mode == duel::THRUST) {
             let force = if mode == advance::REPEAT { 5 } else { if mode == duel::THRUST { 2 } else { 4 } };
             emit(a, now - elapsed, x - dir * 22, y, -dir, force);
         }

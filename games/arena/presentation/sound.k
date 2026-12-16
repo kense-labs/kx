@@ -75,7 +75,7 @@ fn gan_ning(s: const i64[:], side: i64, mode: i64, first: bool) {
         if tick < bell_ready[side] { return; }
         cue(score::bell, s[k], if running { 0.093 } else { 0.076 }, if beat % 2 == 0 { 0.98 } else { 1.025 });
     } else {
-        let dash = advance::active(mode) || mode == duel::RUSH || mode == duel::THRUST || mode == technique::FIRST;
+        let dash = advance::active(mode) || duel::running_attack(mode) || mode == duel::THRUST || mode == technique::FIRST;
         if !dash || !first || tick < bell_ready[side] { return; }
         cue(score::bell, s[k], 0.115, 1.08);
     }
@@ -93,7 +93,6 @@ fn combat(s: const i64[:], side: i64) {
     let lock = s[k + 4];
     let spirit = s[k + 3];
     let down = s[status + 2];
-    let attack = mode == duel::FORM || mode == projectile::CAST || spin::active(mode) || technique::active(mode) || mode == 2 || mode == 3 || mode == 6 || (mode >= duel::RUSH && mode <= duel::SWEEP);
     let entered = mode != sequence::visual_mode(previous[k + 6]);
     let first = entered || lock > previous[k + 4];
     if s[k + 8] == 22 { gan_ning(s, side, mode, first); }
@@ -120,7 +119,7 @@ fn combat(s: const i64[:], side: i64) {
     if air == 0 && (mode == 1 || mode == duel::RUN) && s[match_state::TICK] % (if mode == duel::RUN { 3 } else { 5 }) == 0 {
         cue(score::step, x, 0.17, if s[match_state::TICK] % 2 == 0 { 1.31 } else { 1.53 });
     }
-    if attack && first {
+    if sequence::attack(mode) && first {
         if mode == projectile::CAST {
             cue(score::skill + duel::skill(s[k + 8]).style, x, 0.29, 1.36);
         } else if mode == 3 {
@@ -128,9 +127,13 @@ fn combat(s: const i64[:], side: i64) {
             let style = if n == 25 { 4 } else { duel::skill(n).style };
             cue(score::skill + style, x, 0.34, (0.88 + 0.03 * (n % 9)) as! f32);
             if s[k + 17] > 0 { cue(score::finish, x, 0.48, 1.0); }
+        } else if duel::running_attack(mode) {
+            // One rising rush or a lower, longer scrape on entry only.
+            if mode == duel::DASH_STRIKE { cue(6, x, 0.37, 1.41); }
+            else { cue(score::dash, x, 0.40, 0.74); }
         } else {
-            let strong = mode == duel::FORM || mode == spin::RELEASE || mode == technique::SLAM || mode == 6 || ((mode == duel::RUSH || mode == duel::AIR_STRIKE) && (lock == 4 || lock >= 7));
-            let pitch: f32 = if mode == duel::SWEEP { 0.80 } else { if mode == duel::RUSH || mode == duel::THRUST { 1.27 } else { 1.0 } };
+            let strong = mode == duel::FORM || mode == spin::RELEASE || mode == technique::SLAM || mode == 6 || (mode == duel::AIR_STRIKE && (lock == 4 || lock >= 7));
+            let pitch: f32 = if mode == duel::SWEEP { 0.80 } else { if mode == duel::THRUST { 1.27 } else { 1.0 } };
             cue(if strong { 7 } else { 6 }, x, 0.32, pitch);
         }
     }

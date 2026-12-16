@@ -1,7 +1,5 @@
 namespace expression;
-import games.arena.domain.technique;
-import games.arena.domain.spin;
-import games.arena.domain.projectile;
+import games.arena.presentation.sequence;
 import gfx;
 import ui;
 import games.arena.domain.duel;
@@ -34,7 +32,6 @@ fn init() {
 fn portrait(n: i64, mode: i64, down: i64, hp: i64) -> ui::Image {
     // An interruption must override an attack still held for display.
     if hp <= 0 || down > 0 || mode == 5 { return faces[80 + n]; }
-    if mode == duel::FORM || mode == projectile::CAST || spin::active(mode) || technique::active(mode) || mode == 2 || mode == 3 || mode == 6 || mode == duel::BURSTING ||
-       (mode >= duel::RUSH && mode <= duel::SWEEP) { return faces[40 + n]; }
+    if sequence::attack(mode) || mode == duel::BURSTING { return faces[40 + n]; }
     return faces[n];
 }

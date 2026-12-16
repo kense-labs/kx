@@ -212,7 +212,7 @@ fn desktop_pair(port: i32) -> bool {
             if !link::request(a, 5, duel::DASH | 18) { return false; }
             tapped = true;
         }
-        if tapped && b.state[match_state::LEFT + 6] == duel::RUSH && b.state[match_state::RIGHT + 2] < duel::MAX_HP { hit = true; }
+        if tapped && b.state[match_state::LEFT + 6] == duel::DASH_STRIKE && b.state[match_state::RIGHT + 2] < duel::MAX_HP { hit = true; }
         if hit && !turned && b.state[match_state::RIGHT + 9] == 0 {
             if !link::request(b, 5, duel::TURN) { return false; }
             turned = true;
@@ -247,6 +247,44 @@ fn desktop_pair(port: i32) -> bool {
     if !hit || !checked_drop { return false; }
     if !link::request(b, 2, 0) || !link::request(a, 0, 0) || a.state[8] != 0 { return false; }
     return link::request(a, 2, 0);
+}
+
+// P2 runs left, releases the controls and slides through one contact.
+// Both peers must report the same low action without a second damage tick.
+fn slide_pair(port: i32) -> bool {
+    var a = link::Client { port: port, id: 221, choice: 2, arena: 2, .. };
+    var b = link::Client { port: port, id: 222, choice: 10, .. };
+    if !join_pair(a, b) { return false; }
+    let left = match_state::LEFT;
+    let right = match_state::RIGHT;
+    let start = clock_ns();
+    let run = duel::DASH | 1;
+    let lane = b.state[right + 1];
+    var sent = false;
+    var seen: i64 = 0;
+    while clock_ns() - start < 6000000000 {
+        sleep_ms(19);
+        if !link::request(b, 0, if sent { 0 } else { run }) || !link::request(a, 0, 0) { return false; }
+        if a.state[1] != 2 { continue; }
+        if !sent {
+            if a.state[right + 6] == duel::RUN && a.state[right] - a.state[left] <= 204 {
+                if !link::request(b, 5, run | 8 | 16) { return false; }
+                sent = true;
+            }
+            continue;
+        }
+        for i in 2 {
+            let s = if i == 0 { a.state[..] } else { b.state[..] };
+            if s[right + 1] != lane || s[right + 6] == duel::DASH_STRIKE || s[right + 14] > 1 { return false; }
+            if s[left + 2] == duel::MAX_HP { continue; }
+            if s[left + 2] != duel::MAX_HP - 10 { return false; }
+            if s[right + 6] == duel::RUSH && s[right + 14] == 1 { seen |= 1 << i; }
+        }
+        if seen == 3 && a.state[right + 4] == 0 && b.state[right + 4] == 0 {
+            return link::request(b, 2, 0) && link::request(a, 2, 0);
+        }
+    }
+    return false;
 }
 
 fn aerial_error(c: const link::Client&, hits: i64, reason: const u8[:]) -> bool {
@@ -360,6 +398,8 @@ fn main() {
     projectile_roundtrip();
     assert(run_host(desktop_pair));
     print("ok desktop pair, dash hit, turn, burst, knockdown, recovery, no PK drops and return to waiting");
+    assert(run_host(slide_pair));
+    print("ok LAN P2 running S+J slide, matching lane and single damage event on both clients");
     assert(run_host(aerial_pair));
     print("ok LAN Zhao Yun launch, five airborne strikes, knockdown and landing on both clients");
     assert(run_host(exercise));

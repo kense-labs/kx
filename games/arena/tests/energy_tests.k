@@ -173,11 +173,10 @@ fn facing_and_interrupts() {
     tick(m, duel::CHARGE);
     assert(m.state[left + 6] == 5);
     // A counterattack breaks both the visible count and the route.
-    tick(m);
-    tick(m);
+    for i in footwork::interval(0, 0, false, true) - 1 { tick(m); }
     tick(m, 16);
     assert(m.state[left + 14] == 1 && m.state[left + 16] == 1);
-    for i in 3 { tick(m); }
+    for i in footwork::interval(12, 0, false, true) { tick(m); }
     tick(m, 0, 16);
     assert(m.state[left + 14] == 0 && m.state[left + 16] == 0);
 }
@@ -282,6 +281,7 @@ fn cancel_guard() {
     start(m);
     tick(m, 16);
     tick(m, 512);
+    for i in footwork::interval(12, 0, false, true) - 3 { tick(m); }
     assert(m.first.length == 1);
     tick(m, 128);
     assert(m.state[left + 6] == 4 && m.state[left + 4] == 1 && m.first.length == 0);
@@ -327,7 +327,7 @@ fn early_release() {
     tick(m, duel::CHARGE);
     tick(m, duel::SUPER, 16);
     assert(m.first.length == 0 && m.state[left + 6] == 5);
-    tick(m);
+    for i in footwork::interval(0, 0, false, true) - 2 { tick(m); }
     assert(m.state[left + 9] == 2);
     tick(m, 512);
     assert(m.first.length == 1);

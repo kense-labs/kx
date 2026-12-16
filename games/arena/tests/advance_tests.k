@@ -8,6 +8,7 @@ import games.arena.domain.duel;
 import games.arena.domain.advance;
 import games.arena.domain.agility;
 import games.arena.domain.projectile;
+import games.arena.domain.technique;
 import games.arena.interfaces.wire;
 
 fn simulate(state: const i64[:], frame: input::Frame, result: i64[>..]&) -> bool {
@@ -82,13 +83,14 @@ fn rush(hero: i64, side: i64, attack: i64, blocking: bool) {
 // survive world restoration with the original J/L route and no extra tap.
 fn running_attack(side: i64, attack: i64, gap: i64, contact: i64, blocking: bool) {
     var m = competition::Match { .. };
-    let hero = if attack == 16 { 2 } else { 6 };
+    let hero = if attack == 512 { 6 } else { 2 };
     start(m, hero);
     let a = match_state::fighter(side);
     let b = match_state::fighter(1 - side);
     let dir = if side == 0 { 1 } else { -1 };
     m.state[a] = m.state[b] - dir * gap;
     let rush = duel::DASH | attack | (if side == 0 { 2 } else { 1 });
+    let lane = m.state[a + 1];
     send(m, side, rush);
     var prior = gap;
     var resting = false;
@@ -101,7 +103,7 @@ fn running_attack(side: i64, attack: i64, gap: i64, contact: i64, blocking: bool
         tick(m);
         let frame, ok = input::lookup(m.history, m.room.tick);
         assert(ok && (if side == 0 { frame.left } else { frame.right }) == (if i == 0 { rush } else { 0 }));
-        // The slide advances before the perfect guard rebounds the
+        // The attack advances before the perfect guard rebounds the
         // attacker. Verify both contacts instead of assuming a net advance.
         let rebound = blocking && i == contact;
         let net = (m.state[a] - x) * dir;
@@ -112,31 +114,68 @@ fn running_attack(side: i64, attack: i64, gap: i64, contact: i64, blocking: bool
         else if travel > 0 { assert(!resting && travel < prior); }
         else { resting = true; }
         prior = travel;
-        if i < 2 && i < contact { assert(m.state[a + 6] == duel::SLIDE); }
+        assert(m.state[a + 1] == lane);
+        if i < 2 && i < contact { assert(m.state[a + 6] == (if attack == 16 { duel::DASH_PENDING } else { duel::SLIDE })); }
         if i == contact {
-            assert(m.state[a + 6] == duel::RUSH);
+            assert(m.state[a + 6] == (if attack == 16 { duel::DASH_STRIKE } else { duel::RUSH }));
             if blocking { assert(m.state[b + 6] == duel::PARRY); }
             assert(m.state[a + 16] == (if blocking { 0 } else { 1 }));
             assert(m.state[a + 14] == (if blocking { 0 } else { 1 }));
         }
-        let damage = if blocking { 0 } else { if attack == 16 { 10 } else { 14 } };
+        let damage = if blocking { 0 } else { if attack == 512 { 14 } else { 10 } };
         assert(m.state[b + 2] == duel::MAX_HP - (if i >= contact { damage } else { 0 }));
         if !blocking && i <= 2 { assert(travel > 0); }
     }
     assert(resting && m.state[a + 6] == 0);
 }
 
-fn slide_route(side: i64, attack: i64) {
+// Start with the opponent close behind, inside both attack and route
+// tracking range. Reverse the held key while the attack is in flight.
+fn running_away(side: i64, attack: i64, wall: bool) {
     var m = competition::Match { .. };
-    let hero = if attack == 16 { 2 } else { 6 };
+    start(m, 2);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    let dir = if side == 0 { -1 } else { 1 };
+    let origin = if wall { 480 + dir * 415 } else { 480 };
+    let lane = m.state[a + 1];
+    m.state[a] = origin;
+    m.state[b] = origin - dir * 68;
+    m.state[b + 1] = lane + 8;
+    m.state[b + 9] = 3;
+    // Check normal combo assistance in the open and a pursuit follow-up
+    // at the wall, where every contact is still within striking distance.
+    m.state[a + 6] = if wall { technique::FIRST } else { duel::THRUST };
+    m.state[a + 14] = 1;
+    m.state[a + 15] = 17;
+    m.state[a + 16] = if wall { 0 } else { 1 };
+    send(m, side, duel::DASH | attack | (side + 1));
+    let recovery = if attack == 512 { 8 } else { 6 };
+    for i in recovery {
+        if i == 1 { send(m, side, 2 - side, 0); }
+        tick(m);
+        let travel = if wall { 10 } else { [60, 84, 100][min(i, 2)] };
+        assert(m.state[a] == origin + dir * travel && m.state[a + 1] == lane);
+        assert(m.state[match_state::extra(side)] == 2 - side);
+        assert(m.state[b] == origin - dir * 68 && m.state[b + 2] == duel::MAX_HP);
+        assert(m.state[a + 4] == recovery - i);
+        if i < 2 { assert(m.state[a + 6] == (if attack == 16 { duel::DASH_PENDING } else { duel::SLIDE })); }
+        if i == 2 { assert(m.state[a + 6] == (if attack == 16 { duel::DASH_STRIKE } else { duel::RUSH })); }
+        if i >= 2 { assert(m.state[a + 14] == 0 && m.state[a + 16] == 0); }
+    }
+}
+
+fn running_route(side: i64, attack: i64) {
+    var m = competition::Match { .. };
+    let hero = if attack == 512 { 6 } else { 2 };
     start(m, hero);
     let a = match_state::fighter(side);
     let b = match_state::fighter(1 - side);
     m.state[a] = m.state[b] + (if side == 0 { -228 } else { 228 });
     send(m, side, duel::DASH | attack | (if side == 0 { 2 } else { 1 }));
     for i in 3 { send(m, side, 1024); }
-    // Two slide ticks, the opener, and up to two 7-tick standing heavies.
-    for i in 21 {
+    // Two slide ticks, the opener, and up to two 8-tick standing heavies.
+    for i in 23 {
         // A late opener still lets the other player guard as soon as the
         // attacker misses a route window.
         if i > 2 { send(m, 1 - side, 128, 0); }
@@ -147,13 +186,13 @@ fn slide_route(side: i64, attack: i64) {
     assert(m.state[match_state::extra(1 - side) + 2] == duel::DOWN_TICKS);
 }
 
-fn slide_interrupted() {
+fn run_interrupted(attack: i64) {
     var m = competition::Match { .. };
     start(m, 0);
     let a = match_state::fighter(0);
     let b = match_state::fighter(1);
     m.state[a] = m.state[b] - 220;
-    send(m, 0, duel::DASH | 18);
+    send(m, 0, duel::DASH | 2 | attack);
     send(m, 1, 64);
     tick(m);
     assert(m.state[a + 6] == 5 && m.state[b + 2] == duel::MAX_HP);
@@ -377,9 +416,80 @@ fn opposing_moves() {
     }
 }
 
+fn crouch(hero: i64, side: i64) {
+    var m = competition::Match { .. };
+    start(m, hero);
+    let a = match_state::fighter(side);
+    let origin = m.state[a];
+    for i in 9 {
+        send(m, side, 8, 0);
+        tick(m);
+        assert(m.state[a + 6] == duel::CROUCH && m.state[a + 4] == 0 && m.state[a + 7] == 0);
+        assert(m.state[a] == origin && m.state[a + 1] == 420);
+        assert(m.state[match_state::extra(side)] == side + 1);
+    }
+    send(m, side, 0, 0);
+    tick(m);
+    assert(m.state[a + 6] == 0 && m.state[a + 1] == 420);
+    for i in 2 {
+        send(m, side, 9 + i, 0);
+        tick(m);
+        assert(m.state[a + 6] == 1 && m.state[a + 1] == 426 + 6 * i);
+        assert(m.state[a] == origin - 12 + 12 * i);
+        send(m, side, 8, 0);
+        tick(m);
+        assert(m.state[a + 6] == duel::CROUCH && m.state[a + 1] == 426 + 6 * i);
+    }
+    let spirit = m.state[a + 3];
+    send(m, side, duel::CHARGE, 0);
+    tick(m);
+    assert(m.state[a + 6] == duel::CHARGING && m.state[a + 3] == spirit + 2);
+    send(m, side, 8, 0);
+    tick(m);
+    send(m, side, 128, 0);
+    tick(m);
+    assert(m.state[a + 6] == 4);
+    send(m, side, 8, 0);
+    tick(m);
+    send(m, side, 24);
+    tick(m);
+    assert(m.state[a + 6] == duel::SWEEP && m.state[a + 1] == 432);
+}
+
+fn down_in_air(side: i64) {
+    var m = competition::Match { .. };
+    start(m, 10);
+    let a = match_state::fighter(side);
+    send(m, side, 32);
+    tick(m);
+    for i in 5 {
+        send(m, side, 8, 0);
+        tick(m);
+        assert(m.state[a + 7] > 0 && m.state[a + 6] != duel::CROUCH);
+        assert(m.state[a + 1] == 426 + i * 6);
+    }
+}
+
+fn follow_depth(side: i64) {
+    var m = competition::Match { .. };
+    start(m, 10);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    m.state[a] = m.state[b] + (if side == 0 { -76 } else { 76 });
+    m.state[a + 1] = 380;
+    m.state[b + 1] = 464;
+    for i in 10 {
+        send(m, side, 256, 0);
+        tick(m);
+        assert(m.state[a + 6] != duel::CROUCH);
+    }
+    assert(m.state[a + 1] >= 426 && m.state[b + 2] < duel::MAX_HP);
+}
+
 fn main() {
     for hero in 40 {
         for side in 2 {
+            crouch(hero, side);
             for direction in [0, 1, 2, 4] { movement(hero, side, direction); }
             for key in [16, 512] {
                 leap_strike(hero, side, key);
@@ -389,14 +499,18 @@ fn main() {
         }
     }
     for side in 2 {
+        down_in_air(side);
+        follow_depth(side);
         corners_and_flight(side);
         for moment in 6 { evade_window(side, 0, moment, moment < 2); }
         for moment in 8 { evade_window(side, 2 - side, moment, moment < 3); }
         for moment in 12 { evade_window(side, 4, moment, moment >= 1 && moment <= 8); }
         steering(side);
-        for key in [16, 512] {
-            single(side, key);
-            slide_route(side, key);
+        for key in [16, 512] { single(side, key); }
+        for key in [16, 24, 512] {
+            running_away(side, key, false);
+            running_away(side, key, true);
+            running_route(side, key);
             for moment in 3 {
                 let gap = [194, 210, 228][moment];
                 running_attack(side, key, gap, moment, false);
@@ -406,10 +520,11 @@ fn main() {
         }
     }
     opposing_moves();
+    print("ok grounded crouch, release, downward diagonals, sweep, charge, guard, jump and sparring pursuit");
     print("ok 40 officers, dodge and roll windows, wall stops, projectile evasion, pounce, airborne J/L and landing");
-    slide_interrupted();
+    for key in [16, 24, 512] { run_interrupted(key); }
     interrupt(true);
     interrupt(false);
     limits();
-    print("ok 40 officers, two buffered steps into light or heavy rush, running slide, delayed contact, defense, interruption and spacing");
+    print("ok 40 officers, two buffered steps, running J strike, S+J and L slides, delayed contact, defense, interruption, rear misses and wall stops");
 }

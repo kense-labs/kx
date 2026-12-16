@@ -193,7 +193,8 @@ fn guarded_openers(hero: i64, side: i64, swapped: bool) {
     let b = match_state::fighter(1 - side);
     let rival = 2 - side;
     var blocked: i64 = 0;
-    for i in 16 {
+    let gap = footwork::interval(hero, 0, false, false);
+    for i in 2 * gap + 1 {
         let held = if blocked < 2 { 128 } else { 0 };
         let now = 2000 + 50 * m.room.tick;
         // The initial string did not connect. Only a fresh press can
@@ -315,7 +316,9 @@ fn ranged(hero: i64, side: i64, scenario: i64) {
     // is fixed when cast and the reported damage must only occur once.
     let player = 2 - side;
     for i in 29 {
-        let key = if scenario == 1 { 128 } else { if scenario == 2 { 8 } else { if scenario == 3 && i == 2 { 32 } else { 0 } } };
+        // Alternate the two downward diagonals to sidestep without
+        // outrunning the projectile. Down by itself now crouches.
+        let key = if scenario == 1 { 128 } else { if scenario == 2 { 9 + i % 2 } else { if scenario == 3 && i == 2 { 32 } else { 0 } } };
         let now = 2000 + 50 * m.room.tick;
         assert(competition::submit(m, player, 5 + i, if key == 32 { 5 } else { 0 }, 0, 0, false, key, now) == player);
         assert(competition::submit(m, side + 1, 5 + i, 0, hero, 0, false, 4, now) == side + 1);
@@ -357,9 +360,9 @@ fn cadence(hero: i64, side: i64, key: i64) {
     queue(m, side, [key, key, key, key, key, key]);
     for step in 4 {
         let gap = footwork::interval(hero, step, key == 512, true);
-        if key == 16 { assert(gap >= 3 && gap <= 5); }
-        else { assert(gap >= 4 && gap <= 7); }
-        if hero == 10 { assert(gap == (if key == 16 { 3 } else { 4 })); }
+        if key == 16 { assert(gap >= 4 && gap <= 6); }
+        else { assert(gap >= 5 && gap <= 8); }
+        if hero == 10 { assert(gap == (if key == 16 { 4 } else { 5 })); }
         assert(tick(m, side) == key && m.state[a + 4] == gap);
         assert(m.state[a + 14] == 1 + step);
         if step == 3 { break; }

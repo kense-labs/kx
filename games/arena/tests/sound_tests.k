@@ -81,6 +81,28 @@ fn movement(s: i64[:], tick: i64, left: i64, right: i64, expected: i64) {
     assert(sound::played == before + expected);
 }
 
+fn running_sounds() {
+    sound::music = false;
+    let k = match_state::LEFT;
+    for pending in [duel::DASH_PENDING, duel::SLIDE] {
+        for delay in 3 {
+            sound::silence();
+            var s: i64[match_state::PACKET] = [0; match_state::PACKET];
+            s[1] = 2; s[k] = 480;
+            sound::frame(s);
+            for tick in delay + 1 {
+                let mode = if tick == delay { duel::running_pose(pending) } else { pending };
+                s[k + 4] = if tick == delay { 3 } else { 6 - tick };
+                movement(s, 1 + tick, mode, 0, if tick == 0 { 1 } else { 0 });
+                if tick == 0 { assert(render() > 0.01); }
+            }
+            // A new command after three ticks must remain audible.
+            movement(s, 4 + delay, 2, 0, 1);
+        }
+    }
+    sound::silence();
+}
+
 fn bell_sounds() {
     sound::music = false;
     let k = match_state::LEFT;
@@ -119,6 +141,12 @@ fn bell_sounds() {
     s[k + 4] = 0;
     s[k + 7] = 14;
     movement(s, 32, 1, 0, 1); // Airborne movement only plays the jump.
+    s[k + 7] = 0;
+    movement(s, 33, 0, 0, 1);
+    s[k + 4] = 6;
+    movement(s, 34, duel::DASH_PENDING, 0, 2);
+    s[k + 4] = 3;
+    movement(s, 35, duel::DASH_STRIKE, 0, 0);
     sound::silence();
 
     // A new round clears both cooldowns. Mirror matches keep one per seat.
@@ -227,6 +255,7 @@ fn main() {
     sound::silence();
     assert(render() == 0.0);
     action_sounds();
+    running_sounds();
     bell_sounds();
     sound::silence();
     var defense: i64[match_state::PACKET] = [0; match_state::PACKET];

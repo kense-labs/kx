@@ -338,6 +338,45 @@ fn retired_keys() {
     sample(pending, held, 1240);
 }
 
+fn held_sprint(direction: const u8[:], bit: i64) {
+    let face = if bit == 1 { -1 } else { 1 };
+    let run = bit | duel::DASH;
+    for scenario in 6 {
+        controls::reset();
+        var held:    i64      = 0;
+        var pending: i64[>..] = [];
+        tap(direction);
+        sample(pending, held, 100, face);
+        key(direction, true);
+        sample(pending, held, 240, face);
+        assert(held == run && pending.len == 0);
+        let low = scenario >= 2;
+        if scenario == 5 { key(direction, false); }
+        if low && scenario != 3 {
+            key("S", true);
+            sample(pending, held, 350, face);
+            assert(held == (if scenario == 5 { 8 } else { run | 8 }) && pending.len == 0);
+        }
+        // Releasing direction just before pressing J during a diagonal
+        // run retains the same forward slide for a single attack.
+        if scenario == 4 { key(direction, false); }
+        let attack = if scenario == 1 { "L" } else { "J" };
+        key(attack, true);
+        sample(pending, held, 400, face);
+        if scenario == 3 {
+            key("S", true);
+            sample(pending, held, 440, face);
+        }
+        assert(pending.len == 0 && (held & 8) == 0);
+        key(attack, false);
+        if low { key("S", false); }
+        if scenario < 4 { key(direction, false); }
+        sample(pending, held, 445, face);
+        let code = if low { 24 } else { if scenario == 1 { 512 } else { 16 } };
+        assert(pending[..] == [run | code] && held == 0);
+    }
+}
+
 fn released_sprint(direction: const u8[:], bit: i64, attack: const u8[:], code: i64) {
     controls::reset();
     var held:    i64      = 0;
@@ -407,10 +446,31 @@ fn cancel_sprint() {
             assert(held == 0 && pending[..] == [16]);
         }
         else if scenario == 4 { assert(pending[..] == [projectile::BUTTON, 16]); }
-        else if scenario == 5 { assert(pending[..] == [24]); }
+        else if scenario == 5 { assert(pending[..] == [duel::DASH | 2 | 24]); }
         else { assert(pending[..] == [16]); }
     }
     controls::reset();
+}
+
+fn crouch_input() {
+    controls::reset();
+    var held:    i64      = 0;
+    var pending: i64[>..] = [];
+    key("S", true);
+    sample(pending, held, 100);
+    assert(held == 8 && pending.len == 0);
+    for i in 2 {
+        let dir = ["A", "D"][i];
+        key(dir, true);
+        sample(pending, held, 450 + i * 350);
+        assert(held == 9 + i && pending.len == 0);
+        key(dir, false);
+        sample(pending, held, 500 + i * 350);
+        assert(held == 8 && pending.len == 0);
+    }
+    key("S", false);
+    sample(pending, held, 1000);
+    assert(held == 0 && pending.len == 0);
 }
 
 fn main() {
@@ -424,11 +484,13 @@ fn main() {
     helpers();
     chords();
     retired_keys();
+    crouch_input();
     for i in 2 {
         let direction = ["A", "D"][i];
+        held_sprint(direction, i + 1);
         released_sprint(direction, i + 1, "J", 16);
         released_sprint(direction, i + 1, "L", 512);
     }
     cancel_sprint();
-    print("ok eight-key controls, both facings, charge and burst, J+K and J+L chords, guard taps, air and ground motions, released slides, focus loss and disabled legacy keys");
+    print("ok eight-key controls, both facings, charge and burst, J+K and J+L chords, guard taps, air and ground motions, running strikes and slides, focus loss and disabled legacy keys");
 }

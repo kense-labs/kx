@@ -187,7 +187,7 @@ fn interruptions() {
     for i in 3 {
         combat::step(a, w, r, 16, if i == 0 { 0 } else { 128 });
         assert(ecs::get(w, 1, duel::CHAIN).x == (if i == 2 { 0 } else { i + 1 }));
-        for j in 2 { combat::step(a, w, r, 0, 128); }
+        for j in duel::interval(12, i, 2, 1, true) - 1 { combat::step(a, w, r, 0, 128); }
     }
 }
 
@@ -339,8 +339,8 @@ fn rapid(hero: i64, side: i64, assist: bool) {
         assert(competition::submit(m, side + 1, 3 + i, 5, hero, 0, false, mask, 2002 + i) == side + 1);
     }
     let base = match_state::fighter(side);
-    // Three heavy beats can take up to 7 ticks each.
-    for i in 22 {
+    // Three heavy beats can take up to 8 ticks each.
+    for i in 25 {
         let now = 2050 + i * 50;
         let rival = 2 - side;
         if i > 0 { assert(competition::submit(m, rival, 3 + i, 0, hero, 0, false, 128, now) == rival); }
@@ -422,10 +422,12 @@ fn dash_route(side: i64) {
     assert(competition::submit(m, id, 7, 0, 2, 4, false, 0, 2010) == id);
     assert(competition::advance(m, 2050, simulation));
     let base = match_state::fighter(side);
-    assert(m.state[base + 6] == duel::RUSH && m.state[base + 16] == 1);
+    assert(m.state[base + 6] == duel::DASH_STRIKE && m.state[base + 16] == 1);
     let first, ok = input::lookup(m.history, 2);
     assert(ok && (if side == 0 { first.left } else { first.right }) == rush);
-    for i in 10 {
+    // Zhang Liao follows a running strike with a heavy and a light.
+    let gap = duel::interval(2, 0, duel::DASH_STRIKE, 3, true) + duel::interval(2, 1, 6, 2, true) + duel::interval(2, 2, 2, 1, true);
+    for i in gap {
         let now = 2100 + i * 50;
         assert(competition::submit(m, 3 - id, 8 + i, 0, 2, 4, false, 128, now) == 3 - id);
         assert(competition::advance(m, now, simulation));

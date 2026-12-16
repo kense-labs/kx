@@ -25,7 +25,9 @@ fn policy(w: const ecs::World&, id: i64) -> i64 {
     var keys: i64 = 0;
     if q.y > p.y + 5 { keys |= 8; }
     if q.y < p.y - 5 { keys |= 4; }
-    if dx > 82 { keys |= if q.x > p.x { 2 } else { 1 }; }
+    // Down alone crouches. Close a depth gap on the diagonal even when
+    // the fighters are already near each other on the horizontal axis.
+    if dx > 82 || q.y > p.y + 38 { keys |= if q.x > p.x { 2 } else { 1 }; }
     if duel::distance(p.y - q.y) > 38 { return keys; }
     let progress = ecs::get(w, id, duel::ROUTE).x;
     if dx < 93 && progress < 3 && ecs::get(w, id, duel::TIMER).y < 6 {

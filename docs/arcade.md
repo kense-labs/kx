@@ -21,7 +21,9 @@
 
 ## 八键操作
 
-**J** 轻击，**K** 跳跃，**L** 重击，**I** 防御。WASD 移动。表内的加号表示同时按，空格表示依次输入。J 与 K 或 L 的组合允许两个按键相差 48 毫秒，松开单键即可确认单招。方向组合以前一个指令开始时的朝向为准。
+**J** 轻击，**K** 跳跃，**L** 重击，**I** 格挡。**A/D** 左右移动，**W** 上移。单独按住 **S** 下蹲，**S+A** 或 **S+D** 斜向下移。
+
+加号表示同时按，空格表示依次输入。J 与 K 或 L 的组合允许两个按键相差 48 毫秒，松开单键即可确认单招。方向组合以起手时的朝向为准。
 
 | 动作 | 面向右 | 面向左 | 耗气 |
 | --- | --- | --- | --- |
@@ -38,21 +40,33 @@
 
 ### 走位、攻防与爆气
 
-- 双击 A 或 D 并按住第二下奔跑，两次间隔不超过 245 毫秒。朝对手跑时按 J 或 L [滑击](slide.jpg)，也可松开后 140 毫秒内补按。S+K 原地转身，S+J 低扫。
+在 245 毫秒内双击 **A** 或 **D**，第二下按住即可疾跑。招式会沿奔跑方向发动。按 **J** 向前突击，按 **S+J** 向前滑铲，按 **L** 重滑击。跑动突击和滑铲都算连招里的「前J」。松开方向键后 140 毫秒内仍可补按一次 J、S+J 或 L。
+
+| 跑动 J · Dash strike | 跑动 S+J · Low slide |
+| --- | --- |
+| <img src="dash-strike.jpg" width="400" alt="朝对手疾跑后按 J 向前突击"> | <img src="slide.jpg" width="400" alt="朝对手疾跑后按 S+J 向前滑铲"> |
+| **S · 下蹲 / Crouch** | **I · 格挡 / Guard** |
+| <img src="crouch.jpg" width="400" alt="单独按住 S 蹲下"> | <img src="brace.jpg" width="400" alt="按住 I 持械格挡正面攻击"> |
+
+- 平时按 **S+J** 低扫，**S+K** 原地转身。**W+K** 快步突进，可连用两次。
 - **J+K** [闪身后撤](dodge.jpg)，前 100 毫秒可闪避。加 A 或 D [翻滚](roll.jpg)，前 150 毫秒可闪避。**W+J+K** [扑跃](pounce.jpg)，200 毫秒后能接空中 J 或 L。
-- 按住 **I** 正面格挡。起防第一个模拟步内命中可触发[精准格挡](parry.jpg)，免伤并增加 12 气，近身对手会弹开。松开后距上一次起防至少 300 毫秒才能再次触发。背后攻击和破防绝技可以穿过防御。
+- 按住 **I** 持械格挡正面攻击，许褚、周泰用护腕，曹仁用盾。起防首 50 毫秒内挡住攻击可触发[精准格挡](parry.jpg)，免伤、增加 12 气并弹开近身对手。松开后距上一次起防至少 300 毫秒才能再次触发。背后攻击和破防绝技可以穿过防御。
 - 按住 **S+I** 原地集气。满 100 气时按 **W+I** [爆气震开](burst.jpg)，只在起手时推开近身对手，不扣血。趁对手硬直接 **J+L** 可以追身，爆气后 5 秒内的第一次绝技为超杀。
 - 轻击、重击、滑击和终结技的击退距离不同。地面四击、击倒技或超杀命中可让对手倒地 0.9 秒，起身保护 0.35 秒。主动进攻、集气或爆气会提前结束保护。
 
 ### 出招节奏与画面
 
-40 位武将各有四拍[地面动作](../games/arena/domain/footwork.k)，步幅、攻击覆盖宽度和收招时间随动作而变。吕布连段依次为[腾身下劈](drop.jpg)、[回身横扫](cross.jpg)、[低势扫击](low.jpg)和[抢步前冲](bound.jpg)。赵云、关羽、张飞、黄忠、马超、吕布各有四幅额外的接触姿态。每位武将有自己的团身翻滚和倒地形象。
+40 位武将走路和奔跑均采用[八相位步态](../games/arena/presentation/gait.k)，左右脚交替着地。每人有四拍[地面动作](../games/arena/domain/footwork.k)，步幅、攻击覆盖宽度和收招时间随动作而变。吕布的轻击连段依次为[腾身下劈](drop.jpg)、[回身横扫](cross.jpg)、[低势扫击](low.jpg)和[抢步前冲](bound.jpg)。
 
-轻击命中后间隔 150～250 毫秒，重击为 200～350 毫秒。挥空或被挡时分别多等 100 和 200 毫秒。每次预输入独立保留 200 毫秒，队列至多六次。命中或快步衔接成功才会将后续按键保留至下次可出招时刻。格挡能覆盖收招末段，无法加速下一击。
+地面普攻命中后，轻击 **J** 间隔 200～300 毫秒、重击 **L** 间隔 250～400 毫秒可接下一招。挥空或被挡时分别多等 100 和 200 毫秒。跑动突击和滑铲命中后 150 毫秒可接招，重滑击为 200 毫秒。
+
+最多可预输入六次，每次独立保留 200 毫秒。命中、快步突进或扑跃成功后，后续按键会保留到下一次可出招时。格挡能覆盖收招末段，无法加速下一击。
 
 普通绝技施放 650～750 毫秒，超杀 750～850 毫秒。小招、中招、绝技的元素动画分别持续 620、830、1100 毫秒。特效消散时不会追加伤害。
 
-战斗中，40 位武将的待机和攻击使用同一套比例，双方拉开距离时也不会切换到选将立绘。[赵云、关羽、吕布](poses-right.jpg)和[张飞、黄忠、马超](poses-left.jpg)的兵器有独立图层。每人 16 帧共用同一张兵器图，待机时保持水平，出招时按手部位置旋转。两名长兵器武将靠近时，画面略微错开前后景，命中判定维持不变。其余 34 人沿用逐帧绘制的兵器，遮挡与透视会影响可见长度。[衣冠与出处](visual-sources.md)
+[赵云、关羽、吕布](poses-right.jpg)和[张飞、黄忠、马超](poses-left.jpg)各有四幅额外攻击姿势。独立兵器图层随手部位置旋转，待机、攻击、格挡时比例一致。两名长兵器武将靠近时，画面略微错开前后景，命中判定维持不变。其余 34 位武将的兵器随人物逐帧绘制，每人都有一幅 **J J L** 第三击的专属姿势。下图展示其中九位。[衣冠与出处](visual-sources.md)
+
+![九位武将的 J J L 第三击 / Nine signature strikes on the last hit of J J L](contact.jpg)
 
 [地裂](earth.jpg) · [突石](stone.jpg) · [旋风](wind.jpg) · [火焰](fire.jpg) · [骤雨](rain.jpg) · [飞雪](snow.jpg) · [雷电](thunder.jpg)
 
@@ -60,17 +74,19 @@
 
 ## English
 
-Use **WASD** to move. **J** attacks, **K** jumps, **L** hits hard and **I** guards. Use **J** to confirm and **K** to go back in menus. From the title screen press **L** for instructions. During selection, **L** changes faction and the host can change the stage with **I**. No items appear on any of the six stages.
+Move left or right with **A/D** and up with **W**. Hold **S** to [crouch](crouch.jpg). Use **S+A** or **S+D** to move diagonally down. **J** attacks, **K** jumps, **L** hits hard and **I** guards. Use **J** to confirm and **K** to go back in menus. From the title screen press **L** for instructions. During selection, **L** changes faction and the host can change the stage with **I**. No items appear on any of the six stages.
 
 In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to toggle the stationary target, **A** to toggle auto-play, **J** to resume or **K** to leave. The clock keeps running. The [full controls](../README.md#combat) and [officer list](officers.md) cover all eight keys. A plus sign means press together. Spaces mean press in order.
 
 - **Air combos.** Stand close in the same lane. Press **S W J** to launch, then tap **J** five times. A grounded string can lead into the same juggle with **J J → S W J → J J J**. To knock the target down early, use **S W J → J → L**.
 - **Pursuit.** Tap down, forward, J or **W S S J**. Add two J presses, each 150–250 ms after the last hit. **W S J** is a separate knockdown costing 20 spirit.
-- **Movement.** Double-tap A or D within 245 ms and hold to run. Press J or L while running toward your opponent to slide. Press **J+K** to evade, add A or D to roll or add W to leap. After 200 ms of the leap, attack with J or L.
-- **Defense.** A frontal guard in the first 50 ms earns 12 spirit and repels a nearby attacker. Release I and allow 300 ms from the previous guard attempt to rearm. A regular guard can cover the last part of recovery without speeding up the next attack.
+- **Running attacks.** Double-tap **A** or **D** within 245 ms and hold the second press to run. Attacks follow the direction of travel. Press **J** for a [dash strike](dash-strike.jpg), **S+J** for a [low slide](slide.jpg) or **L** for a heavy slide. Both J attacks count as forward+J in combos. You can still tap J, S+J or L once within 140 ms of releasing the direction.
+- **Movement.** Outside a run, **S+J** sweeps low. **S+K** turns in place. Use **W+K** to step forward up to twice. Press **J+K** to evade, add A or D to roll or add W to leap. After 200 ms of the leap, attack with J or L.
+- **Defense.** Hold **I** to [guard](brace.jpg) with your weapon. Xu Chu and Zhou Tai use bracers, and Cao Ren uses a shield. Blocking in the first 50 ms earns 12 spirit and repels a nearby attacker. Release I and allow 300 ms from the previous guard attempt to rearm. A regular guard can cover the last part of recovery without speeding up the next attack.
 - **Spirit.** Hold **S+I** to charge. At 100 spirit use **S W L** for a super or **W+I** for a zero-damage shockwave. **J+L** within five seconds spends the burst on a super.
-- **Timing.** Grounded light and heavy hits take 150–250 and 200–350 ms to chain. A miss or block adds 100 or 200 ms respectively. Each queued tap lasts 200 ms. A confirmed hit or successful quick step extends the buffer until the next legal action. Visual effects may linger after the host has resolved damage.
+- **Timing.** Standing light and heavy hits take 200–300 and 250–400 ms to chain. A miss or block adds 100 or 200 ms respectively. Dash strikes and low slides chain after 150 ms on hit, heavy slides after 200 ms.
+- **Buffering.** Queue up to six taps, each valid for 200 ms. A confirmed hit, quick step or pounce extends the buffer until the next legal action.
 
 ### Comparing poses
 
-The camera uses the same proportions for idle and attack at any opponent distance. [Zhao Yun, Guan Yu, Lü Bu](poses-right.jpg), [Zhang Fei, Huang Zhong and Ma Chao](poses-left.jpg) each use a single weapon sprite at a fixed scale across 16 poses. When two of them meet, a small offset separates the foreground and background without affecting hit detection. The other 34 officers retain hand-drawn equipment, so perspective and occlusion can change its visible length.
+All 40 officers alternate their feet through eight phases of walking and running. [Zhao Yun, Guan Yu, Lü Bu](poses-right.jpg), [Zhang Fei, Huang Zhong and Ma Chao](poses-left.jpg) each have four extra attack poses. Their weapon sprites keep the same scale at rest, in attacks and on guard. A small offset separates the fighters at close range without affecting hit detection. The other 34 officers have equipment drawn into each frame and a dedicated pose for the third hit of **J J L**. [Compare nine examples](contact.jpg).

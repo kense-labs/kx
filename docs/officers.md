@@ -31,10 +31,11 @@ During a match, hold **A+D** for 400 ms to open the menu, then release both keys
 
 | 按键 / Input | 操作 | Action |
 |---|---|---|
-| **W A S D** | 上下换线，左右移动和转向。 | Move between lanes with **W/S**. Move and face left or right with **A/D**. |
+| **A/D** · **W** · **S** | **A/D** 左右移动和转向，**W** 上移。单独按住 **S** 下蹲，**S+A** 或 **S+D** 斜向下移。 | Move and turn with **A/D**, move up with **W**. Hold **S** to crouch. **S+A** or **S+D** moves diagonally down. |
 | **J** · **K** · **L** | 轻击、跳跃、重击。跳起后按 **J** 或 **L** 可空中攻击。 | Light, jump, heavy. Use **J** or **L** while airborne. |
-| **A A** 或 / or **D D** | 双击同一方向，第二下按住疾跑。朝对手跑时按 **J** 或 **L** 滑击。 | Double-tap a direction and hold the second press to run. Press **J** or **L** while running toward the opponent for a sliding strike. |
-| **I** | 按住格挡正面攻击，可左右转向。格挡开始的首个 50 毫秒内挡住攻击，触发精准格挡，回复 12 气。 | Hold to guard from the front. Turn with **A/D**. Blocking in the first 50 ms of guard gives a perfect guard and restores 12 spirit. |
+| **前J** · **↓J** | 平时用前刺或低扫。奔跑时，两招都算路线中的 **前J**。 | Thrust or sweep low. While running, both inputs count as **前J** in a combo. |
+| **A A** 或 / or **D D** | 245 毫秒内双击同一方向，第二下按住疾跑。跑动中按 **J** 向前突击，**S+J** 向前滑铲，**L** 重滑击。 | Double-tap within 245 ms and hold the second press. While running, press **J** for a dash strike, **S+J** for a low slide or **L** for a heavy slide. |
+| **I** | 按住持械格挡正面攻击，**A/D** 转向。许褚、周泰用护腕，曹仁用盾。起防首 50 毫秒内精准格挡可回复 12 气。 | Hold to guard with your weapon. Turn with **A/D**. Xu Chu and Zhou Tai use bracers, and Cao Ren uses a shield. A perfect guard in the first 50 ms restores 12 spirit. |
 | **W+K** · **S+K** | 快步突进，最多连按两次。**S+K** 原地转身。 | **W+K** steps forward up to twice in succession. **S+K** turns in place. |
 | **J+K** | 后撤闪避。按住 **A** 或 **D** 再按 **J+K**，向该方向翻滚。 | Dodge backward. Hold **A** or **D** and press **J+K** to roll that way. |
 | **W+J+K** | 向前扑跃，200 毫秒后可接 **J** 或 **L** 空中攻击。 | Pounce forward. After 200 ms, follow with **J** or **L** in the air. |
@@ -48,9 +49,9 @@ During a match, hold **A+D** for 400 ms to open the menu, then release both keys
 
 All officers have 200 health. The four numbers give base damage, reach, spirit cost and cooldown in seconds. Regular specials require enough spirit and a completed cooldown. A four-hit route finisher adds 5 damage. A super adds 10. Both apply the listed bonus effect.
 
-系统最多缓存六次输入。每击命中后，须在 17 个模拟步的连击窗口结束前接上下一击。每秒有 20 个模拟步。落空、被格挡、受击或超时都会中断连段。输错时若该招恰好是首招，路线从头计数。详见[街机操作与练习](arcade.md)。
+地面普攻命中后，**J** 间隔 200～300 毫秒、**L** 间隔 250～400 毫秒可接招。系统最多缓存六次输入。每次命中后要在 17 个模拟步内接上下一击，每秒 20 步。落空、被格挡、受击或超时会中断连段。输错时若该招恰好是首招，路线从头计数。详见[街机操作与练习](arcade.md)。
 
-The game buffers up to six inputs. After each hit, connect the next strike before the 17-tick window closes. The game runs at 20 simulation ticks per second. Missing, getting blocked, taking a hit or waiting too long breaks the chain. A wrong input that matches the opener starts a fresh route. See the [arcade guide](arcade.md#english).
+Standing hits chain after 200–300 ms for **J** or 250–400 ms for **L**. The game buffers up to six inputs. Connect the next strike before the 17-tick window closes at 20 ticks per second. Missing, getting blocked, taking a hit or waiting too long breaks the chain. A wrong input that matches the opener starts a fresh route. See the [arcade guide](arcade.md#english).
 
 ![关羽完成白马破围 / Guan Yu lands a finisher](combo.jpg)
 
@@ -60,9 +61,13 @@ The game buffers up to six inputs. After each hit, connect the next strike befor
 
 The linked volumes identify the historical people. Factions include precursor forces. The coalition groups independent late Han leaders and their followers. The game brings together people from different decades. Special moves, duels, portraits and effects are artistic interpretations.
 
-服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。40 位武将各有常态、出招和受击三种头像。选将和实战共用同一套头像。每人有 12 个基础战斗姿势，覆盖待机、攻防、移动、跳跃、受击和转身，另有单独绘制的翻滚、倒地姿势。六名武将还增加了四个[攻击姿势](arcade.md#出招节奏与画面)。
+服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。
 
 The clothing palette draws on recorded examples of dark silk, crimson trim and Sun Jian’s red headwear. Specific hues, faces and the combat poses are artistic choices. The [official arcade collection screenshots](https://store.steampowered.com/app/3417140/IGS?l=schinese) informed the emphasis on prominent portraits, gauges, hit flashes and visible combo counters.
+
+每位武将有常态、出招和受击三种头像，12 个基础战斗姿势，以及独立的翻滚、倒地姿势。六人各有四幅额外[攻击姿势](arcade.md#出招节奏与画面)，其余 34 人各有一幅 [J J L 第三击的专属姿势](contact.jpg)。
+
+Each officer has three portraits for idle, attacking and taking damage, 12 base poses and separate roll and knockdown poses. Six officers have four extra [attack poses](arcade.md#comparing-poses) each. The other 34 have individual [signature poses for J J L](contact.jpg).
 
 武将设计参考了传记事迹。比如[卷九](https://zh.wikisource.org/wiki/三國志/卷09)记夏侯惇伤左目，眼罩是美术推演。[卷三十六](https://zh.wikisource.org/wiki/三國志/卷36)记关羽美髯、张飞据水断桥、黄忠在定军山率先攻阵，分别启发了长髯画像、震慑与突进。[卷五十五](https://zh.wikisource.org/wiki/三國志/卷55)记黄盖献火攻之策，周泰受创护主，游戏分别用纵深攻击和击退回血来表现。
 
