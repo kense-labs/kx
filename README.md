@@ -4,7 +4,7 @@
 
 KX is a deterministic 2D game engine written in pure [K](https://github.com/kense-labs/klang). It runs fixed-step simulations in [KRun](https://github.com/kense-labs/krun) and provides an entity component system (ECS), input history, snapshots, sprite rendering and tabular Q-learning.
 
-[Build the engine](#build-the-engine) · [First system](#first-system) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay)
+[Build the engine](#build-the-engine) · [First system](#first-system) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
 
 ## Build the engine
 
@@ -48,6 +48,10 @@ k run movement.k --stdlib .
 ## Engine architecture
 
 KX uses domain-driven design (DDD) to separate responsibilities and an entity component system (ECS) to manage runtime state.
+
+![KX architecture and module boundaries](docs/architecture/architecture.svg)
+
+[Architecture and workflows for all 13 modules](docs/architecture/README.md) · [Frame lifecycle](docs/architecture/frame.svg) · [Record and verify](docs/architecture/workflow.svg)
 
 | Engine layer | Responsibility |
 | --- | --- |

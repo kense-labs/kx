@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="996" viewBox="0 0 1080 996" font-family="Menlo, SFMono-Regular, Consolas, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, monospace" role="img">
+<title>KX · 会话生命周期</title><desc>默认步长为 50 毫秒。任一席位离开或超时，房间都会回到等待阶段。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M2 1L8 5L2 9" fill="none" stroke="#141413" stroke-width="1.4"/></marker></defs>
+<rect width="1080" height="996" rx="18" fill="#F8F6F0"/>
+<text x="36" y="43" text-anchor="start" font-size="18" font-weight="600" fill="#4E60FF">KX   /   11   /   domain</text>
+<text x="1044" y="43" text-anchor="end" font-size="17" font-weight="400" fill="#625F58">engine/domain/session.k</text>
+<text x="36" y="94" text-anchor="start" font-size="35" font-weight="600" fill="#141413">会话生命周期</text>
+<text x="36" y="145" text-anchor="start" font-size="18" font-weight="600" fill="#4E60FF">A   /   模块架构</text>
+<rect x="220" y="164" width="640" height="72" rx="9" fill="#141413" stroke="#141413" stroke-width="1.8"/>
+<text x="540" y="194" text-anchor="middle" font-size="21" font-weight="600" fill="#FDFCF9">session::Room</text>
+<text x="540" y="221" text-anchor="middle" font-size="17" font-weight="400" fill="#FDFCF9">LOBBY · COUNTDOWN · PLAY · RESULT</text>
+<path d="M192 264H888" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round"/>
+<path d="M540 236V264" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round"/>
+<path d="M192 264v26" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M540 264v26" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<path d="M888 264v26" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="36" y="292" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="192" y="327" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">Seat × 2</text>
+<text x="192" y="354" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">客户端 · 选择 · 就绪</text>
+<rect x="384" y="292" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="540" y="327" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">input::Channel</text>
+<text x="540" y="354" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">每席独立采样</text>
+<rect x="732" y="292" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="888" y="327" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">会话时钟</text>
+<text x="888" y="354" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">epoch · tick · deadline</text>
+<text x="36" y="428" text-anchor="start" font-size="18" font-weight="600" fill="#4E60FF">B   /   业务流程</text>
+<text x="36" y="471" text-anchor="start" font-size="17" font-weight="600" fill="#625F58">01   /   加入会话</text>
+<rect x="36" y="485" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="192" y="520" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">create · join</text>
+<text x="192" y="547" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">主机与来宾依次入席</text>
+<path d="M348 526h34" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="384" y="485" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="540" y="520" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">update</text>
+<text x="540" y="547" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">两个席位均已就绪</text>
+<path d="M696 526h34" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="732" y="485" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#4E60FF" stroke-width="1.8"/>
+<text x="888" y="520" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">COUNTDOWN</text>
+<text x="888" y="547" text-anchor="middle" font-size="17" font-weight="400" fill="#4E60FF">倒计时 2 秒 · 轮次加一</text>
+<text x="36" y="606" text-anchor="start" font-size="17" font-weight="600" fill="#625F58">02   /   推进会话</text>
+<rect x="36" y="620" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="192" y="655" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">poll</text>
+<text x="192" y="682" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">到达截止时间</text>
+<path d="M348 661h34" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="384" y="620" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="540" y="655" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">PLAY</text>
+<text x="540" y="682" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">采样双方输入</text>
+<path d="M696 661h34" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="732" y="620" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#4E60FF" stroke-width="1.8"/>
+<text x="888" y="655" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">input::Frame</text>
+<text x="888" y="682" text-anchor="middle" font-size="17" font-weight="400" fill="#4E60FF">tick · left · right</text>
+<text x="36" y="741" text-anchor="start" font-size="17" font-weight="600" fill="#625F58">03   /   再次开始</text>
+<rect x="36" y="755" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="192" y="790" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">finish</text>
+<text x="192" y="817" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">进入结算阶段</text>
+<path d="M348 796h34" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="384" y="755" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8"/>
+<text x="540" y="790" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">清除就绪标记</text>
+<text x="540" y="817" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">保留席位</text>
+<path d="M696 796h34" stroke="#141413" stroke-width="1.8" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<rect x="732" y="755" width="312" height="82" rx="9" fill="#FDFCF9" stroke="#4E60FF" stroke-width="1.8"/>
+<text x="888" y="790" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">双方重新就绪</text>
+<text x="888" y="817" text-anchor="middle" font-size="17" font-weight="400" fill="#4E60FF">重新倒计时</text>
+<rect x="36" y="876" width="1008" height="82" rx="9" fill="#FDFCF9" stroke="#141413" stroke-width="1.8" stroke-dasharray="5 5"/>
+<text x="540" y="911" text-anchor="middle" font-size="21" font-weight="600" fill="#141413">边界约束</text>
+<text x="540" y="938" text-anchor="middle" font-size="17" font-weight="400" fill="#625F58">默认步长为 50 毫秒。任一席位离开或超时，房间都会回到等待阶段。</text>
+</svg>

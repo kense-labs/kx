@@ -2,6 +2,8 @@
 
 [English README](../README.md) · [中文说明](../README.zh-CN.md) · [Relay](relay.md) · [三国·风云再起](arcade.md)
 
+[Architecture and workflows](architecture/README.md) · [引擎架构与业务流程图集](architecture/README.zh-CN.md)
+
 ## Dependency direction · 依赖方向
 
 ```text
@@ -29,13 +31,9 @@ The [engine](../engine) owns reusable rules and services. The [desktop game](../
 - [Snapshots](../engine/domain/snapshot.k) capture built-in components, resources, revisions, tombstones and tick after deferred commands have drained. Save external typed columns, scheduler state and input history separately. Clear old handles on reset.
 - [快照](../engine/domain/snapshot.k)在延迟命令清空后记录内置组件、资源、版本、已销毁编号与步数。外部类型列、调度器状态和输入历史需单独保存。重置后请丢弃旧句柄。
 
-```text
-PreStartup → Startup → PostStartup                           once
-First → PreUpdate
-  ↳ FixedFirst → FixedPreUpdate → FixedUpdate → FixedPostUpdate → FixedLast
-Update → SpawnScene → PostUpdate → Last
-Extract → Prepare → Render
-```
+![Frame lifecycle](architecture/frame.svg)
+
+[中文单帧流程图](architecture/frame.zh-CN.svg) · [Record and verify](architecture/workflow.svg) · [输入记录与回放验证](architecture/workflow.zh-CN.svg)
 
 Order is stable across independent systems. Use `app::depends` for multiple predecessors within a stage. A missing predecessor, cycle, duplicate key or cross-stage dependency fails compilation. Deferred writes become visible at the next stage. Messages last until the next frame. The default fixed interval is 16 ms with at most eight steps per frame. Remaining time stays accumulated.
 

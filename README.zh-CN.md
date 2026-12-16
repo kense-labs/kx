@@ -4,7 +4,7 @@
 
 KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 游戏引擎。引擎通过 [KRun](https://github.com/kense-labs/krun) 执行固定步长模拟，提供实体组件系统（ECS）、输入历史、世界快照、精灵渲染和表格 Q 学习。
 
-[构建引擎](#构建引擎) · [第一个系统](#第一个系统) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放)
+[构建引擎](#构建引擎) · [第一个系统](#第一个系统) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
 
 ## 构建引擎
 
@@ -48,6 +48,10 @@ k run movement.k --stdlib .
 ## 引擎架构
 
 KX 用领域驱动设计（DDD）划分模块职责，用实体组件系统（ECS）管理运行时状态。
+
+![KX 整体架构与模块边界](docs/architecture/architecture.zh-CN.svg)
+
+[13 个模块的架构与业务流程](docs/architecture/README.zh-CN.md) · [单帧调度](docs/architecture/frame.zh-CN.svg) · [输入记录与回放验证](docs/architecture/workflow.zh-CN.svg)
 
 | 引擎分层 | 职责 |
 | --- | --- |
