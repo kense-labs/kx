@@ -163,6 +163,7 @@ fn replay_battle(frame: i64, crane: i64 = -1) {
     assert(competition::submit(m, 1, 1, 1, hero, stage, false, 0, 0) == 1);
     assert(competition::submit(m, 2, 1, 3, 2, stage, true, 0, 0) == 2);
     assert(competition::submit(m, 1, 2, 0, hero, stage, true, 0, 0) == 1);
+    if crane >= 0 { m.state[match_state::extra(0) + 1] = duel::BURST_TICKS; }
     if wave { m.state[match_state::fighter(0) + 3] = 100; }
     var tracks: motion::Track[2] = [motion::Track { .. }; 2];
     var pos:    i64[4]           = [0; 4];

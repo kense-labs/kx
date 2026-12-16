@@ -25,8 +25,7 @@ fn active(mode: i64) -> bool { return mode >= LAUNCH && mode <= SLAM; }
 fn select(keys: i64, old: i64, confirmed: bool, spirit: i64, sealed: bool, hero: i64, boosted: bool) -> i64 {
     if sealed { return 0; }
     if keys == RISE { return LAUNCH; }
-    if keys == DOWN_FORWARD { return if hero == 10 && !boosted { 0 } else { FIRST }; }
-    if keys == DRIVE { return FIRST; }
+    if keys == DOWN_FORWARD || keys == DRIVE { return if hero == 10 && !boosted { 0 } else { FIRST }; }
     if keys == REVERSE && spirit >= COST { return SLAM; }
     if hero == 10 && old == SECOND { return 0; }
     if confirmed && (keys & 16) != 0 && (old == FIRST || old == SECOND) { return old + 1; }

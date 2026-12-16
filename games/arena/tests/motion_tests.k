@@ -333,6 +333,14 @@ fn phrasing() {
 }
 
 fn sustained_motion() {
+    for victim in [true, false] {
+        for i in 1..2401 {
+            let delta = zhao::height(i, victim) - zhao::height(i - 1, victim);
+            assert(if i <= 1040 { delta >= 0 } else { delta <= 0 });
+        }
+        assert(zhao::height(2400, victim) == (if victim { 72 } else { 60 }));
+    }
+    assert(zhao::height(1040, true) > zhao::height(1040, false) + 90);
     assert(zhao::spin(1260) - zhao::spin(0) == 3 * 96);
     assert(zhao::sweep(0) > 0 && zhao::sweep(900) < -20 && zhao::sweep(1700) > 10 && zhao::sweep(2400) < 0);
     for i in 1..2401 {

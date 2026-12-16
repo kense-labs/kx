@@ -134,7 +134,7 @@ fn extended_motions() {
 
 fn zhao_commands() {
     for face in [-1, 1] {
-        for last in ["W", "F", if face > 0 { "D" } else { "A" }] {
+        for last in ["W", if face > 0 { "D" } else { "A" }] {
             controls::reset();
             var pending: i64[>..] = [];
             var held:    i64      = 0;
@@ -147,6 +147,11 @@ fn zhao_commands() {
     }
     controls::reset();
     var q: i64[>..] = []; var h: i64 = 0;
+    // An unrelated key must neither impersonate forward nor disturb W S.
+    tap("W"); tap("S"); tap("F"); tap("J");
+    sample(q, h, 800);
+    assert(q[..] == [technique::REVERSE] && h == 0);
+    q.clear();
     tap("F"); tap("J"); tap("W"); tap("S"); tap("F");
     sample(q, h, 900); tap("J"); sample(q, h, 1061);
     assert(q[..] == [16, 16] && h == 0);
@@ -342,7 +347,7 @@ fn retired_keys() {
     controls::reset();
     var held:    i64      = 0;
     var pending: i64[>..] = [];
-    for name in ["Up", "Down", "Left", "Right", "Space", "Left Shift", "Right Shift", "Q", "U", "O", "P", "H", "C", "Z", "X", "V", "R", "E", "Y"] {
+    for name in ["Up", "Down", "Left", "Right", "Space", "Left Shift", "Right Shift", "F", "Q", "U", "O", "P", "H", "C", "Z", "X", "V", "R", "E", "Y"] {
         key(name, true);
         sample(pending, held, 1000);
         assert(held == 0 && pending.len == 0);

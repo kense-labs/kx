@@ -246,8 +246,8 @@ fn guide(n: i64, step: i64) {
     label(480, 129, "J 轻击   K 跳跃   L 重击   I 格挡   W+K 快步", white);
     label(480, 164, "J+K 闪身       左右加 J+K 翻滚       W+J+K 扑跃", white);
     label(480, 199, "S+I 集气   W+I 爆气震开   J+L 绝技   满气 下上L 超杀", gold);
-    label(480, 234, "下上J 挑空   下前J 追击   上下J 击倒   后前L 旋转   S+L 远程", jade);
-    label(480, 269, if n == 10 { "W S W J 大鹏展翅 2.4秒    W S F J 白鹤亮翅 2.2秒  可追加J" } else { "下前上J 挑空    上下下J 或 上下上下J 追击    挑空后连按 J" }, white);
+    label(480, 234, if n == 10 { "大鹏展翅  S W J 或 W S W J      白鹤亮翅  爆气后可用" } else { "下上J 挑空   下前J 追击   上下J 击倒   后前L 旋转   S+L 远程" }, jade);
+    label(480, 269, if n == 10 { "白鹤亮翅  面右 S D J    面左 S A J    命中收招后可追加 J" } else { "下前上J 挑空    上下下J 或 上下上下J 追击    挑空后连按 J" }, white);
     label(480, 302, "前J 突进    下J 低扫    J J L 招式    W+L 辅助", white);
     label(480, 332, "双击 A 或 D 按住奔跑    J 向前突击    S+J 滑铲    L 重滑击", gold);
     if n >= 0 {

@@ -670,7 +670,7 @@ fn move_both(w: ecs::World&) {
         let victim = ecs::get(w, 3 - id, POSE);
         if victim.x == 5 && victim.y == pose.y && ecs::get(w, id, CHAIN).x > 0 {
             let age = technique::PENG - remaining;
-            let arc = if age < 14 { 13 - age / 2 } else if remaining < 12 { 5 + remaining / 4 } else { 7 };
+            let arc = if age < 14 { 13 - age / 2 } else if remaining < 14 { 3 + remaining / 3 } else { 7 };
             ecs::put(w, id, POSE, pose.x, arc);
             ecs::put(w, 3 - id, POSE, victim.x, arc);
         }

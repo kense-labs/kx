@@ -65,24 +65,20 @@ fn draw(c: ui::Context, x: i64, foot: i64, h: i64, dir: i64, age: i64, mode: i64
         } else {
             stride::draw(c, 10, x, foot, h, dir, pose, tint);
             let t = age - zhao::release;
-            let cx = x + dir * (54 + min(312, t * 3 / 5));
+            let cx = x + dir * (54 + min(210, t * 3 / 5));
             let cy = foot - h * 55 / 100;
             let fade = min(220, max(0, (830 - t) * 2));
             let angle = -24 + t * count / 285;
             for i in [4, 3, 2, 1, 0] {
-                layer(c, cx - dir * i * 7, cy, h, dir, angle - i * 5, 54, aura::fade(ice, fade / (i + 1)));
+                layer(c, cx - dir * i * 7, cy, h, dir, angle - i * 5, 54, aura::fade(ice, fade * (6 - i) / 6));
             }
             if fade > 0 {
                 let radians = angle * 6.283185307 / count;
                 let radius = h * 93 / 100;
                 let dx = dir * ((cos(radians) * radius) as! i64);
                 let dy = (sin(radians) * radius * 0.54) as! i64;
-                ui::stroke_line(c, cx - dx, cy - dy, cx + dx, cy + dy, 5, aura::fade(ice, fade / 2));
-                ui::stroke_line(c, cx - dx, cy - dy, cx + dx, cy + dy, 2, ui::rgba(220, 252, 255, fade));
-                aura::glow(c, cx + dx, cy + dy, 17, ice, fade);
-                for side in [0, 1] {
-                    aura::ribbon(c, cx, cy, dir, radius, radius * 54 / 100, radians + side * PI, -2.6, 9 - side * 4, ice, fade);
-                }
+                aura::glow(c, cx + dx, cy + dy, 12, ice, fade);
+                aura::ribbon(c, cx, cy, dir, radius, radius * 54 / 100, radians, -1.45, 5, ice, fade);
             }
         }
         return;

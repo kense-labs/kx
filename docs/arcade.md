@@ -25,15 +25,15 @@
 
 **朝向与收招**　用 A/D 转身后再出招。攻击与技能只打前方。施放技能期间不能移动、转身或格挡，新按的攻击键也不会排队。
 
-赵云按 **W S W J** 使出大鹏展翅，2.4 秒收招后可按 J 空中追击。按 **W S F J** 使出白鹤亮翅，2.2 秒收招后可追加一次 J。短指令 **S 前 J** 需要先爆气，长指令保留为免爆气快捷键。F 也可以用前方向键代替，面右按 D，面左按 A。
+赵云按 **W S W J** 使出大鹏展翅，2.4 秒收招后可按 J 空中追击。白鹤亮翅需要先爆气。满气按 **W+I**，面右依次按 **S D J**，面左按 **S A J**。也可在方向序列前加 W。命中后等 2.2 秒收招，再按一次 J 追击。
 
 加号表示同时按，空格表示依次输入。J 与 K 或 L 的组合允许两个按键相差 48 毫秒，松开单键即可确认单招。方向组合以起手时的朝向为准。
 
 | 动作 | 面向右 | 面向左 | 耗气 |
 | --- | --- | --- | --- |
 | 挑空，赵云「大鹏展翅」 | W S W J、S W J 或 S D W J | W S W J、S W J 或 S A W J | 0 |
-| 追击，赵云「白鹤亮翅」 | W S F J、W S D J 或 S D J | W S F J、W S A J 或 S A J | 0 |
-| 追击的另一种输入 | W S S J 或 W S W S J | 同左 | 0 |
+| 追击，赵云「白鹤亮翅」须爆气 | W S D J 或 S D J | W S A J 或 S A J | 0 |
+| 追击的另一种输入，赵云须爆气 | W S S J 或 W S W S J | 同左 | 0 |
 | 击倒，赵云「倒转昆仑」 | W S J | 同左 | 20 |
 | 两段旋转，可空中施放 | A D L | D A L | 10 |
 | 远程，每人同时一道 | S+L | 同左 | 15 |
@@ -94,7 +94,7 @@ In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to t
 
 **Facing and recovery**  Use A/D to turn before attacking. Attacks and skills only hit in front. During a skill you cannot move, turn or guard. New attacks pressed during recovery are discarded.
 
-As Zhao Yun, enter **W S W J** to launch, then tap J after 2.4 seconds for an aerial follow-up. Enter **W S F J** for the pursuit and tap J once after 2.2 seconds on hit. Zhao Yun needs burst for **S forward J**. The longer inputs work without burst. You can replace F with forward (D facing right, A facing left).
+As Zhao Yun, enter **W S W J** to launch, then tap J after 2.4 seconds for an aerial follow-up. All Zhao Yun pursuit inputs require burst. At full spirit press **W+I**, then enter **S D J** facing right or **S A J** facing left. You can prefix either sequence with W. On hit, tap J once after the 2.2-second animation.
 
 - **Zhao Yun.** The launch sweeps upward and pulls down. The pursuit spins three times in place and sends a rotating afterimage forward. Contact is checked once at 1.5 seconds, so the defender can interrupt, sidestep or guard during the wind-up.
 - **Air combos.** Stand close in the same lane. Press **S W J** to launch, then tap **J** five times. A grounded string can lead into the same juggle with **J J → S W J → J J J**. To knock the target down early, use **S W J → J → L**.

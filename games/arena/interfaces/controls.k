@@ -146,12 +146,6 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
     for e in gfx::events() {
         if e.kind == gfx::EVENT_FOCUS_LOST { reset(); held = 0; pending.clear(); continue; }
         if e.kind != gfx::EVENT_KEY || e.repeat { continue; }
-        // F is only a forward alias within W S F J. Use the facing
-        // captured at W, without moving or arming a double tap.
-        if e.down && e.scancode == gfx::scancode("F") && prefix == 82 && now - started <= 650 {
-            direction_edge(front, now, face);
-            continue;
-        }
         for i in keys.len {
             if e.scancode != gfx::scancode(keys[i]) { continue; }
             let bit = bits[i];

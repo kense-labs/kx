@@ -340,6 +340,7 @@ fn manual_drive(hero: i64, side: i64, delay: i64) {
     var m = competition::Match { .. };
     start(m, hero, side, false);
     let a = match_state::fighter(side);
+    if m.state[a + 8] == 10 { m.state[match_state::extra(side) + 1] = duel::BURST_TICKS; }
     queue(m, side, [technique::DRIVE]);
     assert(tick(m, side) == technique::DRIVE && m.state[a + 6] == technique::FIRST);
     for i in 2 {
@@ -519,6 +520,7 @@ fn facing_lock(hero: i64, side: i64) {
         let face = match_state::extra(side);
         m.state[a + 3] = 100;
         m.state[face] = 2 - side;
+        if hero == 10 && key == technique::DRIVE { m.state[face + 1] = duel::BURST_TICKS; }
         let x = m.state[b];
         queue(m, side, [key]);
         assert(tick(m, side) == key);
@@ -550,6 +552,7 @@ fn shadow(side: i64, scenario: i64) {
     m.state[b] = m.state[a] + dir * (if scenario == 1 { 285 } else { 244 });
     let origin = m.state[a];
     let target = m.state[b];
+    if m.state[a + 8] == 10 { m.state[match_state::extra(side) + 1] = duel::BURST_TICKS; }
     queue(m, side, [technique::DRIVE]);
     for i in technique::CRANE {
         if i == technique::RELEASE && scenario == 2 { m.state[b + 1] += 60; }
@@ -601,14 +604,14 @@ fn main() {
                 chain(hero, side, swapped, [z, j, j, j, j, j], [rise, air, air, air, air, air]);
                 chain(hero, side, swapped, [z, z, z, z], [rise, rise, rise, rise]);
                 if hero == 10 {
-                    for boost in [0, 1] {
+                    for command in [technique::DOWN_FORWARD, technique::DRIVE] { for boost in [0, 1] {
                         var m = competition::Match { .. };
                         start(m, hero, side, swapped);
                         m.state[match_state::extra(side) + 1] = boost;
-                        queue(m, side, [technique::DOWN_FORWARD]);
-                        assert(tick(m, side) == technique::DOWN_FORWARD);
+                        queue(m, side, [command]);
+                        assert(tick(m, side) == command);
                         assert(m.state[match_state::fighter(side) + 6] == (if boost == 1 { technique::FIRST } else { 0 }));
-                    }
+                    } }
                 } else { chain(hero, side, swapped, [technique::DRIVE, j, j, z], [technique::FIRST, technique::SECOND, technique::THIRD, rise]); }
                 for spirit in [19, 20, 61] { reverse(hero, side, swapped, spirit); }
                 unconfirmed(hero, side, swapped, true);
