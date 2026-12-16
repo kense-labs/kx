@@ -10,7 +10,7 @@ import examples.arena.domain.duel;
 import examples.arena.application.competition;
 import examples.arena.interfaces.wire;
 
-fn sync(m: competition::Match&, packet: const u8[:], now: i64, out: u8[>..]&) -> bool {
+fn sync(m: competition::Match&, packet: const u8[:], now: i64, out: u8[>..]&, native: bool = false) -> bool {
     var v: i64[>..] = [];
     if !wire::numbers(packet, v) || v.len != 7 { return false; }
     if v[5] > 1 { return false; }
@@ -19,44 +19,27 @@ fn sync(m: competition::Match&, packet: const u8[:], now: i64, out: u8[>..]&) ->
     let a = m.room.left;
     let b = m.room.right;
     let remaining = if m.room.phase == session::COUNTDOWN { duel::clamp(m.room.deadline - now, 0, 2000) } else { 0 };
-    format(out, "[", slot, ",", m.room.phase, ",", m.room.epoch, ",", m.room.arena, ",", remaining,
-        ",", a.client != 0, ",", a.choice, ",", a.ready, ",", b.client != 0, ",", b.choice, ",", b.ready);
+    if native {
+        format(out, slot, ",", m.room.phase, ",", m.room.epoch, ",", m.room.arena, ",", remaining,
+            ",", if a.client != 0 { 1 } else { 0 }, ",", a.choice, ",", if a.ready { 1 } else { 0 },
+            ",", if b.client != 0 { 1 } else { 0 }, ",", b.choice, ",", if b.ready { 1 } else { 0 });
+    } else {
+        format(out, "[", slot, ",", m.room.phase, ",", m.room.epoch, ",", m.room.arena, ",", remaining,
+            ",", a.client != 0, ",", a.choice, ",", a.ready, ",", b.client != 0, ",", b.choice, ",", b.ready);
+    }
     if m.room.phase != session::LOBBY { for n in m.state { format(out, ",", n); } }
-    format(out, ",", b.client == competition::BOT, "]");
+    if native { format(out, ",", if b.client == competition::BOT { if m.dummy { 2 } else { 1 } } else { 0 }); }
+    else { format(out, ",", b.client == competition::BOT, "]"); }
     return true;
-}
-
-fn file(fd: i64, path: const u8[:], mime: const u8[:], cache: bool) {
-    var body: u8[>..] = [];
-    if read_file(path, body) { transport::reply(fd, mime, body, cache); }
-    else { transport::reply(fd, "text/plain", "missing asset", false, false); }
 }
 
 fn serve(m: competition::Match&, fd: i64, address: const u8[:]) {
     var path: u8[>..] = [];
     if !transport::request(fd, path) { return; }
     if path == "/room" { transport::reply(fd, "text/plain", address); return; }
-    if path == "/" { file(fd, "web/index.html", "text/html; charset=utf-8", false); return; }
-    if path == "/sound.js" { file(fd, "web/sound.js", "text/javascript", false); return; }
-    if path == "/client.js" { file(fd, "web/client.js", "text/javascript", false); return; }
-    if path == "/style.css" { file(fd, "web/style.css", "text/css", false); return; }
-    if path == "/pixel-guard.webp" || path == "/pixel-rider.webp" || path == "/pixel-titan.webp" ||
-       path == "/pixel-sage.webp" || path == "/pixel-veteran.webp" || path == "/officers.webp" ||
-       path == "/faces-a.webp" || path == "/faces-b.webp" || path == "/fields.webp" {
-        var asset: u8[>..] = [];
-        format(asset, "web", path);
-        file(fd, asset, "image/webp", true);
-        return;
-    }
     var body: u8[>..] = [];
-    if path == "/skills" {
-        body.push('[');
-        for i in 40 {
-            if i != 0 { body.push(','); }
-            wire::describe(i, body);
-        }
-        body.push(']');
-        transport::reply(fd, "application/json", body);
+    if path.len > 6 && path[..6] == "/play/" && sync(m, path[6..], clock_ns() / 1000000, body, true) {
+        transport::reply(fd, "text/plain", body);
         return;
     }
     if path.len > 6 && path[..6] == "/sync/" && sync(m, path[6..], clock_ns() / 1000000, body) {
@@ -80,12 +63,11 @@ fn main() {
     if argv[3] == "0.0.0.0" {
         if argv[5].len > 0 { ip.append(argv[5]); }
         else { let _ = net::outbound_ip(ip); }
-        print("Local    http://127.0.0.1:", port[0], "/");
     }
     else { ip.append(argv[3]); }
-    print("KX  |  三国 · 风云再起    http://", ip, ":", port[0], "/");
+    print("KX  |  三国 · 风云再起    ", ip, ":", port[0]);
     var address: u8[>..] = [];
-    format(address, "http://", ip, ":", port[0], "/");
+    format(address, ip, ":", port[0]);
     flush_stdout();
     while true {
         let ok = competition::advance(m, clock_ns() / 1000000) { state, frame, result =>

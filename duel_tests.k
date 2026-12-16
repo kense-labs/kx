@@ -230,7 +230,31 @@ fn supplies() {
     print("ok supply tie, single claim, effects and expiry");
 }
 
+// Four distinct key-down packets between two simulation samples. Start at
+// the edge of light reach so the first hit pushes the target out of range.
+fn rapid(hero: i64, side: i64, assist: bool) {
+    var m = competition::Match { .. };
+    assert(competition::submit(m, 1, 1, 1, hero, 0, false, 0, 0) == 1);
+    assert(competition::submit(m, 2, 1, 3, hero, 0, true, 0, 0) == 2);
+    assert(competition::submit(m, 1, 2, 0, hero, 0, true, 0, 0) == 1);
+    m.state[2] = 551;
+    assert(competition::advance(m, 2000, simulation));
+    let keys: i64[5] = [16, 512, if side == 0 { 18 } else { 17 }, 24, 64];
+    for i in 4 {
+        let token = duel::expected(duel::skill(hero), i);
+        let mask = if assist { 1024 } else { keys[token - 1] };
+        assert(competition::submit(m, side + 1, 3 + i, 5, hero, 0, false, mask, 2002 + i) == side + 1);
+    }
+    for i in 14 { assert(competition::advance(m, 2050 + i * 50, simulation)); }
+    let base = 2 + 2 * side * duel::FIELDS;
+    assert(m.state[base + 14] == 4 && m.state[base + 17] > 0);
+}
+
 fn main() {
+    for i in 40 {
+        for j in 2 { rapid(i, j, false); rapid(i, j, true); }
+    }
+    print("ok 160 rapid manual and assisted routes at max range");
     supplies();
     practice();
     for i in 40 { routes(i); }

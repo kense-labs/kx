@@ -4,6 +4,10 @@
 
 ## 操作 / Controls
 
+近身后，按关羽的 **J → U → U → L** 可以触发「白马破围」。也可以点按四次 **H** 逐段输入当前武将的路线。系统缓存最多四次按键，保留按下时的方向。单人练习按 **T** 让对手停止进攻。
+
+At close range, use **J → U → U → L** for Guan Yu. Tap **H** four times to request the next step of any officer’s route. Up to four presses are buffered with their direction. Press **T** in practice to stop the opponent from attacking.
+
 `J` 轻击，`U` 重击，`前J` 按住朝向对手的方向并轻击，`↓J` 按住下方向并轻击，`L` 绝技。前三击必须依次命中，每次命中后需在 17 个模拟步内接上下一击。移动和换边时按对手当前位置判定前方。最后一击还需要足够气力且冷却结束。格挡、落空、受击或超时会中断路线。按错时，如果输入恰好是首招，则重新起算。
 
 Use J for light, U for heavy, 前J for toward + light, ↓J for down + light and L for special. Confirm the first three hits in order and land the next hit before the 17-tick window expires. The special requires enough spirit and a completed cooldown. A blocked strike, miss, interruption or timeout breaks the route. If a wrong input is also the first move, it starts a new route.
@@ -12,7 +16,7 @@ Use J for light, U for heavy, 前J for toward + light, ↓J for down + light and
 
 Finishers add five damage to the special, then apply the listed effect. Times assume 20 simulation steps per second. Reach uses simulation units.
 
-![赵云完成长坂回龙 / Zhao Yun lands a finisher](combo.jpg)
+![关羽完成白马破围 / Guan Yu lands a finisher](combo.jpg)
 
 ## 史料与设计 / Sources and interpretation
 
@@ -20,9 +24,9 @@ Finishers add five damage to the special, then apply the listed effect. Times as
 
 The linked volumes identify the historical people. Factions include precursor forces. The coalition groups independent late Han leaders and their followers. The game brings together people from different decades. Special moves, duels, portraits and effects are artistic interpretations.
 
-服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。40 幅像素头像、40 幅独立选将立绘和五类共享战斗图集属于原创美术。选将、绝技、胜利台词均为游戏创作，不作为历史引文。
+服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。桌面版使用 40 幅像素头像和独立选将形象。关羽的六种姿势参考了用户提供的实机截图，其他武将目前沿用各自的选将图。选将、绝技、胜利台词均为游戏创作，不作为历史引文。
 
-The clothing palette draws on recorded examples of dark silk, crimson trim and Sun Jian’s red headwear. Specific hues, faces and the five shared combat sprite sets are artistic choices. The [official arcade collection screenshots](https://store.steampowered.com/app/3417140/IGS?l=schinese) informed the emphasis on prominent portraits, gauges, hit flashes and visible combo counters.
+The clothing palette draws on recorded examples of dark silk, crimson trim and Sun Jian’s red headwear. Specific hues, faces and the combat poses are artistic choices. The [official arcade collection screenshots](https://store.steampowered.com/app/3417140/IGS?l=schinese) informed the emphasis on prominent portraits, gauges, hit flashes and visible combo counters.
 
 选将卡的短评把传记事迹和玩法联系起来。标有「战法」的是游戏标签，其他姓名旁的短名为表字。比如[卷九](https://zh.wikisource.org/wiki/三國志/卷09)记夏侯惇伤左目，眼罩是美术推演。[卷三十六](https://zh.wikisource.org/wiki/三國志/卷36)记关羽美髯、张飞据水断桥、黄忠在定军山率先攻阵，分别启发了长髯画像、震慑与突进。[卷五十五](https://zh.wikisource.org/wiki/三國志/卷55)记黄盖献火攻之策，周泰受创护主，游戏分别用纵深攻击和击退回血来表现。
 

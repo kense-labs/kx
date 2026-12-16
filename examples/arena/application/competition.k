@@ -9,13 +9,54 @@ import examples.arena.domain.duel;
 // can invite the local controller into the second seat.
 let BOT: i64 = 1000000000000000;
 
+// Native key-down events are queued separately from held movement. Preserve
+// the direction at the instant of the attack, even if released before a tick.
+struct Commands {
+    masks: i64[4] = [0; 4],
+    length: i64 = 0,
+    expires: i64 = 0,
+}
+
+fn enqueue(q: Commands&, mask: i64, tick: i64) {
+    if tick > q.expires { q.length = 0; }
+    if q.length == 4 { return; }
+    q.masks[q.length] = mask;
+    q.length += 1;
+    q.expires = tick + 22;
+}
+
+fn consume(q: Commands&, state: const i64[:], index: i64, tick: i64, held: i64) -> i64 {
+    let base = 2 + index * duel::FIELDS * 2;
+    if tick > q.expires || state[base + 9] > 0 || (held & 384) != 0 { q.length = 0; }
+    if q.length == 0 || state[base + 4] > 1 { return held; }
+    let mask = q.masks[0];
+    q.length -= 1;
+    for i in q.length { q.masks[i] = q.masks[i+1]; }
+    if mask == 1024 {
+        // One assisted press requests one input, never a free hit. Re-evaluate
+        // facing and route progress at execution, including after a cross-up.
+        let skill = duel::skill(state[base + 8]);
+        let step = if state[base + 15] > 1 { state[base + 16] } else { 0 };
+        let token = duel::expected(skill, step);
+        let enemy = 2 + (1 - index) * duel::FIELDS * 2;
+        if token == 3 { return if state[base] <= state[enemy] { 18 } else { 17 }; }
+        return [16, 512, 0, 24, 64][token - 1];
+    }
+    return mask;
+}
+
 root struct Match {
+    dummy: bool = false,
+    first: Commands = Commands { .. },
+    second: Commands = Commands { .. },
     room: session::Room = session::Room { .. },
     state: i64[>..] = [],
     history: input::History = input::History { .. },
 }
 
 fn start(m: Match&) {
+    m.first = Commands { .. };
+    m.second = Commands { .. };
     var w = ecs::World { .. };
     duel::init(w, m.room.left.choice, m.room.right.choice);
     m.state.clear();
@@ -40,33 +81,46 @@ fn advance<Execute: fn(const i64[:], input::Frame, i64[>..]&) -> bool>(m: Match&
     // Give the player a readable opening. Record the actual button mask
     // so replay doesn't depend on whether a practice seat is still present.
     var frame = sampled;
+    var first = m.first;
+    var second = m.second;
+    frame.left = consume(first, m.state, 0, frame.tick, frame.left);
+    frame.right = consume(second, m.state, 1, frame.tick, frame.right);
     if next.right.client == BOT {
-        frame.right = if frame.tick >= 25 && (frame.tick - 25) % 52 < 15 { 256 } else { 0 };
+        frame.right = if !m.dummy && frame.tick >= 25 && (frame.tick - 25) % 52 < 15 { 256 } else { 0 };
     }
     var data: i64[>..] = [];
     if !Execute(m.state, frame, data) || data.len != duel::STATE_SIZE || data[0] != frame.tick { return false; }
     if !input::record(m.history, frame) { return false; }
     m.state.clear();
     m.state.append(data);
+    m.first = first;
+    m.second = second;
     m.room = next;
     if data[1] != 0 { session::finish(m.room); }
     return true;
 }
 
 fn submit(m: Match&, client: i64, seq: i64, op: i64, choice: i64, arena: i64, ready: bool, keys: i64, now: i64) -> i64 {
-    if client <= 0 || op < 0 || op > 4 || choice < 0 || choice >= 40 || arena < 0 || arena >= 4 || keys < 0 || keys > 1023 { return -1; }
+    if client <= 0 || op < 0 || op > 6 || choice < 0 || choice >= 40 || arena < 0 || arena >= 4 || keys < 0 || (keys > 1023 && !(op == 5 && keys == 1024)) { return -1; }
     let epoch = m.room.epoch;
     if op == 1 { let _ = session::create(m.room, client, now); }
     if op == 3 { let _ = session::join(m.room, client, now); }
     let slot = session::seat(m.room, client);
     if slot != 0 {
-        let accepted = session::update(m.room, client, seq, now, keys, choice, arena, ready && op != 2);
+        let held = if op == 5 { keys & 15 } else { keys };
+        let accepted = session::update(m.room, client, seq, now, held, choice, arena, ready && op != 2);
+        if accepted && op == 5 && m.room.phase == session::PLAY && (keys & 1648) != 0 {
+            if slot == 1 { enqueue(m.first, keys, m.room.tick); }
+            else { enqueue(m.second, keys, m.room.tick); }
+        }
         if accepted && op == 2 { session::leave(m.room, client); return 0; }
         if accepted && slot == 1 {
             if op == 4 && m.room.right.client == 0 {
+                m.dummy = false;
                 let _ = session::join(m.room, BOT, now);
             }
             if m.room.right.client == BOT {
+                if op == 6 { m.dummy = !m.dummy; }
                 let rival = (choice + 10) % 40;
                 let _ = session::update(m.room, BOT, seq, now, 0, rival, arena, true);
             }

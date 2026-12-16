@@ -77,7 +77,7 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
     if h.y > 0 {
         mode = 5;
     } else if lock > 0 {
-        if lock >= 3 { mode = old.x; }
+        if lock >= 2 { mode = old.x; }
     } else if (keys & 128) != 0 && jump == 0 {
         mode = 4;
     } else {
@@ -87,6 +87,13 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
         if (keys & 4) != 0 { y -= speed / 2; }
         if (keys & 8) != 0 && (keys & 16) == 0 { y += speed / 2; }
         if x != p.x || y != p.y { mode = 1; }
+        // Follow a confirmed opener through its small knockback. The
+        // follow-up still misses a sidestep, retreat or jump.
+        if path.x > 0 && combo.y > 1 && (keys & 592) != 0 &&
+           distance(other.x - x) <= 148 && distance(other.y - y) <= 42 {
+            let direction = if other.x > x { 1 } else { -1 };
+            x += direction * clamp(distance(other.x - x) - 90, 0, 48);
+        }
         if (keys & 64) != 0 && cd == 0 && mana >= s.cost && d.y == 0 {
             mode = 3;
             lock = 10;
@@ -221,6 +228,10 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
             else if own.token == expected(s, 0) { next = 1; }
         }
         ecs::put(w, id, ROUTE, next, if own.finished { 14 } else { path.y });
+    }
+    if own.stun > 0 && incoming.stun == 0 && own.token != 5 && ecs::get(w, id, ROUTE).x > 0 {
+        let timer = ecs::get(w, id, TIMER);
+        ecs::put(w, id, TIMER, if own.token == 2 { 4 } else { 3 }, timer.y);
     }
     if own.stun > 0 {
         let combo = ecs::get(w, id, CHAIN);

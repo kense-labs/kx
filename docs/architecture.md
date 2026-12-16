@@ -8,6 +8,7 @@
 src/interfaces/engine.k → src/application → src/domain
                                              ↑
                          src/infrastructure ──┘ (allowed)
+desktop.k → gfx / ui / audio + desktop_link.k → /play/
 arena.k → competition::advance(Execute) ← KRun adapter
 battle.k → combat::step → duel::move_both / duel::settle
 ```
@@ -47,13 +48,13 @@ The spatial system propagates translation through parent links. Axis sweeps reso
 
 ## Multiplayer · 联机
 
-The host exposes its advertised LAN URL as plain text at `/room`. The third field of each sync packet selects the operation. 0 polls or updates, 1 creates an empty room as P1, 2 leaves, 3 joins as P2 and 4 lets a waiting P1 invite the practice AI. The final response flag identifies practice. The replay records the actual AI control mask, including pauses. P1 cannot ready alone. P2 departure clears readiness. P1 departure closes both seats.
+The host exposes its LAN endpoint as plain text at `/room`. The third field of each sync packet selects the operation. 0 polls or updates, 1 creates an empty room as P1, 2 leaves, 3 joins as P2, 4 invites the practice AI, 5 queues a directional key press and 6 toggles target practice. The final response flag identifies practice. The replay records the actual AI control mask, including pauses. P1 cannot ready alone. P2 departure clears readiness. P1 departure closes both seats.
 
-主机通过 `/room` 返回供分享的局域网地址。同步包第三项为操作码，0 查询或更新，1 创建房间成为房主，2 退出，3 加入房间成为挑战者，4 由候场中的房主邀请 AI。响应末位标识 AI 切磋，回放记录包括停顿在内的实际输入。房主不能独自准备。挑战者离开会清除准备状态，房主离开释放双方席位。
+主机通过 `/room` 返回供分享的局域网地址。同步包第三项为操作码，0 查询或更新，1 创建房间成为房主，2 退出，3 加入房间成为挑战者，4 邀请 AI，5 将带方向的出招加入队列，6 切换木桩。响应末位标识 AI 切磋，回放记录包括停顿在内的实际输入。房主不能独自准备。挑战者离开会清除准备状态，房主离开释放双方席位。
 
-The duel snapshot ends with supply kind, claimant, horizontal position and depth. The K simulation resolves pickup ties before hit settlement. Browser effects such as screen shake and hit pause do not change simulation time.
+The duel snapshot ends with supply kind, claimant, horizontal position and depth. The K simulation resolves pickup ties before hit settlement. Native screen effects such as camera shake and hit flashes do not change simulation time.
 
-决斗快照末尾保存补给类型、拾取者、横坐标与纵深。K 模拟在伤害结算前判定拾取归属。浏览器的震屏和命中停顿只影响表现，不改变模拟时间。
+决斗快照末尾保存补给类型、拾取者、横坐标与纵深。K 模拟在伤害结算前判定拾取归属。原生客户端的震屏和受击闪光只影响表现，不改变模拟时间。
 
 The room owns two seats, readiness, arena selection, a countdown and a monotonic input sequence per seat. Short taps survive until sampled. Input expires after 240 ms and an unresponsive seat is released after 5 s. A new match clears history. A failed kernel call never commits a partial frame. Current hosts stop on kernel failure.
 

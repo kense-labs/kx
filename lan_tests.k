@@ -1,6 +1,7 @@
 // Integration test with a real native host and a real KRun battle guest.
 import os;
 import net;
+import examples.arena.interfaces.desktop_link;
 
 fn exchange(port: i32, packet: const u8[:], out: u8[>..]&) -> bool {
     let fd = net::connect_tcp("127.0.0.1", port, 300);
@@ -66,6 +67,28 @@ fn exercise(port: i32) -> bool {
     return false;
 }
 
+fn desktop_pair(port: i32) -> bool {
+    var a = link::Client { port: port, id: 101, choice: 12, arena: 2, .. };
+    var b = link::Client { port: port, id: 102, choice: 10, .. };
+    a.address.append("127.0.0.1");
+    b.address.append("127.0.0.1");
+    for i in 60 {
+        if link::request(a, 1, 0) { break; }
+        sleep_ms(30);
+    }
+    if a.state.len != 12 || a.state[0] != 1 { return false; }
+    if !link::request(b, 3, 0) || b.state[0] != 2 { return false; }
+    a.ready = true;
+    b.ready = true;
+    if !link::request(b, 0, 0) || !link::request(a, 0, 0) { return false; }
+    if !link::request(b, 0, 0) { return false; }
+    // The countdown may have advanced between the two samples.
+    if a.state[1] != 1 || b.state[1] != 1 || a.state[5..] != b.state[5..] { return false; }
+    if a.state[21] != a.choice || b.state[39] != b.choice || b.state[3] != 2 { return false; }
+    if !link::request(b, 2, 0) || !link::request(a, 0, 0) || a.state[8] != 0 { return false; }
+    return link::request(a, 2, 0);
+}
+
 fn main() {
     let argv = args();
     assert(argv.len == 4);
@@ -75,6 +98,14 @@ fn main() {
     net::close(probe);
     var cmd: u8[>..] = [];
     format(cmd, argv[1], "\0", argv[2], "\0", argv[3], "\0", "127.0.0.1\0", port, "\0localhost\0");
+    let native = proc_spawn_ex(cmd, "", "", true, "", true, false);
+    assert(native >= 0);
+    let paired = desktop_pair(port);
+    let _ = proc_kill(native, 15);
+    let _ = proc_wait(native);
+    proc_close(native);
+    assert(paired);
+    print("ok desktop clients, selection identity and return to waiting");
     let pid = proc_spawn_ex(cmd, "", "", true, "", true, false);
     assert(pid >= 0);
     let passed = exercise(port);
