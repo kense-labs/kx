@@ -65,10 +65,7 @@ fn configure(a: app::App&, graphics: bool = true) {
 }
 
 fn reset(a: app::App&, w: ecs::World&, r: ecs::World&, show: bool) {
-    w.entities.clear();
-    w.cells.clear();
-    w.pending.clear();
-    w.tick = 0;
+    ecs::reset(w);
     a.started = false;
     a.elapsed = 0;
     ecs::put(w, 0, grid::INPUT, 0);

@@ -9,6 +9,14 @@ struct Value {
 struct Entity {
     mask: i64 = 0,
     alive: bool = true,
+    first: i64 = -1,
+}
+
+struct Cell {
+    kind: i64,
+    value: Value,
+    next: i64,
+    changed: i64,
 }
 
 struct Message {
@@ -26,7 +34,9 @@ struct Command {
 
 root struct World {
     entities: Entity[>..] = [],
-    cells: Value[>..] = [],
+    cells: Cell[>..] = [],
+    free: i64 = -1,
+    revision: i64 = 0,
     pending: Command[>..] = [],
     messages: Message[>..] = [],
     tick: i64 = 0,
@@ -42,7 +52,6 @@ fn bit(kind: i64) -> i64 {
 fn allocate(w: World&) -> i64 {
     let id = w.entities.len;
     w.entities.push(Entity { .. });
-    for i in WIDTH { w.cells.push(Value { .. }); }
     return id;
 }
 
@@ -55,11 +64,69 @@ fn live(w: const World&, id: i64) -> bool {
     return id >= 0 && id < w.entities.len && w.entities[id].alive;
 }
 
+fn reset(w: World&) {
+    w.entities.clear();
+    w.cells.clear();
+    w.pending.clear();
+    w.messages.clear();
+    w.free = -1;
+    w.revision = 0;
+    w.tick = 0;
+}
+
+// Sparse rows: only installed components occupy cells. Each search is bounded
+// by WIDTH and removals return storage to a world-local free list.
+fn locate(w: const World&, id: i64, kind: i64) -> i64 {
+    var slot = w.entities[id].first;
+    while slot >= 0 {
+        if w.cells[slot].kind == kind { return slot; }
+        slot = w.cells[slot].next;
+    }
+    return -1;
+}
+
+fn erase(w: World&, id: i64, kind: i64) {
+    var prev: i64 = -1;
+    var slot = w.entities[id].first;
+    while slot >= 0 {
+        let next = w.cells[slot].next;
+        if w.cells[slot].kind == kind {
+            if prev < 0 { w.entities[id].first = next; }
+            else { w.cells[prev].next = next; }
+            w.cells[slot].next = w.free;
+            w.free = slot;
+            w.entities[id].mask &= ~bit(kind);
+            w.revision += 1;
+            return;
+        }
+        prev = slot;
+        slot = next;
+    }
+}
+
 fn put(w: World&, id: i64, kind: i64, x: i64, y: i64 = 0) {
     if id == 0 && w.entities.len == 0 { let _ = allocate(w); }
     assert(live(w, id));
-    w.entities[id].mask |= bit(kind);
-    w.cells[id * WIDTH + kind] = Value { x: x, y: y };
+    let mask = bit(kind);
+    w.revision += 1;
+    let value = Value { x: x, y: y };
+    if (w.entities[id].mask & mask) != 0 {
+        let i = locate(w, id, kind);
+        w.cells[i].value = value;
+        w.cells[i].changed = w.revision;
+        return;
+    }
+    let cell = Cell { kind: kind, value: value, next: w.entities[id].first, changed: w.revision };
+    var slot = w.free;
+    if slot < 0 {
+        slot = w.cells.len;
+        w.cells.push(cell);
+    } else {
+        w.free = w.cells[slot].next;
+        w.cells[slot] = cell;
+    }
+    w.entities[id].first = slot;
+    w.entities[id].mask |= mask;
 }
 
 fn has(w: const World&, id: i64, kind: i64) -> bool {
@@ -68,7 +135,11 @@ fn has(w: const World&, id: i64, kind: i64) -> bool {
 
 fn get(w: const World&, id: i64, kind: i64) -> Value {
     assert(has(w, id, kind));
-    return w.cells[id * WIDTH + kind];
+    return w.cells[locate(w, id, kind)].value;
+}
+
+fn changed(w: const World&, id: i64, kind: i64, since: i64) -> bool {
+    return has(w, id, kind) && w.cells[locate(w, id, kind)].changed > since;
 }
 
 // Pass the last result as cursor. Zero starts and ends a scan.
@@ -107,9 +178,13 @@ fn flush(w: World&) {
         let c = w.pending[i];
         if !live(w, c.entity) { continue; }
         if c.kind == -1 {
+            while w.entities[c.entity].first >= 0 {
+                let kind = w.cells[w.entities[c.entity].first].kind;
+                erase(w, c.entity, kind);
+            }
             w.entities[c.entity].alive = false;
         } else if c.remove {
-            w.entities[c.entity].mask &= ~bit(c.kind);
+            erase(w, c.entity, c.kind);
         } else {
             put(w, c.entity, c.kind, c.data.x, c.data.y);
         }

@@ -23,6 +23,11 @@ let RENDER: i64 = 16;
 struct System {
     stage: i64,
     key: i64,
+    state: i64,
+}
+
+struct Edge {
+    before: i64,
     after: i64,
 }
 
@@ -30,6 +35,10 @@ root struct App {
     systems: System[>..] = [],
     order: System[>..] = [],
     plugins: i64[>..] = [],
+    edges: Edge[>..] = [],
+    offsets: i64[>..] = [],
+    state: i64 = 0,
+    max_steps: i64 = 8,
     ready: bool = false,
     started: bool = false,
     elapsed: i64 = 0,
@@ -44,50 +53,65 @@ fn plugin<Build: fn(App&)>(a: App&, key: i64) -> bool {
     return true;
 }
 
-fn add(a: App&, stage: i64, key: i64, after: i64 = 0) {
+fn depends(a: App&, key: i64, prerequisite: i64) {
     assert(!a.ready);
-    a.systems.push(System { stage: stage, key: key, after: after });
+    a.edges.push(Edge { before: prerequisite, after: key });
 }
 
-// Stable topological order. Dependencies must already run in this stage.
+fn add(a: App&, stage: i64, key: i64, after: i64 = 0, state: i64 = -1) {
+    assert(!a.ready);
+    a.systems.push(System { stage: stage, key: key, state: state });
+    if after != 0 { depends(a, key, after); }
+}
+
+fn index(a: const App&, key: i64) -> i64 {
+    for i in a.systems.len { if a.systems[i].key == key { return i; } }
+    return -1;
+}
+
+// Stable topological order. Registration order breaks ties.
 fn compile_schedule(a: App&) -> bool {
     if a.ready { return true; }
-    if a.fixed_ms <= 0 { return false; }
+    if a.fixed_ms <= 0 || a.max_steps <= 0 { return false; }
     a.order.clear();
+    a.offsets.clear();
+    var incoming: i64[>..] = [];
     for i in a.systems.len {
         let s = a.systems[i];
-        if s.stage < PRE_STARTUP || s.stage > RENDER || s.key <= 0 { return false; }
-        for j in i { if a.systems[j].key == s.key { return false; } }
+        if s.stage < 0 || s.stage > RENDER || s.key <= 0 || index(a, s.key) != i { return false; }
+        incoming.push(0);
+    }
+    for edge in a.edges {
+        let first = index(a, edge.before);
+        let last = index(a, edge.after);
+        if first < 0 || last < 0 || a.systems[first].stage != a.systems[last].stage { return false; }
+        incoming[last] += 1;
     }
     for stage in RENDER + 1 {
+        a.offsets.push(a.order.len);
         while true {
-            var progress = false;
+            var next: i64 = -1;
             for i in a.systems.len {
-                let s = a.systems[i];
-                if s.stage != stage { continue; }
-                var found = false;
-                var allowed = s.after == 0;
-                for prev in a.order {
-                    if prev.key == s.key { found = true; }
-                    if prev.stage == stage && prev.key == s.after { allowed = true; }
-                }
-                if !found && allowed {
-                    a.order.push(s);
-                    progress = true;
-                    break;
-                }
+                if a.systems[i].stage == stage && incoming[i] == 0 { next = i; break; }
             }
-            if !progress { break; }
+            if next < 0 { break; }
+            let system = a.systems[next];
+            a.order.push(system);
+            incoming[next] = -1;
+            for edge in a.edges {
+                if edge.before == system.key { incoming[index(a, edge.after)] -= 1; }
+            }
         }
     }
+    a.offsets.push(a.order.len);
     a.ready = a.order.len == a.systems.len;
     return a.ready;
 }
 
 fn stage_run<Run: fn(i64, ecs::World&, ecs::World&)>(a: App&, w: ecs::World&, r: ecs::World&, stage: i64) {
-    for i in a.order.len {
+    for i in a.offsets[stage]..a.offsets[stage + 1] {
         let s = a.order[i];
-        if s.stage == stage { Run(s.key, w, r); }
+        if s.state == -1 || s.state == a.state { Run(s.key, w, r); }
     }
     ecs::flush(w);
     ecs::flush(r);
@@ -104,7 +128,10 @@ fn frame<Run: fn(i64, ecs::World&, ecs::World&)>(a: App&, w: ecs::World&, r: ecs
     stage_run(a, w, r, FIRST, Run);
     stage_run(a, w, r, PRE_UPDATE, Run);
     a.elapsed += dt_ms;
-    while a.elapsed >= a.fixed_ms {
+    // Bound catch-up work without losing deterministic elapsed time.
+    var steps: i64 = 0;
+    while a.elapsed >= a.fixed_ms && steps < a.max_steps {
+        steps += 1;
         a.elapsed -= a.fixed_ms;
         w.tick += 1;
         for i in FIXED_LAST - FIXED_FIRST + 1 { stage_run(a, w, r, FIXED_FIRST + i, Run); }

@@ -20,6 +20,7 @@ $(OUT)/%: %.k $(SOURCES) Makefile
 check:
 	$(K) check kx.k
 	$(K) check tests.k
+	$(K) check engine_tests.k
 	$(K) check train.k
 	$(K) check live.k
 
@@ -29,7 +30,7 @@ demo: all
 run: all
 	@$(RUN)
 
-test: check $(OUT)/tests replay train
+test: check engine-test $(OUT)/tests replay train
 	$(KRUN) run -- $(abspath $(OUT)/tests)
 
 replay: all build/live
@@ -49,3 +50,7 @@ build/live: live.k $(SOURCES)
 
 live: all build/live
 	@build/live "$(KRUN)" "$(abspath $(OUT)/kx)"
+
+.PHONY: engine-test
+engine-test: $(OUT)/engine_tests
+	$(KRUN) run -- $(abspath $(OUT)/engine_tests)

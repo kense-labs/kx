@@ -18,8 +18,7 @@ fn install(a: app::App&) {
 
 // Rebuild the display list without sharing simulation storage.
 fn extract(w: const ecs::World&, r: ecs::World&) {
-    r.entities.clear();
-    r.cells.clear();
+    ecs::reset(r);
     r.tick = w.tick;
     let size = ecs::get(w, 0, grid::SIZE);
     ecs::put(r, 0, grid::SIZE, size.x, size.y);
