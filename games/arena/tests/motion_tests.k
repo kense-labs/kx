@@ -125,6 +125,12 @@ fn numbered_hits(n: i64) {
                 let pose = stride::cel(a, n, 57, base);
                 assert((seen & (1 << pose)) == 0);
                 seen |= 1 << pose;
+                assert(motion::closing(a) == (step == 3 && confirmed == 1));
+                if confirmed == 1 && step >= 1 {
+                    let later = stride::cel(a, n, 151, motion::pose(a, n, t + 151));
+                    assert(later != pose);
+                    if step == 3 { assert(a.effect.power == 2 && motion::span(a) == 372); }
+                } else { assert(a.effect.power == 0); }
                 d[6] = 0; d[4] = 0;
                 let _ = motion::sample(a, d, t + 200, false);
             }

@@ -21,6 +21,7 @@ import games.arena.presentation.screen;
 import games.arena.presentation.stride;
 import games.arena.presentation.signature;
 import games.arena.presentation.gait;
+import games.arena.presentation.walking;
 import games.arena.presentation.catalog;
 import games.arena.presentation.regalia;
 import games.arena.presentation.motion;
@@ -36,11 +37,11 @@ fn main() {
     var s: i64[match_state::PACKET] = [0; match_state::PACKET];
     s[0] = 1; s[1] = 2; s[8] = 1; s[match_state::CONTROLLER] = 1; s[match_state::STATUS] = 1; s[match_state::status(1)] = 2;
     var tracks: motion::Track[2] = [motion::Track { .. }; 2];
-    for frame in 4 + duel::STAGES + 3 + 40 + 6 + 28 + 3 + 4 + 3 + 24 + 10 + 7 + 2 + 4 + 3 {
+    for frame in 4 + duel::STAGES + 3 + 40 + 6 + 28 + 3 + 4 + 3 + 24 + 10 + 7 + 2 + 4 + 3 + 4 {
         assert(gfx::frame());
         ui::input_begin(c); ui::input_end(c);
         assert(ui::begin(c, "arena", screen::bounds(-5, -5, 970, 730), ui::WINDOW_NO_SCROLLBAR));
-        if frame == 146 { strides(); }
+        if frame >= 147 { replay_battle(frame); } else if frame == 146 { strides(); }
         else if frame == 145 { contacts(); }
         else if frame == 144 { replay_battle(frame); }
         else if frame >= 140 { defense(frame - 140); }
@@ -147,13 +148,14 @@ fn replay_battle(frame: i64) {
     let wave = frame == 94;
     let shove = frame == 95;
     let agility_test = frame >= 121 && frame < 131;
-    let combo = frame >= 97 && frame <= 120;
-    let member = if combo { [30, 17, 10, 12, 16, 14][(frame - 97) / 4] } else { 30 };
-    let beat = if combo { (frame - 97) % 4 } else { 0 };
+    let release = frame >= 147;
+    let combo = frame >= 97 && frame <= 120 || release;
+    let member = if release { [10, 12, 30, 25][frame - 147] } else if combo { [30, 17, 10, 12, 16, 14][(frame - 97) / 4] } else { 30 };
+    let beat = if release { 3 } else if combo { (frame - 97) % 4 } else { 0 };
     var strike: i64 = 0;
     for step in beat { strike += footwork::interval(member, step, false, true); }
     let series = frame >= 82 && frame < 87;
-    let age = if agility_test { [52, 123, 213, 43, 106, 171, 253, 312, 140, 270][frame - 121] } else if combo { strike * 50 + 62 } else if wave || shove { 156 } else if parry { 97 } else if court { 66 } else if dash { 86 } else if sliding { [86, 91, 98][frame - 87] } else if series { [49, 248, 457, 648, 485][frame - 82] } else { [8, 47, 161, 266, 563, 853, 1026, 1340, 78, 94, 52, 107, 193, 207, 260][frame - 59] };
+    let age = if agility_test { [52, 123, 213, 43, 106, 171, 253, 312, 140, 270][frame - 121] } else if combo { strike * 50 + (if release { 159 } else { 62 }) } else if wave || shove { 156 } else if parry { 97 } else if court { 66 } else if dash { 86 } else if sliding { [86, 91, 98][frame - 87] } else if series { [49, 248, 457, 648, 485][frame - 82] } else { [8, 47, 161, 266, 563, 853, 1026, 1340, 78, 94, 52, 107, 193, 207, 260][frame - 59] };
     let hero = if agility_test { if frame < 124 { 12 } else if frame >= 129 { 10 } else { 30 } } else if dash { 10 } else if frame >= 94 { member } else if parry { 10 } else if court { [5, 15, 35][frame - 91] } else if sliding { [10, 0, 23][frame - 87] } else if series { 10 } else { if frame > 68 { [16, 10, 12, 11, 17][frame - 69] } else { if frame == 67 { 22 } else { if frame == 68 { 30 } else { 10 } } } };
     let stage = if frame == 67 { 3 } else { if frame == 68 { 0 } else { 2 } };
     let opener = if agility_test { agility::BUTTON | (if frame < 124 { 0 } else if frame >= 129 { 4 } else { 1 }) } else if wave { duel::BURST } else if shove { 512 } else if combo { 16 } else if parry || court { 16 } else if sliding { duel::DASH | 2 | (if dash { 16 } else if frame == 88 { 512 } else { 8 | 16 }) } else if frame > 68 { spin::BUTTON } else { if frame == 67 { technique::DRIVE } else { if frame == 68 { technique::REVERSE } else { technique::RISE } } };
@@ -206,6 +208,7 @@ fn replay_battle(frame: i64) {
     } else if parry { assert(s[b + 2] == duel::MAX_HP && tracks[1].parry > 2350); }
     else { assert(s[b + 2] < duel::MAX_HP); }
     if combo { assert(s[a + 14] == beat + 1 && tracks[0].at == 2350 + strike * 50); }
+    if release { assert(motion::closing(tracks[0]) && tracks[0].effect.power == 2); }
     if shove { assert(tracks[1].knock == -20); }
     if frame <= 63 { assert(s[a + 7] > 0 && s[b + 7] > 0); }
     if frame >= 64 && frame <= 66 { assert(s[a + 14] == 6 && s[match_state::status(1) + 2] > 0); }
@@ -335,8 +338,8 @@ fn defense(page: i64) {
         let fire = strike && tick == 7;
         let now = 2000 + 50 * tick;
         let seq = 10 + tick * 2;
-        let first = if run { duel::DASH | 2 } else if fire { 16 } else if page == 0 { 8 } else { 128 };
-        let second = if run { duel::DASH | 1 } else if page == 1 { 8 } else { 128 };
+        let first = if run { duel::DASH | 2 } else if fire { 16 } else if page == 0 { duel::CROUCH_KEYS } else { 128 };
+        let second = if run { duel::DASH | 1 } else if page == 1 { duel::CROUCH_KEYS } else { 128 };
         assert(competition::submit(m, 1, seq, if fire { 5 } else { 0 }, a, 0, false, first, now) == 1);
         assert(competition::submit(m, 2, seq, 0, b, 0, false, second, now) == 2);
         assert(competition::advance(m, now, simulate));
@@ -384,6 +387,12 @@ fn strides() {
 // Read back the contact band at both footfalls. Compare both sides of
 // the hips independently so a fixed rear boot cannot pass this check.
 fn gait_checks() {
+    for i in 4 {
+        let planted = walking::step(i, 38);
+        let free = walking::step(i + 4, 38);
+        assert(planted.ankle == 38 - i * 19 && planted.lift == 0 && free.lift > 0);
+        assert((planted.ankle > free.ankle) == (i < 2));
+    }
     for n in 40 {
         let wide = stride::slot(n) >= 0;
         assert(signature::has(n) != wide);
@@ -408,7 +417,9 @@ fn gait_checks() {
                     for ch in 4 {
                         assert(first[a + ch] == first[b + ch] && second[a + ch] == second[b + ch]);
                     }
-                    if first[a + 3] != second[a + 3] { changed[if x < leg { 0 } else { 1 }] += 1; }
+                    // The feet exchange depth at the same two locations.
+                    // The near boot is illuminated, the far boot shaded.
+                    if first[a + 3] != second[a + 3] || run == 0 && first[a] != second[a] { changed[if x < leg { 0 } else { 1 }] += 1; }
                 }
             }
             if changed[0] < 12 || changed[1] < 12 {

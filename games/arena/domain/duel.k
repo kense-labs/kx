@@ -60,6 +60,7 @@ let SLIDE:        i64 = 25; // Running attack with contact still pending.
 let AIR_STRIKE:   i64 = 9;
 let THRUST:       i64 = 10;
 let SWEEP:        i64 = 11;
+let CROUCH_KEYS:  i64 = 8 | 32; // S + K
 let CROUCH:       i64 = 30;
 let DASH_STRIKE:  i64 = 31;
 let DASH_PENDING: i64 = 32;
@@ -261,9 +262,8 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         mana = clamp(v.y + 2, 0, 100);
         mode = CHARGING;
         protection = 0;
-    } else if jump == 0 && (keys & ~PRACTICE) == 8 {
-        // Down alone is a stance. Diagonals still change lanes, and the
-        // next input can stand, guard, or attack without a recovery tick.
+    } else if jump == 0 && (keys & CROUCH_KEYS) == CROUCH_KEYS {
+        // Consume the chord before either lane movement or takeoff.
         mode = CROUCH;
     } else {
         if horizontal != 0 { facing = if horizontal == 1 { 1 } else { 2 }; }
@@ -571,6 +571,11 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
     if hit.down {
         var floor: i64 = 64;
         if token == 2 { floor = 88; }
+        // Finish a grounded string with this officer's displacement.
+        // This is the fourth hit itself, not an extra damage event.
+        if combo == 3 && (mode == 2 || mode == 6 || mode == THRUST) {
+            floor += spin::style(hero).push / 2;
+        }
         if special { floor = if hit.finished { 124 } else { 96 }; }
         hit.push = dir * max(floor, distance(hit.push));
     }

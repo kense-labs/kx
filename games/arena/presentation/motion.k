@@ -136,18 +136,20 @@ fn sample(a: Track&, d: const i64[:], now: i64, reset: bool, face: i64 = 1) -> b
                 a.bridge = running_cel(a.move, a.bridge);
             }
             if hero(d[8]) && sequence::basic(a.move) && priorTime - a.at < span(a) {
-                a.bridge = choreography::pose(d[8], a.move, a.series, priorTime - a.at, contact(a.move), true);
+                let age = priorTime - a.at;
+                let base = choreography::pose(d[8], a.move, a.series, age, contact(a.move), true);
+                a.bridge = choreography::link(d[8], a.move, a.streak, age - contact(a.move), true, base);
             }
         }
         a.series = if d[14] > 0 { (d[14] - 1) % 4 } else { if continuing { (a.series + 1) % 4 } else { 0 } };
         a.form = sequence::variant(d[8], mode, a.series);
-        let fx = affinity::cast(d[8], mode, now + contact(mode), d[0], d[1] * 4 / 3, face);
+        a.streak = d[14];
+        a.move = mode;
+        let fx = affinity::cast(d[8], if closing(a) { duel::FORM } else { mode }, now + contact(mode), d[0], d[1] * 4 / 3, face);
         if fx.power > 0 { a.effect = fx; }
         a.at = now;
-        a.streak = d[14];
         a.coast = 0;
         a.hold = timing::Hold { .. };
-        a.move = mode;
     }
     if mode != a.last || (agility::active(mode) && d[4] > a.lock) || (a.air > 0 && d[7] == 0) { a.step = now; }
     if reset && mode == 0 { a.step = now - 440; }
@@ -166,7 +168,10 @@ fn sample(a: Track&, d: const i64[:], now: i64, reset: bool, face: i64 = 1) -> b
 
 fn hero(n: i64) -> bool { return n == 30 || n == 10 || n == 12 || n == 14 || n == 16 || n == 17; }
 
-fn span(a: const Track&) -> i64 { return if a.move == 3 { a.cast_time } else { duration(a.move) }; }
+fn closing(a: const Track&) -> bool {
+    return a.streak == 4 && (a.move == 2 || a.move == 6 || a.move == duel::THRUST);
+}
+fn span(a: const Track&) -> i64 { if closing(a) { return 372; } return if a.move == 3 { a.cast_time } else { duration(a.move) }; }
 
 fn duration(mode: i64) -> i64 {
     if mode == duel::FORM { return 350; }
@@ -208,6 +213,18 @@ fn body(a: const Track&, n: i64, now: i64) -> Flow {
         if sequence::basic(m) || (m >= technique::FIRST && m <= technique::THIRD) {
             let shift = choreography::flow(n, m, a.series, age, contact(m), end, a.linked);
             f = Flow { shift.forward, shift.lift, shift.trail };
+            if closing(a) {
+                let style = spin::style(n);
+                let drive = pulse(age, 128, end);
+                f.forward = drive * (10 + style.advance / 2) / 100;
+                f.lift = pulse(age, 139, end - 39) * (if style.path == 0 { -8 } else { style.lift }) / 100;
+                f.trail = drive;
+            } else if a.streak == 2 || a.streak == 3 {
+                let turn = pulse(age - 46, 73, end - 46);
+                let accent = choreography::accent(n, m, a.series);
+                f.lift += turn * [4, -9, 9, 13, 21, -6, 8, 2][accent] / 100;
+                f.forward += turn * [3, 0, 5, -8, 4, -9, -5, 8][accent] / 100;
+            }
         } else if spin::active(m) {
             let style = spin::style(n);
             let arc = pulse(age, 66, end);
@@ -278,7 +295,7 @@ fn body(a: const Track&, n: i64, now: i64) -> Flow {
         let period = if running { 166 } else { 248 };
         let elapsed = now - a.step;
         let step = pulse(elapsed % period, period / 2, period);
-        f.lift = step * (if running { stride } else { 2 }) / 100;
+        f.lift = if running { step * stride / 100 } else { 0 };
         if running {
             f.forward = step * 4 / 100;
             f.trail = (32 + step / 4) * ease(elapsed, 56) / 100;
@@ -361,7 +378,10 @@ fn pose(a: const Track&, n: i64, now: i64) -> i64 {
         }
         if m == duel::SWEEP { return if age < 31 { 2 } else { 3 }; }
         if m == duel::AIR_STRIKE { return choreography::pose(n, m, a.streak, age, contact(m), false); }
-        if sequence::basic(m) { return choreography::pose(n, m, a.series, age, contact(m), false); }
+        if sequence::basic(m) {
+            let base = choreography::pose(n, m, a.series, age, contact(m), false);
+            return choreography::link(n, m, a.streak, age - contact(m), false, base);
+        }
         if duel::running_attack(m) {
             let high = m == duel::DASH_STRIKE;
             if age < contact(m) { return if high { 5 } else { 4 }; }

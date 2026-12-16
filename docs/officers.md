@@ -31,12 +31,12 @@ During a match, hold **A+D** for 400 ms to open the menu, then release both keys
 
 | 按键 / Input | 操作 | Action |
 |---|---|---|
-| **A/D** · **W** · **S** | **A/D** 左右移动和转向，**W** 上移。单独按住 **S** 下蹲，**S+A** 或 **S+D** 斜向下移。 | Move and turn with **A/D**, move up with **W**. Hold **S** to crouch. **S+A** or **S+D** moves diagonally down. |
+| **A/D** · **W** · **S** | **A/D** 左右移动和转向，**W/S** 上下移动。按住 **S+K** 下蹲，**S+A** 或 **S+D** 斜向下移。 | Move and turn with **A/D**, move up or down with **W/S**. Hold **S+K** to crouch. **S+A** or **S+D** moves diagonally down. |
 | **J** · **K** · **L** | 轻击、跳跃、重击。跳起后按 **J** 或 **L** 可空中攻击。 | Light, jump, heavy. Use **J** or **L** while airborne. |
 | **前J** · **↓J** | 平时用前刺或低扫。奔跑时，两招都算路线中的 **前J**。 | Thrust or sweep low. While running, both inputs count as **前J** in a combo. |
 | **A A** 或 / or **D D** | 245 毫秒内双击同一方向，第二下按住疾跑。跑动中按 **J** 向前突击，**S+J** 向前滑铲，**L** 重滑击。 | Double-tap within 245 ms and hold the second press. While running, press **J** for a dash strike, **S+J** for a low slide or **L** for a heavy slide. |
 | **I** | 按住持械格挡正面攻击，**A/D** 转向。许褚、周泰用护腕，曹仁用盾。起防首 50 毫秒内精准格挡可回复 12 气。 | Hold to guard with your weapon. Turn with **A/D**. Xu Chu and Zhou Tai use bracers, and Cao Ren uses a shield. A perfect guard in the first 50 ms restores 12 spirit. |
-| **W+K** · **S+K** | 快步突进，最多连按两次。**S+K** 原地转身。 | **W+K** steps forward up to twice in succession. **S+K** turns in place. |
+| **W+K** · **S+K** | 快步突进，最多连按两次。**S+K** 下蹲。 | **W+K** steps forward up to twice in succession. **S+K** crouches. |
 | **J+K** | 后撤闪避。按住 **A** 或 **D** 再按 **J+K**，向该方向翻滚。 | Dodge backward. Hold **A** or **D** and press **J+K** to roll that way. |
 | **W+J+K** | 向前扑跃，200 毫秒后可接 **J** 或 **L** 空中攻击。 | Pounce forward. After 200 ms, follow with **J** or **L** in the air. |
 | **W+L** | 连招辅助。每按一次代输入路线中的下一击，仍需命中并满足气力、冷却条件。 | Combo assist enters the next move in the route once per press. You still need to connect and meet spirit and cooldown requirements. |

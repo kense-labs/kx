@@ -316,9 +316,7 @@ fn ranged(hero: i64, side: i64, scenario: i64) {
     // is fixed when cast and the reported damage must only occur once.
     let player = 2 - side;
     for i in 29 {
-        // Alternate the two downward diagonals to sidestep without
-        // outrunning the projectile. Down by itself now crouches.
-        let key = if scenario == 1 { 128 } else { if scenario == 2 { 9 + i % 2 } else { if scenario == 3 && i == 2 { 32 } else { 0 } } };
+        let key = if scenario == 1 { 128 } else { if scenario == 2 { 8 } else { if scenario == 3 && i == 2 { 32 } else { 0 } } };
         let now = 2000 + 50 * m.room.tick;
         assert(competition::submit(m, player, 5 + i, if key == 32 { 5 } else { 0 }, 0, 0, false, key, now) == player);
         assert(competition::submit(m, side + 1, 5 + i, 0, hero, 0, false, 4, now) == side + 1);
@@ -468,7 +466,7 @@ fn knockback(side: i64, key: i64) {
     }
     queue(m, side, [key]);
     assert(tick(m, side) == key);
-    let push = if key == duel::SUPER { 124 } else { if key == 512 { 88 } else { 64 } };
+    let push = if key == duel::SUPER { 124 } else { if key == 512 { 102 } else { 78 } };
     assert(m.state[b] == target + dir * push);
     assert(m.state[match_state::extra(1 - side) + 2] == duel::DOWN_TICKS);
 }

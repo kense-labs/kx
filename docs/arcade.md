@@ -21,7 +21,7 @@
 
 ## 八键操作
 
-**J** 轻击，**K** 跳跃，**L** 重击，**I** 格挡。**A/D** 左右移动，**W** 上移。单独按住 **S** 下蹲，**S+A** 或 **S+D** 斜向下移。
+**J** 轻击，**K** 跳跃，**L** 重击，**I** 格挡。**A/D** 左右移动，**W/S** 上下移动。按住 **S+K** 下蹲，**S+A** 或 **S+D** 斜向下移。
 
 加号表示同时按，空格表示依次输入。J 与 K 或 L 的组合允许两个按键相差 48 毫秒，松开单键即可确认单招。方向组合以起手时的朝向为准。
 
@@ -45,16 +45,24 @@
 | 跑动 J · Dash strike | 跑动 S+J · Low slide |
 | --- | --- |
 | <img src="dash-strike.jpg" width="400" alt="朝对手疾跑后按 J 向前突击"> | <img src="slide.jpg" width="400" alt="朝对手疾跑后按 S+J 向前滑铲"> |
-| **S · 下蹲 / Crouch** | **I · 格挡 / Guard** |
-| <img src="crouch.jpg" width="400" alt="单独按住 S 蹲下"> | <img src="brace.jpg" width="400" alt="按住 I 持械格挡正面攻击"> |
+| **S+K · 下蹲 / Crouch** | **I · 格挡 / Guard** |
+| <img src="crouch.jpg" width="400" alt="按住 S+K 蹲下"> | <img src="brace.jpg" width="400" alt="按住 I 持械格挡正面攻击"> |
 
-- 平时按 **S+J** 低扫，**S+K** 原地转身。**W+K** 快步突进，可连用两次。
+- 平时按 **S+J** 低扫，**A/D** 转向。**W+K** 快步突进，可连用两次。
 - **J+K** [闪身后撤](dodge.jpg)，前 100 毫秒可闪避。加 A 或 D [翻滚](roll.jpg)，前 150 毫秒可闪避。**W+J+K** [扑跃](pounce.jpg)，200 毫秒后能接空中 J 或 L。
 - 按住 **I** 持械格挡正面攻击，许褚、周泰用护腕，曹仁用盾。起防首 50 毫秒内挡住攻击可触发[精准格挡](parry.jpg)，免伤、增加 12 气并弹开近身对手。松开后距上一次起防至少 300 毫秒才能再次触发。背后攻击和破防绝技可以穿过防御。
 - 按住 **S+I** 原地集气。满 100 气时按 **W+I** [爆气震开](burst.jpg)，只在起手时推开近身对手，不扣血。趁对手硬直接 **J+L** 可以追身，爆气后 5 秒内的第一次绝技为超杀。
 - 轻击、重击、滑击和终结技的击退距离不同。地面四击、击倒技或超杀命中可让对手倒地 0.9 秒，起身保护 0.35 秒。主动进攻、集气或爆气会提前结束保护。
 
 ### 出招节奏与画面
+
+地面近身连续命中 **J J J J**。第二、三击命中后会换姿衔接，第四击自动收招，击退距离随武将变化。挥空或格挡会断连。收招特效不会重复扣血。
+
+| 赵云 · 游龙摆尾 | 关羽 · 偃月回澜 |
+| --- | --- |
+| ![赵云四连](chain-zhao.jpg) | ![关羽四连](chain-guan.jpg) |
+| 吕布 · 飞将坠岳 | 周瑜 · 曲起潮生 |
+| ![吕布四连](chain-lu.jpg) | ![周瑜四连](chain-zhou.jpg) |
 
 40 位武将走路和奔跑均采用[八相位步态](../games/arena/presentation/gait.k)，左右脚交替着地。每人有四拍[地面动作](../games/arena/domain/footwork.k)，步幅、攻击覆盖宽度和收招时间随动作而变。吕布的轻击连段依次为[腾身下劈](drop.jpg)、[回身横扫](cross.jpg)、[低势扫击](low.jpg)和[抢步前冲](bound.jpg)。
 
@@ -74,16 +82,17 @@
 
 ## English
 
-Move left or right with **A/D** and up with **W**. Hold **S** to [crouch](crouch.jpg). Use **S+A** or **S+D** to move diagonally down. **J** attacks, **K** jumps, **L** hits hard and **I** guards. Use **J** to confirm and **K** to go back in menus. From the title screen press **L** for instructions. During selection, **L** changes faction and the host can change the stage with **I**. No items appear on any of the six stages.
+Move left or right with **A/D** and up or down with **W/S**. Hold **S+K** to [crouch](crouch.jpg). Use **S+A** or **S+D** to move diagonally down. **J** attacks, **K** jumps, **L** hits hard and **I** guards. Use **J** to confirm and **K** to go back in menus. From the title screen press **L** for instructions. During selection, **L** changes faction and the host can change the stage with **I**. No items appear on any of the six stages.
 
 In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to toggle the stationary target, **A** to toggle auto-play, **J** to resume or **K** to leave. The clock keeps running. The [full controls](../README.md#combat) and [officer list](officers.md) cover all eight keys. A plus sign means press together. Spaces mean press in order.
 
 - **Air combos.** Stand close in the same lane. Press **S W J** to launch, then tap **J** five times. A grounded string can lead into the same juggle with **J J → S W J → J J J**. To knock the target down early, use **S W J → J → L**.
 - **Pursuit.** Tap down, forward, J or **W S S J**. Add two J presses, each 150–250 ms after the last hit. **W S J** is a separate knockdown costing 20 spirit.
 - **Running attacks.** Double-tap **A** or **D** within 245 ms and hold the second press to run. Attacks follow the direction of travel. Press **J** for a [dash strike](dash-strike.jpg), **S+J** for a [low slide](slide.jpg) or **L** for a heavy slide. Both J attacks count as forward+J in combos. You can still tap J, S+J or L once within 140 ms of releasing the direction.
-- **Movement.** Outside a run, **S+J** sweeps low. **S+K** turns in place. Use **W+K** to step forward up to twice. Press **J+K** to evade, add A or D to roll or add W to leap. After 200 ms of the leap, attack with J or L.
+- **Movement.** Outside a run, **S+J** sweeps low. **S+K** crouches. Use **W+K** to step forward up to twice. Press **J+K** to evade, add A or D to roll or add W to leap. After 200 ms of the leap, attack with J or L.
 - **Defense.** Hold **I** to [guard](brace.jpg) with your weapon. Xu Chu and Zhou Tai use bracers, and Cao Ren uses a shield. Blocking in the first 50 ms earns 12 spirit and repels a nearby attacker. Release I and allow 300 ms from the previous guard attempt to rearm. A regular guard can cover the last part of recovery without speeding up the next attack.
 - **Spirit.** Hold **S+I** to charge. At 100 spirit use **S W L** for a super or **W+I** for a zero-damage shockwave. **J+L** within five seconds spends the burst on a super.
+- **Four-hit string.** Land J four times on the ground. The second and third hits change stance. The fourth triggers a personal finish with knockback. Missing or getting blocked breaks the string.
 - **Timing.** Standing light and heavy hits take 200–300 and 250–400 ms to chain. A miss or block adds 100 or 200 ms respectively. Dash strikes and low slides chain after 150 ms on hit, heavy slides after 200 ms.
 - **Buffering.** Queue up to six taps, each valid for 200 ms. A confirmed hit, quick step or pounce extends the buffer until the next legal action.
 

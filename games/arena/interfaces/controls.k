@@ -33,14 +33,15 @@ fn stop_motion() {
 // Capture directions on the down edge, even if released before the
 // second half of a chord. A quick tap dispatches immediately on release.
 let CHORD: i64 = 48;
-var arrows:     i64 = 0;
-var first:      i64 = 0;
-var start:      i64 = 0;
-var command:    i64 = 0;
-var intent:     i64 = 0;
-var defense:    i64 = 0;
-var guard_time: i64 = -500;
-fn reset() { guard_until = 0; guard_time = -500; defense = 0; arrows = 0; first = 0; stop_motion(); }
+var arrows:     i64  = 0;
+var first:      i64  = 0;
+var start:      i64  = 0;
+var command:    i64  = 0;
+var intent:     i64  = 0;
+var crouching:  bool = false;
+var defense:    i64  = 0;
+var guard_time: i64  = -500;
+fn reset() { crouching = false; guard_until = 0; guard_time = -500; defense = 0; arrows = 0; first = 0; stop_motion(); }
 
 // Numpad notation relative to the facing when the first key went down.
 // Only direction presses advance the sequence. Rolling across a diagonal
@@ -99,7 +100,7 @@ fn single(key: i64, held: i64, now: i64, boosted: bool) -> i64 {
     if motion != 0 { return motion; }
     if key == 32 {
         if (held & 4) != 0 { return advance::BUTTON | (if (held & 3) == 3 { 0 } else { held & 3 }); }
-        if (held & 8) != 0 { return duel::TURN; }
+        if (held & 8) != 0 { return duel::CROUCH_KEYS; }
     }
     if key == 512 {
         if (held & 8) != 0 { return projectile::BUTTON; }
@@ -141,12 +142,17 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
     let keys: const u8[:][8] = ["A", "D", "W", "S", "J", "K", "L", "I"];
     let bits: i64[8]         = [1, 2, 4, 8, 16, 32, 512, 128];
     if first != 0 && now - start > CHORD { emit(pending, command); }
+    var fresh = false;
     for e in gfx::events() {
         if e.kind == gfx::EVENT_FOCUS_LOST { reset(); held = 0; pending.clear(); continue; }
         if e.kind != gfx::EVENT_KEY || e.repeat { continue; }
         for i in keys.len {
             if e.scancode != gfx::scancode(keys[i]) { continue; }
             let bit = bits[i];
+            if !e.down && (bit == 8 || bit == 32) && crouching {
+                crouching = false;
+                if fresh { emit(pending, duel::CROUCH_KEYS); fresh = false; }
+            }
             if i < 4 {
                 if e.down && (arrows & bit) == 0 {
                     if bit != 8 { slide = 0; }
@@ -157,6 +163,9 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
                         slide = running; tap = bit; stamp = now;
                     }
                     arrows |= bit;
+                    if bit == 8 && first == 32 {
+                        first = 0; crouching = true; fresh = true; stop_motion();
+                    }
                     // The two keys of a running S+J may arrive in either
                     // order. Preserve the direction captured on the J edge.
                     if bit == 8 && first == 16 && (command & duel::DASH) != 0 {
@@ -173,11 +182,17 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
             } else if bit == 128 {
                 if e.down { defend(pending, now); } else { defense = 0; }
             } else if e.down {
-                if defense == 0 && now >= guard_until { attack(pending, bit, now, boosted); }
+                if defense == 0 && now >= guard_until {
+                    attack(pending, bit, now, boosted);
+                    if first == 32 && command == duel::CROUCH_KEYS {
+                        first = 0; crouching = true; fresh = true; stop_motion();
+                    }
+                }
             } else if first == bit { emit(pending, command); }
         }
     }
     held = arrows | (if running != 0 { duel::DASH } else { 0 });
+    if crouching { held = duel::CROUCH_KEYS; }
     // Don't change lanes during the chord window before the slide starts.
     if first == 16 && (command & duel::DASH) != 0 { held &= ~8; }
     if defense == 128 || now < guard_until {

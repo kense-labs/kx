@@ -81,7 +81,9 @@ fn action(a: const motion::Track&, n: i64, age: i64, base: i64) -> i64 {
     let m = a.move;
     if m == projectile::CAST && age < motion::span(a) { return if base == 2 { 14 } else { base }; }
     if age < motion::span(a) {
-        if sequence::basic(m) || m >= technique::FIRST && m <= technique::THIRD { return choreography::pose(n, m, a.series, age, motion::contact(m), true); }
+        if sequence::basic(m) || m >= technique::FIRST && m <= technique::THIRD { let hit = motion::contact(m);
+            let cel = choreography::pose(n, m, a.series, age, hit, true);
+            return choreography::link(n, m, a.streak, age - hit, true, cel); }
         if m == technique::LAUNCH {
             if age < 28 { return 15; }
             if age < 118 { return 25; }

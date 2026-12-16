@@ -188,6 +188,37 @@ fn pose(n: i64, m: i64, step: i64, age: i64, onset: i64, wide: bool) -> i64 {
     return base;
 }
 
+// The impact drawing and the next grip are separate. On a confirmed
+// hit, turn through the officer's own arc before the next input arrives.
+fn link(n: i64, m: i64, hits: i64, t: i64, wide: bool, original: i64) -> i64 {
+    if hits < 2 || hits > 4 || (m != 2 && m != 6 && m != duel::THRUST) { return original; }
+    let accentId = accent(n, m, hits - 1);
+    let base = if wide { 12 } else { 0 };
+    if hits == 4 {
+        if t < 64 || t >= 279 { return original; }
+        let path = spin::style(n).path;
+        if t >= 197 { return base + [3, 6, 1, 3, 5][path]; }
+        let release = [3, 11, 2, 10, 6][path];
+        let hit = pose(n, m, 3, 0, 0, wide) - base;
+        let next = if wide { extended(release) } else { release };
+        if next != hit { return base + next; }
+        return base + (if wide { [15, 14, 12, 13, 14][path] } else { [10, 2, 3, 11, 2][path] });
+    }
+    if t < 81 || t >= 181 { return original; }
+    let hit = pose(n, m, hits - 1, 0, 0, wide) - base;
+    let next = pose(n, m, hits, 0, 0, wide) - base;
+    let choices: i64[4][8] = [
+        [11, 3, 10, 2], [3, 10, 2, 6], [6, 11, 2, 3], [9, 2, 10, 11],
+        [11, 6, 10, 3], [1, 3, 11, 2], [10, 2, 3, 1], [2, 6, 11, 10],
+    ];
+    for candidate in choices[accentId] {
+        if candidate == 9 && t >= 119 { continue; }
+        let out = if wide { extended(candidate) } else { candidate };
+        if out != hit && out != next { return base + out; }
+    }
+    return original;
+}
+
 fn pulse(age: i64, peak: i64, end: i64) -> i64 {
     if age <= 0 || age >= end { return 0; }
     if age < peak { return timing::ease(age, peak); }

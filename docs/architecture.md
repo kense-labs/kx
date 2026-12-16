@@ -77,9 +77,9 @@ The [desktop client](../games/arena/bin/desktop.k) uses eight keys throughout th
 
 [桌面客户端](../games/arena/bin/desktop.k)按当前界面解释 W、A、S、D、J、K、L、I 八个键。对战时按住 A+D 400 毫秒打开说明菜单。[战斗输入适配器](../games/arena/interfaces/controls.k)以首次输入方向时的朝向识别方向序列，在 48 毫秒内识别 J+K 和 J+L。J+K 会携带方向，[模拟层](../games/arena/domain/agility.k)据此区分闪避、翻滚和扑跃。
 
-The [duel simulation](../games/arena/domain/duel.k) treats S alone on the ground as crouch and S+A or S+D as diagonal movement. While running, J starts a dash strike, S+J a low slide and L a heavy slide. The match snapshot preserves the pending attack through two more contact checks. A block or hit ends the checks.
+The [duel simulation](../games/arena/domain/duel.k) maps S to downward movement, S+K to crouching and S+A or S+D to diagonal movement. While running, J starts a dash strike, S+J a low slide and L a heavy slide. The match snapshot preserves the pending attack through two more contact checks. A block or hit ends the checks.
 
-[对战模拟](../games/arena/domain/duel.k)将地面单按 S 解释为下蹲，S+A 或 S+D 解释为斜向下移。沿奔跑方向出招，J 向前突击，S+J 向前滑铲，L 重滑击。对局快照记录尚未命中的跑动攻击，后续最多再判定两次，命中或被挡后停止判定。
+[对战模拟](../games/arena/domain/duel.k)将 S 解释为下移，S+K 解释为下蹲，S+A 或 S+D 解释为斜向下移。沿奔跑方向出招，J 向前突击，S+J 向前滑铲，L 重滑击。对局快照记录尚未命中的跑动攻击，后续最多再判定两次，命中或被挡后停止判定。
 
 At 50 ms per step, a confirmed [standing attack](../games/arena/domain/footwork.k) chains after 4–6 steps for J or 5–8 for L. A pounce allows an aerial attack after four steps. Pursuit follow-ups land on steps 3–5 after each hit. The first step of a frontal guard with I can earn 12 spirit. A new perfect guard requires a fresh press at least six steps after the previous attempt.
 

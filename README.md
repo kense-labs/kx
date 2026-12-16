@@ -70,11 +70,11 @@ Press keys joined by `+` together. Enter a sequence in order. ↑ and ↓ mean W
 
 | Action | Input |
 | --- | --- |
-| Move, crouch | A/D move left/right, W moves up. Hold S to crouch. S+A or S+D moves diagonally down |
+| Move, crouch | A/D move left/right, W/S move up/down. Hold S+K to crouch. S+A or S+D moves diagonally down |
 | Run | Double-tap A or D within 245 ms and hold the second press |
 | Running attacks | Attacks follow your running direction. J lunges forward, S+J slides low, L performs a heavy slide |
 | Light attack, jump, heavy attack | J, K, L. Press J or L in the air for an aerial attack |
-| Basic moves, turn | Forward+J thrusts, S+J sweeps low, S+K turns in place |
+| Basic moves, turn | Forward+J thrusts, S+J sweeps low, A/D change facing |
 | Quick step | W+K, up to twice in succession |
 | Dodge, roll, pounce | J+K to dodge, A+J+K or D+J+K to roll, W+J+K to pounce. After 200 ms of a pounce, press J or L in the air |
 | Frontal guard | Hold I to block with your weapon. Xu Chu and Zhou Tai use bracers, and Cao Ren uses a shield. A perfect guard in the first 50 ms awards 12 spirit. Release and press again at least 300 ms after the last attempt |
@@ -86,6 +86,8 @@ Press keys joined by `+` together. Enter a sequence in order. ↑ and ↓ mean W
 | Knockdown, 20 spirit | ↑↓J |
 | Two-hit spin, 10 spirit | Back, forward, L on the ground or in the air |
 | Ranged attack, 15 spirit | S+L on the ground. Guard from the front, jump or switch lanes to avoid it |
+
+**Four-hit string.** Land four grounded J attacks. Hits two and three change grip and stance. The fourth ends with an officer-specific flourish and knockback. A miss or block breaks the string.
 
 **Combo timing.** After a standing hit, the next strike can start in 200–300 ms for J or 250–400 ms for L, depending on the officer and combo step. You can tap the next attack early.
 

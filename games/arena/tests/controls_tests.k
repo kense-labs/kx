@@ -58,7 +58,7 @@ fn guard_input() {
     assert(held == 130 && pending.len == 0);
     key("D", false); key("I", false); key("S", true); tap("K"); key("S", false);
     sample(pending, held, 2010);
-    assert(held == 0 && pending[..] == [duel::TURN]);
+    assert(held == 0 && pending[..] == [duel::CROUCH_KEYS]);
     pending.clear();
 
     // Neither a buffered tap nor a key still down may arm the next round.
@@ -227,7 +227,7 @@ fn helpers() {
     key("S", true); tap("K"); tap("L"); key("S", false);
     tap("K"); tap("L");
     sample(pending, held, 150);
-    assert(held == 0 && pending[..] == [advance::BUTTON, 1024, duel::TURN, projectile::BUTTON, 32, 512]);
+    assert(held == 0 && pending[..] == [advance::BUTTON, 1024, duel::CROUCH_KEYS, projectile::BUTTON, 32, 512]);
     pending.clear();
     for i in 2 {
         let dir = ["A", "D"][i];
@@ -471,6 +471,20 @@ fn crouch_input() {
     key("S", false);
     sample(pending, held, 1000);
     assert(held == 0 && pending.len == 0);
+    for i in 2 {
+        let a = if i == 0 { "S" } else { "K" };
+        let b = if i == 0 { "K" } else { "S" };
+        let t = 1100 + i * 500;
+        key(a, true); sample(pending, held, t);
+        key(b, true); sample(pending, held, t + 40);
+        assert(held == duel::CROUCH_KEYS && pending.len == 0);
+        sample(pending, held, t + 300);
+        assert(held == duel::CROUCH_KEYS && pending.len == 0);
+        key(b, false); sample(pending, held, t + 320);
+        assert(held == (if i == 0 { 8 } else { 0 }) && pending.len == 0);
+        key(a, false); sample(pending, held, t + 350);
+        assert(held == 0 && pending.len == 0);
+    }
 }
 
 fn main() {

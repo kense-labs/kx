@@ -124,7 +124,7 @@ fn update(c: ui::Context, a: Track&, map: i64, x: i64, y: i64, dir: i64, mode: i
             let interval = if running { 166 } else { 248 };
             let phase = elapsed % interval;
             let far = (elapsed / interval) % 2 == 0;
-            let heel = if far { 31 } else { 9 };
+            let heel = if !running { -26 } else if far { 31 } else { 9 };
             if phase < 65 {
                 emit(a, now - phase, x - dir * heel, y + (if far { -3 } else { 3 }), -dir, if running { 2 } else { 1 });
             }

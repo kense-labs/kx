@@ -1,5 +1,6 @@
 namespace gait;
 import std;
+import games.arena.presentation.walking;
 import gfx;
 import ui;
 import games.arena.presentation.stride;
@@ -62,7 +63,7 @@ struct Leg { low: i64, high: i64, center: i64, shift: i64, lift: i64, near: bool
 // Each phase is a transfer from heel to toe. After a passing pose,
 // the opposite leg leads. Keeping the boots separate from the upper
 // silhouette prevents an ankle from carrying a cape or weapon along.
-fn leg(src: const u8[:], w: i64, hx: i64, hy: i64, bottom: i64, side: i64, f: i64, run: bool) -> Leg {
+fn leg(src: const u8[:], w: i64, hx: i64, hy: i64, bottom: i64, side: i64, f: i64) -> Leg {
     var weight: i64 = 0;
     var sum:    i64 = 0;
     for y in bottom - 18..bottom {
@@ -74,18 +75,17 @@ fn leg(src: const u8[:], w: i64, hx: i64, hy: i64, bottom: i64, side: i64, f: i6
     let reach = if weight > 0 { sum / weight - hx } else { side * 62 };
     let t = f % 4;
     let near = if side == 1 { f < 2 || f >= 6 } else { f >= 2 && f < 6 };
-    let stride = if run { [0, 12, 4, -10][t] } else { [0, 19, 42, 24][t] };
+    let stride = [0, 12, 4, -10][t];
     let raised = if side == 1 { [0, 0, 0, 13][t] } else { [0, 9, 15, 0][t] };
-    let swing = if !run && side > 0 && t == 2 { -3 } else { 0 };
-    let shift = -reach * stride / 100 + swing;
-    let lift = raised * (if run { 5 } else { 7 }) / 10 + (if near { 0 } else { 3 });
+    let shift = -reach * stride / 100;
+    let lift = raised / 2 + (if near { 0 } else { 3 });
     return Leg { hy, bottom, hx + reach, shift, lift, near };
 }
 // Follow each connected boot outline up to its cuff, stopping at a
 // break in the silhouette. The upper drawing remains untouched.
-fn isolate(src: const u8[:], mask: u8[:], l: const Leg&, hx: i64, w: i64, run: bool, side: i64) {
+fn isolate(src: const u8[:], mask: u8[:], l: const Leg&, hx: i64, w: i64, side: i64) {
     var center = l.center;
-    let height = if run { 65 } else { 54 };
+    let height = 65;
     for d in height + 1 {
         let row = (l.high - d) * w;
         let limit = if side > 0 { min(w - 1, hx + 164) } else { max(0, hx - 162) };
@@ -109,8 +109,8 @@ fn isolate(src: const u8[:], mask: u8[:], l: const Leg&, hx: i64, w: i64, run: b
         center = (center * 2 + left + right) / 4;
     }
 }
-fn sample(l: const Leg&, mask: const u8[:], x: i64, y: i64, w: i64, h: i64, run: bool, side: u8) -> i64 {
-    let length = min(l.high - l.low, if run { 65 } else { 54 });
+fn sample(l: const Leg&, mask: const u8[:], x: i64, y: i64, w: i64, h: i64, side: u8) -> i64 {
+    let length = min(l.high - l.low, 65);
     let y0 = l.high - length;
     let t = clamp((y - y0) * 100 / (length - l.lift - 15), 0, 100);
     let u = x - l.shift * t / 100;
@@ -157,19 +157,21 @@ fn bake(n: i64, run: bool) -> gfx::Texture {
     dst.resize(pitch * h * 2 * 4, 0);
     var mask: u8[>..] = []; mask.resize(w * h, 0);
     // Group phases by source cel, so even a run needs only two readbacks.
+    if !run { assert(gfx::read_texture(source, region, src)); }
     for i in count {
+        if !run { walking::paint(src, dst, n, w, h, hx, bottom, i); continue; }
         let f = [0, 1, 4, 5, 2, 3, 6, 7][i];
         // Reuse the authored extension and bent-knee drawings. Adjust only
         // ankle flexion and depth between contacts, keeping each torso intact.
-        if i == 0 || run && i == 4 {
-            region.x = if run && f % 4 >= 2 { w as i32 } else { 0 };
+        if i == 0 || i == 4 {
+            region.x = if f % 4 >= 2 { w as i32 } else { 0 };
             assert(gfx::read_texture(source, region, src));
-            if n == 37 && run && i == 0 { plant_boot(source, src); }
+            if n == 37 && i == 0 { plant_boot(source, src); }
             for k in mask.len { mask[k] = 0; }
-            for side in [-1, 1] { isolate(src, mask, leg(src, w, hx, hy, bottom, side, 0, run), hx, w, run, side); }
+            for side in [-1, 1] { isolate(src, mask, leg(src, w, hx, hy, bottom, side, 0), hx, w, side); }
             // Raised toes and the sole can be separate islands in a single scanline.
             // Include their tips so no pixels remain at the original footprint.
-            let sole = if run { 36 } else { 15 };
+            let sole = 36;
             for d in sole {
                 let row = (bottom - d) * w;
                 for x in max(0, hx - 165)..min(w, hx + 170) {
@@ -177,8 +179,8 @@ fn bake(n: i64, run: bool) -> gfx::Texture {
                 }
             }
         }
-        let near = leg(src, w, hx, hy, bottom, 1, f, run);
-        let far = leg(src, w, hx, hy, bottom, -1, f, run);
+        let near = leg(src, w, hx, hy, bottom, 1, f);
+        let far = leg(src, w, hx, hy, bottom, -1, f);
         for y in h {
             for x in w {
                 let base = (w * y + x) * 4;
@@ -189,8 +191,8 @@ fn bake(n: i64, run: bool) -> gfx::Texture {
                 if y >= bottom - 65 {
                     let moving = mask[w * y + x] != 0;
                     if moving || src[base + 3] < 40 {
-                        let a = sample(near, mask, x, y, w, h, run, 1);
-                        let b = sample(far, mask, x, y, w, h, run, 2);
+                        let a = sample(near, mask, x, y, w, h, 1);
+                        let b = sample(far, mask, x, y, w, h, 2);
                         let front = a >= 0 && src[a + 3] > 40;
                         let rear = b >= 0 && src[b + 3] > 40;
                         if front && (!rear || near.near) { p = a; light = if near.near { 103 } else { 76 }; }

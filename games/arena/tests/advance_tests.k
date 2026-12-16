@@ -422,7 +422,7 @@ fn crouch(hero: i64, side: i64) {
     let a = match_state::fighter(side);
     let origin = m.state[a];
     for i in 9 {
-        send(m, side, 8, 0);
+        send(m, side, duel::CROUCH_KEYS, 0);
         tick(m);
         assert(m.state[a + 6] == duel::CROUCH && m.state[a + 4] == 0 && m.state[a + 7] == 0);
         assert(m.state[a] == origin && m.state[a + 1] == 420);
@@ -436,24 +436,27 @@ fn crouch(hero: i64, side: i64) {
         tick(m);
         assert(m.state[a + 6] == 1 && m.state[a + 1] == 426 + 6 * i);
         assert(m.state[a] == origin - 12 + 12 * i);
-        send(m, side, 8, 0);
+        send(m, side, duel::CROUCH_KEYS, 0);
         tick(m);
         assert(m.state[a + 6] == duel::CROUCH && m.state[a + 1] == 426 + 6 * i);
     }
+    send(m, side, 8, 0);
+    tick(m);
+    assert(m.state[a + 6] == 1 && m.state[a + 1] == 438 && m.state[a] == origin);
     let spirit = m.state[a + 3];
     send(m, side, duel::CHARGE, 0);
     tick(m);
     assert(m.state[a + 6] == duel::CHARGING && m.state[a + 3] == spirit + 2);
-    send(m, side, 8, 0);
+    send(m, side, duel::CROUCH_KEYS, 0);
     tick(m);
     send(m, side, 128, 0);
     tick(m);
     assert(m.state[a + 6] == 4);
-    send(m, side, 8, 0);
+    send(m, side, duel::CROUCH_KEYS, 0);
     tick(m);
     send(m, side, 24);
     tick(m);
-    assert(m.state[a + 6] == duel::SWEEP && m.state[a + 1] == 432);
+    assert(m.state[a + 6] == duel::SWEEP && m.state[a + 1] == 438);
 }
 
 fn down_in_air(side: i64) {

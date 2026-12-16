@@ -240,8 +240,8 @@ fn audio_status(enabled: bool, opened: bool) {
 fn guide(n: i64, step: i64) {
     panel(109, 27, 742, 669);
     label(480, 45, "操作与招式", gold, 1);
-    label(480, 94, "A D 移动    W 上移    S 蹲下    S+A 或 S+D 斜下移", white);
-    label(480, 129, "J 轻击   K 跳跃   L 重击   I 格挡   W+K 快步   S+K 转身", white);
+    label(480, 94, "A D 左右移动与转向    W 上移    S 下移    S+K 蹲下", white);
+    label(480, 129, "J 轻击   K 跳跃   L 重击   I 格挡   W+K 快步", white);
     label(480, 164, "J+K 闪身       左右加 J+K 翻滚       W+J+K 扑跃", white);
     label(480, 199, "S+I 集气   W+I 爆气震开   J+L 绝技   满气 下上L 超杀", gold);
     label(480, 234, "下上J 挑空   下前J 追击   上下J 击倒   后前L 旋转   S+L 远程", jade);
@@ -477,7 +477,8 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
     let foot = y - jump - hang - flow.lift - (if spinning { cyclone::lift(n, turn) } else { 0 });
     let pose = if spinning && motion::hero(n) && turn >= 132 && turn < 227 { 26 } else if spinning { stride::combat(n, cyclone::pose(n, turn)) } else { stride::cel(a, n, age, motion::pose(a, n, clock)) };
     let walking = (mode == 1 || mode == duel::RUN) && a.air == 0 && !active && (pose % 12 == 4 || pose % 12 == 5);
-    let accent = active && kind == duel::FORM && signature::has(n) && age >= motion::contact(kind) && age < 215;
+    let release = motion::closing(a) && age >= motion::contact(kind) + 64;
+    let accent = active && signature::has(n) && ((kind == duel::FORM && age >= motion::contact(kind) && age < 215) || (release && age < motion::contact(kind) + 197));
     let flash = hit >= 0 && hit < 72 && mode == 5;
     let reach = flow.forward + motion::pulse(age, motion::contact(kind), 150) * a.coast / 100;
     let recoil = if mode == 5 { motion::pulse(hit, 50, 150) * a.side / 9 } else { 0 };
@@ -526,7 +527,10 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
     if spinning {
         cyclone::draw(c, n, ox + center, oy + foot, dir, turn, true);
     } else if active && sequence::basic(kind) {
-        tracing::trail(c, n, ox + center, oy + foot, dir, age, form, kind == duel::FORM || kind == 6, choreography::accent(n, kind, a.series));
+        let follow = active && a.streak >= 2 && age >= motion::contact(kind) + 81 && kind != duel::FORM;
+        let arc = if release { spin::style(n).path } else { form };
+        let elapsed = if release { age - 86 } else if follow { age - 92 } else { age };
+        tracing::trail(c, n, ox + center, oy + foot, dir, elapsed, arc, release || kind == duel::FORM || kind == 6, choreography::accent(n, kind, a.series));
     } else if kind == projectile::CAST && active {
         if age < 124 { aura::glow(c, ox + center + dir * 58, oy + foot - 87, 24 + age / 5, aura::hue(n), 180 - age); }
     } else if active && technique::active(kind) && age >= motion::contact(kind) && age < 185 {
@@ -690,7 +694,7 @@ fn battle(s: const i64[:], actors: const motion::Track[:], xy: const i64[:], now
     hud(b, 1, s[match_state::status(1)..match_state::shot(0)], actors[1], now);
     for side in 2 {
         let action = actors[side].move;
-        if action == duel::FORM && now - actors[side].at < 770 {
+        if (action == duel::FORM || motion::closing(actors[side])) && now - actors[side].at < 770 {
             label(if side == 0 { 240 } else { 720 }, 92, form_names::name[s[match_state::actor(side) + 8]], gold, 1);
         } else if action == projectile::CAST && now - actors[side].at < 640 {
             label(if side == 0 { 240 } else { 720 }, 92, range_names::name[s[match_state::actor(side) + 8]], gold, 1);
