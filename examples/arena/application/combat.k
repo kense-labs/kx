@@ -27,6 +27,14 @@ fn policy(w: const ecs::World&, id: i64) -> i64 {
     if q.y < p.y - 5 { keys |= 4; }
     if dx > 82 { keys |= if q.x > p.x { 2 } else { 1 }; }
     if duel::distance(p.y - q.y) > 38 { return keys; }
+    let progress = ecs::get(w, id, duel::ROUTE).x;
+    if dx < 93 && progress < 3 && ecs::get(w, id, duel::TIMER).y < 6 {
+        let next = duel::expected(s, progress);
+        if next == 1 { return 16; }
+        if next == 2 { return 512; }
+        if next == 3 { return if p.x < q.x { 18 } else { 17 }; }
+        return 24;
+    }
     if dx <= s.reach && ecs::get(w, id, duel::TIMER).y == 0 &&
        ecs::get(w, id, duel::VITAL).y >= s.cost && ecs::get(w, id, duel::DEBUFF).y == 0 {
         return keys | 64;

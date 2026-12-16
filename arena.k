@@ -38,7 +38,14 @@ fn serve(m: competition::Match&, fd: i64) {
     if path == "/" { file(fd, "web/index.html", "text/html; charset=utf-8", false); return; }
     if path == "/client.js" { file(fd, "web/client.js", "text/javascript", false); return; }
     if path == "/style.css" { file(fd, "web/style.css", "text/css", false); return; }
-    if path == "/heroes.jpg" || path == "/stages.jpg" || path == "/wei.jpg" ||
+    if path == "/guard.webp" || path == "/rider.webp" || path == "/titan.webp" ||
+       path == "/sage.webp" || path == "/veteran.webp" {
+        var asset: u8[>..] = [];
+        format(asset, "web", path);
+        file(fd, asset, "image/webp", true);
+        return;
+    }
+    if path == "/extra.jpg" || path == "/heroes.jpg" || path == "/stages.jpg" || path == "/wei.jpg" ||
        path == "/shu.jpg" || path == "/wu.jpg" || path == "/qun.jpg" {
         var name: u8[>..] = [];
         format(name, "web", path);
@@ -50,8 +57,7 @@ fn serve(m: competition::Match&, fd: i64) {
         body.push('[');
         for i in 40 {
             if i != 0 { body.push(','); }
-            let s = duel::skill(i);
-            format(body, "[", s.reach, ",", s.damage, ",", s.cost, ",", s.cooldown, "]");
+            wire::describe(i, body);
         }
         body.push(']');
         transport::reply(fd, "application/json", body);

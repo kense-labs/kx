@@ -44,7 +44,7 @@ fn duel_checks() {
     duel::init(w, 2, 0);
     ecs::put(w, 1, duel::POS, 600, 420);
     combat::step(a, w, r, 64, 128);
-    assert(ecs::get(w, 2, duel::VITAL).x == 77);
+    assert(ecs::get(w, 2, duel::VITAL).x == 78);
     ecs::reset(w);
     duel::init(w, 0, 2);
     ecs::put(w, 1, duel::POS, 600, 420);
@@ -112,7 +112,72 @@ fn replay() {
     for i in data.len { assert(data[i] == m.state[i]); }
 }
 
+fn routes(hero: i64) {
+    var a = app::App { .. };
+    var w = ecs::World { .. };
+    var r = ecs::World { .. };
+    configure(a);
+    let s = duel::skill(hero);
+    for j in hero {
+        let other = duel::skill(j);
+        assert(s.route != other.route);
+        assert(s.style != other.style || s.reach != other.reach || s.damage != other.damage);
+    }
+    for side in 2 {
+        ecs::reset(w);
+        duel::init(w, hero, hero);
+        ecs::put(w, side + 1, duel::VITAL, 50, 60);
+        ecs::put(w, 1, duel::POS, 621, 420);
+        let id = side + 1;
+        let buttons: i64[5] = [16, 512, if side == 0 { 18 } else { 17 }, 24, 64];
+        for i in 4 {
+            let key = buttons[duel::expected(s, i) - 1];
+            combat::step(a, w, r, if side == 0 { key } else { 0 }, if side == 1 { key } else { 0 });
+            let route = ecs::get(w, id, duel::ROUTE);
+            if i == 3 {
+                assert(route.x == 0 && route.y == 14);
+                assert(ecs::get(w, id, duel::CHAIN).x == 4);
+                let defender = 3 - id;
+                if s.finish == 0 { assert(ecs::get(w, defender, duel::VITAL).x <= 100 - 21 - s.damage - s.power - 5); }
+                if s.finish == 2 { assert(ecs::get(w, id, duel::VITAL).x >= 50 + s.power); }
+                if s.finish == 1 { assert(ecs::get(w, defender, duel::HERO).y == s.power); }
+                if s.finish == 3 { assert(ecs::get(w, id, duel::BUFF).x >= s.power); }
+                if s.finish == 4 { assert(ecs::get(w, defender, duel::VITAL).y < 60); }
+                if s.finish == 5 { assert(ecs::get(w, defender, duel::DEBUFF).x >= s.power * 2); }
+                if s.finish == 6 { assert(duel::distance(ecs::get(w, id, duel::POS).x -
+                    ecs::get(w, defender, duel::POS).x) >= s.power * 10); }
+                if s.finish == 7 { assert(ecs::get(w, defender, duel::DEBUFF).y >= s.power * 2); }
+            } else {
+                assert(route.x == i + 1);
+                while ecs::get(w, id, duel::TIMER).x > 1 { combat::step(a, w, r, 0, 0); }
+            }
+        }
+    }
+}
+
+fn interruptions() {
+    var a = app::App { .. };
+    var w = ecs::World { .. };
+    var r = ecs::World { .. };
+    configure(a);
+    duel::init(w, 0, 1);
+    ecs::put(w, 1, duel::POS, 621, 420);
+    combat::step(a, w, r, 16, 0);
+    assert(ecs::get(w, 1, duel::ROUTE).x == 1);
+    for i in 17 { combat::step(a, w, r, 0, 0); }
+    assert(ecs::get(w, 1, duel::ROUTE).x == 0);
+    for keys in [16, 512, 16, 16] {
+        let blocking = if w.tick > 42 { 128 } else { 0 };
+        combat::step(a, w, r, keys, blocking);
+        if keys == 512 || blocking == 128 { assert(ecs::get(w, 1, duel::ROUTE).x == 0); }
+        for i in 8 { combat::step(a, w, r, 0, 0); }
+    }
+}
+
 fn main() {
+    for i in 40 { routes(i); }
+    interruptions();
+    print("ok 40 unique routes on both sides and interruptions");
     for i in 40 { skills(i); }
     print("ok 40 skills and cooldowns");
     duel_checks();

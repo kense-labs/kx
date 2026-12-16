@@ -11,7 +11,7 @@
   <aside id="hero">
     <div id="art"></div><div class="shade"></div>
     <div class="profile"><small id="number"></small><h2 id="name"></h2>
-      <strong id="move"></strong><p id="effect"></p><div id="stats"></div>
+      <div id="route"></div><strong id="move"></strong><p id="effect"></p><div id="stats"></div>
     </div>
   </aside>
   <article>
@@ -25,46 +25,12 @@
 </section>
 <section id="match" hidden>
   <div id="arena">
-    <div id="hud"><div id="one"></div><b id="clock"></b><div id="two"></div></div>
-    <svg id="field" viewBox="0 0 960 540" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <linearGradient id="gold"><stop stop-color="#815026"/><stop offset=".5" stop-color="#fff1b0"/><stop offset="1" stop-color="#c2853a"/></linearGradient>
-        <linearGradient id="plate" x2=".35" y2="1"><stop stop-color="#efdfbf"/><stop offset=".25" stop-color="#6d7880"/><stop offset=".65" stop-color="#202c3d"/><stop offset="1" stop-color="#515560"/></linearGradient>
-        <radialGradient id="glow"><stop stop-color="white"/><stop offset=".35" stop-color="#ffe680" stop-opacity=".9"/><stop offset="1" stop-color="#ff9336" stop-opacity="0"/></radialGradient>
-        <g id="boot" stroke="#140f16" stroke-width="3" stroke-linejoin="round">
-          <path fill="#252431" d="M-10 -2L12 -4 10 39 24 50Q28 57 17 57H-9L-12 34Z"/>
-          <path fill="url(#plate)" d="M-13 10L0 5 13 8 9 35 0 42-10 35Z"/>
-          <path stroke="url(#gold)" fill="none" d="M-10 14L0 19 10 13M-10 23L0 28 10 22M-10 51H24"/>
-        </g>
-        <g id="arm" stroke="#171321" stroke-width="3">
-          <path fill="currentColor" d="M-8 -12Q10 -18 28 -8L39 5 30 14 0 14Z"/>
-          <path fill="url(#plate)" d="M20 -11L49 -12 52 7 24 14Z"/>
-          <path fill="#de9a62" d="M48 -10Q53 -16 63 -9L68 2 57 10 49 7Z"/>
-          <path stroke="url(#gold)" fill="none" d="M25 -9L28 12M43 -10L46 7"/>
-        </g>
-        <g id="chest" stroke="#161220" stroke-width="3" stroke-linejoin="round">
-          <path fill="currentColor" d="M-21 -99L20 -98 27 -55 43 -22 13 -19 0 -30-17 -17-42 -25-23 -63Z"/>
-          <path fill="url(#plate)" d="M-27 -100L0 -108 24 -99 20 -62-17 -59Z"/>
-          <path fill="none" stroke="url(#gold)" d="M-22 -91L2 -80 23 -92M-20 -81L1 -71 21 -82M-20 -61L19 -61M-33 -31L-18 -26 -10 -42M12 -40L20 -27 36 -30"/>
-          <circle cy="-60" r="8" fill="url(#gold)"/>
-          <path fill="url(#plate)" stroke="url(#gold)" d="M-39 -86Q-35 -111 -15 -102L-10 -84-30 -76Z"/>
-          <path fill="currentColor" d="M-23 -110Q-4 -97 23 -111L15 -94 2 -90-19 -97Z"/>
-        </g>
-        <g id="face" stroke="#1b1314" stroke-width="2.4">
-          <path fill="#281b22" d="M-18 -123Q-57 -153 -71 -114Q-57 -121 -54 -113L-72 -100Q-25 -100 -18 -123Z"/>
-          <path fill="#efb57e" d="M-16 -130L19 -130 21 -117 26 -111 20 -109 16 -99 2 -98-13 -108Z"/>
-          <path fill="#1c1824" d="M-23 -108Q-34 -139 -11 -150 11 -158 24 -132L9 -133-7 -123-9 -104Z"/>
-          <path stroke="#361a19" fill="none" d="M5 -124L20 -120M10 -117L17 -118M12 -105L19 -105"/>
-          <path fill="url(#gold)" d="M-26 -135L-20 -151-10 -144 0 -161 6 -143 16 -147 25 -132 6 -129-17 -127Z"/>
-          <circle cx="1" cy="-138" r="5" fill="currentColor"/>
-        </g>
-      </defs>
-      <g id="actors"></g>
-    </svg>
+    <canvas id="field" width="1536" height="864"></canvas>
+    <div id="hud"><div id="one"></div><div id="time"><b id="clock"></b><small id="place"></small></div><div id="two"></div></div>
     <div id="callout" hidden></div>
   </div>
-  <div id="touch"><div><button data-bit="1">◀</button><button data-bit="4">▲</button><button data-bit="8">▼</button><button data-bit="2">▶</button></div><div><button data-bit="128">防</button><button data-bit="32">跃</button><button data-bit="16">击</button><button data-bit="64">技</button></div></div>
-  <div id="help">W A S D　移动　 ·　 J　连击　 ·　 K　跳跃　 ·　 L　绝技　 ·　 空格　防御　 ·　 I　按住托管</div>
+  <div id="touch"><div><button data-bit="1">◀</button><button data-bit="4">▲</button><button data-bit="8">▼</button><button data-bit="2">▶</button></div><div><button data-bit="128">防</button><button data-bit="32">跃</button><button data-bit="16">击</button><button data-bit="512">重</button><button data-bit="64">技</button></div></div>
+  <div id="help">W A S D　移动　 ·　 J　轻击　 ·　 U　重击　 ·　 K　跳跃　 ·　 L　绝技　 ·　 空格　防御　 ·　 I　按住托管</div>
 </section>
 <footer><span id="note">同一局域网的另一台设备打开本页即可加入</span><button id="leave">退出席位</button></footer>
 </main>

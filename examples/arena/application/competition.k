@@ -33,7 +33,7 @@ fn advance<Execute: fn(const i64[:], input::Frame, i64[>..]&) -> bool>(m: Match&
     let frame, due = session::poll(next, now);
     if !due { m.room = next; return true; }
     var data: i64[>..] = [];
-    if !Execute(m.state, frame, data) || data.len != 34 || data[0] != frame.tick { return false; }
+    if !Execute(m.state, frame, data) || data.len != duel::STATE_SIZE || data[0] != frame.tick { return false; }
     if !input::record(m.history, frame) { return false; }
     m.state.clear();
     m.state.append(data);
@@ -43,7 +43,7 @@ fn advance<Execute: fn(const i64[:], input::Frame, i64[>..]&) -> bool>(m: Match&
 }
 
 fn submit(m: Match&, client: i64, seq: i64, op: i64, choice: i64, arena: i64, ready: bool, keys: i64, now: i64) -> i64 {
-    if client <= 0 || op < 0 || op > 2 || choice < 0 || choice >= 40 || arena < 0 || arena >= 4 || keys < 0 || keys > 511 { return -1; }
+    if client <= 0 || op < 0 || op > 2 || choice < 0 || choice >= 40 || arena < 0 || arena >= 4 || keys < 0 || keys > 1023 { return -1; }
     let epoch = m.room.epoch;
     if op == 1 { let _ = session::join(m.room, client, now); }
     let slot = session::seat(m.room, client);

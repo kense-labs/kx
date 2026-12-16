@@ -1,6 +1,7 @@
 namespace duel;
 
 import src.domain.ecs;
+import examples.arena.domain.roster;
 
 // 20 Hz. Only input masks cross from players into simulation.
 let POS: i64 = 0;       // arena x, depth
@@ -11,28 +12,20 @@ let HERO: i64 = 4;      // roster index, stun
 let BUFF: i64 = 5;      // shield, haste ticks
 let DEBUFF: i64 = 6;    // slow, seal
 let CHAIN: i64 = 7;     // combo count, window
-let FIELDS: i64 = 8;
+let ROUTE: i64 = 8;     // confirmed steps, finisher display ticks
+let FIELDS: i64 = 9;
+let STATE_SIZE: i64 = 2 + 4 * FIELDS;
 let INPUT: i64 = 10;
 let END: i64 = 11;
 let LIMIT: i64 = 1200;
 
-struct Skill {
-    style: i64,
-    faction: i64,
-    reach: i64,
-    damage: i64,
-    cost: i64,
-    cooldown: i64,
-}
+fn skill(hero: i64) -> roster::Skill { return roster::skill(hero); }
 
-fn skill(hero: i64) -> Skill {
-    assert(hero >= 0 && hero < 40);
-    let style = hero % 10;
-    let faction = hero / 10;
-    let reach: i64[10] = [160, 120, 110, 265, 185, 215, 95, 145, 175, 130];
-    let damage: i64[10] = [19, 16, 23, 14, 15, 13, 26, 16, 18, 20];
-    return Skill { style: style, faction: faction, reach: reach[style],
-        damage: damage[style], cost: 32 + style + faction * 2, cooldown: 50 + style * 2 };
+fn expected(s: roster::Skill, step: i64) -> i64 {
+    if step == 0 { return s.route / 100; }
+    if step == 1 { return s.route / 10 % 10; }
+    if step == 2 { return s.route % 10; }
+    return 5;
 }
 
 fn clamp(n: i64, low: i64, high: i64) -> i64 {
@@ -65,6 +58,8 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
     let b = ecs::get(w, id, BUFF);
     let d = ecs::get(w, id, DEBUFF);
     let combo = ecs::get(w, id, CHAIN);
+    let path = ecs::get(w, id, ROUTE);
+    ecs::put(w, id, ROUTE, if combo.y > 1 { path.x } else { 0 }, decay(path.y));
     var cd = decay(t.y);
     var lock = decay(t.x);
     var jump = decay(old.y);
@@ -86,7 +81,7 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
         if (keys & 1) != 0 { x -= speed; }
         if (keys & 2) != 0 { x += speed; }
         if (keys & 4) != 0 { y -= speed / 2; }
-        if (keys & 8) != 0 { y += speed / 2; }
+        if (keys & 8) != 0 && (keys & 16) == 0 { y += speed / 2; }
         if x != p.x || y != p.y { mode = 1; }
         if (keys & 64) != 0 && cd == 0 && mana >= s.cost && d.y == 0 {
             mode = 3;
@@ -94,13 +89,23 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
             mana -= s.cost;
             cd = s.cooldown;
             let dir = if other.x > p.x { 1 } else { -1 };
-            if s.style == 1 { x += dir * 105; }
+            if s.style == 1 { x += dir * clamp(distance(other.x - x) - 56, 0, 105); }
             if s.style == 7 { x = other.x - dir * 70; y = other.y; }
-            ecs::emit(w, 3, id, ecs::Value { .. });
-        } else if (keys & 16) != 0 {
-            mode = 2;
-            lock = 6;
-            ecs::emit(w, 2, id, ecs::Value { .. });
+            // Zhao Yun can cross through a nearby target; Ma Chao stops in front.
+            if h.x == 10 && distance(other.x - p.x) <= 155 &&
+               other.x + dir * 64 >= 55 && other.x + dir * 64 <= 905 {
+                x = other.x + dir * 64;
+            }
+            ecs::emit(w, 3, id, ecs::Value { x: 5, .. });
+        } else if (keys & 528) != 0 {
+            var token: i64 = 1;
+            let forward = if p.x <= other.x { 2 } else { 1 };
+            if (keys & 512) != 0 { token = 2; }
+            else if (keys & 8) != 0 { token = 4; }
+            else if (keys & forward) != 0 { token = 3; }
+            mode = if token == 2 { 6 } else { 2 };
+            lock = if token == 2 { 8 } else { 5 };
+            ecs::emit(w, 2, id, ecs::Value { x: token, .. });
         }
     }
     ecs::put(w, id, HERO, h.x, decay(h.y));
@@ -124,18 +129,21 @@ struct Hit {
     armor: i64 = 0,
     haste: i64 = 0,
     gain: i64 = 0,
+    token: i64 = 0,
+    finished: bool = false,
 }
 
 // Evaluate both contacts against the same post-movement snapshot.
-fn contact(w: const ecs::World&, id: i64, special: bool) -> Hit {
+fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
+    let special = token == 5;
     let target = 3 - id;
     let p = ecs::get(w, id, POS);
     let q = ecs::get(w, target, POS);
     let s = skill(ecs::get(w, id, HERO).x);
     let pose = ecs::get(w, target, POSE);
-    let range = if special { s.reach } else { 108 };
+    let range = if special { s.reach } else { 134 };
     let depth = if special && s.style == 4 { 120 } else { 42 };
-    var hit = Hit { .. };
+    var hit = Hit { token: token, .. };
     if distance(p.x - q.x) > range || distance(p.y - q.y) > depth { return hit; }
     if pose.y >= 4 && pose.y <= 11 && !(special && s.style == 8) { return hit; }
     let dir = if p.x < q.x { 1 } else { -1 };
@@ -145,8 +153,8 @@ fn contact(w: const ecs::World&, id: i64, special: bool) -> Hit {
         return hit;
     }
     let combo = ecs::get(w, id, CHAIN).x;
-    hit.damage = 7 + combo % 3;
-    hit.push = dir * 12;
+    hit.damage = if token == 2 { 11 } else { 7 + combo % 3 };
+    hit.push = dir * (if token == 2 { 9 } else { 5 });
     hit.stun = 2;
     hit.gain = 9;
     if special {
@@ -165,6 +173,18 @@ fn contact(w: const ecs::World&, id: i64, special: bool) -> Hit {
         if s.style == 5 { hit.seal = 35; }
         if s.style == 6 { hit.push = dir * 145; }
         if s.style == 9 { hit.damage += (100 - ecs::get(w, id, VITAL).x) / 6; }
+        if ecs::get(w, id, ROUTE).x == 3 {
+            hit.finished = true;
+            hit.damage += 5;
+            if s.finish == 0 { hit.damage += s.power; }
+            if s.finish == 1 { hit.stun = s.power; }
+            if s.finish == 2 { hit.heal += s.power; }
+            if s.finish == 3 { hit.armor += s.power; }
+            if s.finish == 4 { hit.drain += s.power; }
+            if s.finish == 5 { hit.slow += s.power * 2; }
+            if s.finish == 6 { hit.push += dir * s.power * 10; }
+            if s.finish == 7 { hit.seal += s.power * 2; }
+        }
     }
     return hit;
 }
@@ -188,6 +208,16 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
     if incoming.slow + incoming.seal > 0 {
         ecs::put(w, id, DEBUFF, incoming.slow, incoming.seal);
     }
+    let path = ecs::get(w, id, ROUTE);
+    if own.token > 0 || incoming.stun > 0 {
+        let s = skill(h.x);
+        var next: i64 = 0;
+        if own.stun > 0 && incoming.stun == 0 && own.token != 5 {
+            if own.token == expected(s, path.x) { next = path.x + 1; }
+            else if own.token == expected(s, 0) { next = 1; }
+        }
+        ecs::put(w, id, ROUTE, next, if own.finished { 14 } else { path.y });
+    }
     if own.stun > 0 {
         let combo = ecs::get(w, id, CHAIN);
         ecs::put(w, id, CHAIN, combo.x + 1, 17);
@@ -200,14 +230,23 @@ fn move_both(w: ecs::World&) {
     let q = ecs::get(w, 2, POS);
     move_player(w, 1, masks.x, q);
     move_player(w, 2, masks.y, p);
+    let a = ecs::get(w, 1, POS);
+    let b = ecs::get(w, 2, POS);
+    if distance(a.x - b.x) < 64 && distance(a.y - b.y) < 40 &&
+       ecs::get(w, 1, POSE).y == 0 && ecs::get(w, 2, POSE).y == 0 {
+        let middle = clamp((a.x + b.x) / 2, 87, 873);
+        let sign = if p.x <= q.x { 1 } else { -1 };
+        ecs::put(w, 1, POS, middle - sign * 32, a.y);
+        ecs::put(w, 2, POS, middle + sign * 32, b.y);
+    }
 }
 
 fn settle(w: ecs::World&) {
     var a = Hit { .. };
     var b = Hit { .. };
     for msg in w.messages {
-        if msg.entity == 1 { a = contact(w, 1, msg.topic == 3); }
-        else { b = contact(w, 2, msg.topic == 3); }
+        if msg.entity == 1 { a = contact(w, 1, msg.data.x); }
+        else { b = contact(w, 2, msg.data.x); }
     }
     resolve(w, 1, a, b);
     resolve(w, 2, b, a);
