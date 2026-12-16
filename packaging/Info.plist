@@ -4,7 +4,8 @@
 <key>CFBundleExecutable</key><string>KXArena</string>
 <key>CFBundleIdentifier</key><string>labs.kense.kx.arena</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>NSHighResolutionCapable</key><true/>
 <key>CFBundleIconFile</key><string>Game</string>
 <key>NSLocalNetworkUsageDescription</key><string>与同一局域网的玩家联机对战</string>
 </dict></plist>

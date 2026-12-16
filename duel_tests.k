@@ -171,7 +171,18 @@ fn interruptions() {
         let blocking = if w.tick > 42 { 128 } else { 0 };
         combat::step(a, w, r, keys, blocking);
         if keys == 512 || blocking == 128 { assert(ecs::get(w, 1, duel::ROUTE).x == 0); }
+        if blocking == 128 { assert(ecs::get(w, 1, duel::CHAIN).x == 0); }
         for i in 8 { combat::step(a, w, r, 0, 0); }
+    }
+    // Repeating the opener instead of advancing the route gives a guard
+    // window on the third hit even at the earliest possible timing.
+    ecs::reset(w);
+    duel::init(w, 12, 1);
+    ecs::put(w, 1, duel::POS, 585, 420);
+    for i in 3 {
+        combat::step(a, w, r, 16, if i == 0 { 0 } else { 128 });
+        assert(ecs::get(w, 1, duel::CHAIN).x == (if i == 2 { 0 } else { i + 1 }));
+        for j in 2 { combat::step(a, w, r, 0, 128); }
     }
 }
 
@@ -245,12 +256,123 @@ fn rapid(hero: i64, side: i64, assist: bool) {
         let mask = if assist { 1024 } else { keys[token - 1] };
         assert(competition::submit(m, side + 1, 3 + i, 5, hero, 0, false, mask, 2002 + i) == side + 1);
     }
-    for i in 14 { assert(competition::advance(m, 2050 + i * 50, simulation)); }
+    for i in 14 {
+        let now = 2050 + i * 50;
+        let rival = 2 - side;
+        if i > 0 { assert(competition::submit(m, rival, 3 + i, 0, hero, 0, false, 128, now) == rival); }
+        assert(competition::advance(m, now, simulation));
+    }
     let base = 2 + 2 * side * duel::FIELDS;
     assert(m.state[base + 14] == 4 && m.state[base + 17] > 0);
 }
 
+fn footwork() {
+    var a = app::App { .. };
+    var w = ecs::World { .. };
+    var r = ecs::World { .. };
+    configure(a);
+    duel::init(w, 2, 2);
+    combat::step(a, w, r, duel::DASH | 2, duel::DASH | 1);
+    assert(ecs::get(w, 1, duel::POSE).x == duel::RUN && ecs::get(w, 1, duel::POS).x == 299);
+    assert(ecs::get(w, 2, duel::POSE).x == duel::RUN && ecs::get(w, 2, duel::POS).x == 661);
+    combat::step(a, w, r, duel::DASH | 3, 2);
+    assert(ecs::get(w, 1, duel::POS).x == 299 && ecs::get(w, 2, duel::POS).x == 673);
+
+    // From just beyond standing reach, only a forward step connects.
+    for key in [16, 18, 24] {
+        ecs::reset(w);
+        duel::init(w, 2, 2);
+        ecs::put(w, 1, duel::POS, 535, 420);
+        combat::step(a, w, r, key, 0);
+        let pose = ecs::get(w, 1, duel::POSE).x;
+        assert(pose == (if key == 18 { duel::THRUST } else { if key == 24 { duel::SWEEP } else { 2 } }));
+        assert((ecs::get(w, 2, duel::VITAL).x < 100) == (key == 18));
+    }
+    // Sweep catches a sidestep without erasing an existing seal.
+    ecs::reset(w);
+    duel::init(w, 5, 2);
+    ecs::put(w, 1, duel::POS, 580, 474);
+    ecs::put(w, 2, duel::DEBUFF, 0, 12);
+    combat::step(a, w, r, 24, 0);
+    assert(ecs::get(w, 2, duel::DEBUFF).x == 10 && ecs::get(w, 2, duel::DEBUFF).y == 11);
+    for i in 2 { combat::step(a, w, r, 0, 0); }
+    combat::step(a, w, r, 24, 0);
+    assert(ecs::get(w, 1, duel::POS).y == 462 && ecs::get(w, 1, duel::ROUTE).x == 2);
+
+    // Standing attacks pass underneath. Jump attacks meet airborne targets.
+    for key in [16, 24, 48, 544] {
+        ecs::reset(w);
+        duel::init(w, 2, 2);
+        ecs::put(w, 1, duel::POS, 590, 420);
+        ecs::put(w, 2, duel::POSE, 0, 8);
+        combat::step(a, w, r, key, 0);
+        let airborne = (key & 32) != 0;
+        assert((ecs::get(w, 1, duel::POSE).x == duel::AIR_STRIKE) == airborne);
+        assert((ecs::get(w, 2, duel::VITAL).x < 100) == airborne);
+        if airborne {
+            combat::step(a, w, r, 2, 0);
+            assert(ecs::get(w, 1, duel::POS).x == 596);
+        }
+    }
+    print("ok dash, forward thrust, low sweep, air strikes and airborne steering");
+}
+
+fn dash_route(side: i64) {
+    var m = competition::Match { .. };
+    assert(competition::submit(m, 1, 1, 1, 2, duel::STAGES, false, 0, 0) == -1);
+    assert(competition::submit(m, 1, 1, 1, 2, 4, false, 0, 0) == 1);
+    assert(competition::submit(m, 2, 1, 3, 2, 0, true, 0, 0) == 2);
+    assert(competition::submit(m, 1, 2, 0, 2, 4, true, 0, 0) == 1);
+    m.state[2] = 491;
+    assert(competition::advance(m, 2000, simulation) && m.room.arena == 4);
+    let id = side + 1;
+    let rush = duel::DASH | (if side == 0 { 18 } else { 17 });
+    for invalid in [1024 | duel::DASH, 4096] {
+        assert(competition::submit(m, id, 3, 5, 2, 4, false, invalid, 2001) == -1);
+    }
+    for i in 4 {
+        assert(competition::submit(m, id, 3 + i, 5, 2, 4, false, if i == 0 { rush } else { 1024 }, 2002 + i) == id);
+    }
+    // Both keys released before the next sample. The opponent holds guard
+    // after the opener, so any gap between confirmed steps breaks the route.
+    assert(competition::submit(m, id, 7, 0, 2, 4, false, 0, 2010) == id);
+    assert(competition::advance(m, 2050, simulation));
+    let base = 2 + side * 2 * duel::FIELDS;
+    assert(m.state[base + 6] == duel::RUSH && m.state[base + 16] == 1);
+    let first, ok = input::lookup(m.history, 2);
+    assert(ok && (if side == 0 { first.left } else { first.right }) == rush);
+    for i in 10 {
+        let now = 2100 + i * 50;
+        assert(competition::submit(m, 3 - id, 8 + i, 0, 2, 4, false, 128, now) == 3 - id);
+        assert(competition::advance(m, now, simulation));
+    }
+    assert(m.state[base + 14] == 4 && m.state[base + 17] == 14);
+}
+
+fn buffer() {
+    var q = competition::Commands { .. };
+    var state: i64[duel::STATE_SIZE] = [0; duel::STATE_SIZE];
+    competition::enqueue(q, 64, 0);
+    for i in 4 {
+        state[2 + 5] = 4 - i;
+        assert(competition::consume(q, state, 0, i + 1, 0) == (if i == 3 { 64 } else { 0 }));
+    }
+    assert(q.length == 0);
+    state[2 + 9] = 2;
+    competition::enqueue(q, 16, 4);
+    assert(competition::consume(q, state, 0, 5, 0) == 0 && q.length == 0);
+    state[2 + 9] = 1;
+    competition::enqueue(q, 512, 5);
+    assert(competition::consume(q, state, 0, 6, 0) == 0 && q.length == 1);
+    state[2 + 9] = 0;
+    assert(competition::consume(q, state, 0, 7, 0) == 512 && q.length == 0);
+    print("ok cooldown and recovery buffer, both dash routes and fifth stage");
+}
+
 fn main() {
+    footwork();
+    for side in 2 { dash_route(side); }
+    buffer();
     for i in 40 {
         for j in 2 { rapid(i, j, false); rapid(i, j, true); }
     }

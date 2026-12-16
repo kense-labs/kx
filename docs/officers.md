@@ -24,7 +24,7 @@ Finishers add five damage to the special, then apply the listed effect. Times as
 
 The linked volumes identify the historical people. Factions include precursor forces. The coalition groups independent late Han leaders and their followers. The game brings together people from different decades. Special moves, duels, portraits and effects are artistic interpretations.
 
-服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。桌面版使用 40 幅像素头像和独立选将形象。关羽的六种姿势参考了用户提供的实机截图，其余 39 人各有待机、起手、出击和收招四种姿势。选将、绝技、胜利台词均为游戏创作，不作为历史引文。
+服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。桌面版使用 40 幅像素头像和独立选将形象。选将和实战共用同一套人物图，每人有 12 个姿势，覆盖待机、攻防、移动、跳跃、受击和转身。
 
 The clothing palette draws on recorded examples of dark silk, crimson trim and Sun Jian’s red headwear. Specific hues, faces and the combat poses are artistic choices. The [official arcade collection screenshots](https://store.steampowered.com/app/3417140/IGS?l=schinese) informed the emphasis on prominent portraits, gauges, hit flashes and visible combo counters.
 

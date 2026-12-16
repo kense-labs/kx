@@ -1,6 +1,7 @@
 // Integration test with a real native host and a real KRun battle guest.
 import os;
 import net;
+import examples.arena.domain.duel;
 import examples.arena.interfaces.desktop_link;
 
 fn exchange(port: i32, packet: const u8[:], out: u8[>..]&) -> bool {
@@ -68,7 +69,7 @@ fn exercise(port: i32) -> bool {
 }
 
 fn desktop_pair(port: i32) -> bool {
-    var a = link::Client { port: port, id: 101, choice: 12, arena: 2, .. };
+    var a = link::Client { port: port, id: 101, choice: 12, arena: 4, .. };
     var b = link::Client { port: port, id: 102, choice: 10, .. };
     a.address.append("127.0.0.1");
     b.address.append("127.0.0.1");
@@ -84,7 +85,24 @@ fn desktop_pair(port: i32) -> bool {
     if !link::request(b, 0, 0) { return false; }
     // The countdown may have advanced between the two samples.
     if a.state[1] != 1 || b.state[1] != 1 || a.state[5..] != b.state[5..] { return false; }
-    if a.state[21] != a.choice || b.state[39] != b.choice || b.state[3] != 2 { return false; }
+    if a.state[21] != a.choice || b.state[39] != b.choice || b.state[3] != 4 { return false; }
+    // Send movement as a held command and the attack as a tap. The other
+    // seat must see both the dash and its contact in the guest simulation.
+    let start = clock_ns();
+    var tapped = false;
+    var hit = false;
+    while clock_ns() - start < 7000000000 {
+        sleep_ms(25);
+        if !link::request(a, 0, if tapped { 0 } else { duel::DASH | 2 }) { return false; }
+        if !link::request(b, 0, 0) { return false; }
+        if b.state[1] != 2 { continue; }
+        if !tapped && b.state[19] == duel::RUN && b.state[31] - b.state[13] <= 180 {
+            if !link::request(a, 5, duel::DASH | 18) { return false; }
+            tapped = true;
+        }
+        if tapped && b.state[19] == duel::RUSH && b.state[33] < 100 { hit = true; break; }
+    }
+    if !hit { return false; }
     if !link::request(b, 2, 0) || !link::request(a, 0, 0) || a.state[8] != 0 { return false; }
     return link::request(a, 2, 0);
 }
@@ -105,7 +123,7 @@ fn main() {
     let _ = proc_wait(native);
     proc_close(native);
     assert(paired);
-    print("ok desktop clients, selection identity and return to waiting");
+    print("ok desktop clients, selection identity, fifth stage, dash hit and return to waiting");
     let pid = proc_spawn_ex(cmd, "", "", true, "", true, false);
     assert(pid >= 0);
     let passed = exercise(port);

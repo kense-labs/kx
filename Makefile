@@ -31,6 +31,10 @@ check:
 	$(K) check desktop.k
 	$(K) check duel_tests.k
 	$(K) check lan_tests.k
+	$(K) check motion_tests.k
+	$(K) check art_tests.k
+	$(K) check controls_tests.k
+	$(K) check sound_tests.k
 
 demo: all
 	@$(RUN) demo
@@ -38,7 +42,7 @@ demo: all
 run: all
 	@$(RUN)
 
-test: check engine-test duel-test lan-test $(OUT)/tests replay train
+test: check engine-test duel-test motion-test lan-test $(OUT)/tests replay train
 	$(KRUN) run -- $(abspath $(OUT)/tests)
 
 replay: all build/live
@@ -93,12 +97,7 @@ RES := $(APP)/Contents/Resources
 desktop: bundle
 	open -n "$(APP)"
 
-build/voices.stamp: voicebank.k examples/arena/presentation/catalog.k
-	mkdir -p build/voices
-	$(K) run voicebank.k
-	touch $@
-
-bundle: build/voices.stamp build/desktop build/arena $(OUT)/battle
+bundle: build/desktop build/arena $(OUT)/battle
 	mkdir -p "$(APP)/Contents/MacOS" "$(RES)/assets"
 	cp packaging/Game.icns "$(RES)/"
 	mkdir -p "$(RES)/licenses"
@@ -107,8 +106,6 @@ bundle: build/voices.stamp build/desktop build/arena $(OUT)/battle
 	cp packaging/Info.plist "$(APP)/Contents/"
 	cp build/desktop "$(APP)/Contents/MacOS/KXArena"
 	cp assets/*.png "$(RES)/assets/"
-	mkdir -p "$(RES)/voices"
-	cp build/voices/*.wav "$(RES)/voices/"
 	cp build/arena $(OUT)/battle "$(RES)/"
 	cp "$$(command -v $(KRUN))" "$(RES)/krun"
 	cp "$${KRUN_KNIX_BIN:-$$(command -v knix)}" "$(RES)/knix"
@@ -120,8 +117,18 @@ build/desktop: desktop.k $(SOURCES)
 
 .PHONY: desktop-test
 desktop-test: bundle
+	$(K) run controls_tests.k
 	"$(APP)/Contents/MacOS/KXArena" --smoke
 
-.PHONY: desktop-audio-test
+.PHONY: motion-test desktop-audio-test
+motion-test:
+	$(K) run motion_tests.k
+
 desktop-audio-test: bundle
+	$(K) run sound_tests.k
 	"$(APP)/Contents/MacOS/KXArena" --smoke --audio --alternate
+
+.PHONY: art-test
+art-test:
+	mkdir -p build
+	$(K) run art_tests.k

@@ -27,11 +27,13 @@ fn enqueue(q: Commands&, mask: i64, tick: i64) {
 
 fn consume(q: Commands&, state: const i64[:], index: i64, tick: i64, held: i64) -> i64 {
     let base = 2 + index * duel::FIELDS * 2;
-    if tick > q.expires || state[base + 9] > 0 || (held & 384) != 0 { q.length = 0; }
-    if q.length == 0 || state[base + 4] > 1 { return held; }
+    let stun = state[base + 9];
+    if tick > q.expires || stun > 1 || (held & 384) != 0 { q.length = 0; }
+    // Accept a new tap on the last frame of hitstun. Older presses were
+    // cleared at impact and cannot accidentally launch a counterattack.
+    if q.length == 0 || state[base + 4] > 1 || stun > 0 { return held; }
     let mask = q.masks[0];
-    q.length -= 1;
-    for i in q.length { q.masks[i] = q.masks[i+1]; }
+    var result = mask;
     if mask == 1024 {
         // One assisted press requests one input, never a free hit. Re-evaluate
         // facing and route progress at execution, including after a cross-up.
@@ -39,10 +41,18 @@ fn consume(q: Commands&, state: const i64[:], index: i64, tick: i64, held: i64) 
         let step = if state[base + 15] > 1 { state[base + 16] } else { 0 };
         let token = duel::expected(skill, step);
         let enemy = 2 + (1 - index) * duel::FIELDS * 2;
-        if token == 3 { return if state[base] <= state[enemy] { 18 } else { 17 }; }
-        return [16, 512, 0, 24, 64][token - 1];
+        result = [16, 512, if state[base] <= state[enemy] { 18 } else { 17 }, 24, 64][token - 1];
     }
-    return mask;
+    // A special tapped up to 150 ms early fires on its first legal tick.
+    // Don't stall a later, different command behind a cooling skill.
+    let cooldown = state[base + 5];
+    if (result & 64) != 0 && q.length == 1 && cooldown > 1 && cooldown <= 4 {
+        q.masks[0] = result;
+        return held;
+    }
+    q.length -= 1;
+    for i in q.length { q.masks[i] = q.masks[i + 1]; }
+    return result;
 }
 
 root struct Match {
@@ -101,13 +111,14 @@ fn advance<Execute: fn(const i64[:], input::Frame, i64[>..]&) -> bool>(m: Match&
 }
 
 fn submit(m: Match&, client: i64, seq: i64, op: i64, choice: i64, arena: i64, ready: bool, keys: i64, now: i64) -> i64 {
-    if client <= 0 || op < 0 || op > 6 || choice < 0 || choice >= 40 || arena < 0 || arena >= 4 || keys < 0 || (keys > 1023 && !(op == 5 && keys == 1024)) { return -1; }
+    if client <= 0 || op < 0 || op > 6 || choice < 0 || choice >= 40 || arena < 0 || arena >= duel::STAGES || keys < 0 { return -1; }
+    if (keys & ~(1023 | duel::DASH)) != 0 && !(op == 5 && keys == 1024) { return -1; }
     let epoch = m.room.epoch;
     if op == 1 { let _ = session::create(m.room, client, now); }
     if op == 3 { let _ = session::join(m.room, client, now); }
     let slot = session::seat(m.room, client);
     if slot != 0 {
-        let held = if op == 5 { keys & 15 } else { keys };
+        let held = if op == 5 { keys & (15 | duel::DASH) } else { keys };
         let accepted = session::update(m.room, client, seq, now, held, choice, arena, ready && op != 2);
         if accepted && op == 5 && m.room.phase == session::PLAY && (keys & 1648) != 0 {
             if slot == 1 { enqueue(m.first, keys, m.room.tick); }

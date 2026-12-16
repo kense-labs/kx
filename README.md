@@ -4,7 +4,7 @@
 
 KX is a deterministic 2D game engine written in [K](https://github.com/kense-labs/klang). It combines an entity component system (ECS), fixed-step simulation, software rendering and agent policies. [KRun](https://github.com/kense-labs/krun) executes the simulation and test binaries.
 
-Play **三国·风云再起** in a native macOS window. The game has four battlefields, ten officers in each of four factions, single-player practice and two-player LAN duels.
+Play **三国·风云再起** in a native macOS window. The game has six battlefields, ten officers in each of four factions, single-player practice and two-player LAN duels.
 
 ![Guan Yu at Tiger Gate](docs/arena.jpg)
 
@@ -18,22 +18,27 @@ Open **KXArena.app**. The macOS bundle contains its game assets, K host, battle 
 
 Use a trusted LAN with TCP port 18765 available. Each instance hosts one room. If the host leaves, the room closes. Guest departure returns the host to the waiting screen.
 
-[Title screen](docs/title.jpg) · [Officer selection](docs/selection.jpg) · [Move list and sources](docs/officers.md)
+[Title screen](docs/title.jpg) · [Officer selection](docs/selection.jpg) · [Move list and sources](docs/officers.md) · [Arcade controls and playtests](docs/arcade.md)
 
 | Action | Keys |
 | --- | --- |
 | Select faction, officer, battlefield | Q/E, arrows, Tab |
 | Move across or into the screen | WASD or arrows |
+| Sprint | Double-tap and hold left/right, or move while holding Shift |
+| Dash or aerial strike | J or U while running toward the opponent or jumping |
+| Thrust, low sweep | Toward + J, S + J |
 | Light, heavy, special | J, U, L |
 | Jump, guard | K, Space |
 | Enter one assisted combo step | H |
 | Let AI take over | Hold I |
 | Show controls and the current combo | F1 |
-| Full screen, sound, back | F, M, Esc |
+| Full screen, music, master sound, back | F, B, M, Esc |
 
 **Try a combo.** In practice, select Guan Yu and press T. Stand on the same horizontal line within one body length. Tap **J U U L** or tap **H** four times. Each step must land. The special still requires enough spirit and a completed cooldown. Collect the gourd for 25 spirit, the bun for 15 health or the charm for 12 armor.
 
-The selection and combat views use the same officer art. Guan Yu has six distinct poses. The other 39 officers have individual stance, windup, strike and recovery frames. Finishers add effects such as crossing arcs, spear trails and waves of fire. The first build uses macOS Mandarin voices to generate 120 local clips for selection, specials and victories. Run `make desktop-audio-test` to play a match with sound and verify playback progress.
+The desktop game opens in a resizable 1440 × 1080 window and preserves a 4∶3 playfield in full screen. Each fighter has 12 poses and a distinct attack sequence. Each of the six stages has a musical variation. Hit sounds change as the combo builds. All audio plays locally.
+
+![Zhao Yun in the dungeon](docs/dragon.jpg)
 
 ## Build on macOS
 
@@ -45,7 +50,7 @@ cd kx
 make arena
 ```
 
-Use `make bundle` to produce `build/KXArena.app` without opening it. The app is locally signed and has been tested on Apple Silicon. Use `make desktop-test` in a graphical session for a native playthrough. The [desktop entry point](desktop.k) uses K graphics, audio and input. [KRun runs the battle simulation](battle.k).
+Use `make bundle` to produce `build/KXArena.app` without opening it. The app is locally signed and has been tested on Apple Silicon. Use `make desktop-test` in a graphical session for a native playthrough. `make desktop-audio-test` checks the offline mixer and plays a match with sound. `make art-test` renders every finisher, battlefield and roster page to `build/view-*.png`. The [desktop entry point](desktop.k) uses K graphics, audio and input. [KRun runs the battle simulation](battle.k).
 
 ## Engine architecture
 
@@ -69,7 +74,7 @@ The [arena application](examples/arena/application) accepts input and runs a sim
 | `make engine-test` | Import boundaries and engine-only KRun tests |
 | `make duel-test` | All 40 skills, guard, cooldowns, match outcomes, deterministic AI and replay |
 | `make lan-test` | Start a local server, play through two clients, compare results and request a rematch |
-| `make test` | All suites, K checks, learning and replay fixtures |
+| `make test` | Engine, duels, motion, LAN, K checks, learning and replay fixtures |
 | `make -s train` | Train the small Relay grid policy for 80 episodes and evaluate it |
 
 [Relay](examples/relay) is a headless AI regression fixture. It keeps agent observations, action validation and training reproducible without a LAN match. See [the protocol and example trace](docs/relay.md).

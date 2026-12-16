@@ -1,4 +1,3 @@
-import vec;
 // Desktop composition root. The host owns time, admission and simulation.
 // This process owns the native window, audio and unacknowledged key events.
 import gfx;
@@ -7,40 +6,15 @@ import ui;
 import os;
 import net;
 import examples.arena.interfaces.desktop_link;
+import examples.arena.presentation.motion;
+import examples.arena.domain.duel;
 import examples.arena.presentation.screen;
-
 import examples.arena.presentation.sound;
+import examples.arena.interfaces.controls;
 
-fn directions() -> i64 {
-    var bits:i64=0;
-    if gfx::key_down("A")||gfx::key_down("Left") { bits|=1; }
-    if gfx::key_down("D")||gfx::key_down("Right") { bits|=2; }
-    if gfx::key_down("W")||gfx::key_down("Up") { bits|=4; }
-    if gfx::key_down("S")||gfx::key_down("Down") { bits|=8; }
-    if gfx::key_down("Space") {bits|=128;}
-    if gfx::key_down("I") {bits|=256;}
-    return bits;
-}
-
-fn input_events(pending:i64[>..]&, held:i64&) {
-    let keys:const u8[:][13]=["A","D","W","S","Left","Right","Up","Down","J","U","L","K","H"];
-    let bits:i64[13]=[1,2,4,8,1,2,4,8,16,512,64,32,1024];
-    for e in gfx::events() {
-        if e.kind!=gfx::EVENT_KEY||e.repeat {continue;}
-        for i in 13 {
-            if e.scancode!=gfx::scancode(keys[i]) {continue;}
-            if i<8 {
-                if e.down {held|=bits[i];} else {held &= ~bits[i];}
-            } else if e.down && pending.len<4 {pending.push(if i==12 {1024} else {bits[i]|(held&15)});}
-        }
-    }
-    held=directions();
-    if !gfx::focused() {held=0;pending.clear();}
-}
-
-fn send(client:link::Client&,pending:i64[>..]&,held:i64) -> bool {
-    if pending.len==0 {return link::request(client,0,held);}
-    if !link::request(client,5,pending[0]) {return false;}
+fn send(client:link::Client&,pending:i64[>..]&,held:i64,now:i64) -> bool {
+    if pending.len==0 {return link::begin(client,0,held,now);}
+    if !link::begin(client,5,pending[0],now) {return false;}
     for i in 1..pending.len {pending[i-1]=pending[i];}
     pending.resize(pending.len-1,0);
     true
@@ -53,14 +27,14 @@ fn main(){
     let dir=resource_dir();
     assert(chdir(dir));
     assert(setenv("KRUN_KNIX_BIN",str(dir,"knix")));
-    if !gfx::open("三国 · 风云再起",960,720){print(gfx::error());return;}
+    if !gfx::open("三国 · 风云再起",1440,1080,gfx::WINDOW_RESIZABLE){print(gfx::error());return;}
     defer gfx::close();
     screen::init();
     sound::init();
     defer sound::close();
     var client=link::Client {..};
     if smoke {client.port=19865;sound::enabled=argv.len>2&&argv[2]=="--audio";}
-    if alternate {client.choice=10;}
+    if alternate {client.choice=10;client.arena=4;}
     sound::play(4);
     defer link::disconnect(client);
     var local:u8[>..]=[];
@@ -75,19 +49,22 @@ fn main(){
     var tick:i64= -1;
     var pos:i64[4]=[0;4];
     var previous=pos;
-    var prior:i64[6]=[0;6];
+    var actors:motion::Track[2]=[motion::Track{..};2];
+    var ending:i64=0;
     var held:i64=0;
     var pending:i64[>..]=[];
     var moved:i64=0;
     var shook:i64=0;
-    var spoken:i64= -1;
+    var moveName:i64= -1;
+    var finishing=false;
     var until:i64=0;
     var frame:i64=0;
-    var selected:i64=0;
     var shot:i64=0;
     var combo_sent=false;
     var finisher=false;
     var heard=false;
+    var playFrames:i64=0;
+    var playStart:i64=0;
     let begin=clock_ns()/1000000;
     while gfx::frame(){
         let now=clock_ns()/1000000;
@@ -105,6 +82,7 @@ fn main(){
         if gfx::key_pressed("F1") {help= !help;}
         let click= !help && gfx::mouse_pressed(1);
         let confirm= !help && gfx::key_pressed("Return");
+        if gfx::key_pressed("B"){sound::music= !sound::music;}
         if gfx::key_pressed("M"){sound::enabled= !sound::enabled;sound::silence();sound::play(0);}
         if gfx::key_pressed("F"){let _=gfx::set_fullscreen(!gfx::fullscreen());}
         if gfx::key_pressed("Escape"){
@@ -139,11 +117,15 @@ fn main(){
             }
             if go {
                 failed= !link::enter(client,cursor!=2,cursor==0);
-                if !failed {editing=false;next=0;last=now;result_seen=false;selected=now+150;tick= -1;}
+                if !failed {editing=false;next=0;last=now;result_seen=false;tick= -1;}
             }
         }
         if smoke && frame==12 {assert(link::request(client,6,0));}
         if client.state.len>0 {
+            if link::poll(client,now)==1 {last=now;}
+            if client.state[0]==0 || now-last>2200 {
+                link::disconnect(client);failed=true;pending.clear();sound::silence();continue;
+            }
             let phase=client.state[1];
             let slot=client.state[0];
             if slot==2 {client.arena=client.state[3];}
@@ -151,7 +133,7 @@ fn main(){
                 let _=link::request(client,6,0);
             }
             if phase==0 && client.state[8]==0 {client.ready=false;}
-            if phase==3 && !result_seen && (confirm||click) {result_seen=true;client.ready=false;}
+            if phase==3 && !result_seen && now-ending>=620 && (confirm||click) {result_seen=true;client.ready=false;sound::silence();}
             else if (phase==0||result_seen) && client.state[8]==1 {
                 let old=client.choice;
                 if !client.ready && !help {
@@ -163,10 +145,9 @@ fn main(){
                     if gfx::key_pressed("Q"){client.choice=(old+30)%40;}
                     if gfx::key_pressed("E"){client.choice=(old+10)%40;}
                     if click && mx>=261 && mx<673 && my<60 {client.choice=(mx-261)/103*10+old%10;}
-                    if click && mx>=0 && mx<960 && my>=60 && my<614 {client.choice=old/10*10+mx/192+(my-60)/277*5;}
-                    if slot==1 && (gfx::key_pressed("Tab")||(click&&mx>=340&&mx<620&&my>=614&&my<680)){client.arena=(client.arena+1)%4;}
-                    if old!=client.choice {selected=now+210;sound::play(0);next=0;}
-                    if selected>0&&selected<=now {sound::say(client.choice);selected=0;}
+                    if click && mx>=0 && mx<960 && my>=60 && my<614 {client.choice=old/10*10+duel::clamp((mx-19)/184,0,4)+(my-60)/277*5;}
+                    if slot==1 && (gfx::key_pressed("Tab")||(click&&mx>=340&&mx<620&&my>=614&&my<680)){client.arena=(client.arena+1)%duel::STAGES;}
+                    if old!=client.choice {sound::play(0);next=0;}
                 }
                 if confirm||(click&&mx>=33&&mx<253&&my>=614&&my<710)||(smoke&&frame==28) {
                     client.ready= !client.ready;
@@ -174,24 +155,24 @@ fn main(){
                 }
             }
             if phase==2 {
-                if !smoke {input_events(pending,held);}
+                if !smoke {controls::input_events(pending,held,now);}
                 if smoke {
+                    if playStart==0 {playStart=now;}
+                    playFrames+=1;
                     let gap=duel_distance(client.state[13],client.state[31]);
                     held=0;
-                    if !combo_sent && gap>115 {held=2;}
+                    if !combo_sent && gap>115 {held=if gap>190 {2|duel::DASH} else {2};}
                     else if !combo_sent {
                         if alternate {pending.append([16,16,18,64]);}
                         else {pending.append([16,512,512,64]);}
                         combo_sent=true;
                     } else if finisher {held=256;}
                 }
-            } else {pending.clear();held=0;}
-            if now>=next||pending.len>0 {
-                if send(client,pending,held) {
-                    last=now;
-                    next=now+(if phase==2 {15} else {58});
-                    if client.state[0]==0 {link::disconnect(client);failed=true;continue;}
-                } else if now-last>2200 {link::disconnect(client);failed=true;continue;}
+            } else {pending.clear();held=0;controls::reset();}
+            if client.inflight==0 && (now>=next||pending.len>0) {
+                if send(client,pending,held,now) {
+                    next=now+(if phase==2 {13} else {52});
+                } else {next=now+40;}
             }
             if client.state[1]==1||client.state[1]==2 {result_seen=false;client.ready=false;}
         }
@@ -200,6 +181,7 @@ fn main(){
         ui::input_begin(c);ui::input_end(c);
         if ui::begin(c,"arena",screen::bounds(-5,-5,970,730),ui::WINDOW_NO_SCROLLBAR) {
             let s=client.state[..];
+            sound::frame(s);
             if s.len==0 {screen::start(cursor,client.address,editing,failed);}
             else if s[8]==0 {screen::wait_room(local);}
             else if s[1]==0||result_seen {
@@ -210,46 +192,33 @@ fn main(){
                     let reset=tick<0 || s[11]<tick;
                     tick=s[11];moved=now;previous=pos;
                     if reset {
-                        spoken= -1;sound::play(4);
-                        if selected>0 {sound::say(client.choice);selected=0;}
+                        moveName= -1;ending=0;sound::play(4);
                     }
                     for i in 2 {
                         let k=13+18*i;
                         pos[i*2]=s[k];pos[i*2+1]=s[k+1]*4/3;
-                        if reset || duel_distance(pos[2*i],previous[2*i])>60 {previous[2*i]=pos[2*i];previous[2*i+1]=pos[2*i+1];}
+                        if reset || s[k+6]==5 || duel_distance(pos[2*i],previous[2*i])>60 {previous[2*i]=pos[2*i];previous[2*i+1]=pos[2*i+1];}
                         let mode=s[k+6];
                         let n=s[k+8];
-                        if !reset && s[k+2]<prior[i*3] {
-                            let heavy=prior[i*3]-s[k+2]>10;
-                            sound::play(if mode==4 {3} else {if heavy {2} else {1}});
-                            shook=now+(if heavy {115} else {55});
+                        let loss=actors[i].hp-s[k+2];
+                        let strike=motion::sample(actors[i],s[k..k+18],now,reset);
+                        if !reset && loss>0 {
+                            shook=now+(if loss>10 {96} else {44});
                         }
-                        let attack=mode==2||mode==3||mode==6;
-                        let strike=attack && (mode!=prior[i*3+1]||s[k+4]>prior[i*3+2]);
-                        if reset||mode==5||mode==4 {screen::action[i]=0;}
-                        if !reset && strike {
-                            screen::started[i]=now;
-                            screen::action[i]=mode;
-                            if mode!=3 {sound::play(if mode==2 {6} else {7});}
-                        }
-                        prior[i*3+2]=s[k+4];
                         if !reset && strike && mode==3 {
-                            sound::play(if s[k+17]>0 {8} else {5});
-                            sound::say(40+n);
-                            spoken=n;until=now+1100;
+                            finishing=s[k+17]>0;
+                            moveName=n;until=now+1100;
                         }
-                        prior[i*3]=s[k+2];prior[i*3+1]=mode;
                     }
-                    if s[1]==3 && s[12]!=3 {
-                        let n=if s[12]==1 {s[21]} else {s[39]};
-                        sound::say(80+n);
-                    }
+                    if s[1]==3 {ending=now;}
                 }
                 let t=if now-moved>=50 {50} else {now-moved};
                 var xy=pos;
                 for j in 4 {xy[j]=previous[j]+(pos[j]-previous[j])*t/50;}
-                let shake=if now<shook {frame%2*8-4} else {0};
-                screen::battle(s,xy[0],xy[1],xy[2],xy[3],now,shake,if now<until {spoken} else {-1});
+                for i in 2 {xy[2*i]+=motion::offset(actors[i],now);}
+                let shake=if now<shook {((shook-now)/12%2*2-1)*(shook-now+17)/18} else {0};
+                // Keep the announced move stable after the hit flash expires.
+                screen::battle(s,actors,xy,now,t,shake,if now<until {moveName} else {-1},now-ending,finishing);
             }
             if help {
                 let fighting=s.len>0&&s[1]==2;
@@ -262,17 +231,18 @@ fn main(){
         gfx::begin_screen(float4 {0.0,0.0,0.0,1.0});gfx::end_pass();
         ui::render(c);ui::clear(c);
         if smoke {
-            if sound::enabled && audio::voice_position(sound::voice)>0.05 {heard=true;}
+            if sound::enabled && audio::voice_position(sound::track)>0.05 {heard=true;}
             if tick>=0 && client.state[30]>0 {finisher=true;}
-            if frame==4 || frame==23 || (tick>=4&&shot==2) || (finisher&&shot==3&&now-screen::started[0]>=80) || (client.state.len>0&&client.state[1]==3) {
+            if frame==4 || frame==23 || (tick>=4&&shot==2) || (finisher&&shot==3&&now-actors[0].at>=80) || (client.state.len>0&&client.state[1]==3&&now-ending>=650) {
                 assert(gfx::screenshot(str("/tmp/kx-screen-",shot,".png")));
                 shot+=1;
                 if shot==5 {
                     assert(finisher);
                     if sound::enabled {
-                        print("Audio effects ",sound::played,", spoken lines ",sound::spoken,", voice advanced ",heard);
-                        assert(heard && sound::played>=8 && sound::spoken>=3);
+                        print("Audio effects ",sound::played,", soundtrack advanced ",heard);
+                        assert(heard && sound::played>=8);
                     }
+                    if playStart>0 {print("render frames ",playFrames,", gameplay ms ",ending-playStart);}
                     print("desktop smoke passed, buffered ",if alternate {"J J forward-J L"} else {"J U U L"});
                     break;
                 }

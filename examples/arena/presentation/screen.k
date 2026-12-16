@@ -6,6 +6,7 @@ import std;
 import math;
 import examples.arena.presentation.catalog;
 import examples.arena.domain.duel;
+import examples.arena.presentation.motion;
 
 let gold = ui::rgb(255,217,72);
 let white = ui::rgb(255,249,222);
@@ -13,11 +14,11 @@ let jade = ui::rgb(119,255,231);
 let red = ui::rgb(255,125,84);
 let ink = ui::rgba(7,5,27,221);
 let factions: const u8[:][4] = ["魏","蜀","吴","群雄"];
-let maps: const u8[:][4] = ["虎牢关","官渡","长坂坡","赤壁"];
+let maps: const u8[:][duel::STAGES] = ["虎牢关","官渡","长坂坡","赤壁","青砖地牢","铜雀台"];
 let choices: const u8[:][3] = ["单人切磋","创建房间","加入房间"];
 var c: ui::Context = ui::Context { 0 };
 var fonts: ui::Font[3] = [ui::Font { 0 }; 3];
-var art: gfx::Texture[16] = [gfx::Texture { 0 }; 16];
+var art: gfx::Texture[36] = [gfx::Texture { 0 }; 36];
 
 fn init() {
     let atlas = ui::create_font_atlas();
@@ -30,7 +31,7 @@ fn init() {
         let count=(bytes[off+4] as i64)*256+bytes[off+5];
         for j in 12+count*16 { bytes[j]=bytes[off+j]; }
     }
-    // Bake only characters used by the interface, including dialogue.
+    // Bake only characters used by the interface, including move names.
     var ranges:u32[>..]=[32,126];
     var used:bool[65536]=[false;65536];
     var glyphs:u8[>..]=[];
@@ -48,10 +49,16 @@ fn init() {
     fonts[0]=ui::add_font_from_memory(atlas,bytes,20.0,ui::FontConfig {},ranges);
     fonts[1]=ui::add_font_from_memory(atlas,bytes,31.0,ui::FontConfig {},ranges);
     fonts[2]=ui::add_font_from_memory(atlas,bytes,57.0,ui::FontConfig {},[32,126]);
-    assert(ui::bake(atlas));
+    assert(ui::bake(atlas,2.0));
     c=ui::create_context(fonts[0]);
-    let files: const u8[:][16] = ["title","clouds","room","stages","guan","guan-r","faces-a","faces-b","fighters-0","fighters-1","fighters-2","fighters-3","fighters-4","fighters-5","fighters-6","fighters-7"];
-    for i in 16 {
+    let files:const u8[:][36]=[
+        "title","clouds","room","supplies","azure","emerald","faces-a","faces-b",
+        "cast-0","cast-1","cast-2","cast-3","cast-4","cast-5","cast-6","cast-7",
+        "cast-8","cast-9","cast-10","cast-11","cast-12","cast-13","cast-14","cast-15",
+        "cast-16","cast-17","cast-18",
+        "stage0","stage1","stage2","stage3","stage4","stage5","azure-face","brush","impact",
+    ];
+    for i in files.len {
         art[i]=gfx::load_texture(str("assets/",files[i],".png"),0);
         assert(art[i].id!=0);
     }
@@ -112,27 +119,29 @@ fn wait_room(ip:const u8[:]) {
     label(480,425,"输入上方地址即可开始选将",white);
     label(480,534,"Esc 解散房间",gold);
 }
-fn figure(n:i64,x:i64,foot:i64,h:i64,dir:i64,pose:i64,flashing:bool) {
-    let left:bool[40]=[true,false,false,false,false,false,false,false,false,true,
-        false,true,false,true,false,true,false,false,false,true,
-        true,false,false,false,false,false,false,true,false,true,
-        false,true,false,true,false,true,false,false,true,false];
+// Three rows per fighter, with the left-facing frames in reverse order.
+// Two larger characters have dedicated sheets outside the paired roster.
+fn figure(n:i64,x:i64,foot:i64,h:i64,dir:i64,pose:i64,tint:ui::Color) {
+    let left:bool[40]=[false,true,false,true,true,false,false,true,false,true,
+        false,true,false,true,true,false,true,false,true,true,
+        false,false,true,false,true,true,false,true,false,true,
+        false,true,false,true,true,false,false,true,false,true];
     let mirror=dir<0 || (dir==0 && left[n]);
-    let tint=if flashing {ui::rgba(255,164,112,255)} else {ui::rgb(255,255,255)};
-    if n==12 {
-        let widths:i64[6]=[173,244,285,244,171,231];
-        let heights:i64[6]=[202,158,140,173,206,174];
-        let w=widths[pose]*h/202;
-        let height=heights[pose]*h/202;
-        let sx=if mirror {960-pose%3*320-widths[pose]} else {pose%3*320};
-        let img=ui::subimage_id(art[if mirror {5} else {4}].id,960,640,ui::rect(sx,pose/3*320,widths[pose],heights[pose]));
-        let shift=if pose==2 {dir*w/9} else {0};
-        ui::draw_image(c,bounds(x+shift-w/2,foot-height,w,height),img,tint);
+    let col=if mirror {7-pose%4} else {pose%4};
+    let offset:i64[12]=[0,-5,28,12,5,3,0,-8,0,5,12,6];
+    let cx=x+dir*offset[pose];
+    if n==10||n==12 {
+        let w=h*512/298;
+        let height=h*416/298;
+        let img=ui::subimage_id(art[if n==10 {4} else {5}].id,4096,1248,ui::rect(col*512,pose/4*416,512,416));
+        ui::draw_image(c,bounds(cx-w/2,foot-height+2,w,height),img,tint);
     } else {
-        let col=if mirror {7-pose} else {pose};
-        let img=ui::subimage_id(art[8+n/5].id,2048,960,ui::rect(col*256,n%5*192,256,192));
-        let shift=if pose>=2 {dir*24} else {0};
-        ui::draw_image(c,bounds(x+shift-h*2/3,foot-h+3,h*4/3,h),img,tint);
+        let index=if n<10 {n} else {if n==11 {10} else {n-2}};
+        let row=index%2*3+pose/4;
+        let img=ui::subimage_id(art[8+index/2].id,2752,1584,ui::rect(col*344,row*264,344,264));
+        let w=h*344/220;
+        let height=h*264/220;
+        ui::draw_image(c,bounds(cx-w/2,foot-height+3,w,height),img,tint);
     }
 }
 fn route(x:i64,y:i64,n:i64,progress:i64) {
@@ -161,7 +170,9 @@ fn select(s:const i64[:],choice:i64,map:i64,ready:bool,now:i64) {
         let focus=id==choice;
         let selected=focus||id==other;
         shadow(x,y);
-        figure(id,x,y,if selected {188} else {153},0,0,false);
+        let idle=if focus&&ready {8} else {0};
+        let size=if selected {if motion::hero(id) {160} else {173}} else {141};
+        figure(id,x,y,size,0,idle,ui::rgb(255,255,255));
         if selected {
             let marker=if focus&&other==choice {"1P 2P"} else {if focus==(s[0]==1) {"1P"} else {"2P"}};
             label(x,y+6+((sin(now/130.0)*3.0) as! i64),marker,if marker=="2P" {jade} else {gold},1);
@@ -185,20 +196,22 @@ fn guide(n:i64,step:i64) {
     label(480,199,"方向键 / WASD  移动     Q / E  换阵营     Tab  换战场",white);
     label(480,239,"J  轻击      U  重击      L  绝技      K  跳跃      空格  防御",white);
     label(480,279,"H  逐段连招      前J  朝对手 + J      下J  S + J",white);
-    label(480,319,"T  切换木桩（单人）      I  按住托管",white);
+    label(480,317,"双击左右或按住 Shift 疾跑      跑动或跳起后按 J / U",white);
+    label(480,352,"T  切换木桩（单人）      I  按住托管",white);
     if n>=0 {
-        label(480,377,str(catalog::name[n],"    ",catalog::move[n],"    ",catalog::finish[n]),gold,1);
-        route(364,434,n,step);
+        label(480,396,str(catalog::name[n],"    ",catalog::move[n],"    ",catalog::finish[n]),gold,1);
+        route(364,447,n,step);
     }
-    label(480,498,"F  全屏      M  声音      Esc  返回",white);
+    label(480,498,"F  全屏     B  配乐     M  总声音     Esc  返回",white);
     label(480,548,"F1  关闭说明    对战继续计时",jade);
 }
 
 fn shadow(x:i64,y:i64) {
-    for i in 7 {
-        let r=52-i*i;
-        box(x-r,y+i,r*2,1,ui::rgba(8,2,22,155));
-        box(x-r,y-i,r*2,1,ui::rgba(8,2,22,155));
+    for i in 19 {
+        let t=i-9;
+        let w=(sqrt(100.0-t*t)*6.4) as! i64;
+        box(x-w,y+t,w*2,1,ui::rgba(6,2,10,111));
+        if i>2&&i<17 {box(x-w+9,y+t,w*2-18,1,ui::rgba(6,2,10,89));}
     }
 }
 let faces:i64[40]=[16,17,18,19,0,1,2,20,21,3,22,23,4,24,25,7,6,26,27,5,28,11,29,30,31,8,9,32,33,10,15,12,34,35,36,37,13,38,39,14];
@@ -213,7 +226,7 @@ fn hud(d:const i64[:],side:i64) {
     let ix=if side==0 {14} else {896};
     let left=if side==0 {69} else {639};
     box(ix-2,12,54,54,gold);
-    ui::draw_image(c,bounds(ix,14,50,50),icon,white);
+    ui::draw_image(c,bounds(ix,14,50,50),if n==10 {ui::texture_image(art[33])} else {icon},white);
     label(left+(if side==0 {15} else {237}),8,if side==0 {"1P"} else {"2P"},tint);
     label(left+(if side==0 {76} else {176}),8,catalog::name[n],gold);
     for j in 2 {
@@ -224,11 +237,20 @@ fn hud(d:const i64[:],side:i64) {
         let bar=d[2+j]*width/100;
         let edge=if side==0 {origin} else {origin+width-bar};
         box(origin-4,y-4,width+8,h+8,ink);
-        box(origin-2,y-2,width+4,h+4,gold);
+        let ready=d[5]==0&&d[13]==0&&d[3]>=duel::skill(n).cost;
+        box(origin-2,y-2,width+4,h+4,if j==1&&ready {jade} else {gold});
         box(origin,y,width,h,ui::rgb(116,22,35));
         box(edge,y,bar,h,if j==0 {ui::rgb(68,177,17)} else {ui::rgb(55,137,242)});
         box(edge,y,bar,4,if j==0 {ui::rgb(202,255,87)} else {jade});
         box(edge,y+h-2,bar,2,ui::rgba(11,23,28,120));
+        if j==1 {
+            let cost=duel::skill(n).cost*width/100;
+            box(origin+(if side==0 {cost} else {width-cost}),y-1,2,h+2,white);
+            if d[5]>0 {
+                let locked=width*d[5]/duel::skill(n).cooldown;
+                box(if side==0 {origin} else {origin+width-locked},y,locked,h,ui::rgba(14,15,38,181));
+            }
+        }
     }
 }
 // Tapered streaks share the arena coordinates and follow the local attack clock.
@@ -264,6 +286,14 @@ fn burst(x:i64,y:i64,r:i64,count:i64,color:ui::Color) {
     }
 }
 
+// Local timing deliberately leaves the center of a hit visible.
+fn effect(row:i64,frame:i64,x:i64,y:i64,w:i64,h:i64,mirror:bool,tint:ui::Color) {
+    if frame<0||frame>3 {return;}
+    let col=if mirror {7-frame} else {frame};
+    let img=ui::subimage_id(art[35].id,2496,1248,ui::rect(col*312,row*312,312,312));
+    ui::draw_image(c,bounds(x-w/2,y-h/2,w,h),img,tint);
+}
+
 fn special(n:i64,x:i64,y:i64,dir:i64,age:i64,finish:bool) {
     let s=duel::skill(n);
     let colors:ui::Color[4]=[ui::rgb(84,148,255),ui::rgb(14,221,196),ui::rgb(255,86,26),ui::rgb(201,88,255)];
@@ -272,30 +302,37 @@ fn special(n:i64,x:i64,y:i64,dir:i64,age:i64,finish:bool) {
     let cx=x+dir*span;
     let cy=y-92;
     let style=if n==25 {4} else {s.style};
-    if age<65 {
-        burst(x+dir*40,cy,80-age,10,color);
+    if age<35 {
+        burst(x+dir*40,cy,60-age,10,color);
         return;
     }
-    let t=age-65;
-    let size=if finish {14} else {8};
+    let t=age-35;
+    let size=if finish {11} else {6};
+    if style==4 && n>=20 && n<30 {
+        // Huang Gai starts close, Lu Xun starts behind the target, and
+        // Zhou Yu rolls the front across the whole lane.
+        for i in 4 {
+            let slot=if n==21 {3-i} else {i};
+            let elapsed=t-i*(if n==25 {36} else {26});
+            let px=x+dir*(52+slot*(span-52)/3);
+            let h=if n==24 {152} else {120+slot*24};
+            if elapsed>=0 {effect(0,elapsed/57,px,y-h/2,112,h,dir<0,white);}
+        }
+    } else if style==8 || n==17 || n==30 || n==36 {
+        effect(2,t/62,cx,y-156,181,289,dir<0,white);
+        if finish && t>81 {effect(2,(t-81)/61,cx-dir*62,y-114,116,221,dir>0,white);}
+    }
     if t<245 {
-        if style==1||style==3 {
-            // A staggered fan of thrusts or a descending volley.
+        if style==1||style==3||style==4&&(n<20||n>=30) {
+            // Stagger the points in the fan. A volley descends across lanes.
             for i in 5 {
+                let elapsed=t-i*21;
+                if elapsed<0||elapsed>150 {continue;}
                 let k=(i+2)%5-2;
-                let offset=if style==1 {k*22} else {k*30-88};
-                let start=x+dir*(45+t/5+i*6);
-                let end=cx+dir*(t/4+32-i*5);
-                streak(start,cy+offset,end,cy+k*9,size/(i+3)+1,color);
-            }
-        } else if style==4 {
-            for i in 11 {
-                let px=x+dir*(30+i*(span-30)/10);
-                let h=(13+(i*37+t/2)%96)*(245-t)/135;
-                let base=y-12-(i*17)%32;
-                ui::fill_triangle(c,ox+px-18,oy+base,ox+px+18,oy+base,ox+px+dir*(h/3),oy+base-h,color);
-                ui::fill_triangle(c,ox+px-8,oy+base,ox+px+8,oy+base,ox+px+dir*(h/5),oy+base-h*2/3,gold);
-                box(px+dir*(h/3),base-h-12,5,8,white);
+                let offset=if style==1 {k*23} else {k*30-124};
+                let start=x+dir*(56+elapsed/3+i*3);
+                let end=cx+dir*(elapsed/4+27-i*5);
+                if dir*(end-start)>0 {streak(start,cy+offset,end,cy+k*9,size/(i+4)+1,color);}
             }
         } else if style==5||style==0 {
             let r=40+t/4;
@@ -309,118 +346,191 @@ fn special(n:i64,x:i64,y:i64,dir:i64,age:i64,finish:bool) {
                     ui::stroke_line(c,ox+cx+dx,oy+cy+dy,ox+cx+((cos(b)*r) as! i64),oy+cy+((sin(b)*r) as! i64),2.0,gold);
                 } else {streak(cx+dx,cy+dy,cx+dx*4/3,cy+dy*4/3,3,color);}
             }
-        } else if style==6||style==8 {
-            let sign=if style==6 {1} else {-1};
+        } else if style==6 {
             for i in 5 {
                 let dx=(i-2)*25;
                 let dy=(i-2)*(i-2)*23;
-                streak(cx+dx,cy+sign*91,cx+dx+dir*32,cy+sign*(dy-134-t/5),size/2,color);
+                streak(cx+dx,cy+91,cx+dx+dir*32,cy+dy-134-t/5,size/2,color);
             }
-        } else {
-            crescent(x,y,dir,span,t/3,style==7,color,size);
-            if finish||style==9 {crescent(x,y,dir,span-22,t/4,style!=7,color,6);}
+        } else if style==2||style==7||style==9 {
+            let reverse=style==7;
+            effect(1,t/62,x+dir*(span-84),y-119,227,233,dir>0,white);
+            if finish && t>62 {
+                crescent(x,y,dir,span-14,(t-62)/3,!reverse,color,5);
+            }
         }
     }
-    if finish && t<330 {
-        burst(cx,cy,48+t/2,24,if t<140 {gold} else {color});
-        if t<100 {
-            for i in 4 {
-                let dx=if i%2==0 {1} else {-1};
-                let dy=if i<2 {1} else {-1};
-                ui::fill_triangle(c,ox+cx-9,oy+cy,ox+cx+9,oy+cy,ox+cx+dx*(68-t/2),oy+cy+dy*(55-t/2),gold);
-            }
-        }
+    if finish && t<265 {
+        burst(cx,cy,41+t/2,14,if t<125 {gold} else {color});
     }
 }
 
-// Use render time between authoritative ticks, including consecutive light hits.
-var started:i64[2]=[-1000,-1000];
-var action:i64[2]=[0,0];
-fn fighter(d:const i64[:],other:const i64[:],side:i64,x:i64,y:i64,t:i64) {
+// The approach trail is behind the body. It disappears at contact.
+fn trail(n:i64,x:i64,y:i64,h:i64,dir:i64,pose:i64,step:i64) {
+    for i in 2 {
+        let d=2-i;
+        figure(n,x-dir*d*step,y,h,dir,pose,if d==1 {ui::rgba(133,235,255,72)} else {ui::rgba(111,187,255,38)});
+    }
+}
+
+fn fighter(d:const i64[:],other:const i64[:],a:const motion::Track&,x:i64,y:i64,now:i64,blend:i64) {
     let n=d[8];
     let dir=if d[0]<other[0] {1} else {-1};
     let mode=d[6];
-    let kind=action[side];
-    let elapsed=t-started[side];
-    let duration=if kind==3 {350} else {if kind==6 {210} else {160}};
-    let attack=kind!=0 && elapsed<duration;
-    let height=if catalog::role[n]=="titan" {201} else {182};
-    let foot=y-d[7]*(14-d[7])*2;
-    shadow(x,y);
-    var pose:i64=0;
-    if attack {
-        pose=if elapsed<duration/5 {1} else {if elapsed<duration*2/3 {2} else {3}};
-        if n==12 && pose==1 {pose=4;}
-    } else if n==12 && (mode==1||mode==4||mode==5) {pose=mode;}
-    let lunge=if attack {if pose==2 {dir*13} else {if pose==3 {dir*6} else {-dir*8}}} else {0};
-    figure(n,x+lunge,foot,height,dir,pose,mode==5&&d[9]>0);
-    if mode==4 {ui::stroke_circle(c,bounds(x-63,foot-149,126,126),3.0,jade);}
-    if kind==3 && elapsed<400 {
-        special(n,x,foot,dir,elapsed,d[17]>0);
-    } else if attack && pose==2 {
-        let chain=d[16];
-        let span=if n==12 {165} else {132};
-        let color=if kind==6 {ui::rgb(255,140,32)} else {ui::rgb(46,190,255)};
-        crescent(x,foot,dir,span,elapsed*85/duration,chain==2,color,if kind==6 {10} else {5});
-        if chain>=2 {burst(x+dir*span,foot-94,elapsed/2+22,chain*4,color);}
-    }
-    if mode==5 && d[9]>0 && d[2]>0 {
-        for i in 8 {
-            let angle=i*0.785+t/200.0;
-            let len=if i%2==0 {34} else {19};
-            let dx=(cos(angle)*len) as! i64;
-            let dy=(sin(angle)*len) as! i64;
-            ui::fill_triangle(c,ox+x-6,oy+foot-101,ox+x+6,oy+foot-91,ox+x+dx,oy+foot-96+dy,if i%2==0 {gold} else {white});
+    let kind=a.move;
+    let age=now-a.at;
+    let active=age<motion::duration(kind)&&mode!=5;
+    let role=catalog::role[n];
+    let height=(if role=="titan" {190} else {if role=="sage" {165} else {176}})+(y-560)/14;
+    let jump=a.from+(a.height-a.from)*blend/50;
+    let foot=y-jump;
+    let pose=motion::pose(a,n,now);
+    let hit=now-a.hit;
+    let flash=hit<82 && mode==5;
+    let running=mode==duel::RUN;
+    let lunging=active&&(kind==duel::RUSH||kind==duel::THRUST||kind==3);
+    let reach=if active && pose==2 {10} else {0};
+    let recoil=if mode==5 {duel::clamp(100-hit,0,100)/7} else {0};
+    let center=x+dir*(reach-recoil);
+    if running|| (lunging&&age<120) {
+        trail(n,center,foot,height,dir,pose,if running {14} else {25});
+        for i in 5 {
+            let u=(now/4+31*i)%70;
+            let px=x-dir*(44+u);
+            let py=y-3-(i+3)*u/22;
+            box(px,py,5+i,3,ui::rgba(246,219,158,122));
         }
-        ui::fill_circle(c,bounds(x-12,foot-108,24,24),white);
+    }
+    figure(n,center,foot,height,dir,pose,if flash {ui::rgb(255,161,111)} else {ui::rgb(255,255,255)});
+    if mode==4 && hit<165 {
+        burst(x+dir*54,foot-98,29+hit/4,10,jade);
+    }
+    if kind==3 && age<405 {
+        special(n,x,foot,dir,age,d[17]>0);
+    } else if active && age>=25 && age<130 {
+        let color=if kind==6 {ui::rgb(255,152,40)} else {ui::rgb(68,204,255)};
+        let span=if n==12 {160} else {134};
+        if kind==duel::SWEEP {
+            for i in 2 {
+                streak(x+dir*26,foot-16-i*13,x+dir*(116+age/3),foot-28+i*6,2,color);
+            }
+        } else if kind==duel::AIR_STRIKE {
+            streak(x+dir*55,foot-143,x+dir*(96+age/4),foot+6,3,color);
+        } else if kind==duel::THRUST||kind==duel::RUSH||role=="rider"&&kind==2 {
+            for i in 3 {
+                streak(x+dir*(52+age/4),foot-77-i*15,x+dir*(span+age/5-i*7),foot-91,2,color);
+            }
+        } else if kind==6 {
+            effect(1,(age-25)/29,x+dir*70,foot-111,205,212,dir>0,white);
+        } else {
+            crescent(x,foot,dir,span,age*2/3,a.chain==2,color,4);
+        }
     }
     if d[14]>1 && d[15]>0 {
-        let lift=if d[17]>0 {120} else {84};
-        label(duel::clamp(x,82,878),foot-height-lift,str(d[14]," HIT"),gold,if d[17]>0 {2} else {1});
+        let lift=if d[17]>0 {116} else {79};
+        label(duel::clamp(x-dir*26,82,878),foot-height-lift,str(d[14]," HIT"),gold,if d[17]>0 {2} else {1});
     }
 }
-fn pickup(s:const i64[:]) {
+
+fn spark(x:i64,y:i64,age:i64,heavy:bool) {
+    let size=if heavy {140} else {99};
+    effect(3,age/38,x,y,size,size,false,white);
+}
+
+fn pickup(s:const i64[:],now:i64) {
     let item=s[49];
     if item==0 || s[50]!=0 {return;}
     let x=s[51];
     let y=s[52]*4/3;
-
-    shadow(x,y);
-    let tint=if item==1 {gold} else {if item==2 {white} else {jade}};
-    ui::fill_circle(c,bounds(x-21,y-48,42,42),ink);
-    ui::fill_circle(c,bounds(x-18,y-45,36,36),tint);
-    if item==1 {
-        ui::fill_circle(c,bounds(x-12,y-62,24,24),gold);
-        box(x-10,y-66,20,7,red); box(x-14,y-45,28,6,red);
+    let bob=(sin(now/193.0)*4.0) as! i64;
+    for i in 7 {
+        let w=21-(3-i)*(3-i);
+        box(x-w,y-3+i,2*w,1,ui::rgba(4,3,7,133));
     }
-    if item==3 {label(x+4,y-39,"甲",gold);}
-    box(x-10,y-38,5,6,white);
-
+    let icon=ui::subimage_id(art[3].id,480,160,ui::rect((item-1)*160,0,160,160));
+    ui::draw_image(c,bounds(x-26,y-62+bob,52,52),icon,white);
 }
-fn battle(s:const i64[:],x1:i64,y1:i64,x2:i64,y2:i64,now:i64,shake:i64,line:i64) {
+
+// Sparse, stage-specific weather. Keep motion behind the fighters.
+fn weather(map:i64,t:i64) {
+    if map==2 {
+        for i in 61 {
+            let x=(i*379+994-(t/6)%994)%994;
+            let y=(i*i*83+t)%722;
+            ui::stroke_line(c,ox+x,oy+y,ox+x-3,oy+y+14,1.0,ui::rgba(185,230,255,77));
+        }
+        for i in 9 {
+            let u=(t/31+i*13)%38;
+            ui::stroke_circle(c,bounds(39+i*101-u/2,447+i*53%244,u,2+u/5),1.0,ui::rgba(159,209,243,74));
+        }
+    } else if map==4||map==5 {
+        for i in 21 {
+            let x=if map==4 {176+(i*137+t/36)%235} else {(i*37+t/22)%955};
+            let y=111+(i*i*17+t/41)%298;
+            box(x,y,2,2,ui::rgba(254,245,172,122));
+        }
+    } else if map==3 {
+        for i in 39 {
+            let x=(i*233+t/11)%960;
+            let y=416-(i*i*31+t/(8+i%5))%417;
+            box(x,y,2,3+i%3,ui::rgba(255,138,47,185));
+        }
+    } else {
+        for i in 12 {
+            let x=(i*257+t/(10+i))%974;
+            let y=(i*i*47+t/(23+i))%603;
+            let bend=(sin(t/175.0+i)*6.0) as! i64;
+            ui::fill_triangle(c,ox+x,oy+y,ox+x+11,oy+y+bend,ox+x+6,oy+y+4,if map==1 {ui::rgba(255,173,38,186)} else {ui::rgba(201,70,32,189)});
+        }
+    }
+}
+
+fn battle(s:const i64[:],actors:const motion::Track[:],xy:const i64[:],now:i64,blend:i64,shake:i64,line:i64,endAge:i64,finishing:bool) {
     let a=s[13..31];
     let b=s[31..49];
-    let src=ui::rect(s[3]%2*724,s[3]/2*543,724,543);
-    ui::draw_image(c,bounds(-6+shake,-5,972,730),ui::subimage_id(art[3].id,1448,1086,src),ui::rgb(255,255,255));
-    if a[17]>6||b[17]>6 { box(0,0,960,720,ui::rgba(15,3,27,136)); }
-    pickup(s);
-    if y1<y2 || (y1==y2 && b[6]!=5) { fighter(a,b,0,x1,y1,now);fighter(b,a,1,x2,y2,now); }
-    else { fighter(b,a,1,x2,y2,now);fighter(a,b,0,x1,y1,now); }
-    hud(a,0);hud(b,1);
-    label(480,8,str((1200-s[11]+19)/20),gold,2);
-    if line>=0 && s[1]==2 {
-        let finish=(a[8]==line && a[17]>0)||(b[8]==line && b[17]>0);
-        label(480,663,if finish {catalog::finish[line]} else {catalog::skill_line[line]},gold,1);
+    let pan=(960-xy[0]-xy[2])/42;
+    ui::draw_image(c,bounds(-28+pan+shake,-15,1016,762),ui::texture_image(art[27+s[3]]),ui::rgb(235,234,244));
+    weather(s[3],now);
+    let finish=if a[17]>b[17] {a[17]} else {b[17]};
+    if finish>6 {box(0,0,960,720,ui::rgba(13,6,34,((finish-6)*14) as! u8));}
+    shadow(xy[0],xy[1]);shadow(xy[2],xy[3]);
+    pickup(s,now);
+    let front=if xy[1]>xy[3] || (xy[1]==xy[3] && b[6]==5) {0} else {1};
+    for i in 2 {
+        let side=if i==0 {1-front} else {front};
+        fighter(if side==0 {a} else {b},if side==0 {b} else {a},actors[side],xy[side*2],xy[side*2+1],now,blend);
     }
-    if s[1]==1 {label(484,284,str((s[4]+999)/1000),gold,2);}
+    for i in 2 {
+        let age=now-actors[i].hit;
+        if age<152 && actors[i].last==5 {
+            let other=actors[1-i].move;
+            let level=if other==duel::SWEEP {44} else {92};
+            let dx=if xy[2*i]<xy[2-2*i] {19} else {-19};
+            spark(xy[2*i]+dx,xy[2*i+1]-level-actors[i].height,age,other==6||other==3);
+        }
+    }
+    hud(a,0);hud(b,1);
+    let seconds=(duel::LIMIT-s[11]+19)/20;
+    label(480,8,str(seconds),if seconds>10 {gold} else {red},2);
+    if s[1]==2 && seconds==10 {
+        ui::draw_image(c,bounds(401,110,158,75),ui::subimage_id(art[34].id,1672,941,ui::rect(360,484,960,456)),white);
+    }
+    if line>=0 && s[1]==2 {
+        label(480,663,if finishing {catalog::finish[line]} else {catalog::move[line]},gold,1);
+    }
+    if s[1]==1 {
+        ui::draw_image(c,bounds(287,141,386,111),ui::subimage_id(art[34].id,1672,941,ui::rect(0,0,1672,483)),white);
+        label(480,263,maps[s[3]],white,1);
+        label(480,303,str((s[4]+999)/1000),gold,2);
+    }
     if s[1]==3 {
-        panel(204,222,552,201);
-        if s[12]==3 {label(480,260,"平局",gold,1);}
+        if endAge<590 {label(480,226,if a[2]==0||b[2]==0 {"K.O."} else {"TIME UP"},gold,2);return;}
+        panel(204,244,552,153);
+        if s[12]==3 {label(480,270,"平局",gold,1);}
         else {
             let winner=if s[12]==1 {a[8]} else {b[8]};
-            label(480,245,str(catalog::name[winner],"  胜"),gold,1);
-            label(480,307,catalog::victory[winner],white);
+            label(480,270,str(catalog::name[winner],"  胜"),gold,1);
         }
-        label(480,367,"回车 再战    Esc 返回主界面",jade);
+        label(480,341,"回车 再战    Esc 返回主界面",jade);
     }
 }

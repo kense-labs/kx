@@ -1,4 +1,5 @@
 namespace duel;
+import std;
 
 import src.domain.ecs;
 import examples.arena.domain.roster;
@@ -20,6 +21,16 @@ let DROP_POS: i64 = 13;
 let INPUT: i64 = 10;
 let END: i64 = 11;
 let LIMIT: i64 = 1200;
+let STAGES: i64 = 6;
+
+// These poses reuse the normal route tokens. A running thrust, for example,
+// counts as forward-J even if the dash key is released before the next tick.
+let DASH: i64 = 2048;
+let RUN: i64 = 7;
+let RUSH: i64 = 8;
+let AIR_STRIKE: i64 = 9;
+let THRUST: i64 = 10;
+let SWEEP: i64 = 11;
 
 fn skill(hero: i64) -> roster::Skill { return roster::skill(hero); }
 
@@ -52,7 +63,7 @@ fn init(w: ecs::World&, p1: i64, p2: i64) {
     }
 }
 
-fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
+fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: bool) {
     let h = ecs::get(w, id, HERO);
     let s = skill(h.x);
     let v = ecs::get(w, id, VITAL);
@@ -72,34 +83,39 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
     var speed: i64 = 12;
     if b.y > 0 { speed += 6; }
     if d.x > 0 { speed /= 2; }
+    let dir = if p.x <= other.x { 1 } else { -1 };
+    let horizontal = if (keys & 3) == 1 { -1 } else { if (keys & 3) == 2 { 1 } else { 0 } };
     var x = p.x;
     var y = p.y;
     if h.y > 0 {
         mode = 5;
     } else if lock > 0 {
         if lock >= 2 { mode = old.x; }
+        if old.x == AIR_STRIKE && jump > 0 { x += horizontal * speed / 2; }
     } else if (keys & 128) != 0 && jump == 0 {
         mode = 4;
     } else {
         if (keys & 32) != 0 && jump == 0 { jump = 14; }
-        if (keys & 1) != 0 { x -= speed; }
-        if (keys & 2) != 0 { x += speed; }
+        let running = jump == 0 && (keys & DASH) != 0 && horizontal != 0;
+        x += horizontal * speed * (if running { 2 } else { 1 });
         if (keys & 4) != 0 { y -= speed / 2; }
         if (keys & 8) != 0 && (keys & 16) == 0 { y += speed / 2; }
-        if x != p.x || y != p.y { mode = 1; }
+        if x != p.x || y != p.y { mode = if running { RUN } else { 1 }; }
         // Follow a confirmed opener through its small knockback. The
         // follow-up still misses a sidestep, retreat or jump.
         if path.x > 0 && combo.y > 1 && (keys & 592) != 0 &&
-           distance(other.x - x) <= 148 && distance(other.y - y) <= 42 {
+           distance(other.x - x) <= 148 && distance(other.y - y) <= 54 {
             let direction = if other.x > x { 1 } else { -1 };
             x += direction * clamp(distance(other.x - x) - 90, 0, 48);
+            // A low sweep can catch the edge of a lane. Only track while
+            // the opponent is still reeling, so a sidestep remains viable.
+            if stunned { y += clamp(other.y - y, -12, 12); }
         }
         if (keys & 64) != 0 && cd == 0 && mana >= s.cost && d.y == 0 {
             mode = 3;
             lock = 10;
             mana -= s.cost;
             cd = s.cooldown;
-            let dir = if other.x > p.x { 1 } else { -1 };
             if s.style == 1 { x += dir * clamp(distance(other.x - x) - 56, 0, 105); }
             if s.style == 7 { x = other.x - dir * 70; y = other.y; }
             // Zhao Yun can cross through a nearby target; Ma Chao stops in front.
@@ -110,12 +126,20 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value) {
             ecs::emit(w, 3, id, ecs::Value { x: 5, .. });
         } else if (keys & 528) != 0 {
             var token: i64 = 1;
-            let forward = if p.x <= other.x { 2 } else { 1 };
             if (keys & 512) != 0 { token = 2; }
             else if (keys & 8) != 0 { token = 4; }
-            else if (keys & forward) != 0 { token = 3; }
+            else if horizontal == dir { token = 3; }
             mode = if token == 2 { 6 } else { 2 };
+            if jump > 0 { mode = AIR_STRIKE; }
+            else if token == 4 { mode = SWEEP; }
+            else if running && horizontal == dir { mode = RUSH; }
+            else if token == 3 { mode = THRUST; }
+            if mode == RUSH || mode == THRUST {
+                let stride = if mode == RUSH { speed * 3 } else { speed };
+                x += dir * clamp(dir * (other.x - x) - 64, 0, stride);
+            }
             lock = if token == 2 { 8 } else { 5 };
+            if mode == RUSH && token != 2 { lock = 6; }
             ecs::emit(w, 2, id, ecs::Value { x: token, .. });
         }
     }
@@ -153,10 +177,12 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
     let s = skill(ecs::get(w, id, HERO).x);
     let pose = ecs::get(w, target, POSE);
     let range = if special { s.reach } else { 134 };
-    let depth = if special && s.style == 4 { 120 } else { 42 };
+    let mode = ecs::get(w, id, POSE).x;
+    let depth = if special && s.style == 4 { 120 } else { if mode == SWEEP { 54 } else { 42 } };
     var hit = Hit { token: token, .. };
     if distance(p.x - q.x) > range || distance(p.y - q.y) > depth { return hit; }
-    if pose.y >= 4 && pose.y <= 11 && !(special && s.style == 8) { return hit; }
+    if pose.y > 0 && mode == SWEEP { return hit; }
+    if pose.y >= 4 && pose.y <= 11 && mode != AIR_STRIKE && !(special && s.style == 8) { return hit; }
     let dir = if p.x < q.x { 1 } else { -1 };
     if pose.x == 4 && !(special && s.style == 2) {
         hit.damage = if special { 4 } else { 1 };
@@ -168,6 +194,16 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
     hit.push = dir * (if token == 2 { 9 } else { 5 });
     hit.stun = 2;
     hit.gain = 9;
+    if mode == RUSH { hit.damage += 3; hit.push = dir * 14; }
+    if mode == AIR_STRIKE { hit.damage += 2; hit.push = dir * 10; }
+    if mode == THRUST { hit.push = dir * 11; }
+    if mode == SWEEP { hit.push = 0; hit.slow = 10; }
+    // A confirmed route keeps the opponent in hitstun just through the
+    // first possible follow-up. Repeating a starter can't lock them down.
+    let step = ecs::get(w, id, ROUTE).x;
+    if !special && token == expected(s, step) && (step > 0 || combo == 0) {
+        hit.stun = if token == 2 { 4 } else { 3 };
+    }
     if special {
         hit.damage = s.damage;
         hit.stun = 4;
@@ -184,7 +220,7 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
         if s.style == 5 { hit.seal = 35; }
         if s.style == 6 { hit.push = dir * 145; }
         if s.style == 9 { hit.damage += (100 - ecs::get(w, id, VITAL).x) / 6; }
-        if ecs::get(w, id, ROUTE).x == 3 {
+        if step == 3 {
             hit.finished = true;
             hit.damage += 5;
             if s.finish == 0 { hit.damage += s.power; }
@@ -217,7 +253,8 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
         ecs::put(w, id, POSE, 5, pose.y);
     }
     if incoming.slow + incoming.seal > 0 {
-        ecs::put(w, id, DEBUFF, incoming.slow, incoming.seal);
+        let old = ecs::get(w, id, DEBUFF);
+        ecs::put(w, id, DEBUFF, max(old.x, incoming.slow), max(old.y, incoming.seal));
     }
     let path = ecs::get(w, id, ROUTE);
     if own.token > 0 || incoming.stun > 0 {
@@ -233,7 +270,9 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
         let timer = ecs::get(w, id, TIMER);
         ecs::put(w, id, TIMER, if own.token == 2 { 4 } else { 3 }, timer.y);
     }
-    if own.stun > 0 {
+    if incoming.stun > 0 || (own.token > 0 && own.stun == 0) {
+        ecs::put(w, id, CHAIN, 0, 0);
+    } else if own.stun > 0 {
         let combo = ecs::get(w, id, CHAIN);
         ecs::put(w, id, CHAIN, combo.x + 1, 17);
     }
@@ -243,8 +282,10 @@ fn move_both(w: ecs::World&) {
     let masks = ecs::get(w, 0, INPUT);
     let p = ecs::get(w, 1, POS);
     let q = ecs::get(w, 2, POS);
-    move_player(w, 1, masks.x, q);
-    move_player(w, 2, masks.y, p);
+    let left_stunned = ecs::get(w, 1, HERO).y > 0;
+    let right_stunned = ecs::get(w, 2, HERO).y > 0;
+    move_player(w, 1, masks.x, q, right_stunned);
+    move_player(w, 2, masks.y, p, left_stunned);
     let a = ecs::get(w, 1, POS);
     let b = ecs::get(w, 2, POS);
     if distance(a.x - b.x) < 64 && distance(a.y - b.y) < 40 &&

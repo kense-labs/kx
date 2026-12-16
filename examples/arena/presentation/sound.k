@@ -1,99 +1,100 @@
 namespace sound;
 import audio;
-import os;
-import math;
+import examples.arena.presentation.score;
+import examples.arena.domain.duel;
 
 var enabled=true;
 var opened=false;
-var voice=audio::Voice{0};
-var fx:audio::Sound[9]=[audio::Sound{0};9];
-var lines:audio::Sound[120]=[audio::Sound{0};120];
+var fx:audio::Sound[score::count]=[audio::Sound{0};score::count];
+var tracks:audio::Sound[score::stages]=[audio::Sound{0};score::stages];
+var music=true;
+var track=audio::Voice{0};
+var scene:i64= -1;
+var previous:i64[54]=[0;54];
 var played:i64=0;
-var spoken:i64=0;
 
-fn little(bytes:const u8[:],i:i64)->i64 {
-    return bytes[i]+256*(bytes[i+1] as i64);
-}
-
-// macOS inserts padding chunks before the PCM data.
-fn clip(index:i64)->audio::Sound {
-    var bytes:u8[>..]=[];
-    assert(read_file(str("voices/",index,".wav"),bytes));
-    assert(bytes.len>=12 && bytes[..4]=="RIFF" && bytes[8..12]=="WAVE");
-    var offset:i64=12;
-    var mono=false;
-    while offset+8<=bytes.len {
-        let size=little(bytes,offset+4)+65536*little(bytes,offset+6);
-        let start=offset+8;
-        assert(start+size<=bytes.len);
-        let tag=bytes[offset..offset+4];
-        if tag=="fmt " {
-            mono=size>=16 && little(bytes,start)==1 && little(bytes,start+2)==1 &&
-                little(bytes,start+4)==22050 && little(bytes,start+6)==0 && little(bytes,start+14)==16;
-        }
-        if tag=="data" && mono {
-            var pcm:f32[>..]=[];
-            var peak:i64=0;
-            for i in size/2 {
-                let raw=little(bytes,start+i*2);
-                let sample=if raw>=32768 {raw-65536} else {raw};
-                if sample>peak {peak=sample;}
-                if -sample>peak {peak= -sample;}
-                pcm.push(sample);
-            }
-            assert(peak>0);
-            for i in pcm.len {pcm[i]=pcm[i]*0.89/peak;}
-            return audio::create_sound(pcm,22050);
-        }
-        offset=start+size+size%2;
-    }
-    return audio::Sound{0};
-}
-
-fn init(){
-    opened=audio::open();
+fn init(offline:bool=false){
+    opened=if offline {audio::open_offline()} else {audio::open()};
     if !opened {print(audio::error());return;}
-    let pitch:i64[9]=[860,185,135,1200,440,98,530,290,112];
-    for i in 9 {
-        var pcm:f32[>..]=[];
-        let len:i64=if i==8 {27500} else if i==0 {3900} else {if i==5 {19000} else {if i==6 {6600} else {11200}}};
-        var seed:i64=31;
-        var low=0.0;
-        for j in len {
-            let t=j/48000.0;
-            let f=j*1.0/len;
-            seed=seed*48271%2147483647;
-            let noise=seed/1073741824.0-1.0;
-            low=low*0.74+noise*0.26;
-            let hz=pitch[i]*(1.0+(if i==0||i==4 {f*0.5} else {-f*0.45}));
-            let hit=if i==0 {0.0} else {if i==3 {0.13} else {0.46}};
-            let tone=sin(t*6.283*hz);
-            let sample=if i==8 {(tone*0.52+sin(92.0*t*6.283)*0.26+low*0.22)*(1.0-f)} else if i>=6 {(low*0.84+tone*0.15)*sin(f*3.14159)} else {(tone*0.53+noise*hit*(1.0-f))*(1.0-f)*(1.0-f)};
-            pcm.push(sample as! f32);
-        }
-        fx[i]=audio::create_sound(pcm);
-        assert(fx[i].id!=0);
-    }
-    for i in 120 {
-        lines[i]=clip(i);
-        assert(lines[i].id!=0);
-    }
+    for i in fx.len {fx[i]=score::effect(i);}
+    for i in tracks.len {tracks[i]=score::battle(i);}
 }
-fn play(i:i64){
-    if enabled&&opened {
-        let v=audio::play(fx[i]);
-        if v.id!=0 {played+=1;} else {print(audio::error());}
-    }
+
+fn cue(i:i64,x:i64,gain:f32,pitch:f32){
+    if !enabled || !opened {return;}
+    let pan:f32=(x-480)/1100.0;
+    let v=audio::play(fx[i],gain,pan,pitch);
+    if v.id!=0 {played+=1;} else {print(audio::error());}
 }
+
+fn play(i:i64){cue(i,480,0.49,1.0);}
+
 fn silence(){
     if opened {audio::stop_all();}
+    scene= -1;
+    previous[1]=0;
 }
-fn say(i:i64){
-    if !enabled|| !opened {return;}
-    audio::stop(voice);
-    voice=audio::play(lines[i]);
-    if voice.id!=0 {spoken+=1;} else {print(audio::error());}
-}
+
 fn close(){
-    if opened {audio::close();}
+    if opened {silence();audio::close();opened=false;}
+}
+
+fn soundtrack(next:i64){
+    if next==scene {return;}
+    audio::stop(track);
+    scene=next;
+    if scene>=0 {track=audio::play(tracks[scene],0.19,0.0,1.0,true);}
+}
+
+fn combat(s:const i64[:],k:i64,opponent:i64){
+    let x=s[k];
+    let mode=s[k+6];
+    let air=s[k+7];
+    let lock=s[k+4];
+    let attack=mode==2 || mode==3 || mode==6 || (mode>=duel::RUSH && mode<=duel::SWEEP);
+    let entered=mode!=previous[k+6];
+    let first=entered || lock>previous[k+4];
+    if air>previous[k+7] {cue(score::jump,x,0.29,1.0);}
+    if air==0 && previous[k+7]>0 {cue(score::step,x,0.37,0.94);}
+    if mode==duel::RUN && entered {cue(score::dash,x,0.30,1.14);}
+    if air==0 && (mode==1 || mode==duel::RUN) && s[11]%(if mode==duel::RUN {3} else {5})==0 {
+        cue(score::step,x,0.17,if s[11]%2==0 {1.31} else {1.53});
+    }
+    if attack && first {
+        if mode==3 {
+            let n=s[k+8];
+            let style=if n==25 {4} else {duel::skill(n).style};
+            cue(score::skill+style,x,0.34,(0.88+0.03*(n%9)) as! f32);
+            if s[k+17]>0 {cue(score::finish,x,0.48,1.0);}
+        } else {
+            let strong=mode==6 || ((mode==duel::RUSH || mode==duel::AIR_STRIKE) && (lock==4 || lock>=7));
+            let pitch:f32=if mode==duel::SWEEP {0.80} else {if mode==duel::RUSH || mode==duel::THRUST {1.27} else {1.0}};
+            cue(if strong {7} else {6},x,0.32,pitch);
+        }
+    }
+
+    // Include hits absorbed entirely by armor. Repeated snapshots must not
+    // retrigger the same contact or turn a guard sound into a successful hit.
+    let loss=previous[k+2]-s[k+2]+previous[k+10]-s[k+10];
+    if s[k+2]<previous[k+2] || s[k+10]<previous[k+10] || s[k+9]>previous[k+9] {
+        let count=s[opponent+14];
+        let pitch=(1.0+0.065*duel::clamp(count-1,0,4)) as! f32;
+        let id=if mode==4 {score::parry} else {if loss>10 {score::heavy} else {score::light}};
+        cue(id,x,if s[opponent+6]==3 {0.38} else {0.59},pitch);
+    }
+}
+
+fn frame(s:const i64[:]){
+    if !opened {return;}
+    let active=s.len>=54 && s[1]>=1 && s[1]<=3;
+    soundtrack(if enabled && music && active && s[1]!=3 && s[3]>=0 && s[3]<tracks.len {s[3]} else {-1});
+    if !active {previous[1]=0;return;}
+    if previous[1]==s[1] && previous[11]==s[11] {return;}
+    if previous[1]>0 && previous[1]!=3 && s[11]>=previous[11] {
+        combat(s,13,31);
+        combat(s,31,13);
+        if s[50]>0 && previous[50]==0 {cue(score::pickup,s[51],0.47,1.0);}
+        if s[1]==3 {cue(score::result,480,0.32,1.0);}
+    }
+    for i in previous.len {previous[i]=s[i];}
 }
