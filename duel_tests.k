@@ -175,7 +175,64 @@ fn interruptions() {
     }
 }
 
+fn practice() {
+    var m = competition::Match { .. };
+    assert(competition::submit(m, 8, 1, 1, 10, 0, false, 0, 0) == 1);
+    assert(competition::submit(m, 9, 1, 4, 10, 0, false, 0, 0) == 0);
+    assert(m.room.right.client == 0);
+    assert(competition::submit(m, 8, 2, 4, 10, 0, false, 0, 0) == 1);
+    assert(m.room.right.choice == 20 && m.room.right.ready);
+    assert(competition::submit(m, 8, 3, 0, 10, 0, true, 0, 20) == 1);
+    assert(m.room.epoch == 1);
+    assert(competition::advance(m, 2020, simulation));
+    assert(competition::submit(m, 8, 4, 0, 10, 0, false, 0, 2030) == 1);
+    assert(competition::advance(m, 2070, simulation));
+    let frame, ok = input::lookup(m.history, 2);
+    assert(ok && frame.right == 0);
+    for i in 38 {
+        assert(competition::advance(m, 2120 + i * 50, simulation));
+    }
+    let strike, active = input::lookup(m.history, 25);
+    let pause, paused = input::lookup(m.history, 40);
+    assert(active && paused && strike.right == 256 && pause.right == 0);
+    assert(competition::submit(m, 8, 5, 2, 10, 0, false, 0, 4000) == 0);
+    assert(m.room.right.client == 0);
+    print("ok practice admission, AI input and exit");
+}
+
+fn supplies() {
+    var w = ecs::World { .. };
+    duel::init(w, 10, 0);
+    w.tick = 40;
+    ecs::put(w, 1, duel::POS, 448, 480);
+    ecs::put(w, 2, duel::POS, 512, 480);
+    duel::supply(w);
+    assert(ecs::get(w, 0, duel::SUPPLY).y == 0);
+    w.tick += 1;
+    ecs::put(w, 1, duel::POS, 460, 480);
+    duel::supply(w);
+    assert(ecs::get(w, 0, duel::SUPPLY).y == 1);
+    w.tick += 1;
+    duel::supply(w);
+    assert(ecs::get(w, 1, duel::VITAL).y == 85 && ecs::get(w, 2, duel::VITAL).y == 60);
+    w.tick = 280;
+    ecs::put(w, 2, duel::POS, 310, 385);
+    ecs::put(w, 2, duel::VITAL, 80, 50);
+    duel::supply(w);
+    assert(ecs::get(w, 2, duel::VITAL).x == 95);
+    w.tick = 520;
+    ecs::put(w, 1, duel::POS, 650, 480);
+    duel::supply(w);
+    assert(ecs::get(w, 1, duel::BUFF).x == 12);
+    w.tick = 700;
+    duel::supply(w);
+    assert(ecs::get(w, 0, duel::SUPPLY).x == 0);
+    print("ok supply tie, single claim, effects and expiry");
+}
+
 fn main() {
+    supplies();
+    practice();
     for i in 40 { routes(i); }
     interruptions();
     print("ok 40 unique routes on both sides and interruptions");

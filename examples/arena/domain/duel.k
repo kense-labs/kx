@@ -14,7 +14,9 @@ let DEBUFF: i64 = 6;    // slow, seal
 let CHAIN: i64 = 7;     // combo count, window
 let ROUTE: i64 = 8;     // confirmed steps, finisher display ticks
 let FIELDS: i64 = 9;
-let STATE_SIZE: i64 = 2 + 4 * FIELDS;
+let STATE_SIZE: i64 = 2 + 4 * FIELDS + 4;
+let SUPPLY: i64 = 12;   // kind, claimant (zero while available)
+let DROP_POS: i64 = 13;
 let INPUT: i64 = 10;
 let END: i64 = 11;
 let LIMIT: i64 = 1200;
@@ -39,6 +41,8 @@ fn decay(n: i64) -> i64 { if n > 0 { return n - 1; } return 0; }
 
 fn init(w: ecs::World&, p1: i64, p2: i64) {
     ecs::put(w, 0, END, 0);
+    ecs::put(w, 0, SUPPLY, 0);
+    ecs::put(w, 0, DROP_POS, 0);
     for i in 2 {
         let id = ecs::spawn(w);
         for kind in FIELDS { ecs::put(w, id, kind, 0); }
@@ -241,7 +245,45 @@ fn move_both(w: ecs::World&) {
     }
 }
 
+// One drop per twelve-second interval. Equidistant claims leave the
+// drop untouched so simultaneous arrival cannot favor either seat.
+fn supply(w: ecs::World&) {
+    let age = w.tick % 240;
+    if age == 40 {
+        let wave = w.tick / 240;
+        let x = if wave == 0 { 480 } else { if wave % 2 == 1 { 310 } else { 650 } };
+        let y = if wave % 2 == 0 { 480 } else { 385 };
+        ecs::put(w, 0, SUPPLY, 1 + wave % 3, 0);
+        ecs::put(w, 0, DROP_POS, x, y);
+    }
+    if age == 220 { ecs::put(w, 0, SUPPLY, 0); }
+    let item = ecs::get(w, 0, SUPPLY);
+    if item.x == 0 || item.y != 0 { return; }
+    let point = ecs::get(w, 0, DROP_POS);
+    var best: i64 = 1000;
+    var winner: i64 = 0;
+    for i in 2 {
+        let id = i + 1;
+        let p = ecs::get(w, id, POS);
+        let dx = distance(p.x - point.x);
+        let dy = distance(p.y - point.y);
+        if dx <= 44 && dy <= 24 && ecs::get(w, id, POSE).y == 0 {
+            let score = dx + 2 * dy;
+            if score == best { winner = 0; }
+            if score < best { best = score; winner = id; }
+        }
+    }
+    if winner == 0 { return; }
+    let v = ecs::get(w, winner, VITAL);
+    let b = ecs::get(w, winner, BUFF);
+    if item.x == 1 { ecs::put(w, winner, VITAL, v.x, clamp(v.y + 25, 0, 100)); }
+    if item.x == 2 { ecs::put(w, winner, VITAL, clamp(v.x + 15, 0, 100), v.y); }
+    if item.x == 3 { ecs::put(w, winner, BUFF, clamp(b.x + 12, 0, 25), b.y); }
+    ecs::put(w, 0, SUPPLY, item.x, winner);
+}
+
 fn settle(w: ecs::World&) {
+    supply(w);
     var a = Hit { .. };
     var b = Hit { .. };
     for msg in w.messages {

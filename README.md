@@ -23,6 +23,8 @@ make arena
 2. Open that address on the second device and select **加入游戏** (Join) to claim P2. Choose a faction and officer. P1 selects Tiger Gate, Guandu, Changban or Red Cliffs. Both players press **准备出战** (Ready).
 3. Win by reducing your opponent's health to zero or leading on health after 60 simulation seconds. Equal health at timeout or simultaneous knockouts produce a draw. Choose **返回选将** to select again. Stop the host with Ctrl+C.
 
+**Playing solo?** Create a room, choose **与 AI 切磋** (Practice with AI), then select an officer and ready up. The AI takes the same roster slot in the next faction and pauses between attacks. Close and recreate the room to invite a friend.
+
 Each server hosts one room. Opening the [title screen](docs/title.jpg) leaves both seats untouched. Select **观看对战** to watch a match in progress. After a five-second disconnect or an explicit exit, P2 leaves P1 waiting and P1 closes the room for both players.
 
 The game interface is in Simplified Chinese. The main selection screen shows damage, range, spirit cost and cooldown. Each officer has a distinct special and a four-input combo. See the [roster, sources and move list](docs/officers.md). On an unblocked special, Wei gains armor, Shu heals, Wu drains spirit and the coalition gains speed.
@@ -36,6 +38,10 @@ The game interface is in Simplified Chinese. The main selection screen shows dam
 | Special | L | 技 |
 | Guard | Space | 防 |
 | AI takeover | Hold I | Keyboard only |
+
+Walk over a supply while grounded to collect it. The first appears two seconds in, followed by one every 12 seconds. Each lasts nine seconds. The gourd grants 25 spirit, the bun restores 15 health and the charm grants 12 armor. The nearest eligible player wins a contested pickup. Equal distances leave it in place.
+
+The game uses 40 pixel portraits, 40 selection illustrations and five shared combat sprite sets. Each officer has original selection, special and victory lines. Separate buttons toggle effects and speech. Speech uses a local Chinese system voice when available. Captions work without one.
 
 Use Q/E to switch factions, arrow keys to select and Enter to ready up. Try Zhao Yun’s **J › J › toward + J › L**. Each hit must connect before the next step.
 

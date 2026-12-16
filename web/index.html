@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/style.css">
 <body>
 <main>
-<header><div class="brand"><b>三国</b><h1>风云再起</h1><small> KX &nbsp; / &nbsp; 双人擂台</small></div><div id="network">正在连接主机</div></header>
+<header><div class="brand"><b>三国</b><h1>风云再起</h1><small>双人擂台</small></div><button id="fx">音效 开</button><button id="voice">语音 开</button><div id="network">正在连接主机</div></header>
 <section id="gate">
   <canvas id="west"></canvas><canvas id="east"></canvas>
   <div class="banner">
@@ -22,17 +22,19 @@
       <strong>1P 已入场　<span>等待 2P 加入</span></strong>
       <p>请对手在同一局域网打开下方地址，选择「加入游戏」</p>
       <div><input id="address" aria-label="局域网地址" readonly><button id="copy">复制地址</button></div>
+      <button id="train">与 AI 切磋</button>
     </div>
   </div>
 </section>
 <section id="lobby" hidden>
   <aside id="hero">
-    <div id="art"></div><div class="shade"></div>
+    <canvas id="art" width="160" height="200"></canvas><div class="shade"></div>
     <div class="profile"><small id="number"></small><h2 id="name"></h2>
-      <div id="bio"></div><div id="route"></div><strong id="move"></strong><p id="effect"></p><div id="stats"></div>
+      <div class="quote" id="lineA"></div><div id="bio"></div><div id="route"></div><strong id="move"></strong><p id="effect"></p><div id="stats"></div>
     </div>
   </aside>
   <article>
+    <h3>武 将 选 择</h3>
     <div id="sides"></div>
     <nav id="factions"></nav>
     <div id="roster"></div>
@@ -41,18 +43,20 @@
     <div class="actions"><span id="hint"></span><button id="ready" disabled>准备出战</button></div>
   </article>
   <aside id="rival">
-    <div id="enemyArt"></div><div class="shade"></div>
+    <canvas id="enemyArt" width="160" height="200"></canvas><div class="shade"></div>
     <div class="profile"><small id="rivalSide"></small><h2 id="enemy"></h2>
-      <div id="enemyBio"></div><div id="enemyRoute"></div>
+      <div class="quote" id="lineB"></div><div id="enemyBio"></div><div id="enemyRoute"></div>
       <strong id="enemyMove"></strong><p id="enemyEffect"></p>
     </div>
   </aside>
 </section>
 <section id="match" hidden>
   <div id="arena">
-    <canvas id="field" width="1536" height="864"></canvas>
-    <div id="hud"><div id="one"></div><div id="time"><b id="clock"></b><small id="place"></small></div><div id="two"></div></div>
+    <canvas id="field" width="480" height="360"></canvas>
+    <div class="stageName" id="stageName"></div>
+    <div id="hud"><div id="one"></div><div id="time"><i>TIME</i><b id="clock"></b></div><div id="two"></div></div>
     <div class="cut" id="leftCut" hidden></div><div class="cut" id="rightCut" hidden></div>
+    <div id="subtitle" hidden></div>
     <div id="callout" hidden></div>
   </div>
   <div id="touch"><div><button data-bit="1">◀</button><button data-bit="4">▲</button><button data-bit="8">▼</button><button data-bit="2">▶</button></div><div><button data-bit="128">防</button><button data-bit="32">跃</button><button data-bit="16">击</button><button data-bit="512">重</button><button data-bit="64">技</button></div></div>
@@ -60,5 +64,6 @@
 </section>
 <footer><span id="note">双人擂台</span><button id="leave" hidden>退出席位</button></footer>
 </main>
+<script src="/sound.js"></script>
 <script src="/client.js"></script>
 </body></html>

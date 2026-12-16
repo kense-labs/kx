@@ -1,5 +1,4 @@
 // Browser adapter: forward buttons, display the authoritative KRun snapshot.
-const $ = id => document.getElementById(id)
 const factions = ['魏','蜀','吴','群雄']
 const maps = ['虎牢关','官渡','长坂坡','赤壁']
 const names=[],skills=[]
@@ -17,25 +16,13 @@ const faction = id => Math.floor(id/10)
 const pos = i => (i%2)*100+'% '+Math.floor(i/2)*100+'%'
 let choice=0, arena=0, slot=0, ready=false, op=0, seq=0, phase=-1, watching=false
 let held=0, taps=0, skillsData, lastEpoch=-1, seen=false, lastTick=-1
-let sound
-function cue(freq,end,length){
-  if(!sound||sound.state!=='running')return
-  const tone=sound.createOscillator(),gain=sound.createGain(),start=sound.currentTime
-  tone.type='triangle'
-  tone.frequency.setValueAtTime(freq,start)
-  tone.frequency.exponentialRampToValueAtTime(end,start+length)
-  gain.gain.setValueAtTime(.13,start)
-  gain.gain.exponentialRampToValueAtTime(.001,start+length)
-  tone.connect(gain).connect(sound.destination)
-  tone.start();tone.stop(start+length)
+let freezeUntil=0,subtitleTimer,selectionTimer
+function subtitle(n,kind){
+  $('subtitle').textContent=names[n]+'　「'+lines[n][kind]+'」'
+  $('subtitle').hidden=false
+  clearTimeout(subtitleTimer)
+  subtitleTimer=setTimeout(()=>$('subtitle').hidden=true,kind===2?4600:1550)
 }
-function enableSound(){
-  if(!window.AudioContext)return
-  if(!sound)sound=new window.AudioContext()
-  if(sound.state==='suspended')sound.resume()
-}
-document.addEventListener('pointerdown',enableSound)
-document.addEventListener('keydown',enableSound)
 const id=crypto.getRandomValues(new Uint32Array(1))[0]+1
 const profiles=[
   ["孟德", "官渡袭乌巢，善断战机，以威势震慑敌阵。", 16], // 曹操
@@ -79,16 +66,33 @@ const profiles=[
   ["寿成", "久历西州征战，以骑阵截击，护甲稳势。", 39], // 马腾
   ["公路", "据淮南僭号，势穷孤注，低体力时伤害提高。", 14], // 袁术
 ]
+// Directions are composed individually. Keep asymmetric features (notably
+// Xiahou Dun's injured left eye) in their original orientation.
+const faceLeft=new Set([1,3,6,8,9,11,13,17,19,21,22,24,28,30,33,35,38])
+const officers=new Image()
+officers.src='/officers.webp'
+function illustration(canvas,n){
+  if(canvas.dataset.officer===String(n)||!officers.naturalWidth)return
+  const brush=canvas.getContext('2d')
+  brush.clearRect(0,0,160,200)
+  brush.drawImage(officers,n%10*160,faction(n)*200,160,200,0,0,160,200)
+  canvas.dataset.officer=n
+}
+officers.onload=()=>{illustration($('art'),choice)}
 function portrait(el,n){
   const tile=profiles[n][2], cols=tile<16?4:6, i=tile<16?tile:tile-16
   const width=el.clientWidth,height=el.clientHeight
   const size=Math.max(width,height)*1.02
-  el.style.backgroundImage='url(/portraits-'+(cols===4?'a':'b')+'.jpg)'
+  el.classList.toggle('reverse',faceLeft.has(n))
+  el.style.backgroundImage='url(/faces-'+(cols===4?'a':'b')+'.webp)'
   el.style.backgroundSize=size*cols+'px '+size*4+'px'
   el.style.backgroundPosition=(-(i%cols)*size+(width-size)*.5)+'px '+(-Math.floor(i/cols)*size+(height-size)*.36)+'px'
 }
 function select(n){
   if(choice!==n)cue(520,820,.08)
+  $('lineA').textContent='「'+lines[n][0]+'」'
+  clearTimeout(selectionTimer)
+  if(!$('lobby').hidden)selectionTimer=setTimeout(()=>audio.speak(n,0),280)
   choice=n
   const f=faction(n), i=n%10
   $('number').textContent=(slot||1)+'P　◆　'+factions[f]+'　/　'+profiles[n][0]
@@ -102,7 +106,7 @@ function select(n){
   $('effect').textContent=(n===10?'突进后绕至敌后':effects[style])+'。命中后'+bonuses[f]+'。'
   $('stats').innerHTML=['伤害','距离','气','冷却'].map((label,j)=>
     '<span>'+label+' <b>'+[damage,reach,cost,cd/20+'s'][j]+'</b></span>').join('')
-  portrait($('art'),n)
+  illustration($('art'),n)
   factions.forEach((_,j)=>$('factions').children[j].classList.toggle('active',j===f))
   Array.from($('roster').children).forEach((b,j)=>{
     b.classList.toggle('active',i===j)
@@ -130,6 +134,7 @@ function menu(){
     b.firstChild.style.backgroundPosition=pos(i)
   })
   select(0);mapSelect(0)
+  $('train').onclick=()=>{op=4}
   $('create').onclick=()=>{choice=0;arena=0;op=1}
   $('join').onclick=()=>{choice=10;op=3}
   $('watch').onclick=()=>{watching=true;lastTick=-1}
@@ -142,7 +147,7 @@ function menu(){
     setTimeout(()=>$('copy').textContent='复制地址',1800)
   }
   fetch('/room').then(r=>r.text()).then(url=>$('address').value=url)
-  for(const [id,role] of [['west','veteran'],['east','rider']]){
+  for(const [id,role] of [['west','rider'],['east','guard']]){
     art[role].decode().then(()=>{
       const canvas=$(id),rect=sheets[role][0]
       canvas.width=rect[2];canvas.height=rect[3]
@@ -154,7 +159,11 @@ function menu(){
 }
 const keys={KeyA:1,KeyD:2,KeyW:4,KeyS:8,KeyU:512,KeyJ:16,KeyK:32,KeyL:64,KeyI:256,Space:128,
   ArrowLeft:1,ArrowRight:2,ArrowUp:4,ArrowDown:8}
-function down(bit){held|=bit;taps|=bit}
+function down(bit){
+  held|=bit
+  taps|=bit
+  if(bit&624)taps|=held&15
+}
 function resetInput(){held=0;taps=0}
 window.addEventListener('blur',resetInput)
 window.addEventListener('keydown',e=>{
@@ -190,14 +199,15 @@ function lobby(s){
   if(slot!==1)mapSelect(s[3])
   const rival=slot===2?1:2, n=s[rival===1?6:9]
   $('lobby').classList.toggle('right',slot===2)
-  $('rivalSide').textContent=rival+'P　◆　'+factions[faction(n)]+'　/　'+profiles[n][0]
+  $('rivalSide').textContent=(s.at(-1)?'AI':rival+'P')+'　◆　'+factions[faction(n)]+'　/　'+profiles[n][0]
   $('enemy').textContent=names[n]
+  $('lineB').textContent='「'+lines[n][0]+'」'
   $('enemyBio').textContent=profiles[n][1]
   $('enemyRoute').innerHTML=combo(n)
   $('enemyMove').textContent=skills[n]+'　·　'+skillsData[n][10]
   $('enemyEffect').textContent=n===10?'突进后绕至敌后':effects[skillsData[n][4]]
-  portrait($('enemyArt'),n)
-  const seat=(p,k)=>'<div class="seat '+(slot===p?'me':'')+'"><b>'+p+'P</b>'+
+  illustration($('enemyArt'),n)
+  const seat=(p,k)=>'<div class="seat '+(slot===p?'me':'')+'"><b>'+(p===2&&s.at(-1)?'AI':p+'P')+'</b>'+
     (s[k]?names[s[k+1]]:'等待加入')+'<small>'+(s[k]?(s[k+2]?'已准备':'选将中'):'空席')+'</small></div>'
   $('sides').innerHTML=seat(1,5)+seat(2,8)
   Array.from($('roster').children).forEach((b,i)=>{
@@ -215,28 +225,30 @@ function lobby(s){
 // Independent artist-authored poses. Each source rectangle is anchored at
 // ground level rather than stretching the previous pose into the next.
 const sheets={
- guard:[[29,14,336,460],[543,62,357,407],[995,99,536,368],[12,567,493,422],[577,609,344,380],[1024,582,424,407]],
- rider:[[46,17,313,463],[530,66,398,409],[999,114,528,360],[16,561,464,427],[564,597,399,392],[1058,554,390,436]],
- sage:[[111,16,230,465],[542,60,366,412],[1015,92,507,381],[38,536,460,461],[592,624,337,368],[1084,579,378,415]],
- titan:[[92,16,292,470],[544,56,397,425],[985,84,544,397],[44,522,454,475],[609,603,313,395],[1071,575,401,426]],
- veteran:[[70,43,369,434],[528,81,437,386],[1029,122,497,331],[27,560,482,417],[568,575,374,398],[1034,566,449,414]]
+  guard:[[0,0,101,111],[160,0,97,93],[320,0,140,85],[0,160,114,87],[160,160,97,108],[320,160,126,96]],
+  rider:[[0,0,90,101],[160,0,101,97],[320,0,140,90],[0,160,134,87],[160,160,97,111],[320,160,105,103]],
+  sage:[[0,0,99,104],[160,0,88,99],[320,0,132,95],[0,160,122,86],[160,160,77,90],[320,160,97,99]],
+  titan:[[0,0,103,103],[160,0,110,98],[320,0,148,90],[0,160,127,95],[160,160,82,108],[320,160,102,101]],
+  veteran:[[0,0,105,112],[160,0,116,96],[320,0,152,87],[0,160,117,84],[160,160,90,111],[320,160,108,96]]
 }
 const art={}
 for(const role in sheets){
   const picture=new Image()
-  picture.src='/'+role+'.webp'
+  picture.src='/pixel-'+role+'.webp'
   art[role]=picture
 }
 const field=$('field'),ctx=field.getContext('2d')
 const accents=['#8af4ff','#ffbb77']
+const flash=[0,0]
 let fighters=[],bursts=[],received=0,shake=0
 function hud(el,p,d){
   const [,,hp,spirit,,cd,,,n,,shield,haste,slow,seal,chain,,progress,finish]=d
   const cutin=$(p===1?'leftCut':'rightCut')
   cutin.hidden=d[6]!==3&&!finish
   if(!cutin.hidden){
-    portrait(cutin,n)
-    cutin.textContent=finish?skillsData[n][10]:skills[n]
+    if(!cutin.firstChild)cutin.append(document.createElement('i'),document.createElement('b'))
+    portrait(cutin.firstChild,n)
+    cutin.lastChild.textContent=finish?skillsData[n][10]:skills[n]
   }
   const status=[shield?'甲 '+shield:'',haste?'疾行':'',slow?'减速':'',seal?'封技':''].filter(Boolean).join(' · ')
   if(el.dataset.hero!==String(n)){
@@ -255,13 +267,20 @@ function hud(el,p,d){
 }
 function acceptFrame(a,b,reset){
   const now=performance.now()
-  if(reset){fighters=[];bursts=[];shake=0}
+  if(reset){fighters=[];bursts=[];shake=0;freezeUntil=0}
   fighters=[a,b].map((d,i)=>{
     const prev=fighters[i]?.d||d
     const loss=prev[2]-d[2],opponent=i?a:b
-    if(loss>0||d[9]>prev[9]){
-      cue(loss>12?225:150,38,loss>12?.24:.11)
-      bursts.push({x:d[0],y:d[1]-105,loss,t:now,combo:opponent[14],side:1-i})
+    if(!reset&&[2,3,6].includes(d[6])&&d[4]>prev[4]){
+      audio.attack(d[8],d[6])
+      if(d[6]===3)subtitle(d[8],1)
+    }
+    if(loss>0||d[9]>prev[9]||d[6]===4&&d[10]<prev[10]){
+      const block=d[6]===4,finish=opponent[17]>0,heavy=opponent[6]===6||loss>=11
+      audio.hit(block,heavy,finish,opponent[14])
+      freezeUntil=now+(block?18:finish?85:heavy?55:32)
+      if(!block&&loss>0)flash[i]=now+76
+      bursts.push({ground:d[1],x:d[0],y:d[1]-105,loss,t:now,combo:opponent[14],side:1-i})
       shake=now+(loss>12?140:65)
     }
     return {d,prev,side:i,dir:(d[0]===opponent[0]?i===0:d[0]<opponent[0])?1:-1}
@@ -277,25 +296,24 @@ function caption(text,x,y,size,color){
 function drawFighter({d,prev,side,dir},t){
   const [x,y,hp,,lock,,mode,jump,n,,,,,,,,progress,finish]=d
   const role=skillsData[n][11],sprite=art[role]
-  const k=Math.min(1,(t-received)/48)
+  const k=Math.abs(x-prev[0])>55?1:t<freezeUntil?0:Math.min(1,Math.max(0,(t-Math.max(received,freezeUntil))/48))
   const xx=prev[0]+(x-prev[0])*k,yy=prev[1]+(y-prev[1])*k
   const air=prev[7]===0||jump===0?jump:prev[7]+(jump-prev[7])*k
   const lift=air*(14-air)*2.16
   const special=mode===3,hit=mode===5,advance=mode===1
   const pose=mode===6?3:mode===0&&jump?1:mode
-  const rect=sheets[role][pose],height=role==='titan'?203:190
+  const rect=sheets[role][pose],height=role==='titan'?241:222
   const scale=height/sheets[role][0][3]*(.96+(yy-380)/1250)
   const w=rect[2]*scale,h=rect[3]*scale
   const tint=accents[side]
   ctx.save()
-  ctx.translate(xx,yy)
-  const shadow=ctx.createRadialGradient(0,0,1,0,0,84)
-  shadow.addColorStop(0,'#180f0dd9');shadow.addColorStop(1,'#150b0900')
-  ctx.save();ctx.scale(1,.21);ctx.fillStyle=shadow;ctx.fillRect(-84,-84,168,168);ctx.restore()
+  ctx.translate(xx,yy*4/3)
+  ctx.fillStyle='#1c1021bd'
+  ctx.beginPath();ctx.ellipse(0,0,81,13,0,0,Math.PI*2);ctx.fill()
   const bob=advance?Math.abs(Math.sin(t*.018))*7:0
   ctx.translate(0,-lift-bob)
-  const offset=Math.min(242,height*scale+23,yy-lift-112)
-  caption(finish?skillsData[n][10]:special?skills[n]:'P'+(side+1)+' · '+names[n],0,-offset,finish||special?24:16,finish?'#ffe36b':tint)
+  const offset=Math.min(264,h+24,yy*4/3-lift-100)
+  caption(finish?skillsData[n][10]:special?skills[n]:(side+1)+'P▼',0,-offset,finish||special?32:24,finish?'#ffe36b':tint)
   ctx.scale(dir,1)
   if(advance&&!jump){
     ctx.fillStyle='#eac78855'
@@ -304,7 +322,7 @@ function drawFighter({d,prev,side,dir},t){
       ctx.beginPath();ctx.ellipse(-37-50*age,5-20*age,12*age,6*age,0,0,Math.PI*2);ctx.fill()
     }
   }
-  if(!hp)ctx.rotate(-1.25)
+  if(!hp){ctx.translate(-53,-h*.28);ctx.rotate(-1.38)}
   if(d[10]>0||mode===4){
     ctx.strokeStyle='#ffeaab';ctx.lineWidth=3
     ctx.beginPath();ctx.ellipse(24,-83,50,88,-.12,0,Math.PI*2);ctx.stroke()
@@ -312,8 +330,10 @@ function drawFighter({d,prev,side,dir},t){
   }
   if(sprite.naturalWidth){
     ctx.save()
-    const anchor=[.52,.48,.35,.45,.5,.52][pose]
-    if(hit)ctx.filter='brightness(1.55)'
+    if(role==='guard')ctx.scale(-1,1)
+    const anchor=role==='guard'?[.57,.53,.61,.55,.58,.53][pose]:[.5,.5,.37,.41,.52,.53][pose]
+    if(t<flash[side])ctx.filter='brightness(3.2) saturate(0)'
+    else if(hit)ctx.filter='brightness(1.3)'
     ctx.drawImage(sprite,...rect,-w*anchor,-h,w,h)
     ctx.restore()
   }
@@ -352,29 +372,69 @@ function drawFighter({d,prev,side,dir},t){
   }
   ctx.restore()
 }
+// Hand-pixelled pickup icons. Kind, claimant and ground coordinates come
+// from the authoritative frame so reconnects see the same remaining drop.
+const drops=[
+  null,
+  ['酒葫芦　气 +25','#ffc32e','#dc5518',[
+    '    ####    ','    #rr#    ','   #yyyy#   ','   #ywyb#   ',
+    '  #ywybyb#  ','   #ybyb#   ','  #rrrrrr#  ',' #yywwyyyb# ',
+    '#yywyyyyybb#','#yyyyyyybbb#',' #byyybbbb# ','  ########  ']],
+  ['包子　体力 +15','#fff4d1','#da9061',[
+    '            ','            ','    ####    ','  ##wwyw##  ',
+    ' #wwybybyy# ',' #wywywyyy# ','#wwwwyyyyyy#','#wwyyyyyyyy#',
+    '#yyyyyyyybb#',' #byyyybbb# ','  ########  ','            ']],
+  ['护符　护甲 +12','#45fbd6','#047abd',[
+    '    ####    ','  ##yyyy##  ',' #ywwyybyy# ','#ywybbbbbyy#',
+    '#wybyyybyby#','#yybywybyby#',' #ybyyybyb# ',' #yybbbyyb# ',
+    '  #yyyyyb#  ','   #bybb#   ','    #rr#    ','    #rr#    ']]
+]
+let drop=[],pickedAt=0
+function drawDrop(t){
+  const [kind,owner,x,depth]=drop
+  if(!kind)return
+  const [label,y,b,rows]=drops[kind]
+  if(owner){
+    if(t-pickedAt<1000)caption(label,fighters[owner-1].d[0],depth*4/3-258-(t-pickedAt)*.06,27,y)
+    return
+  }
+  const palette={'#':'#140530',y,b,w:'#fff',r:'#ff2121'}
+  ctx.save();ctx.translate(x,depth*4/3)
+  ctx.fillStyle='#190933a0';ctx.beginPath();ctx.ellipse(0,0,37,8,0,0,Math.PI*2);ctx.fill()
+  ctx.translate(-30,-70+Math.round(Math.sin(t/215)*5))
+  rows.forEach((row,j)=>Array.from(row,(c,i)=>{
+    if(palette[c]){ctx.fillStyle=palette[c];ctx.fillRect(i*5,j*5,5,5)}
+  }))
+  if(Math.floor(t/350)%2){
+    ctx.fillStyle='#fffda1';ctx.fillRect(52,-8,4,20);ctx.fillRect(44,0,20,4)
+  }
+  ctx.restore()
+}
 function paint(t){
   requestAnimationFrame(paint)
   if($('match').hidden||!fighters.length)return
-  ctx.setTransform(1.6,0,0,1.6,0,0)
-  ctx.clearRect(0,0,960,540)
+  ctx.imageSmoothingEnabled=false
+  ctx.setTransform(.5,0,0,.5,0,0)
+  ctx.clearRect(0,0,960,720)
   if(fighters.some(f=>f.d[17]>6)){
-    ctx.fillStyle='#180e13aa';ctx.fillRect(0,0,960,540)
+    ctx.fillStyle='#180e13aa';ctx.fillRect(0,0,960,720)
     for(const f of fighters)if(f.d[17]>6){
-      caption(skillsData[f.d[8]][10],480,172,41,'#ffe186')
+      caption(skillsData[f.d[8]][10],480,208,48,'#ffe186')
     }
   }
-  if(t<shake)ctx.translate(3*Math.sin(t*.15),2*Math.cos(t*.14))
+  if(t<shake){const force=Math.min(8,(shake-t)/12);ctx.translate(force*Math.sin(t*.15),force*.65*Math.cos(t*.14))}
   // Layered ash and drifting leaves give the still scenery depth.
   for(let i=1;i<=36;i++){
     const x=(i*191+t*(.012+i%3*.01))%960
     const y=(i*137+Math.sin(i+t*.002)*13-t*.016%540+540)%540
     ctx.fillStyle=i%2?'#ffe5af88':'#ff9f4c99';ctx.fillRect(x,y,i%3+1,2)
   }
+  drawDrop(t)
   for(const f of [...fighters].sort((a,b)=>a.d[1]-b.d[1]))drawFighter(f,t)
   bursts=bursts.filter(b=>t-b.t<570)
   for(const b of bursts){
     const age=(t-b.t)/570
-    ctx.save();ctx.translate(b.x,b.y);ctx.globalAlpha=1-age
+    ctx.save();ctx.translate(b.x,b.y+b.ground/3);ctx.globalAlpha=1-age
     if(age<.45){
       ctx.save()
       ctx.globalCompositeOperation='lighter'
@@ -386,20 +446,31 @@ function paint(t){
     }
     caption(b.loss?'-'+b.loss:'格挡',0,-43-age*75,33,'#fff3bc')
     ctx.restore()
-    if(b.combo>1)caption(b.combo+' 连击',b.side?730:230,173,31,'#ffcd63')
+    if(b.combo>1)caption(b.combo+' HIT',b.side?730:230,204,36,'#ffcd63')
   }
 }
 function match(s){
   const tick=s[11], winner=s[12], a=s.slice(13,31), b=s.slice(31,49)
   $('arena').style.backgroundPosition=pos(s[3])
   if(tick!==lastTick){
+    if(s[50]&&!drop[1]&&lastTick>=0){
+      pickedAt=performance.now()
+      cue(660,880,.11);cue(880,1320,.18,.14,'sine',.085)
+    }
+    drop=s.slice(49,53)
     acceptFrame(a,b,lastTick<0)
     lastTick=tick
-    $('place').textContent=maps[s[3]]
+    $('stageName').textContent=maps[s[3]]
     $('clock').textContent=Math.ceil((1200-tick)/20)
     hud($('one'),1,a);hud($('two'),2,b)
   }
   $('callout').hidden=phase===2
+  if(phase===1&&s[4]<1000&&!$('callout').dataset.beep){cue(470,270,.22);$('callout').dataset.beep='1'}
+  if(phase===3&&winner&&winner!==3&&!$('callout').dataset.spoken){
+    const n=winner===1?a[8]:b[8]
+    $('callout').dataset.spoken='1'
+    subtitle(n,2);audio.speak(n,2)
+  }
   if(phase===3&&!slot)$('callout').textContent=winner===3?'平局':names[winner===1?a[8]:b[8]]+' · 胜'
   if(phase===1)$('callout').textContent=maps[s[3]]+'　'+Math.max(1,Math.ceil(s[4]/1000))
   if(phase===3&&slot&&!$('again')){
@@ -411,7 +482,11 @@ function render(s){
   const old=phase,previous=slot
   phase=s[1];slot=s[0]
   if(phase!==old||lastEpoch!==s[2]){
+    delete $('callout').dataset.beep
+    delete $('callout').dataset.spoken
+    clearTimeout(selectionTimer);audio.stop();$('subtitle').hidden=true
     if(phase===2)cue(240,740,.3)
+    if(phase===1)cue(380,220,.25)
     if(phase===3)cue(620,155,.48)
     resetInput();ready=false;lastTick=-1;seen=false;lastEpoch=s[2]
     $('callout').replaceChildren()
@@ -423,9 +498,10 @@ function render(s){
   $('title').hidden=waiting
   $('leave').hidden=!slot&&!watching
   $('leave').textContent=slot===1?'解散房间':slot?'退出房间':'退出观战'
-  $('network').textContent=slot?slot+'P　/　'+(slot===1?'房主':'挑战者'):watching?'观战席':'局域网已连接'
+  $('network').textContent=slot&&s.at(-1)?'AI 切磋':slot?slot+'P　/　'+(slot===1?'房主':'挑战者'):watching?'观战席':'局域网已连接'
   $('note').textContent=gate?(waiting?'双方入场后开始选将':'ENTER　确认　·　每台主机一个房间'):'三国 · 风云再起　/　双人擂台'
   if(gate){
+    if(previous!==slot||waiting&&!$('lobby').hidden){clearTimeout(selectionTimer);audio.stop()}
     ready=false
     $('match').hidden=$('lobby').hidden=true
     $('create').disabled=s[5]
@@ -438,14 +514,19 @@ function render(s){
   const show=phase===0||(phase===3&&seen)
   $('match').hidden=show;$('lobby').hidden=!show
   if(show){
-    if(entering){select(choice);mapSelect(slot===1?arena:s[3]);$('callout').replaceChildren()}
+    if(entering){$('subtitle').hidden=true;audio.stop();select(choice);mapSelect(slot===1?arena:s[3]);$('callout').replaceChildren()}
     lobby(s)
   }
   else match(s)
 }
 async function poll(){
-  const command=op, bits=held|taps
-  taps=0;op=0
+  const command=op
+  // Keep a short tap made in the last recovery frames until it can land.
+  const recovery=fighters[slot-1]?.d[4]||0
+  const buffer=phase===2&&recovery>1&&recovery<=3&&(taps&624)
+  const bits=buffer?held&15:held|taps
+  if(!buffer)taps=0
+  op=0
   try{
     const response=await fetch('/sync/'+[id,++seq,command,choice,arena,+ready,bits].join(','),{signal:AbortSignal.timeout(1800)})
     if(!response.ok)throw Error()

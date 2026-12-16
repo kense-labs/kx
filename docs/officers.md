@@ -20,7 +20,7 @@ Finishers add five damage to the special, then apply the listed effect. Times as
 
 The linked volumes identify the historical people. Factions include precursor forces. The coalition groups independent late Han leaders and their followers. The game brings together people from different decades. Special moves, duels, portraits and effects are artistic interpretations.
 
-服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。40 幅人物画像的面貌和五类共享战斗图集属于原创美术。
+服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。40 幅像素头像、40 幅独立选将立绘和五类共享战斗图集属于原创美术。选将、绝技、胜利台词均为游戏创作，不作为历史引文。
 
 The clothing palette draws on recorded examples of dark silk, crimson trim and Sun Jian’s red headwear. Specific hues, faces and the five shared combat sprite sets are artistic choices. The [official arcade collection screenshots](https://store.steampowered.com/app/3417140/IGS?l=schinese) informed the emphasis on prominent portraits, gauges, hit flashes and visible combo counters.
 

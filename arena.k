@@ -22,7 +22,7 @@ fn sync(m: competition::Match&, packet: const u8[:], now: i64, out: u8[>..]&) ->
     format(out, "[", slot, ",", m.room.phase, ",", m.room.epoch, ",", m.room.arena, ",", remaining,
         ",", a.client != 0, ",", a.choice, ",", a.ready, ",", b.client != 0, ",", b.choice, ",", b.ready);
     if m.room.phase != session::LOBBY { for n in m.state { format(out, ",", n); } }
-    out.push(']');
+    format(out, ",", b.client == competition::BOT, "]");
     return true;
 }
 
@@ -37,19 +37,15 @@ fn serve(m: competition::Match&, fd: i64, address: const u8[:]) {
     if !transport::request(fd, path) { return; }
     if path == "/room" { transport::reply(fd, "text/plain", address); return; }
     if path == "/" { file(fd, "web/index.html", "text/html; charset=utf-8", false); return; }
+    if path == "/sound.js" { file(fd, "web/sound.js", "text/javascript", false); return; }
     if path == "/client.js" { file(fd, "web/client.js", "text/javascript", false); return; }
     if path == "/style.css" { file(fd, "web/style.css", "text/css", false); return; }
-    if path == "/guard.webp" || path == "/rider.webp" || path == "/titan.webp" ||
-       path == "/sage.webp" || path == "/veteran.webp" {
+    if path == "/pixel-guard.webp" || path == "/pixel-rider.webp" || path == "/pixel-titan.webp" ||
+       path == "/pixel-sage.webp" || path == "/pixel-veteran.webp" || path == "/officers.webp" ||
+       path == "/faces-a.webp" || path == "/faces-b.webp" || path == "/fields.webp" {
         var asset: u8[>..] = [];
         format(asset, "web", path);
         file(fd, asset, "image/webp", true);
-        return;
-    }
-    if path == "/portraits-a.jpg" || path == "/portraits-b.jpg" || path == "/stages.jpg" {
-        var name: u8[>..] = [];
-        format(name, "web", path);
-        file(fd, name, "image/jpeg", true);
         return;
     }
     var body: u8[>..] = [];
