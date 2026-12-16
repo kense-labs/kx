@@ -1,19 +1,16 @@
 namespace render;
 
-import src.ecs;
-import src.app;
-import src.grid;
+import src.domain.ecs;
+import src.application.app;
+import src.domain.grid;
 
 let COPY: i64 = 301;
 let RASTER: i64 = 302;
-let PRESENT: i64 = 303;
 let PIXEL: i64 = 10;
-let SHOW: i64 = 11;
 
 fn install(a: app::App&) {
     app::add(a, app::EXTRACT, COPY);
     app::add(a, app::PREPARE, RASTER);
-    app::add(a, app::RENDER, PRESENT);
 }
 
 // Rebuild the display list without sharing simulation storage.
@@ -63,14 +60,5 @@ fn row(r: const ecs::World&, y: i64, out: u8[>..]&) {
         } else {
             out.push(glyph as u8);
         }
-    }
-}
-
-fn present(r: const ecs::World&) {
-    let size = ecs::get(r, 0, grid::SIZE);
-    for y in size.y {
-        var line: u8[>..] = [];
-        row(r, y, line);
-        print(line);
     }
 }

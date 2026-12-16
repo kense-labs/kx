@@ -34,10 +34,10 @@ struct Frame {
     right: i64,
 }
 
-root struct History {
-    frames: Frame[>..] = [],
+struct History {
     capacity: i64 = 1200,
     last: i64 = 0,
+    frames: Frame[>..] = [],
 }
 
 fn record(h: History&, f: Frame) -> bool {

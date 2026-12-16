@@ -1,8 +1,8 @@
-import examples.relay;
-import src.ecs;
-import src.app;
-import src.grid;
-import src.learning;
+import examples.relay.application.relay;
+import src.domain.ecs;
+import src.application.app;
+import src.domain.grid;
+import src.domain.learning;
 
 fn state(w: const ecs::World&) -> i64 {
     let id = ecs::query(w, 0, ecs::bit(grid::AGENT));
@@ -15,12 +15,12 @@ fn main() {
     var r = ecs::World { .. };
     var q = learning::Table { .. };
     relay::configure(a, false);
-    relay::reset(a, w, r, false);
+    relay::reset(a, w, r);
     let size = ecs::get(w, 0, grid::SIZE);
     learning::init(q, size.x * size.y, 4);
     // Negative step costs make unvisited actions initially attractive.
     for episode in 80 {
-        relay::reset(a, w, r, false);
+        relay::reset(a, w, r);
         while !relay::done(w) {
             let s = state(w);
             let action = learning::best(q, s);
@@ -30,7 +30,7 @@ fn main() {
         }
     }
     // Frozen policy evaluation, without the planner or renderer.
-    relay::reset(a, w, r, false);
+    relay::reset(a, w, r);
     while !relay::done(w) {
         let action = learning::best(q, state(w));
         assert(relay::step(a, w, r, action));

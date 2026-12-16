@@ -1,15 +1,12 @@
 namespace animation;
 
-import src.app;
-import src.ecs;
+import src.domain.ecs;
 
 let CLIP: i64 = 22;  // first frame and signed length (negative loops)
 let CLOCK: i64 = 23; // ticks per frame and age
 let FRAME: i64 = 24;
 let FINISHED: i64 = 601;
 let ADVANCE: i64 = 602;
-
-fn install(a: app::App&) { app::add(a, app::FIXED_LAST, ADVANCE); }
 
 fn play(w: ecs::World&, id: i64, first: i64, count: i64, ticks: i64, repeat: bool) {
     assert(count > 0 && ticks > 0);

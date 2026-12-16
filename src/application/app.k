@@ -1,6 +1,6 @@
 namespace app;
 
-import src.ecs;
+import src.domain.ecs;
 
 let PRE_STARTUP: i64 = 0;
 let STARTUP: i64 = 1;

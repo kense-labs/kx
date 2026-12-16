@@ -1,7 +1,7 @@
 namespace scene;
 
-import src.ecs;
-import src.grid;
+import src.domain.ecs;
+import src.domain.grid;
 
 struct Asset {
     start: i64,

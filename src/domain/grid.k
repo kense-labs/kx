@@ -1,7 +1,6 @@
 namespace grid;
 
-import src.ecs;
-import src.app;
+import src.domain.ecs;
 
 // Component keys. Entity zero uses a separate resource key space.
 let POSITION: i64 = 0;
@@ -17,10 +16,6 @@ let RESULT: i64 = 2;
 let MOVED: i64 = 1;
 let BLOCKED: i64 = 2;
 let MOTION: i64 = 101;
-
-fn install(a: app::App&) {
-    app::add(a, app::FIXED_UPDATE, MOTION);
-}
 
 fn tile(w: ecs::World&, x: i64, y: i64, glyph: u8, tag: i64) -> i64 {
     let id = ecs::spawn(w);

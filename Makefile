@@ -6,13 +6,16 @@ export KRUN_KNIX_BIN ?= $(abspath ../knix/build/knix)
 endif
 ARCH ?= $(if $(filter arm64 aarch64,$(shell uname -m)),aarch64,x86_64)
 OUT := build/$(ARCH)
-SOURCES := $(wildcard src/*.k examples/*.k)
+CORE := $(wildcard src/*/*.k)
+SOURCES := $(CORE) $(wildcard examples/*/*/*.k)
 RUN = $(KRUN) run -- $(abspath $(OUT)/kx)
 
 .PHONY: all check demo run test replay
 all: $(OUT)/kx
 
-$(OUT)/%: %.k $(SOURCES) Makefile
+$(OUT)/kx $(OUT)/tests $(OUT)/battle $(OUT)/train $(OUT)/duel_tests: $(wildcard examples/*/*/*.k)
+
+$(OUT)/%: %.k $(CORE) Makefile
 	mkdir -p $(OUT)
 	$(K) --standalone -O2 -o $@.c $<
 	$(ZIG) cc -target $(ARCH)-linux-musl -static -fPIE -O2 -DK_STACK_RESERVE=8388608 $@.c -o $@
@@ -23,6 +26,10 @@ check:
 	$(K) check engine_tests.k
 	$(K) check train.k
 	$(K) check live.k
+	$(K) check arena.k
+	$(K) check battle.k
+	$(K) check duel_tests.k
+	$(K) check lan_tests.k
 
 demo: all
 	@$(RUN) demo
@@ -30,7 +37,7 @@ demo: all
 run: all
 	@$(RUN)
 
-test: check engine-test $(OUT)/tests replay train
+test: check engine-test duel-test lan-test $(OUT)/tests replay train
 	$(KRUN) run -- $(abspath $(OUT)/tests)
 
 replay: all build/live
@@ -52,5 +59,26 @@ live: all build/live
 	@build/live "$(KRUN)" "$(abspath $(OUT)/kx)"
 
 .PHONY: engine-test
-engine-test: $(OUT)/engine_tests
+engine-test: $(OUT)/engine_tests architecture.k
+	$(K) run architecture.k -- $(CORE)
 	$(KRUN) run -- $(abspath $(OUT)/engine_tests)
+
+PORT ?= 8765
+HOST ?= 0.0.0.0
+# The default route may belong to a VPN on macOS.
+LAN_IP ?= $(shell if test "$$(uname -s)" = Darwin; then ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null; fi)
+.PHONY: arena
+build/arena: arena.k $(SOURCES)
+	mkdir -p build
+	$(K) build arena.k -o $@
+
+arena: build/arena $(OUT)/battle
+	@build/arena "$(KRUN)" "$(abspath $(OUT)/battle)" "$(HOST)" "$(PORT)" "$(LAN_IP)"
+
+.PHONY: duel-test
+duel-test: $(OUT)/duel_tests
+	$(KRUN) run -- $(abspath $(OUT)/duel_tests)
+
+.PHONY: lan-test
+lan-test: build/arena $(OUT)/battle
+	$(K) run lan_tests.k -- "$(abspath build/arena)" "$(KRUN)" "$(abspath $(OUT)/battle)"

@@ -1,0 +1,82 @@
+// Integration test with a real native host and a real KRun battle guest.
+import os;
+import net;
+
+fn exchange(port: i32, packet: const u8[:], out: u8[>..]&) -> bool {
+    let fd = net::connect_tcp("127.0.0.1", port, 300);
+    if fd <= 0 { return false; }
+    let _ = net::set_timeout(fd, 2000, 1000);
+    var req: u8[>..] = [];
+    format(req, "GET /sync/", packet, " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    if net::write(fd, req) != req.len { net::close(fd); return false; }
+    var response: u8[>..] = [];
+    while response.len < 8192 && net::read(fd, response, 4096) > 0 {}
+    net::close(fd);
+    if response.len < 15 || response[..12] != "HTTP/1.1 200" { return false; }
+    for i in response.len - 3 {
+        if response[i..i + 4] == "\r\n\r\n" {
+            out.append(response[i + 4..]);
+            return true;
+        }
+    }
+    return false;
+}
+
+fn starts(s: const u8[:], prefix: const u8[:]) -> bool {
+    return s.len >= prefix.len && s[..prefix.len] == prefix;
+}
+
+fn exercise(port: i32) -> bool {
+    var a: u8[>..] = [];
+    var b: u8[>..] = [];
+    for i in 60 {
+        if exchange(port, "11,1,1,3,2,1,0", a) { break; }
+        sleep_ms(30);
+    }
+    if !starts(a, "[1,0,0,2,") { return false; }
+    if !exchange(port, "22,1,1,14,0,1,0", b) || !starts(b, "[2,1,1,2,") { return false; }
+    var spectator: u8[>..] = [];
+    if !exchange(port, "33,1,1,20,1,1,255", spectator) || !starts(spectator, "[0,1,1,2,") { return false; }
+    let start = clock_ns();
+    var seq: i64 = 1;
+    var played = false;
+    while clock_ns() - start < 25000000000 {
+        sleep_ms(60);
+        seq += 1;
+        var left: u8[>..] = [];
+        var right: u8[>..] = [];
+        format(left, "11,", seq, ",0,3,2,0,256");
+        format(right, "22,", seq, ",0,14,0,0,0");
+        a.clear();
+        b.clear();
+        if !exchange(port, left, a) || !exchange(port, right, b) { return false; }
+        if starts(a, "[1,2,1,2,") { played = true; }
+        if starts(a, "[1,3,1,2,") {
+            if !played || !starts(b, "[2,3,1,2,") || a[2..] != b[2..] { return false; }
+            a.clear();
+            b.clear();
+            if !exchange(port, "11,5000,0,1,3,1,0", a) { return false; }
+            return exchange(port, "22,5000,0,2,0,1,0", b) && starts(b, "[2,1,2,3,");
+        }
+    }
+    return false;
+}
+
+fn main() {
+    let argv = args();
+    assert(argv.len == 4);
+    let probe = net::listen_tcp("127.0.0.1", 0);
+    assert(probe > 0);
+    let port = net::local_port(probe);
+    net::close(probe);
+    var cmd: u8[>..] = [];
+    format(cmd, argv[1], "\0", argv[2], "\0", argv[3], "\0", "127.0.0.1\0", port, "\0localhost\0");
+    let pid = proc_spawn_ex(cmd, "", "", true, "", true, false);
+    assert(pid >= 0);
+    let passed = exercise(port);
+    let _ = proc_kill(pid, 15);
+    let _ = proc_wait(pid);
+    proc_close(pid);
+    assert(passed);
+    print("ok LAN host, two clients, spectator, synchronized result and rematch");
+}

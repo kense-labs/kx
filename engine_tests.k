@@ -1,11 +1,13 @@
-import src.session;
-import src.sprite;
-import src.snapshot;
-import src.ecs;
-import src.app;
-import src.input;
-import src.animation;
-import src.spatial;
+import src.interfaces.engine;
+import src.application.plugins;
+import src.domain.session;
+import src.application.sprite;
+import src.domain.snapshot;
+import src.domain.ecs;
+import src.application.app;
+import src.domain.input;
+import src.domain.animation;
+import src.domain.spatial;
 
 fn systems(key: i64, w: ecs::World&, r: ecs::World&) {
     if key == spatial::INTEGRATE { spatial::integrate(w); }
@@ -63,8 +65,8 @@ fn space() {
     var a = app::App { .. };
     var w = ecs::World { .. };
     var r = ecs::World { .. };
-    assert(app::plugin(a, 1, spatial::install));
-    assert(app::plugin(a, 2, animation::install));
+    assert(app::plugin(a, 1, plugins::spatial_plugin));
+    assert(app::plugin(a, 2, plugins::animation_plugin));
     assert(app::compile_schedule(a));
     let id = ecs::spawn(w);
     ecs::put(w, id, spatial::LOCAL, 0, 0);
@@ -193,7 +195,36 @@ fn sessions() {
     print("ok session admission, countdown, rematch and dropout");
 }
 
+fn player(key: i64, w: ecs::World&, view: ecs::World&) {
+    assert(key == 9001);
+    let id = ecs::spawn(w);
+    ecs::put(w, id, spatial::LOCAL, 0, 0);
+    ecs::put(w, id, spatial::VELOCITY, 1, 0);
+    ecs::put(w, id, spatial::BODY, 1, 1);
+    ecs::put(w, id, sprite::IMAGE, 1, 0);
+    animation::play(w, id, 0, 2, 1, true);
+}
+
+fn engine_pipeline() {
+    var a = app::App { .. };
+    var w = ecs::World { .. };
+    var view = ecs::World { .. };
+    var r = sprite::Renderer { .. };
+    assert(engine::install_2d(a));
+    app::add(a, app::STARTUP, 9001);
+    assert(app::compile_schedule(a));
+    let colors: i64[2] = [255, 65535];
+    assert(sprite::upload(r, 1, 1, colors[..]) == 1);
+    assert(sprite::resize(r, 4, 1));
+    engine::update(a, w, view, r, 16, 0, player);
+    assert(r.pixels[1] == 65535 && r.pixels[0] == 0);
+    engine::update(a, w, view, r, 16, 0, player);
+    assert(r.pixels[2] == 255 && r.pixels[1] == 0);
+    print("ok independent engine pipeline");
+}
+
 fn main() {
+    engine_pipeline();
     sessions();
     graphics();
     rollback();

@@ -1,9 +1,9 @@
 namespace sprite;
 
-import src.app;
-import src.ecs;
-import src.spatial;
-import src.animation;
+import src.application.app;
+import src.domain.ecs;
+import src.domain.spatial;
+import src.domain.animation;
 
 // Nearest-neighbour software backend. Colors are straight-alpha 0xRRGGBBAA.
 let IMAGE: i64 = 25;  // atlas handle, z

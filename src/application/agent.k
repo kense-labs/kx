@@ -1,8 +1,8 @@
 namespace agent;
 
-import src.app;
-import src.ecs;
-import src.grid;
+import src.application.app;
+import src.domain.ecs;
+import src.domain.grid;
 
 let DECIDE: i64 = 201;
 let AUTO: i64 = 5;

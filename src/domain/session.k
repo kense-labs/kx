@@ -1,6 +1,6 @@
 namespace session;
 
-import src.input;
+import src.domain.input;
 
 // Two-seat authoritative session. A client-generated positive id identifies
 // a seat for the lifetime of the room. All time values are host monotonic ms.

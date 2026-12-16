@@ -1,7 +1,6 @@
 namespace spatial;
 
-import src.ecs;
-import src.app;
+import src.domain.ecs;
 
 // Integer world units. Movable bodies use root transforms. Children inherit
 // translation and may carry local offsets (sockets, effects and labels).
@@ -14,11 +13,6 @@ let STATIC: i64 = 21;
 let CONTACT: i64 = 501;
 let INTEGRATE: i64 = 502;
 let PROPAGATE: i64 = 503;
-
-fn install(a: app::App&) {
-    app::add(a, app::FIXED_UPDATE, INTEGRATE);
-    app::add(a, app::POST_UPDATE, PROPAGATE);
-}
 
 fn attach(w: ecs::World&, child: i64, parent: i64) -> bool {
     if child <= 0 || parent <= 0 || !ecs::has(w, child, LOCAL) { return false; }

@@ -1,7 +1,7 @@
 // Host transport for KRun implementations that buffer output until guest exit.
 // The guest is authoritative. Only accepted actions enter the replay log.
 import os;
-import src.agent;
+import src.application.agent;
 
 fn snapshot(command: const u8[:], history: const u8[:], result: u8[>..]&) {
     var argv: u8[>..] = [];

@@ -1,12 +1,13 @@
+import examples.relay.interfaces.observation;
 import os;
-import src.app;
-import src.ecs;
-import src.agent;
-import examples.relay;
+import src.application.app;
+import src.domain.ecs;
+import src.application.agent;
+import examples.relay.application.relay;
 
 fn report(w: const ecs::World&, r: const ecs::World&) {
     var out: u8[>..] = [];
-    relay::observe(w, r, out);
+    observation::observe(w, r, out);
     print(out);
     flush_stdout();
 }
@@ -18,7 +19,7 @@ fn main() {
     relay::configure(a);
     let argv = args();
     let demo = argv.len == 2 && argv[1] == "demo";
-    relay::reset(a, w, r, demo);
+    relay::reset(a, w, r);
     if argv.len == 3 && argv[1] == "snapshot" {
         let log = argv[2];
         if log.len == 0 || log[0] != 'v' { print("{\"error\":\"invalid_log\"}"); return; }
@@ -33,9 +34,11 @@ fn main() {
         return;
     }
     if demo {
+        observation::present(r);
         while !relay::done(w) {
             print("Tick ", w.tick + 1);
             assert(relay::step(a, w, r, agent::AUTO));
+            observation::present(r);
         }
         report(w, r);
         return;
@@ -45,7 +48,7 @@ fn main() {
     while read_line(line) {
         if line == "quit" { break; }
         if line == "reset" {
-            relay::reset(a, w, r, false);
+            relay::reset(a, w, r);
         } else if line != "observe" {
             let action = agent::parse(line);
             if !relay::step(a, w, r, action) {

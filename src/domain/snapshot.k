@@ -1,6 +1,6 @@
 namespace snapshot;
 
-import src.ecs;
+import src.domain.ecs;
 
 // Frame-boundary snapshot for built-in components. The scheduler, messages,
 // and any external typed columns are caller-owned. Preserve tombstones so an

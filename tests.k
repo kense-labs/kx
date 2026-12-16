@@ -1,11 +1,13 @@
-import src.grid;
-import src.agent;
-import src.render;
-import src.ecs;
-import src.app;
-import src.scene;
-import src.learning;
-import examples.relay;
+import examples.relay.domain.mission;
+import examples.relay.interfaces.observation;
+import src.domain.grid;
+import src.application.agent;
+import src.application.render;
+import src.domain.ecs;
+import src.application.app;
+import src.domain.scene;
+import src.domain.learning;
+import examples.relay.application.relay;
 
 struct Health {
     current: i64,
@@ -125,7 +127,7 @@ fn episode_test() {
     var w = ecs::World { .. };
     var r = ecs::World { .. };
     relay::configure(a);
-    relay::reset(a, w, r, false);
+    relay::reset(a, w, r);
     assert(!relay::step(a, w, r, agent::parse("teleport")));
     assert(!relay::step(a, w, r, 6) && w.tick == 0);
     assert(relay::step(a, w, r, agent::parse("up")));
@@ -133,23 +135,23 @@ fn episode_test() {
     var trace: u8[>..] = [];
     var replay: u8[>..] = [];
     var actions: i64[>..] = [];
-    relay::reset(a, w, r, false);
+    relay::reset(a, w, r);
     let id = ecs::query(w, 0, ecs::bit(grid::AGENT));
     while !relay::done(w) {
         assert(relay::step(a, w, r, agent::AUTO));
         actions.push(ecs::get(w, id, grid::AGENT).x);
-        relay::observe(w, r, trace);
+        observation::observe(w, r, trace);
     }
     assert(w.tick == 18 && ecs::get(w, 0, grid::RESULT).x == 100);
     assert(!relay::step(a, w, r, 1) && w.tick == 18);
-    relay::reset(a, w, r, false);
+    relay::reset(a, w, r);
     for action in actions {
         assert(relay::step(a, w, r, action));
-        relay::observe(w, r, replay);
+        observation::observe(w, r, replay);
     }
     assert(trace == replay);
-    relay::reset(a, w, r, false);
-    for i in relay::LIMIT { assert(relay::step(a, w, r, 0)); }
+    relay::reset(a, w, r);
+    for i in mission::LIMIT { assert(relay::step(a, w, r, 0)); }
     assert(ecs::get(w, 0, grid::RESULT).y == 2);
     print("ok episode, invalid actions and deterministic replay");
 }
