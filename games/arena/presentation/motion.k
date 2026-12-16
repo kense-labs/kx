@@ -1,0 +1,373 @@
+namespace motion;
+import games.arena.presentation.sequence;
+import engine.domain.timing;
+import games.arena.domain.technique;
+import games.arena.domain.spin;
+import games.arena.domain.projectile;
+import games.arena.domain.advance;
+import games.arena.domain.duel;
+import games.arena.presentation.catalog;
+import games.arena.presentation.aura;
+
+// Extra pixels in local facing coordinates. The caller still applies jump
+// height, impact recoil and each cel's grip/foot alignment separately.
+struct Flow {
+    forward: i64 = 0,
+    lift:    i64 = 0,
+    trail:   i64 = 0,
+}
+
+// The host only sends ticks. Poses advance on the render clock, without
+// delaying input, adding damage, or pausing the other seat in a LAN match.
+struct Track {
+    at:         i64          = -1000,
+    face:       i64          = 1,
+    turn:       i64          = -1000,
+    cast:       aura::Cast   = aura::Cast { .. },
+    move:       i64          = 0,
+    series:     i64          = 0,
+    hit:        i64          = -1000,
+    from:       i64          = 0,
+    step:       i64          = 0,
+    last:       i64          = 0,
+    lock:       i64          = 0,
+    hp:         i64          = duel::MAX_HP,
+    hold:       timing::Hold = timing::Hold { .. },
+    prior:      i64          = 0,
+    impact:     i64          = -1000,
+    impactX:    i64          = 0,
+    impactY:    i64          = 0,
+    loss:       i64          = 0,
+    sweep:      i64          = -1000,
+    side:       i64          = 1,
+    weight:     i64          = 0,
+    streak:     i64          = 0,
+    dropHeight: i64          = 0,
+    coast:      i64          = 0,
+    armor:      i64          = 0,
+    stun:       i64          = 0,
+    air:        i64          = 0,
+    height:     i64          = 0,
+    knock:      i64          = 0,
+    x:          i64          = 0,
+    landed:     i64          = -1000,
+    changed:    i64          = -1000,
+    carry:      Flow         = Flow { .. },
+}
+
+fn sample(a: Track&, d: const i64[:], now: i64, reset: bool, face: i64 = 1) -> bool {
+    let mode = sequence::visual_mode(d[6]);
+    if reset { a = Track { .. }; }
+    if !reset && a.face != face { a.turn = now; }
+    a.face = face;
+    let attack = mode == duel::FORM || mode == projectile::CAST || spin::active(mode) || technique::active(mode) || mode == 2 || mode == 3 || mode == 6 || (mode >= duel::RUSH && mode <= duel::SWEEP);
+    let strike = attack && (a.last != mode || d[4] > a.lock);
+    // Preserve momentum across queued attacks, interrupted strides and
+    // takeoff. Sample before replacing the previous pose's clock.
+    let stride = a.last == 1 || a.last == duel::RUN || advance::active(a.last);
+    let cancel = advance::active(mode) || mode == 4 || mode == 5 || mode == duel::CHARGING || mode == duel::BURSTING;
+    let interrupt = cancel && mode != a.last;
+    if !reset && (strike || interrupt || (stride && (a.last != mode || d[7] > a.air))) {
+        let prior = body(a, d[8], local(a, now));
+        a.carry = prior;
+        a.changed = now;
+    }
+    if a.air > 0 && d[7] == 0 { a.landed = now; }
+    if !reset && (d[9] > a.stun || d[2] < a.hp || d[10] < a.armor) {
+        a.loss = max(0, a.hp - d[2]);
+        a.prior = pose(a, d[8], local(a, now));
+        a.weight = if mode == 4 { 0 } else { max(1, a.hp - d[2] + a.armor - d[10]) };
+        a.hit = now;
+        a.impact = now;
+        a.impactX = d[0];
+        a.impactY = d[1] * 4 / 3 - a.height;
+        a.dropHeight = a.height;
+        a.hold = timing::Hold { .. };
+        a.knock = if mode != 5 { 0 } else { a.x - d[0] };
+    }
+    a.x = d[0];
+    if cancel { a.move = 0; }
+    if strike {
+        if mode == spin::WIND || mode == spin::RELEASE && a.last != spin::WIND {
+            a.sweep = now - (if mode == spin::RELEASE { 150 } else { 0 });
+        }
+        if mode == 3 { aura::begin(a.cast, d, face, now); }
+        let continuing = sequence::basic(a.move) && now - a.at < 570;
+        a.series = if d[14] > 0 { (d[14] - 1) % 4 } else { if continuing { (a.series + 1) % 4 } else { 0 } };
+        a.at = now;
+        a.streak = d[14];
+        a.coast = 0;
+        a.hold = timing::Hold { .. };
+        a.move = mode;
+    }
+    if mode != a.last || (a.air > 0 && d[7] == 0) { a.step = now; }
+    if reset && mode == 0 { a.step = now - 440; }
+    a.from = a.height;
+    // Repeated lifts retain velocity through the apex. Each new contact
+    // blends from the previous height, never teleporting to a new arc.
+    a.height = d[7] * (14 - d[7]) * 5 / 2;
+    if reset { a.from = a.height; }
+    a.air = d[7]; a.last = mode; a.lock = d[4];
+    a.hp = d[2]; a.armor = d[10]; a.stun = d[9];
+    return strike;
+}
+
+fn duration(mode: i64) -> i64 {
+    if mode == duel::FORM { return 300; }
+    if mode == projectile::CAST { return 292; }
+    if mode == spin::WIND { return 170; }
+    if mode == spin::RELEASE { return 250; }
+    if mode == technique::SLAM { return 345; }
+    if mode == technique::LAUNCH { return 224; }
+    if technique::active(mode) { return 167; }
+    if mode == 3 { return 445; }
+    if mode == 6 { return 226; }
+    if mode == duel::AIR_STRIKE { return 216; }
+    if mode == duel::RUSH { return 190; }
+    if mode == 0 { return 0; }
+    return 167;
+}
+
+// Cubic ease with zero velocity at either end. Rise and fall need not
+// take the same number of display frames, especially on a fast strike.
+fn ease(age: i64, span: i64) -> i64 {
+    return timing::ease(age, span);
+}
+fn pulse(age: i64, peak: i64, end: i64) -> i64 {
+    if age <= 0 || age >= end { return 0; }
+    if age < peak { return ease(age, peak); }
+    return ease(end - age, end - peak);
+}
+
+fn body(a: const Track&, n: i64, now: i64) -> Flow {
+    let role = catalog::role[n];
+    let stride = if role == "rider" { 9 } else { if role == "titan" { 5 } else { 7 } };
+    var f = Flow { .. };
+    let age = now - a.at;
+    let m = a.move;
+    let end = duration(m);
+    if age >= 0 && age < end {
+        if spin::active(m) {
+            let style = spin::style(n);
+            let arc = pulse(age, 66, end);
+            f.forward = arc * (5 + style.advance / 4) / 100;
+            f.trail = arc * 3 / 4;
+        } else if technique::active(m) {
+            let lunge = pulse(age, 55, end);
+            f.forward = lunge * (if m == technique::LAUNCH { 6 } else { 13 }) / 100;
+            f.lift = if m == technique::SLAM { pulse(age, 87, 202) * 20 / 100 } else { lunge * 5 / 100 };
+            f.trail = lunge * 4 / 5;
+        } else if m == 3 {
+            // First contact drives forward. The second impulse rises into
+            // the flourish, then settles before returning to neutral.
+            let turn = 105 + duel::skill(n).damage * 2;
+            let push = pulse(age, 60, turn + 26);
+            let turnAge = age - turn;
+            let release = pulse(turnAge, 109, end - turn);
+            let apex = if flourish[n][2] == 6 { 31 } else { stride * 2 };
+            f.forward = (push * 10 + release * 13) / 100;
+            f.lift = (push * 5 + pulse(turnAge + 23, 99, end - turn + 23) * apex) / 100;
+            f.trail = max(push, release);
+        } else if m == duel::SWEEP {
+            let slide = pulse(age, 68, end);
+            f.forward = slide * 11 / 100;
+            f.lift = -slide * 3 / 100;
+            f.trail = slide / 2;
+        } else if m == duel::AIR_STRIKE {
+            let dive = pulse(age, 97, end);
+            f.forward = dive * 14 / 100;
+            f.lift = pulse(age, 68, 166) * (if a.streak % 2 == 0 { 18 } else { 9 }) / 100;
+            f.trail = dive * 9 / 10;
+        } else if m == duel::RUSH || m == duel::THRUST {
+            let rush = m == duel::RUSH;
+            let drive = pulse(age, 55, end);
+            f.forward = drive * (if rush { 12 } else { 8 }) / 100;
+            f.lift = if rush { (pulse(age, 26, 64) * 3 - pulse(age, 82, end) * 5) / 100 } else { pulse(age, 78, end) * 4 / 100 };
+            f.trail = if rush { drive } else { drive * 2 / 3 };
+        } else {
+            let heavy = m == 6 || m == duel::FORM;
+            let contact = pulse(age, if heavy { 82 } else { 53 }, end);
+            let windup = pulse(age, 24, 54);
+            f.forward = (contact * (if heavy { 10 } else { 7 }) - windup * 4) / 100;
+            let form = sequence::variant(n, m, a.series);
+            f.lift = contact * [-3, 12, 3, 18, 6][form] / 100;
+            if m == duel::FORM {
+                f.lift = contact * spin::style(n).lift / 100;
+                f.trail = contact * 4 / 5;
+            }
+            if m != duel::FORM { f.trail = contact * (if heavy { 5 } else { 3 }) / 10; }
+        }
+    } else if advance::active(a.last) {
+        let elapsed = now - a.step;
+        let drive = pulse(elapsed, 55, 151);
+        f.lift = drive * (if a.last == advance::REPEAT { 15 } else { 9 }) / 100;
+        f.forward = drive * 9 / 100;
+        f.trail = drive;
+    } else if a.air == 0 && (a.last == 1 || a.last == duel::RUN) {
+        let running = a.last == duel::RUN;
+        let period = if running { 166 } else { 248 };
+        let elapsed = now - a.step;
+        let step = pulse(elapsed % period, period / 2, period);
+        f.lift = step * (if running { stride } else { 2 }) / 100;
+        if running {
+            f.forward = step * 4 / 100;
+            f.trail = (32 + step / 4) * ease(elapsed, 56) / 100;
+        }
+    }
+    let left = 100 - ease(now - a.changed, 64);
+    f.forward = duel::clamp(f.forward + a.carry.forward * left / 100, -5, 14);
+    f.lift = duel::clamp(f.lift + a.carry.lift * left / 100, -5, 31);
+    f.trail = duel::clamp(f.trail + a.carry.trail * left / 100, 0, 100);
+    return f;
+}
+
+fn flow(a: const Track&, n: i64, now: i64) -> Flow {
+    var f = body(a, n, now);
+    // Landing is independent of buffered attacks. The previous jump height
+    // is interpolated for 50 ms after touchdown, then the knees settle.
+    if a.air == 0 { f.lift = max(-5, f.lift - pulse(now - a.landed - 26, 42, 129) * 4 / 100); }
+    return f;
+}
+
+// Anticipation, first contact, transition, release and recovery.
+// The order is cosmetic. Only the domain can confirm a hit or finisher.
+let flourish: i64[5][40] = [
+    [8, 2, 9, 11, 3], [4, 2, 9, 2, 5], [1, 11, 9, 2, 3], [8, 2, 3, 11, 5], [8, 11, 1, 2, 3],
+    [1, 2, 9, 8, 5], [8, 2, 1, 3, 8], [4, 3, 9, 11, 3], [1, 3, 9, 2, 8], [8, 2, 9, 11, 8],
+    [4, 2, 9, 11, 3], [8, 11, 6, 10, 3], [1, 2, 9, 11, 3], [3, 2, 9, 3, 5], [5, 2, 1, 2, 3],
+    [8, 2, 9, 1, 8], [1, 2, 8, 3, 5], [4, 2, 3, 2, 8], [1, 3, 9, 11, 5], [8, 11, 9, 2, 3],
+    [8, 2, 1, 11, 3], [1, 3, 9, 2, 5], [3, 2, 9, 11, 5], [5, 11, 1, 2, 8], [8, 3, 1, 2, 5],
+    [1, 2, 9, 3, 8], [8, 2, 3, 11, 8], [4, 2, 9, 3, 8], [8, 2, 9, 3, 5], [1, 11, 6, 10, 8],
+    [4, 2, 9, 11, 8], [8, 2, 1, 3, 5], [8, 2, 3, 2, 5], [3, 11, 9, 2, 5], [5, 2, 9, 3, 8],
+    [8, 2, 9, 1, 3], [8, 11, 1, 3, 8], [4, 2, 5, 2, 3], [4, 11, 9, 2, 8], [1, 11, 9, 3, 8],
+];
+
+fn pose(a: const Track&, n: i64, now: i64) -> i64 {
+    let age = now - a.at;
+    let m = a.move;
+    if a.last == 5 { return 7; }
+    if a.last == 4 || a.last == duel::CHARGING { return 8; }
+    if a.last == duel::BURSTING { return 1; }
+    if age < duration(m) {
+        if m == projectile::CAST {
+            if age < 50 { return 1; }
+            if age < 154 { return 2; }
+            return 8;
+        }
+        if spin::active(m) { return if age < 32 { 9 } else { 2 }; }
+        if m == technique::LAUNCH {
+            if age < 28 { return 3; }
+            if age < 102 { return 11; }
+            return if age < 164 { 10 } else { 6 };
+        }
+        if m == technique::SLAM {
+            if age < 36 { return 1; }
+            if age < 117 { return 10; }
+            if age < 205 { return 3; }
+            return 8;
+        }
+        if technique::active(m) {
+            if age < 22 { return if m == technique::SECOND { 3 } else { 4 }; }
+            if age < 96 { return if m == technique::SECOND { 11 } else { 2 }; }
+            return if m == technique::THIRD { 1 } else { 3 };
+        }
+        if m == 3 {
+            let frames = flourish[n];
+            let hold = duel::skill(n).damage * 2;
+            if age < 32 { return frames[0]; }
+            // Cel 9 faces away. Pass through it for two 60 Hz frames
+            // between strikes, never park there on a recovery.
+            let trim = if frames[2] == 9 { 22 } else { 0 };
+            if age < 105 + hold + trim { return frames[1]; }
+            if age < 182 + hold - trim { return frames[2]; }
+            if age < 305 + hold { return frames[3]; }
+            return frames[4];
+        }
+        if m == duel::SWEEP { return if age < 31 { 2 } else { 3 }; }
+        if m == duel::AIR_STRIKE {
+            if age < 28 { return 6; }
+            if age < 108 { return [10, 2, 2, 11, 3, 2][a.streak % 6]; }
+            return 11;
+        }
+        if sequence::basic(m) { return sequence::pose(sequence::variant(n, m, a.series), age, contact(m), false); }
+        if m == duel::RUSH {
+            if age < 22 { return 4; }
+            return if age < 130 { 3 } else { 8 };
+        }
+        return 0;
+    }
+    if a.air > 0 { return 6; }
+    if advance::active(a.last) {
+        let elapsed = now - a.step;
+        if elapsed < 33 { return 3; }
+        if elapsed < 96 { return if a.last == advance::REPEAT { 6 } else { 4 }; }
+        return 5;
+    }
+    if now - a.turn < 46 { return 9; }
+    if a.last == 1 || a.last == duel::RUN {
+        let interval = if a.last == 1 { 124 } else { 83 };
+        return 4 + (now - a.step) / interval % 2;
+    }
+    return 0;
+}
+
+fn local(a: const Track&, now: i64) -> i64 { return timing::local(a.hold, now); }
+
+fn contact(mode: i64) -> i64 {
+    if mode == duel::FORM || mode == 6 || mode == technique::SLAM { return 36; }
+    if mode == 3 || spin::active(mode) { return 32; }
+    if mode == duel::SWEEP { return 31; }
+    if mode == duel::AIR_STRIKE || mode == technique::LAUNCH { return 28; }
+    return 22;
+}
+
+// Pair both samples only after receiving a complete authoritative tick.
+// A hit has a fixed position, even after the defender travels away.
+fn synchronize(pair: Track[:], now: i64) {
+    for i in 2 {
+        if pair[i].hit != now { continue; }
+        let other = 1 - i;
+        let mode = pair[other].move;
+        let point = pair[i].x + pair[i].knock;
+        let sign = if point < pair[other].x { -1 } else { 1 };
+        let delay = if pair[other].at == now { contact(mode) } else { 0 };
+        let hold = if pair[i].weight == 0 { 15 } else { if pair[i].weight >= 12 { 48 } else { 26 } };
+        let stop = timing::Hold { at: now + delay, duration: hold };
+        pair[i].impact = stop.at;
+        pair[i].impactX = point - sign * 21;
+        let low = mode == duel::RUSH || mode == duel::SWEEP || (sequence::basic(mode) && pair[other].series == 0 && mode == 2);
+        pair[i].impactY -= if low { 46 } else { 91 };
+        pair[i].side = sign;
+
+        pair[i].hold = stop;
+        if pair[other].at == now || (mode == duel::RUSH && now - pair[other].at <= 100) {
+            pair[other].hold = stop;
+            pair[other].coast = duel::clamp(duel::distance(point - pair[other].x) - 119, 0, 26);
+        }
+    }
+}
+
+fn offset(a: const Track&, now: i64) -> i64 {
+    if a.last != 5 { return 0; }
+    let age = now - a.impact - a.hold.duration;
+    let span = if duel::distance(a.knock) > 24 { 142 } else { 72 };
+    let left = 100 - ease(age, span);
+    return a.knock * left / 100;
+}
+
+fn fall(a: const Track&, ms: i64) -> i64 {
+    return timing::resume(ms, a.impact - a.hit + a.hold.duration, 400);
+}
+
+fn shake(pair: const Track[:], now: i64) -> i64 {
+    var shift: i64 = 0;
+    for a in pair {
+        let age = now - a.impact;
+        let span = if a.weight > 10 { 107 } else { 56 };
+        if age >= 0 && age < span && a.weight > 0 {
+            let size = if a.weight > 10 { 6 } else { 3 };
+            shift += a.side * (1 - 2 * (age / 17 % 2)) * size * (span - age) / span;
+        }
+    }
+    return duel::clamp(shift, -6, 6);
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleDisplayName</key><string>三国·风云再起</string>
+<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleName</key><string>三国·风云再起</string>
+<key>CFBundleExecutable</key><string>三国·风云再起</string>
+<key>CFBundleIdentifier</key><string>labs.kense.kx.arena</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>CFBundleIconFile</key><string>Game</string>
+<key>NSLocalNetworkUsageDescription</key><string>与同一局域网的玩家联机对战</string>
+</dict></plist>

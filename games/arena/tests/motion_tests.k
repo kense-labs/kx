@@ -1,0 +1,167 @@
+import games.arena.application.snapshot;
+import games.arena.presentation.motion;
+import games.arena.presentation.stance;
+import games.arena.presentation.appearance;
+import games.arena.presentation.stride;
+import games.arena.presentation.flex;
+import games.arena.domain.duel;
+
+fn flow_checks(n: i64) {
+    var a = motion::Track { .. };
+    var d: i64[match_state::WIDTH] = [0; match_state::WIDTH];
+    d[2] = duel::MAX_HP; d[8] = n; d[6] = duel::RUN;
+    let _ = motion::sample(a, d, 0, true);
+    let stride = motion::flow(a, n, 83);
+    assert(stride.lift > 0 && stride.trail > 0 && motion::flow(a, n, 166).lift == 0);
+    // A strike takes over mid-stride without snapping to a standing pose.
+    d[6] = duel::SLIDE; d[4] = 6;
+    assert(motion::sample(a, d, 83, false));
+    let start = motion::flow(a, n, 83);
+    assert(start.forward == stride.forward && start.lift == stride.lift && start.trail == stride.trail);
+    d[6] = duel::RUSH; d[4] = 5;
+    assert(!motion::sample(a, d, 133, false));
+    assert(a.at == 83 && a.move == duel::RUSH && motion::pose(a, n, 161) == 3);
+    assert(motion::flow(a, n, 161).lift < 0);
+    let before = motion::flow(a, n, 167);
+    d[6] = 5; d[9] = 3;
+    let _ = motion::sample(a, d, 167, false);
+    assert(motion::flow(a, n, 167).lift == before.lift);
+    assert(motion::flow(a, n, 232).trail == 0);
+    d[6] = 0; d[7] = 1; d[9] = 0;
+    let _ = motion::sample(a, d, 500, false);
+    d[7] = 0;
+    let _ = motion::sample(a, d, 550, false);
+    assert(motion::flow(a, n, 550).lift == 0 && motion::flow(a, n, 618).lift < 0);
+    assert(motion::flow(a, n, 706).lift == 0);
+    // A replay or round reset must discard all momentum.
+    let _ = motion::sample(a, d, 0, true);
+    let idle = motion::flow(a, n, 12);
+    assert(idle.forward == 0 && idle.lift == 0 && idle.trail == 0);
+}
+
+fn contact_time() {
+    var pair:     motion::Track[2] = [motion::Track { .. }; 2];
+    var attacker: i64[18]          = [0; 18];
+    var defender: i64[18]          = [0; 18];
+    attacker[0] = 350; attacker[2] = duel::MAX_HP; attacker[8] = 10;
+    defender[0] = 460; defender[1] = 420; defender[2] = duel::MAX_HP; defender[8] = 16;
+    let _ = motion::sample(pair[0], attacker, 0, true);
+    let _ = motion::sample(pair[1], defender, 0, true, -1);
+    attacker[6] = 6; attacker[4] = 8;
+    defender[6] = 5; defender[2] -= 14; defender[0] += 64;
+    assert(motion::sample(pair[0], attacker, 100, false));
+    let _ = motion::sample(pair[1], defender, 100, false, -1);
+    motion::synchronize(pair, 100);
+    assert(pair[1].impact == 136 && pair[1].impactX == 439 && pair[1].impactY == 469);
+    assert(motion::shake(pair, 135) == 0 && motion::shake(pair, 136) > 0);
+    assert(motion::offset(pair[1], 184) == -64 && motion::offset(pair[1], 326) == 0);
+    assert(motion::local(pair[0], 161) == 136 && motion::local(pair[0], 190) == 142);
+    assert(motion::fall(pair[1], 83) == 0 && motion::fall(pair[1], 400) == 400);
+    assert(motion::pose(pair[0], 10, 135) == 1 && motion::pose(pair[0], 10, 136) == 2);
+    assert(motion::sample(pair[0], attacker, 200, true));
+    assert(motion::local(pair[0], 200) == 200);
+}
+
+fn numbered_hits(n: i64) {
+    // Deliberately hold the route progress at zero. The move sequence
+    // follows the confirmed count and also cycles on missed attacks.
+    for action in [2, 6] {
+        for confirmed in 2 {
+            var a = motion::Track { .. };
+            var d: i64[match_state::WIDTH] = [0; match_state::WIDTH];
+            d[2] = duel::MAX_HP; d[8] = n;
+            var seen: i64 = 0;
+            for step in 4 {
+                let t = step * 400;
+                d[6] = action; d[4] = 5; d[14] = confirmed * (step + 1);
+                assert(motion::sample(a, d, t, step == 0));
+                let base = motion::pose(a, n, t + 57);
+                let pose = stride::cel(a, n, 57, base, 118);
+                assert((seen & (1 << pose)) == 0);
+                seen |= 1 << pose;
+                d[6] = 0; d[4] = 0;
+                let _ = motion::sample(a, d, t + 200, false);
+            }
+        }
+    }
+    assert(flex::bend(10, 2, 15, 34, 0, true) < 0 && flex::bend(10, 2, 15, 86, 0, true) > 0);
+    assert(flex::bend(10, 2, 15, 220, 0, true) == 0);
+}
+
+fn main() {
+    contact_time();
+    for n in 40 {
+        let look = appearance::looks[n];
+        assert(stance::column(n, 0) == n % 5 && stance::column(n, -1) + stance::column(n, 1) == 9);
+        assert(stance::column(n, stance::facing[n]) == n % 5);
+        assert(look.height >= 160 && look.height <= 192 && look.radius >= 80 && look.radius <= 160);
+        assert((look.trail == appearance::LONG) == (flex::bend(n, 2, 2, 34, 0, true) != 0));
+        for other in n { assert(look.dress != appearance::looks[other].dress); }
+        flow_checks(n);
+        numbered_hits(n);
+        var a = motion::Track { .. };
+        var d: i64[match_state::WIDTH] = [0; match_state::WIDTH];
+        d[2] = duel::MAX_HP; d[8] = n;
+        assert(!motion::sample(a, d, 0, true));
+        assert(motion::pose(a, n, 0) == 0);
+        assert(stance::relaxed(a, 0, 410) && stance::relaxed(a, 500, 310) && !stance::relaxed(a, 500, 270));
+        d[6] = duel::RUN;
+        assert(!motion::sample(a, d, 50, false));
+        assert(!stance::relaxed(a, 500, 400));
+        assert(motion::pose(a, n, 50) == 4 && motion::pose(a, n, 134) == 5);
+        d[6] = 4;
+        let _ = motion::sample(a, d, 200, false);
+        assert(motion::pose(a, n, 200) == 8);
+        d[6] = 0; d[7] = 12;
+        let _ = motion::sample(a, d, 250, false);
+        assert(motion::pose(a, n, 250) == 6);
+        d[7] = 0;
+        let actions: i64[7] = [2, 6, duel::RUSH, duel::THRUST, duel::SWEEP, duel::AIR_STRIKE, 3];
+        for i in actions.len {
+            d[6] = actions[i]; d[4] = 3;
+            let t = 500 + i * 500;
+            assert(motion::sample(a, d, t, false));
+            let start = motion::pose(a, n, t);
+            d[4] = 2;
+            assert(!motion::sample(a, d, t + 50, false));
+            assert(motion::pose(a, n, t + 60) != start);
+            var turns: i64 = 0;
+            for j in 50 {
+                let time = t + j * 10;
+                let pose = motion::pose(a, n, time);
+                assert(pose >= 0 && pose < 12);
+                if pose == 9 { turns += 1; }
+                let f = motion::flow(a, n, time);
+                assert(f.trail >= 0 && f.trail <= 100 && f.forward >= -5 && f.forward <= 14);
+                assert(f.lift >= -5 && f.lift <= 31);
+                let next = motion::flow(a, n, time + 10);
+                assert(duel::distance(next.lift - f.lift) <= 6 && duel::distance(next.forward - f.forward) <= 5);
+            }
+            assert(turns <= 4 && (actions[i] == 3 || turns == 0));
+            let done = motion::flow(a, n, t + 499);
+            assert(done.forward == 0 && done.lift == 0 && done.trail == 0);
+            assert(motion::pose(a, n, t + 499) == 0);
+        }
+        d[6] = 2; d[4] = 3;
+        assert(motion::sample(a, d, 4000, false));
+        d[4] = 1;
+        assert(!motion::sample(a, d, 4100, false));
+        d[4] = 3; d[16] = 2;
+        assert(motion::sample(a, d, 4150, false));
+        assert(motion::pose(a, n, 4200) == 11);
+        d[6] = 5; d[9] = 2; d[0] = 128;
+        let _ = motion::sample(a, d, 4220, false);
+        assert(motion::pose(a, n, 4220) == 7 && a.move == 0);
+        assert(motion::offset(a, 4220) == -128);
+        assert(motion::offset(a, 4310) > -128 && motion::offset(a, 4310) < 0);
+        assert(motion::offset(a, 4390) == 0);
+        for other in n {
+            var unique = false;
+            for k in 5 {
+                if motion::flourish[other][k] != motion::flourish[n][k] { unique = true; }
+            }
+            assert(unique);
+        }
+    }
+    print("ok 40 animation tracks, four distinct light and heavy contacts, flex recovery, footwork, landings and hit-stop");
+}

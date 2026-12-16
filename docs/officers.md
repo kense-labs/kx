@@ -4,17 +4,19 @@
 
 ## 操作 / Controls
 
-近身后，按关羽的 **J → U → U → L** 可以触发「白马破围」。也可以点按四次 **H** 逐段输入当前武将的路线。系统缓存最多四次按键，保留按下时的方向。单人练习按 **T** 让对手停止进攻。
+在单人切磋按 **T** 切换木桩，近身用关羽输入 **J U U L**，四击命中触发「白马破围」。也可连续按四次 **H**，每次辅助输入下一段。按 **F1** 看当前路线与进度，对战继续计时。
 
-At close range, use **J → U → U → L** for Guan Yu. Tap **H** four times to request the next step of any officer’s route. Up to four presses are buffered with their direction. Press **T** in practice to stop the opponent from attacking.
+- **J** 轻击，**U** 重击，**前J** 朝对手按方向键并轻击，**↓J** 按下方向并轻击，**L** 绝技。系统最多缓存六次输入。每次命中后，在 17 个模拟步的窗口结束前接上下一击。格挡成功、落空、受击或超时会中断连段。输入错误但恰好是首招时，路线重新计数。
+- 40 人均有 200 体力。**Z**（↓↑ + J，简写 28J）挑空，**X**（↓前 + J）追击后可再按两次 J，二者均不耗气。**V**（↑↓ + J）消耗 20 气，命中击倒。赵云对应「大鹏展翅」「白鹤亮翅」「倒转昆仑」。用 **Z → J → J → J → J → J** 练浮空六连，或用 **Z → Z → Z → Z**、**X → J → J → Z** 在第四击击倒。
+- 下表列出各武将的 **L** 绝技、四段路线和终结技。普通绝技需要足够气力且冷却结束。按住 **O** 集气，满 100 气后可用 **↓↑ + U** 直接超杀，或按 **P** 爆气后 5 秒内按 **L**。封技期间无法使用 Z、X、V、R、Y，也不能爆气或释放绝技、超杀。详见[方向、格挡与起身规则](arcade.md)。
+- 四段连招的终结技在绝技基础上增加 5 点伤害，超杀增加 10 点，两者均应用表中追加效果。时间按每秒 20 步计算，距离为引擎单位。
 
-`J` 轻击，`U` 重击，`前J` 按住朝向对手的方向并轻击，`↓J` 按住下方向并轻击，`L` 绝技。前三击必须依次命中，每次命中后需在 17 个模拟步内接上下一击。移动和换边时按对手当前位置判定前方。最后一击还需要足够气力且冷却结束。格挡、落空、受击或超时会中断路线。按错时，如果输入恰好是首招，则重新起算。
+Press **T** in practice for a stationary target. At close range, use **J U U L** for Guan Yu or tap **H** four times for any officer. **F1** shows the current route and progress while play continues.
 
-Use J for light, U for heavy, 前J for toward + light, ↓J for down + light and L for special. Confirm the first three hits in order and land the next hit before the 17-tick window expires. The special requires enough spirit and a completed cooldown. A blocked strike, miss, interruption or timeout breaks the route. If a wrong input is also the first move, it starts a new route.
-
-终结技在绝技基础上多造成 5 点伤害，再应用表中效果。时间按每秒 20 步计算。攻击距离为引擎单位。
-
-Finishers add five damage to the special, then apply the listed effect. Times assume 20 simulation steps per second. Reach uses simulation units.
+- **J** is light, **U** heavy, **前J** toward the opponent + J, **↓J** down + J and **L** special. Up to six presses are buffered. Connect before each 17-tick window expires. A block, miss, interruption or timeout breaks the chain. An incorrect move that matches the opener starts a new route.
+- All 40 officers have 200 health. **Z** (down, up, J) launches and **X** (down, forward, J) starts a pursuit with up to two extra J presses. Both are free. **V** (up, down, J) knocks down for 20 spirit. Try **Z → J → J → J → J → J** for a six-hit juggle. **Z → Z → Z → Z** and **X → J → J → Z** knock down on the fourth hit.
+- The tables list each officer’s **L** special, four-step combo and finisher. Regular specials require spirit and a completed cooldown. Hold **O** to charge. At 100 spirit, press down, up, **U** for a super or press **P** and then **L** within five seconds. A seal blocks Z, X, V, R, Y, bursts, specials and supers. See [facing, guard and recovery](arcade.md#english).
+- A route finisher adds five damage to the special. A super adds ten. Both apply the listed effect. Times assume 20 simulation steps per second. Reach uses simulation units.
 
 ![关羽完成白马破围 / Guan Yu lands a finisher](combo.jpg)
 
@@ -24,7 +26,7 @@ Finishers add five damage to the special, then apply the listed effect. Times as
 
 The linked volumes identify the historical people. Factions include precursor forces. The coalition groups independent late Han leaders and their followers. The game brings together people from different decades. Special moves, duels, portraits and effects are artistic interpretations.
 
-服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。桌面版使用 40 幅像素头像和独立选将形象。选将和实战共用同一套人物图，每人有 12 个姿势，覆盖待机、攻防、移动、跳跃、受击和转身。
+服色参考[《后汉书·舆服下》](https://zh.wikisource.org/wiki/後漢書/卷120)记载的皂色衣料和绛色缘饰，以及[《三国志·孙破虏讨逆传》](https://zh.wikisource.org/wiki/三國志/卷46)所载孙坚的赤罽帻。前者有礼仪服饰语境，后者是个人用例。画面用色为时代风格推演，没有据此推定各国军服制度。40 位武将各有常态、出招和受击三种头像。选将和实战共用同一套人物图，每人有 1 个出场立姿、12 个基础姿势，覆盖待机、攻防、移动、跳跃、受击和转身，另有单独绘制的倒地姿势。
 
 The clothing palette draws on recorded examples of dark silk, crimson trim and Sun Jian’s red headwear. Specific hues, faces and the combat poses are artistic choices. The [official arcade collection screenshots](https://store.steampowered.com/app/3417140/IGS?l=schinese) informed the emphasis on prominent portraits, gauges, hit flashes and visible combo counters.
 
@@ -91,3 +93,64 @@ Xiahou Dun’s injured left eye is recorded, while the eye covering is conjectur
 | 公孙瓒 | [8](https://zh.wikisource.org/wiki/三國志/卷08) | 白马义从 | 16 · 146 · 39 · 2.95 | 前J › 前J › 前J › L | 界桥奔袭 | 击退 +150 |
 | 马腾 | [6](https://zh.wikisource.org/wiki/三國志/卷06) | 铁骑破空 | 19 · 179 · 43 · 3.2 | ↓J › U › J › L | 西陲风暴 | 护甲 +14 |
 | 袁术 | [6](https://zh.wikisource.org/wiki/三國志/卷06) | 淮南孤注 | 20 · 135 · 45 · 3.7 | J › U › ↓J › L | 寿春逆势 | 封技 +1.7s |
+
+## 小招与中招 / Officer techniques
+
+下表列出游戏中的招式名。**Z** 将对手挑空，**X** 后可再按两次 **J** 追击，**V** 消耗 20 气，命中后击倒对手。
+
+地面或空中按 **R** 使出旋转技，消耗 10 气。第一击命中造成 3 点伤害，第二击单独判定，命中造成 5 至 9 点伤害，击退距离因武将而异。
+
+按 **Y** 发出远程气劲，消耗 15 气。
+
+在地面连续命中两次后，第三击按 **U** 使出武将专属招式技，例如 **J → J → U**。招式技不耗气，伤害高于普通重击，连招路线仍按 **U** 计。封技时只会使出普通重击。
+
+These names are fictional. **Z** launches the opponent. After **X**, tap **J** up to twice to follow up. **V** costs 20 spirit and knocks the opponent down on hit.
+
+Press **R** on the ground or in the air to spend 10 spirit on a spin. The first hit deals 3 damage. The second hit is checked separately and deals 5 to 9 damage. Its knockback varies by officer.
+
+Press **Y** to launch a ranged attack for 15 spirit.
+
+Land two consecutive hits on the ground, then press **U** on the third hit for the officer’s signature technique. Try **J → J → U**. It costs no spirit, deals more damage than a regular heavy attack and still counts as **U** in the combo route. While sealed, **U** gives you a regular heavy attack.
+
+| 武将 / Officer | Z 挑空 / Launch | X 追击 / Pursuit | V 击倒 / Knockdown | R 旋转 / Spin | Y 远程 / Ranged | 第三击 U 招式技 / Signature |
+|---|---|---|---|---|---|---|
+| 曹操 | 沧海腾云 | 骥跃千里 | 山河俯首 | 沧海回澜 | 沧海流珠 | 沧溟横卷 |
+| 曹丕 | 飞燕凌空 | 凌风逐电 | 秋风卷地 | 燕返秋空 | 燕歌星芒 | 秋燕坠霜 |
+| 张辽 | 平地惊雷 | 八百争先 | 威震江东 | 旋雷破阵 | 津头破月 | 奔雷折返 |
+| 张郃 | 飞隼穿云 | 回翔掠影 | 奇峰倒悬 | 飞隼盘云 | 双隼穿林 | 飞隼扑地 |
+| 夏侯惇 | 怒涛冲天 | 劈浪开渠 | 截流镇岳 | 翻江卷浪 | 怒雷决堤 | 惊涛掀岸 |
+| 郭嘉 | 风起塞北 | 轻骑兼程 | 一计沉沙 | 伏风卷雪 | 寒星出塞 | 寒沙掠地 |
+| 许褚 | 只手擎鼎 | 猛虎连扑 | 倒曳蛮牛 | 虎旋撼岳 | 虎爪裂星 | 怒虎掀山 |
+| 徐晃 | 旌扬汉水 | 疾行破隙 | 铁阵合围 | 长驱卷阵 | 汉水弦月 | 长驱回马 |
+| 典韦 | 拔地擎天 | 雄步追雷 | 一夫压阵 | 铁臂回天 | 双虎啸风 | 横身截阵 |
+| 曹仁 | 坚城拔起 | 冲围接应 | 铁闸千钧 | 铁壁回环 | 惊雷护城 | 铁闸扫尘 |
+| 赵云 | 大鹏展翅 | 白鹤亮翅 | 倒转昆仑 | 银龙盘云 | 龙胆飞星 | 游龙摆尾 |
+| 姜维 | 星起天水 | 陇上飞驰 | 剑阁崩云 | 七星回翔 | 北斗流光 | 天水坠星 |
+| 关羽 | 青龙出渊 | 乘风逐月 | 偃月沉江 | 青龙旋月 | 青龙望月 | 偃月回澜 |
+| 魏延 | 奇峰突起 | 飞渡险关 | 子午落石 | 幽谷盘蛇 | 双影出谷 | 伏蛇扫径 |
+| 黄忠 | 老骥腾空 | 百步追风 | 力摧山岳 | 疾风绕峰 | 定军霹雳 | 老骥回身 |
+| 诸葛亮 | 卧龙出岫 | 流云换阵 | 石阵沉沙 | 八阵旋星 | 卧龙传灯 | 羽扇扬云 |
+| 张飞 | 怒吼冲霄 | 踏破长坂 | 断桥惊涛 | 怒雷卷地 | 燕山星怒 | 燕风扫地 |
+| 马超 | 锦骑腾云 | 银鞍追电 | 铁蹄崩关 | 锦骑旋雷 | 银月横关 | 锦骑折冲 |
+| 马岱 | 朔风卷雪 | 回马截路 | 飞沙断径 | 凉风回雪 | 双风掠野 | 朔雪压关 |
+| 刘备 | 春回大地 | 双龙并驰 | 百川归海 | 双龙回护 | 春雷济世 | 双龙横江 |
+| 孙坚 | 江虎跃涧 | 赤帻逐风 | 猛虎下山 | 赤虎卷风 | 赤虎衔珠 | 飞虎回扑 |
+| 陆逊 | 星火燎天 | 飞焰逐营 | 火雨倾城 | 燎原旋火 | 星火穿营 | 伏焰燎野 |
+| 甘宁 | 锦帆冲浪 | 响铃追潮 | 夜浪翻舟 | 锦帆回浪 | 锦帆裁月 | 锦帆劈浪 |
+| 太史慈 | 海东鹰起 | 双雁齐飞 | 孤鸿坠野 | 双鸿盘天 | 双鸿逐日 | 鸿鹄穿云 |
+| 黄盖 | 烈火扬帆 | 顺风疾渡 | 焚舟裂浪 | 火舫旋江 | 火雷破浪 | 横火截江 |
+| 周瑜 | 一曲惊涛 | 余音三叠 | 曲终潮落 | 余音卷潮 | 赤壁飞焰 | 曲起潮生 |
+| 周泰 | 浴血昂首 | 负创突围 | 铁躯镇海 | 铁躯横转 | 铁血孤星 | 铁臂扫潮 |
+| 凌统 | 鱼跃江津 | 踏浪飞渡 | 激流断后 | 游龙翻浪 | 飞潮掠月 | 飞瀑断流 |
+| 吕蒙 | 潜龙出水 | 白衣疾行 | 暗潮吞城 | 潜流绕岸 | 双潮暗渡 | 潜波拂岸 |
+| 孙策 | 鹰扬江表 | 快马争先 | 霸王落鼎 | 霸王回锋 | 江东震霆 | 霸王回首 |
+| 吕布 | 飞将冲霄 | 赤兔追日 | 雄关崩裂 | 飞将盘空 | 紫彗横空 | 飞将坠岳 |
+| 袁绍 | 旌旗蔽日 | 四路并进 | 河北山倾 | 四州旋旌 | 四野星辉 | 横旌卷野 |
+| 高顺 | 铁阵冲天 | 军令如风 | 重垒俱摧 | 旋阵摧城 | 破垒残月 | 破阵回冲 |
+| 张绣 | 暗影腾空 | 伏骑连袭 | 残月坠城 | 暗月回环 | 双影夜奔 | 夜影扫尘 |
+| 韩遂 | 黄沙卷天 | 游骑回风 | 沙海沉星 | 飞沙卷云 | 沙海惊雷 | 平沙拔起 |
+| 陈宫 | 伏兵四起 | 奇正相随 | 十面合围 | 八门转阵 | 孤灯引阵 | 伏阵扫营 |
+| 董卓 | 怒焰焚天 | 狂飙横行 | 千钧压顶 | 狂澜横卷 | 赤星压城 | 暴风横扫 |
+| 公孙瓒 | 白马腾骧 | 飞雪连驰 | 塞外惊霆 | 白马回风 | 白马踏月 | 白马回缰 |
+| 马腾 | 西风拔地 | 千骑踏沙 | 山河倒卷 | 旋骑越岭 | 双骑飞沙 | 西陲落雷 |
+| 袁术 | 金阶步云 | 淮南逐鹿 | 玉阙崩塌 | 淮水逆旋 | 淮南狂电 | 淮涛逆起 |

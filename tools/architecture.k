@@ -1,0 +1,252 @@
+// Check the complete module graph supplied by the build. A new context,
+// layer or runtime dependency needs an explicit rule here.
+import os;
+
+let DOMAIN:         i64 = 1;
+let APPLICATION:    i64 = 2;
+let INFRASTRUCTURE: i64 = 3;
+let INTERFACES:     i64 = 4;
+let PRESENTATION:   i64 = 5;
+let ENTRY:          i64 = 6;
+
+fn starts(s: const u8[:], prefix: const u8[:]) -> bool {
+    return s.len >= prefix.len && s[..prefix.len] == prefix;
+}
+
+fn context(name: const u8[:]) -> const u8[:] {
+    if starts(name, "engine.") { return "engine."; }
+    if starts(name, "games.arena.") { return "games.arena."; }
+    if starts(name, "fixtures.relay.") { return "fixtures.relay."; }
+    return "";
+}
+
+fn layer(name: const u8[:]) -> i64 {
+    let offset = context(name).len;
+    if offset == 0 { return 0; }
+    let s = name[offset..];
+    if starts(s, "domain.") { return DOMAIN; }
+    if starts(s, "application.") { return APPLICATION; }
+    if starts(s, "infrastructure.") { return INFRASTRUCTURE; }
+    if starts(s, "interfaces.") { return INTERFACES; }
+    if starts(name, "games.arena.presentation.") { return PRESENTATION; }
+    if starts(s, "bin.") || starts(s, "tests.") { return ENTRY; }
+    return 0;
+}
+
+fn allowed(source: const u8[:], target: const u8[:]) -> bool {
+    let a = layer(source);
+    if a == 0 { return false; }
+    if target == "std" || target == "math" { return true; }
+    if target == "audio" || target == "ui" || target == "gfx" {
+        return a == PRESENTATION || a == ENTRY ||
+               (target == "gfx" && source == "games.arena.interfaces.controls");
+    }
+    if target == "net" || target == "os" {
+        if a == INFRASTRUCTURE || a == ENTRY || source == "games.arena.interfaces.desktop_link" { return true; }
+        // The room owns timers and the screen loads font data from disk.
+        return target == "os" && (source == "games.arena.interfaces.room" || source == "games.arena.presentation.screen");
+    }
+    let b = layer(target);
+    if b == 0 || b == ENTRY { return false; }
+    if context(source) != context(target) && !starts(target, "engine.") { return false; }
+    if a == ENTRY || b == DOMAIN || a == b { return true; }
+    if a == PRESENTATION { return target == "games.arena.application.snapshot"; }
+    if a == INTERFACES { return b == APPLICATION || target == "engine.infrastructure.transport"; }
+    return starts(source, "games.arena.infrastructure.") && target == "games.arena.interfaces.wire";
+}
+
+fn letter(c: u8) -> bool {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+}
+
+fn word(c: u8) -> bool {
+    return letter(c) || (c >= '0' && c <= '9');
+}
+
+fn module_name(path: const u8[:]) -> u8[>..] {
+    var result: u8[>..] = [];
+    if path.len < 3 || path[path.len - 2..] != ".k" { return result; }
+    var i: i64 = 0;
+    while starts(path[i..], "./") { i += 2; }
+    var initial = true;
+    for c in path[i..path.len - 2] {
+        if (initial && !letter(c)) || (!word(c) && c != '/') {
+            result.clear();
+            return result;
+        }
+        initial = c == '/';
+        if initial { result.push('.'); } else { result.push(c); }
+    }
+    if initial { result.clear(); }
+    return result;
+}
+
+// Return a token's start, leaving i just after the token. Ignore comments,
+// and consume literals whole so their contents cannot create or hide imports.
+fn token(s: const u8[:], i: i64&) -> i64 {
+    while i < s.len {
+        let c = s[i];
+        if c <= 32 { i += 1; continue; }
+        if starts(s[i..], "//") {
+            while i < s.len && s[i] != 10 && s[i] != 13 { i += 1; }
+            continue;
+        }
+        if starts(s[i..], "/*") {
+            i += 2;
+            var depth: i64 = 1;
+            while i < s.len && depth > 0 {
+                if starts(s[i..], "/*") { depth += 1; i += 2; }
+                else if starts(s[i..], "*/") { depth -= 1; i += 2; }
+                else { i += 1; }
+            }
+            if depth != 0 { return -1; }
+            continue;
+        }
+        let begin = i;
+        if starts(s[i..], "\"\"\"") {
+            i += 3;
+            while i < s.len && !starts(s[i..], "\"\"\"") { i += 1; }
+            if i == s.len { return -1; }
+            i += 3;
+        } else if c == 34 || c == 39 {
+            i += 1;
+            while i < s.len && s[i] != c {
+                if s[i] == 92 { i += 1; }
+                i += 1;
+            }
+            if i >= s.len { return -1; }
+            i += 1;
+        } else {
+            i += 1;
+            if letter(c) { while i < s.len && word(s[i]) { i += 1; } }
+        }
+        return begin;
+    }
+    return s.len;
+}
+
+// Return 1 for an import, 0 at EOF, -1 for malformed or external-source imports.
+fn next_import(s: const u8[:], i: i64&, source: const u8[:], target: u8[>..]&) -> i64 {
+    while i < s.len {
+        let begin = token(s, i);
+        if begin < 0 { return -1; }
+        if s[begin..i] != "import" { continue; }
+        target.clear();
+        var part = token(s, i);
+        if part >= 0 && s[part..i] == "." {
+            var end = source.len;
+            while end > 0 && source[end - 1] != '.' { end -= 1; }
+            target.append(source[..end]);
+            part = token(s, i);
+        }
+        while part >= 0 && part < s.len && letter(s[part]) {
+            target.append(s[part..i]);
+            let sep = token(s, i);
+            if sep < 0 { return -1; }
+            if s[sep..i] == ";" { return 1; }
+            if s[sep..i] != "." { return -1; }
+            target.push('.');
+            part = token(s, i);
+        }
+        return -1;
+    }
+    return 0;
+}
+
+struct Edge { source: i64, target: i64, }
+
+fn find_file(files: const u8[:][:], name: const u8[:]) -> i64 {
+    for i in files.len { if module_name(files[i]) == name { return i; } }
+    return -1;
+}
+
+fn check_file(files: const u8[:][:], index: i64, edges: Edge[>..]&) -> bool {
+    let path = files[index];
+    let name = module_name(path);
+    if layer(name) == 0 || find_file(files, name) != index {
+        print("unknown or duplicate module: ", path);
+        return false;
+    }
+    var s: u8[>..] = [];
+    if !read_file(path, s) { print("cannot read ", path); return false; }
+    var target: u8[>..] = [];
+    var i:      i64     = 0;
+    while i < s.len {
+        let status = next_import(s, i, name, target);
+        if status == 0 { break; }
+        if status < 0 { print("invalid import or token in ", path, " at byte ", i); return false; }
+        if !allowed(name, target) { print("forbidden import: ", path, " -> ", target); return false; }
+        if context(target).len == 0 { continue; }
+        let dest = find_file(files, target);
+        if dest < 0 { print("missing module: ", path, " -> ", target); return false; }
+        edges.push(Edge { source: index, target: dest });
+    }
+    return true;
+}
+
+recursive fn visit(index: i64, edges: const Edge[:], state: i64[:]) -> i64 {
+    if state[index] == 1 { return index; }
+    if state[index] == 2 { return -1; }
+    state[index] = 1;
+    for edge in edges {
+        if edge.source != index { continue; }
+        let cycle = visit(edge.target, edges, state);
+        if cycle >= 0 { return cycle; }
+    }
+    state[index] = 2;
+    return -1;
+}
+
+fn self_test() {
+    assert(layer(module_name("./engine/tests/engine_tests.k")) == ENTRY);
+    assert(layer(module_name("games/arena/unknown/name.k")) == 0);
+    assert(layer(module_name("engine/domain/../bin/a.k")) == 0);
+    assert(!allowed("games.arena.unknown.actor", "std"));
+    assert(!allowed("engine.domain.ecs", "engine.unknown.helper"));
+    assert(!allowed("engine.domain.ecs", "engine.application.app"));
+    assert(!allowed("engine.tests.t", "games.arena.domain.duel"));
+    assert(!allowed("games.arena.bin.desktop", "fixtures.relay.domain.grid"));
+    assert(!allowed("fixtures.relay.application.agent", "engine.infrastructure.transport"));
+    assert(!allowed("games.arena.presentation.screen", "net"));
+    assert(!allowed("games.arena.presentation.screen", "games.arena.interfaces.room"));
+    assert(!allowed("games.arena.presentation.screen", "engine.infrastructure.transport"));
+    assert(!allowed("games.arena.infrastructure.guest", "games.arena.interfaces.room"));
+    assert(!allowed("games.arena.interfaces.room", "gfx"));
+    assert(!allowed("games.arena.domain.duel", "audio"));
+    assert(!allowed("games.arena.application.combat", "games.arena.bin.desktop"));
+    assert(allowed("games.arena.application.combat", "engine.application.app"));
+    assert(allowed("games.arena.presentation.sound", "games.arena.application.snapshot"));
+    assert(allowed("games.arena.infrastructure.guest", "games.arena.interfaces.wire"));
+    assert(allowed("games.arena.interfaces.room", "engine.infrastructure.transport"));
+    assert(allowed("games.arena.interfaces.controls", "gfx"));
+    let text = "// import os;\n/* /* */ import ui; */\"import gfx;\" 'x' \"\"\"import net;\"\"\" import\nengine /*c*/ . domain. ecs; import .roster;";
+    var target: u8[>..] = [];
+    var i:      i64     = 0;
+    let name = "games.arena.domain.duel";
+    assert(next_import(text, i, name, target) == 1 && target == "engine.domain.ecs");
+    assert(next_import(text, i, name, target) == 1 && target == "games.arena.domain.roster");
+    assert(next_import(text, i, name, target) == 0);
+    i = 0;
+    assert(next_import("import x from \"y\";", i, name, target) == -1);
+    let edges: Edge[2] = [Edge { source: 0, target: 1 }, Edge { source: 1, target: 0 }];
+    var state: i64[2] = [0, 0];
+    assert(visit(0, edges, state) == 0);
+}
+
+fn main() {
+    self_test();
+    let argv = args();
+    assert(argv.len > 1);
+    let files = argv[1..];
+    var edges: Edge[>..] = [];
+    var state: i64[>..]  = [];
+    for i in files.len {
+        assert(check_file(files, i, edges));
+        state.push(0);
+    }
+    for i in files.len {
+        let cycle = visit(i, edges, state);
+        if cycle >= 0 { print("import cycle through ", files[cycle]); assert(false); }
+    }
+    print("ok architecture (", files.len, " modules, ", edges.len, " local imports)");
+}
