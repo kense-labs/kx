@@ -82,7 +82,7 @@
 
 [地裂](earth.jpg) · [突石](stone.jpg) · [旋风](wind.jpg) · [火焰](fire.jpg) · [骤雨](rain.jpg) · [飞雪](snow.jpg) · [雷电](thunder.jpg)
 
-[3DM 原版出招表](https://www.3dmgame.com/gl/3622719.html)和[风云再起篇](https://www.3dmgame.com/gl/3622719_2.html)都把赵云的白鹤亮翅列作爆气招式，可追加一次攻击。地面和空中的三分天下各可追加两次。风云再起篇还区分了同一方向指令在普通与爆气下的不同招式。表中没有给出动作帧数。本作采用 50 毫秒一步的模拟，分别用 48 步和 44 步表现大鹏展翅与白鹤亮翅。每次施放只判定一次起手伤害，后续动作和音效不会重复扣血。
+[3DM 原版出招表](https://www.3dmgame.com/gl/3622719.html)和[风云再起篇](https://www.3dmgame.com/gl/3622719_2.html)都把赵云的白鹤亮翅列作爆气招式，可追加一次攻击。地面和空中的三分天下各可追加两次。风云再起篇还区分了同一方向指令在普通与爆气下的不同招式。表中没有给出动作帧数。本作采用 50 毫秒一步的模拟，分别用 48 步和 44 步表现大鹏展翅与白鹤亮翅。大鹏展翅起手挑空，枪影从低处上扬，再向下劈拉。白鹤亮翅先原地转枪三圈，随后放出旋转枪影，第 1.5 秒按双方当时的位置和朝向判定一次命中。转枪期间可以被打断。
 
 [街机出招表](https://www.jiejimi.com/show-517.html)和[操作资料](https://www.wifijy.com/news/8056.html)提供了方向指令与招式名的参考。双人对战的耗气、追击次数与格挡时机以本作的[战斗规则](../games/arena/domain/duel.k)为准。
 
@@ -96,6 +96,7 @@ In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to t
 
 As Zhao Yun, enter **W S W J** to launch, then tap J after 2.4 seconds for an aerial follow-up. Enter **W S F J** for the pursuit and tap J once after 2.2 seconds on hit. Zhao Yun needs burst for **S forward J**. The longer inputs work without burst. You can replace F with forward (D facing right, A facing left).
 
+- **Zhao Yun.** The launch sweeps upward and pulls down. The pursuit spins three times in place and sends a rotating afterimage forward. Contact is checked once at 1.5 seconds, so the defender can interrupt, sidestep or guard during the wind-up.
 - **Air combos.** Stand close in the same lane. Press **S W J** to launch, then tap **J** five times. A grounded string can lead into the same juggle with **J J → S W J → J J J**. To knock the target down early, use **S W J → J → L**.
 - **Pursuit.** Tap down, forward, J or **W S S J**. With other officers add two J presses, each 150–250 ms after the last hit. **W S J** is a separate knockdown costing 20 spirit.
 - **Running attacks.** Double-tap **A** or **D** within 245 ms and hold the second press to run. Attacks follow the direction of travel. Press **J** for a [dash strike](dash-strike.jpg), **S+J** for a [low slide](slide.jpg) or **L** for a heavy slide. Both J attacks count as forward+J in combos. You can still tap J, S+J or L once within 140 ms of releasing the direction.

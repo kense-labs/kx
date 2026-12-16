@@ -541,7 +541,32 @@ fn facing_lock(hero: i64, side: i64) {
     }
 }
 
+fn shadow(side: i64, scenario: i64) {
+    var m = competition::Match { .. };
+    start(m, 10, side, false);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    let dir = if side == 0 { 1 } else { -1 };
+    m.state[b] = m.state[a] + dir * (if scenario == 1 { 285 } else { 244 });
+    let origin = m.state[a];
+    let target = m.state[b];
+    queue(m, side, [technique::DRIVE]);
+    for i in technique::CRANE {
+        if i == technique::RELEASE && scenario == 2 { m.state[b + 1] += 60; }
+        if i == technique::RELEASE && scenario == 3 { m.state[b] = origin - dir * 90; }
+        if i == technique::RELEASE && scenario == 4 {
+            assert(competition::submit(m, 2 - side, 99, 0, 0, 0, false, 128, 2000 + m.room.tick * 50) == 2 - side);
+        }
+        let _ = tick(m, side);
+        let landed = scenario == 0 && i >= technique::RELEASE;
+        assert(m.state[a] == origin - (if scenario == 4 && i >= technique::RELEASE { dir * duel::PARRY_PUSH } else { 0 }) && m.state[a + 14] == (if landed { 1 } else { 0 }));
+        assert(m.state[b + 2] == duel::MAX_HP - (if landed { technique::profile(10, technique::FIRST).damage } else { 0 }));
+        if i < technique::RELEASE { assert(m.state[b] == target && m.state[b + 9] == 0); }
+    }
+}
+
 fn main() {
+    for side in 2 { for scenario in 5 { shadow(side, scenario); } }
     let z = technique::RISE;
     let j: i64 = 16;
     let air = duel::AIR_STRIKE;

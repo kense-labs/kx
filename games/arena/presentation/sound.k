@@ -121,10 +121,11 @@ fn combat(s: const i64[:], side: i64) {
     }
     if technique::extended(s[k + 8], mode) && !first && lock > 0 {
         let duration = technique::profile(s[k + 8], mode).recovery;
-        let count = if mode == technique::LAUNCH { 6 } else { 5 };
-        let beat = (duration - lock) * count / duration;
-        if beat > (duration - previous[k + 4]) * count / duration {
-            cue(if mode == technique::LAUNCH && beat >= 4 { 7 } else { 6 }, x, 0.23, if beat % 2 == 0 { 0.91 } else { 1.19 });
+        let elapsed = (duration - lock) * 50;
+        let prior = (duration - previous[k + 4]) * 50;
+        let accents = if mode == technique::LAUNCH { [380, 1290, 1850] } else { [435, 855, 1260] };
+        for t in accents {
+            if prior < t && elapsed >= t { cue(if t == 1290 { 7 } else { 6 }, x, 0.23, if t > 1500 { 0.91 } else { 1.19 }); }
         }
     }
     if sequence::attack(mode) && first {

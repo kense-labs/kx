@@ -1,4 +1,5 @@
 namespace stride;
+import games.arena.presentation.zhao;
 import games.arena.presentation.regalia;
 import games.arena.presentation.choreography;
 import games.arena.presentation.sequence;
@@ -81,15 +82,7 @@ fn action(a: const motion::Track&, n: i64, age: i64, base: i64) -> i64 {
     let m = a.move;
     if m == projectile::CAST && age < motion::span(a) { return if base == 2 { 14 } else { base }; }
     if age < motion::span(a) {
-        if n == 10 && m == technique::LAUNCH {
-            if age < 28 { return 15; }
-            let cells = [23, 25, 25, 18, 18, 23, 25, 25, 21, 26, 26, 18, 18, 25, 25, 21, 21, 27, 27, 22, 23, 27, 27, 22];
-            return cells[min(age / 100, 23)];
-        }
-        if n == 10 && m == technique::FIRST && age >= 100 {
-            let cells = [14, 14, 13, 15, 13, 26, 26, 18, 13, 14, 14, 15, 21, 23, 25, 18, 13, 26, 14, 13];
-            return cells[min(age / 110, 19)];
-        }
+        if technique::extended(n, m) { return zhao::phase(m, age).cel; }
         if sequence::basic(m) || m >= technique::FIRST && m <= technique::THIRD { let hit = motion::contact(m);
             let cel = choreography::pose(n, m, a.series, age, hit, true);
             return choreography::link(n, m, a.streak, age - hit, true, cel); }

@@ -1,3 +1,4 @@
+import games.arena.presentation.zhao;
 import games.arena.domain.footwork;
 import games.arena.domain.technique;
 import games.arena.domain.spin;
@@ -177,6 +178,7 @@ fn elements() {
             d[6] = mode;
             assert(motion::sample(a, d, 1000, true, -1));
             let fx = a.effect;
+            if n == 10 && mode == technique::FIRST { assert(fx.power == 0); continue; }
             assert(fx.dir == -1 && fx.x == 586 && fx.ground == 560 && fx.at == 1000 + motion::contact(mode));
             assert(fx.power == (if mode == 3 { 3 } else { if mode == technique::FIRST || mode == technique::LAUNCH { 1 } else { 2 } }));
             assert(fx.kind >= 0 && fx.kind <= 6);
@@ -240,7 +242,8 @@ fn gestures(n: i64) {
             let age = motion::contact(m);
             let base = motion::pose(a, n, age);
             assert(base == contact_drawing(n, m, step, false));
-            assert(stride::cel(a, n, age, base) == contact_drawing(n, m, step, wide));
+            let expected = if n == 10 && m == technique::FIRST { 12 } else { contact_drawing(n, m, step, wide) };
+            assert(stride::cel(a, n, age, base) == expected);
         }
     }
     assert(j != l);
@@ -329,7 +332,34 @@ fn phrasing() {
     }
 }
 
+fn sustained_motion() {
+    assert(zhao::spin(1260) - zhao::spin(0) == 3 * 96);
+    assert(zhao::sweep(0) > 0 && zhao::sweep(900) < -20 && zhao::sweep(1700) > 10 && zhao::sweep(2400) < 0);
+    for i in 1..2401 {
+        let change = zhao::sweep(i) - zhao::sweep(i - 1);
+        assert(if i <= 1120 || i > 1750 { change <= 0 } else { change >= 0 });
+    }
+    for mode in [technique::FIRST, technique::LAUNCH] {
+        let duration = technique::profile(10, mode).recovery * 50;
+        var last = zhao::phase(mode, 0);
+        var changes: i64 = 0;
+        var stopped: i64 = 0;
+        var prev:    i64 = 0;
+        for i in 1..(duration / 10) {
+            let p = zhao::phase(mode, i * 10);
+            if p.cel != last.cel { changes += 1; }
+            assert(p.lean >= 0 && p.lean <= 4);
+            let height = if mode == technique::LAUNCH { zhao::height(i * 10, false) } else { 0 };
+            stopped = if height == prev && p.forward == last.forward && p.lift == last.lift && p.cel == last.cel { stopped + 1 } else { 0 };
+            if mode == technique::LAUNCH { assert(stopped < 10); }
+            prev = height; last = p;
+        }
+        assert(changes >= (if mode == technique::LAUNCH { 6 } else { 5 }));
+    }
+}
+
 fn main() {
+    sustained_motion();
     phrasing();
     fixed_proportions();
     elements();

@@ -43,8 +43,9 @@ struct Move {
 }
 
 // Fixed 50 ms simulation ticks. Extra J follow-ups retain their own cadence.
-let PENG:  i64 = 48;
-let CRANE: i64 = 44;
+let PENG:    i64 = 48;
+let CRANE:   i64 = 44;
+let RELEASE: i64 = 30;
 fn extended(hero: i64, mode: i64) -> bool {
     return hero == 10 && (mode == LAUNCH || mode == FIRST);
 }
@@ -56,7 +57,7 @@ fn profile(hero: i64, mode: i64) -> Move {
     let weight = s.damage / 6;
     if mode == SLAM { return Move { 12 + weight * 2, step, span + 12, 8, 5, 72 + s.power }; }
     if hero == 10 && mode == LAUNCH { return Move { 5 + weight, step, span, PENG, PENG + 4, 7 }; }
-    if hero == 10 && mode == FIRST { return Move { 3 + weight, step + 26, span + 8, CRANE, CRANE + 2, 3 }; }
+    if hero == 10 && mode == FIRST { return Move { 3 + weight, 0, 284, CRANE, CRANE - RELEASE + 2, 3 }; }
     if hero == 10 && mode == THIRD { return Move { 5 + weight, step, span + 8, 4, 6, 23 }; }
     if mode == LAUNCH { return Move { 5 + weight, step, span, 4, 8, 7 }; }
     if mode == FIRST { return Move { 3 + weight, step + 14, span, 3, 5, 6 }; }

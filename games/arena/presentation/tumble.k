@@ -90,6 +90,17 @@ fn init(art: const gfx::Texture[:]) {
     }
 }
 
+// Preserve the torso pivot as the reaction tilts through the five
+// airborne drawings. Grounded recoil keeps the boot on the floor.
+fn recoil(c: ui::Context, n: i64, x: i64, y: i64, h: i64, dir: i64, f: i64) {
+    let col = if dir < 0 { 8 + f } else { f };
+    let region = ui::rect(col * cell, n % rows * cell, cell, cell);
+    let img = ui::subimage_id(pages[n / rows].id, width as u16, (rows * cell) as u16, region);
+    let size = h * cell / unit;
+    let top = y - (contact[n * 8 + f] + cell / 2) * h / unit;
+    ui::draw_image(c, ui::rect(x - size / 2, top, size, size), img, ui::rgb(255, 255, 255));
+}
+
 // Plant the feet in a crouch before returning to the ready stance.
 fn rise(c: ui::Context, n: i64, x: i64, y: i64, h: i64, dir: i64, ms: i64) {
     let crouching = ms < 824;

@@ -71,12 +71,14 @@ fn texel(src: const u8[:], id: i64, u: f64, v: f64) -> i64 {
     return if src[from + 3] >= 80 { from } else { -1 };
 }
 
+var free: gfx::Texture[4] = [gfx::Texture { 0 }; 4];
 fn compose(dst: u8[:], src: const u8[:], id: i64, k: i64, row: i64, unit: i64) {
     let m = registration::marks[id][k];
     let axis = placement(id, k, unit);
     let column = k % 4 * 512;
     let stride = 4096;
     let edge = max(m[4], m[6]);
+    let detached = src.len == 0;
     let slope = (m[3] - m[1]) * 1.0 / (m[2] - m[0]);
     let sample = (end[id] - 24) / axis.extent;
     let scale = sample * 0.78;
@@ -111,6 +113,9 @@ fn compose(dst: u8[:], src: const u8[:], id: i64, k: i64, row: i64, unit: i64) {
             fill_cloth(dst, ty, tx, seam, 10);
         }
         if extended && rear && id == 0 && x >= 136 { fill_cloth(dst, ty, tx, 320 + (x - 138) / 4, 11); }
+        if detached && center > 12 && center < 403 && x >= m[0] - 3 && x <= m[2] + 3 && !hand(m, x, center) {
+            fill_cloth(dst, ty, tx, center, 10);
+        }
         for y in max(0, center - 112)..min(416, center + 112) {
             let p = ((ty + y) * stride + tx) * 4;
             let leg = sliding && y > center + 12 && x < 400;
@@ -126,7 +131,7 @@ fn compose(dst: u8[:], src: const u8[:], id: i64, k: i64, row: i64, unit: i64) {
             let u = (x - axis.x) * axis.dx + (y - axis.y) * axis.dy;
             let v = (y - axis.y) * axis.dx - (x - axis.x) * axis.dy;
             let behind = k == 14 && rear && dst[p + 3] > 128;
-            if !behind && u >= 0.0 && u <= axis.extent && v >= -56 && v <= 57 && !hand(m, x, y) {
+            if !detached && !behind && u >= 0.0 && u <= axis.extent && v >= -56 && v <= 57 && !hand(m, x, y) {
                 let from = texel(src, id, u * sample, v * scale);
                 if from >= 0 { for channel in 4 { dst[p + channel] = src[from + channel]; } }
             }
@@ -141,6 +146,17 @@ fn bake(sheet: gfx::Texture, src: const u8[:], ids: const i64[:], units: const i
     var buffer: u8[>..] = [];
     buffer.resize(4096 * 416 * rows * 4, 0);
     assert(gfx::read_texture(sheet, gfx::Region {}, buffer));
+    if ids[0] == 2 {
+        var detached: u8[>..] = [];
+        detached.append(buffer);
+        for row in (if rows == 3 { 3 } else { 1 }) {
+            for col in 4 { compose(detached, src[0..0], 2, if rows == 3 { row * 4 + col } else { 12 + col }, row, units[2]); }
+            let index = if rows == 3 { row } else { 3 };
+            free[index] = gfx::texture2d(4096, 416);
+            let pitch = 4096 * 416 * 4;
+            assert(gfx::update_texture(free[index], detached[row * pitch..(row + 1) * pitch]));
+        }
+    }
     for row in rows {
         let id = if rows == 3 { ids[0] } else { ids[row] };
         for col in 4 {

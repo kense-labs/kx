@@ -196,6 +196,11 @@ fn move_player(w: ecs::World&, id: i64, raw: i64, other: ecs::Value, stunned: bo
         if lock >= 2 || committed(old.x, t.x) { mode = old.x; }
         // Release is another contact, never deferred damage. An interruption
         // replaces WIND and cancels this branch, including across snapshots.
+        // Only the forward shadow makes contact. Turning, lane changes
+        // and guarding by the defender are resolved on this tick.
+        if h.x == 10 && old.x == technique::FIRST && lock == technique::CRANE - technique::RELEASE {
+            ecs::emit(w, 2, id, ecs::Value { x: old.x, .. });
+        }
         if old.x == spin::WIND && lock == 5 {
             mode = spin::RELEASE;
             ecs::emit(w, 2, id, ecs::Value { x: mode, .. });
@@ -326,7 +331,9 @@ fn move_player(w: ecs::World&, id: i64, raw: i64, other: ecs::Value, stunned: bo
             if mode == technique::SLAM { mana -= technique::COST; }
             x += dir * clamp(dir * (other.x - x) - 96, 0, move.advance);
             lock = move.recovery;
-            ecs::emit(w, 2, id, ecs::Value { x: action, .. });
+            if h.x != 10 || action != technique::FIRST {
+                ecs::emit(w, 2, id, ecs::Value { x: action, .. });
+            }
         } else if ((keys & 64) != 0 || ((keys & SUPER) != 0 && charged)) &&
            (cd == 0 || charged) && (mana >= s.cost || charged) && d.y == 0 {
             mode = 3;
@@ -638,7 +645,7 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
         ecs::put(w, id, CHAIN, 0, 0);
     } else if own.stun > 0 && own.token > 0 {
         let combo = ecs::get(w, id, CHAIN);
-        let window = if technique::extended(h.x, own.token) { technique::profile(h.x, own.token).recovery + 14 } else { 17 };
+        let window = if technique::extended(h.x, own.token) { ecs::get(w, id, TIMER).x + 14 } else { 17 };
         ecs::put(w, id, CHAIN, combo.x + 1, window);
     }
 }
@@ -651,6 +658,7 @@ fn move_both(w: ecs::World&) {
     let right_stunned = ecs::get(w, 2, HERO).y > 0;
     move_player(w, 1, masks.x, q, right_stunned);
     move_player(w, 2, masks.y, p, left_stunned);
+
     let a = ecs::get(w, 1, POS);
     let b = ecs::get(w, 2, POS);
     // Only a confirmed launch carries both fighters. Keep the existing

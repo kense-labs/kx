@@ -1,4 +1,6 @@
 namespace screen;
+import games.arena.presentation.zhaodraw;
+import games.arena.presentation.zhao;
 import games.arena.presentation.gleam;
 import games.arena.presentation.brace;
 import games.arena.presentation.gait;
@@ -100,7 +102,7 @@ fn init() {
     }
     roll::init();
     stride::init();
-    brace::init();
+    brace::init(); zhaodraw::init();
     gait::init(art[4..23]);
     signature::init();
     gleam::init(art[4..23]);
@@ -465,6 +467,13 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
         tumble::draw(c, n, ox + x, oy + y - drop, height, dir, duel::DOWN_TICKS - ms / 50, ms % 50);
         return;
     }
+    if mode == 5 && a.reaction != 0 && status[2] == 0 && hit >= 72 {
+        let response = zhao::phase(a.reaction, now - a.reaction_at);
+        let displacement = a.side * response.recoil;
+        let rise = if a.reaction == technique::FIRST { max(0, response.lift) } else { 0 };
+        tumble::recoil(c, n, ox + x + displacement, oy + y - jump - rise, height, dir, response.lean);
+        return;
+    }
     if mode == agility::ROLL && now - a.step >= 35 && now - a.step < 328 {
         roll::draw(c, n, ox + x, oy + y, height, dir, now - a.step);
         return;
@@ -517,11 +526,12 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
     }
     let normal = if status[3] > 0 && now / 70 % 2 == 0 { ui::rgba(172, 225, 255, 157) } else { ui::rgb(255, 255, 255) };
     let form = sequence::variant(n, kind, a.series);
-    if mode == 4 && stride::slot(n) >= 0 { brace::draw(c, n, ox + center, oy + foot, height, dir, normal); }
+    if active && technique::extended(n, kind) { zhaodraw::draw(c, ox + center, oy + foot, height, dir, max(0, age), kind, pose, normal); }
+    else if mode == 4 && stride::slot(n) >= 0 { brace::draw(c, n, ox + center, oy + foot, height, dir, normal); }
     else if walking { gait::draw(c, n, ox + center, oy + foot, height, dir, mode == duel::RUN, now - a.step, normal, a.travel + a.delta * blend / 50, appearance::looks[n].height); }
     else if accent { signature::draw(c, n, ox + center, oy + foot, height, dir, normal); }
     else { figure(n, center, foot, height, dir, pose, if flash { ui::rgb(255, 161, 111) } else { normal }); }
-    if active && !accent {
+    if active && !accent && !technique::extended(n, kind) {
         gleam::draw(c, n, pose, ox + center, oy + foot, height, dir, age - motion::contact(kind));
     }
     if spinning {
@@ -533,23 +543,10 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
         tracing::trail(c, n, ox + center, oy + foot, dir, elapsed, arc, release || kind == duel::FORM || kind == 6, choreography::accent(n, kind, a.series));
     } else if kind == projectile::CAST && active {
         if age < 124 { aura::glow(c, ox + center + dir * 58, oy + foot - 87, 24 + age / 5, aura::hue(n), 180 - age); }
-    } else if active && n == 10 && kind == technique::LAUNCH {
-        // A rising crescent passes over the shoulder, then cuts back down.
-        let down = age >= 1600 || age / 400 == 2;
-        let t = (age % 400) * 158 / 400;
-        if t >= 0 && t < 158 {
-            let sweep = (if down { 2.64 } else { -2.78 }) * min(1.0, (t + 12) / 106.0);
-            let start = if down { -1.53 } else { 1.18 };
-            let alpha = min(240, (158 - t) * 4);
-            for i in 2 {
-                aura::ribbon(c, ox + center + dir * 25, oy + foot - 88, dir, 147 - i * 25, 112 - i * 17,
-                    start, sweep, 14 - i * 9, if i == 0 { ui::rgb(64, 201, 255) } else { white }, alpha);
-            }
-        }
-    } else if active && n == 10 && kind >= technique::FIRST && kind <= technique::THIRD {
-        let t = if kind == technique::FIRST { age % 440 * 135 / 440 } else { age - 21 };
+    } else if active && n == 10 && kind >= technique::SECOND && kind <= technique::THIRD {
+        let t = age - 21;
         if t >= 0 && t < 135 {
-            let index = if kind == technique::FIRST { [0, 1, 0, 2, 0][age / 440 % 5] } else { kind - technique::FIRST };
+            let index = kind - technique::FIRST;
             for i in 3 {
                 let u = max(0, t - i * 13);
                 let dx = 50 + min(88, u);
@@ -558,7 +555,7 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
                     0.057 * u + i * 2.1, if index == 1 { -4.15 } else { 4.15 }, 6, ui::rgb(126, 232, 255), min(235, (135 - t) * 4));
             }
         }
-    } else if active && technique::active(kind) && age >= motion::contact(kind) && age < 185 {
+    } else if active && technique::active(kind) && !technique::extended(n, kind) && age >= motion::contact(kind) && age < 185 {
         let rise = kind == technique::LAUNCH;
         let slam = kind == technique::SLAM;
         let color = aura::hue(n);
@@ -572,7 +569,7 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
         if rise || slam {
             aura::ribbon(c, ox + center + dir * 28, oy + foot - 88, dir, 108, span - 16, start, sweep * (t + 70) / 172.0, 5, gold, 197);
         }
-    } else if kind != 3 && !duel::running_attack(kind) && active && age >= 25 && age < 130 {
+    } else if kind != 3 && !technique::extended(n, kind) && !duel::running_attack(kind) && active && age >= 25 && age < 130 {
         let color = if kind == 6 { ui::rgb(255, 152, 40) } else { ui::rgb(68, 204, 255) };
         let span = if n == 12 { 160 } else { 134 };
         if kind == duel::SWEEP {

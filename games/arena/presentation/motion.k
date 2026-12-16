@@ -1,4 +1,5 @@
 namespace motion;
+import games.arena.presentation.zhao;
 import games.arena.domain.agility;
 import games.arena.presentation.affinity;
 import games.arena.presentation.sequence;
@@ -35,6 +36,8 @@ struct Track {
     travel:       i64              = 0,
     delta:        i64              = 0,
     lane:         i64              = 0,
+    reaction:     i64              = 0,
+    reaction_at:  i64              = 0,
     pursuit_time: i64              = 167,
     launch_time:  i64              = 224,
     cast_time:    i64              = 650,
@@ -128,6 +131,7 @@ fn sample(a: Track&, d: const i64[:], now: i64, reset: bool, face: i64 = 1) -> b
     a.delta = if mode == 1 && !reset { max(duel::distance(a.x - d[0]), duel::distance(a.lane - d[1]) * 4 / 3) } else { 0 };
     a.lane = d[1];
     a.x = d[0];
+    a.reaction = 0;
     if cancel { a.move = 0; a.linked = false; }
     if strike {
         if mode == spin::WIND || mode == spin::RELEASE && a.last != spin::WIND {
@@ -156,7 +160,8 @@ fn sample(a: Track&, d: const i64[:], now: i64, reset: bool, face: i64 = 1) -> b
         a.streak = d[14];
         a.move = mode;
         let fx = affinity::cast(d[8], if closing(a) { duel::FORM } else { mode }, now + contact(mode), d[0], d[1] * 4 / 3, face);
-        if fx.power > 0 { a.effect = fx; }
+        if d[8] == 10 && mode == technique::FIRST { a.effect = affinity::Effect { .. }; }
+        else if fx.power > 0 { a.effect = fx; }
         a.at = now;
         a.coast = 0;
         a.hold = timing::Hold { .. };
@@ -221,14 +226,8 @@ fn body(a: const Track&, n: i64, now: i64) -> Flow {
     let end = span(a);
     if age >= 0 && age < end {
         if technique::extended(n, m) {
-            let rise = m == technique::LAUNCH;
-            let beat = if rise { 400 } else { 440 };
-            let t = age % beat;
-            let drive = pulse(t, if rise { 152 } else { 122 }, beat);
-            let i = age / beat;
-            f.forward = drive * (if rise { [10, 14, 9, 7, 14, 9][i % 6] } else { [19, 12, 24, 15, 21][i % 5] }) / 100;
-            f.lift = drive * (if rise { [18, 26, 14, 9, -6, -9][i % 6] } else { [-7, 12, 3, 23, -5][i % 5] }) / 100;
-            f.trail = drive * 4 / 5;
+            let phase = zhao::phase(m, age);
+            f = Flow { phase.forward, phase.lift, phase.trail };
         } else if sequence::basic(m) || (m >= technique::FIRST && m <= technique::THIRD) {
             let shift = choreography::flow(n, m, a.series, age, contact(m), end, a.linked);
             f = Flow { shift.forward, shift.lift, shift.trail };
@@ -445,11 +444,31 @@ fn contact(mode: i64) -> i64 {
 // A hit has a fixed position, even after the defender travels away.
 fn synchronize(pair: Track[:], now: i64) {
     for i in 2 {
+        let m = pair[i].last;
+        let launch = m == technique::LAUNCH && pair[i].launch_time == technique::PENG * 50;
+        let drive = m == technique::FIRST && pair[i].pursuit_time == technique::CRANE * 50;
+        let target = 1 - i;
+        if (!launch && !drive) || pair[i].lock <= 0 || pair[target].last != 5 || pair[target].stun <= 0 { continue; }
+        if drive && (pair[i].lock > technique::CRANE - technique::RELEASE || pair[target].stun != pair[i].lock + 2) { continue; }
+        if launch && pair[i].streak == 0 { continue; }
+        let elapsed = span(pair[i]) - pair[i].lock * 50;
+        pair[target].reaction = m;
+        pair[target].reaction_at = now - elapsed;
+        if launch && pair[i].air > 0 && pair[target].air > 0 {
+            pair[i].height = zhao::height(elapsed, false);
+            pair[target].height = zhao::height(elapsed, true);
+        }
+    }
+    for i in 2 {
         if pair[i].hit != now { continue; }
         let other = 1 - i;
         let mode = pair[other].move;
         let point = pair[i].x + pair[i].knock;
         let sign = if point < pair[other].x { -1 } else { 1 };
+        if mode == technique::FIRST && pair[other].pursuit_time == technique::CRANE * 50 && pair[other].lock == technique::CRANE - technique::RELEASE && pair[i].last == 5 {
+            pair[other].effect = affinity::cast(10, mode, now, pair[other].x, pair[i].impactY, pair[other].face);
+            pair[other].effect.x = point;
+        }
         let delay = if pair[other].at == now { contact(mode) } else { 0 };
         if pair[other].at == now && pair[other].effect.at == now + delay {
             pair[other].effect.x = point;

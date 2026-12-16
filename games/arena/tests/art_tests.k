@@ -41,7 +41,7 @@ fn main() {
         assert(gfx::frame());
         ui::input_begin(c); ui::input_end(c);
         assert(ui::begin(c, "arena", screen::bounds(-5, -5, 970, 730), ui::WINDOW_NO_SCROLLBAR));
-        if frame >= 151 { replay_battle(67, [130, 1080, 2090][frame - 151]); } else if frame >= 147 { replay_battle(frame); } else if frame == 146 { strides(); }
+        if frame >= 151 { replay_battle(67, [130, 1080, 1630][frame - 151]); } else if frame >= 147 { replay_battle(frame); } else if frame == 146 { strides(); }
         else if frame == 145 { contacts(); }
         else if frame == 144 { replay_battle(frame); }
         else if frame >= 140 { defense(frame - 140); }
@@ -206,6 +206,7 @@ fn replay_battle(frame: i64, crane: i64 = -1) {
     } else if wave {
         assert(s[b + 2] == duel::MAX_HP && tracks[0].burst == 2350 && tracks[1].knock == -duel::BURST_PUSH);
     } else if parry { assert(s[b + 2] == duel::MAX_HP && tracks[1].parry > 2350); }
+    else if crane >= 0 && crane < technique::RELEASE * 50 { assert(s[b + 2] == duel::MAX_HP); }
     else { assert(s[b + 2] < duel::MAX_HP); }
     if combo { assert(s[a + 14] == beat + 1 && tracks[0].at == 2350 + strike * 50); }
     if release { assert(motion::closing(tracks[0]) && tracks[0].effect.power == 2); }
@@ -221,7 +222,8 @@ fn replay_battle(frame: i64, crane: i64 = -1) {
     }
     if crane >= 0 {
         assert(motion::span(tracks[0]) == 2200 && s[a + 4] == 44 - crane / 50);
-        assert(s[a + 14] == 1 && s[b + 9] > 0);
+        let landed = crane >= technique::RELEASE * 50;
+        assert(s[a + 14] == (if landed { 1 } else { 0 }) && (s[b + 9] > 0) == landed);
     }
     if frame >= 59 && frame <= 62 { assert(motion::span(tracks[0]) == 2400 && s[a + 4] == 48 - age / 50); }
     if frame == 67 { assert(s[a + 6] == technique::FIRST); }

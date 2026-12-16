@@ -32,6 +32,7 @@ let grips: i64[8][6] = [
 let unit:   i64 = 220;
 let centre: i64 = 220;
 let floor:  i64 = 500;
+var bare = gfx::Texture { 0 };
 var atlas = gfx::Texture { 0 };
 
 fn axis(id: i64) -> regalia::Axis {
@@ -75,7 +76,7 @@ fn bake(body: const u8[:], props: const u8[:], dst: u8[:], id: i64) {
             }
             let u = (x - a.x) * a.dx + (y - a.y) * a.dy;
             let v = (y - a.y) * a.dx - (x - a.x) * a.dy;
-            if u >= 0 && u <= a.extent && v >= -56 && v <= 57 {
+            if props.len > 0 && u >= 0 && u <= a.extent && v >= -56 && v <= 57 {
                 let lower = (sx - m[2]) * (sx - m[2]) + (sy - m[3]) * (sy - m[3]);
                 let upper = (sx - m[4]) * (sx - m[4]) + (sy - m[5]) * (sy - m[5]);
                 let from = regalia::texel(props, id, u * rate, v * rate * 0.78);
@@ -101,15 +102,18 @@ fn init() {
     pixels.resize(3072 * 1024 * 4, 0);
     assert(gfx::read_texture(hands, gfx::Region {}, body));
     assert(gfx::read_texture(strip, gfx::Region {}, props));
+    bake(body, props[0..0], pixels, 2);
+    bare = gfx::texture2d(3072, 1024);
+    assert(gfx::update_texture(bare, pixels));
     for id in 6 { bake(body, props, pixels, id); }
     atlas = gfx::texture2d(3072, 1024);
     assert(gfx::update_texture(atlas, pixels));
 }
 
-fn draw(c: ui::Context, n: i64, x: i64, y: i64, h: i64, dir: i64, tint: ui::Color) {
+fn draw(c: ui::Context, n: i64, x: i64, y: i64, h: i64, dir: i64, tint: ui::Color, empty: bool = false) {
     let id = stride::slot(n);
     let col = if dir > 0 { id % 3 } else { 5 - id % 3 };
-    let image = ui::subimage_id(atlas.id, 3072, 1024, ui::rect(col * 512, id / 3 * 512, 512, 512));
+    let image = ui::subimage_id(if empty { bare.id } else { atlas.id }, 3072, 1024, ui::rect(col * 512, id / 3 * 512, 512, 512));
     let w = 512 * h / unit;
     let pivot = if dir > 0 { centre } else { 512 - centre };
     ui::draw_image(c, ui::rect(x - pivot * h / unit, y - floor * h / unit, w, w), image, tint);
