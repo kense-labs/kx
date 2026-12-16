@@ -100,7 +100,7 @@ fn extended_motions() {
         tap(up); tap(down); tap("J");
         tap(back); tap(front); tap("L");
         sample(pending, held, 200, face);
-        assert(pending[..] == [technique::DRIVE, technique::RISE, technique::REVERSE, spin::BUTTON]);
+        assert(pending[..] == [technique::DOWN_FORWARD, technique::RISE, technique::REVERSE, spin::BUTTON]);
         pending.clear();
 
         // Roll from down through forward to up. The actor may change
@@ -208,7 +208,7 @@ fn commands() {
         key("S", true); key(front, true); key("S", false); tap("J"); key(front, false);
         tap("S"); tap("W"); tap("J"); tap("J");
         sample(pending, held, 100, face);
-        assert(held == 0 && pending[..] == [24, technique::DRIVE, technique::RISE, 16]);
+        assert(held == 0 && pending[..] == [24, technique::DOWN_FORWARD, technique::RISE, 16]);
         pending.clear();
         tap("W"); tap("S"); tap("J");
         tap("S"); tap("W"); tap("L");

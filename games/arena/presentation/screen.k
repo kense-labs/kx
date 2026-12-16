@@ -245,7 +245,7 @@ fn guide(n: i64, step: i64) {
     label(480, 164, "J+K 闪身       左右加 J+K 翻滚       W+J+K 扑跃", white);
     label(480, 199, "S+I 集气   W+I 爆气震开   J+L 绝技   满气 下上L 超杀", gold);
     label(480, 234, "下上J 挑空   下前J 追击   上下J 击倒   后前L 旋转   S+L 远程", jade);
-    label(480, 269, if n == 10 { "W S W J 大鹏展翅     W S F J 白鹤亮翅     F 也可按前" } else { "下前上J 挑空    上下下J 或 上下上下J 追击    挑空后连按 J" }, white);
+    label(480, 269, if n == 10 { "W S W J 大鹏展翅 2.4秒    W S F J 白鹤亮翅 2.2秒  可追加J" } else { "下前上J 挑空    上下下J 或 上下上下J 追击    挑空后连按 J" }, white);
     label(480, 302, "前J 突进    下J 低扫    J J L 招式    W+L 辅助", white);
     label(480, 332, "双击 A 或 D 按住奔跑    J 向前突击    S+J 滑铲    L 重滑击", gold);
     if n >= 0 {
@@ -535,8 +535,8 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
         if age < 124 { aura::glow(c, ox + center + dir * 58, oy + foot - 87, 24 + age / 5, aura::hue(n), 180 - age); }
     } else if active && n == 10 && kind == technique::LAUNCH {
         // A rising crescent passes over the shoulder, then cuts back down.
-        let down = age >= 184;
-        let t = if down { age - 184 } else { age - 25 };
+        let down = age >= 1600 || age / 400 == 2;
+        let t = (age % 400) * 158 / 400;
         if t >= 0 && t < 158 {
             let sweep = (if down { 2.64 } else { -2.78 }) * min(1.0, (t + 12) / 106.0);
             let start = if down { -1.53 } else { 1.18 };
@@ -547,9 +547,9 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
             }
         }
     } else if active && n == 10 && kind >= technique::FIRST && kind <= technique::THIRD {
-        let t = age - 21;
+        let t = if kind == technique::FIRST { age % 440 * 135 / 440 } else { age - 21 };
         if t >= 0 && t < 135 {
-            let index = kind - technique::FIRST;
+            let index = if kind == technique::FIRST { [0, 1, 0, 2, 0][age / 440 % 5] } else { kind - technique::FIRST };
             for i in 3 {
                 let u = max(0, t - i * 13);
                 let dx = 50 + min(88, u);

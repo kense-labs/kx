@@ -51,7 +51,15 @@ fn queue(m: competition::Match&, side: i64, buttons: const i64[:]) {
 }
 
 fn tick(m: competition::Match&, side: i64) -> i64 {
-    assert(competition::advance(m, 2000 + m.room.tick * 50, simulate));
+    // Long strings need the same idle packets as connected clients.
+    let now = 2000 + m.room.tick * 50;
+    for i in 2 {
+        let channel = if i == 0 { m.room.left.controls } else { m.room.right.controls };
+        if now - channel.received >= 4000 {
+            assert(competition::submit(m, i + 1, channel.seq + 1, 0, 0, 0, false, 0, now) == i + 1);
+        }
+    }
+    assert(competition::advance(m, now, simulate));
     let frame, ok = input::lookup(m.history, m.room.tick);
     assert(ok);
     return if side == 0 { frame.left } else { frame.right };
@@ -66,7 +74,7 @@ fn chain(hero: i64, side: i64, swapped: bool, buttons: const i64[:], poses: cons
     let down = match_state::extra(1 - side) + 2;
     let airborne = buttons[0] == technique::RISE;
     var hits: i64 = 0;
-    for i in 24 {
+    for i in (technique::PENG * buttons.len) {
         let hp = m.state[b + 2];
         let key = tick(m, side);
         if key != 0 {
@@ -335,11 +343,12 @@ fn manual_drive(hero: i64, side: i64, delay: i64) {
     queue(m, side, [technique::DRIVE]);
     assert(tick(m, side) == technique::DRIVE && m.state[a + 6] == technique::FIRST);
     for i in 2 {
-        for j in delay - 1 { assert(tick(m, side) == 0); }
+        let wait = delay - 1 + (if i == 0 && hero == 10 { technique::CRANE - 3 } else { 0 });
+        for j in wait { assert(tick(m, side) == 0); }
         let now = 2000 + 50 * m.room.tick;
         assert(competition::submit(m, side + 1, 4 + i, 5, hero, 0, false, 16, now) == side + 1);
         assert(tick(m, side) == 16);
-        if delay > 5 {
+        if delay > 5 || hero == 10 && i == 1 {
             assert(m.state[a + 6] == 2);
             return;
         }
@@ -566,7 +575,16 @@ fn main() {
                 juggle(hero, side, swapped, [z, j, 512], 0);
                 chain(hero, side, swapped, [z, j, j, j, j, j], [rise, air, air, air, air, air]);
                 chain(hero, side, swapped, [z, z, z, z], [rise, rise, rise, rise]);
-                chain(hero, side, swapped, [technique::DRIVE, j, j, z], [technique::FIRST, technique::SECOND, technique::THIRD, rise]);
+                if hero == 10 {
+                    for boost in [0, 1] {
+                        var m = competition::Match { .. };
+                        start(m, hero, side, swapped);
+                        m.state[match_state::extra(side) + 1] = boost;
+                        queue(m, side, [technique::DOWN_FORWARD]);
+                        assert(tick(m, side) == technique::DOWN_FORWARD);
+                        assert(m.state[match_state::fighter(side) + 6] == (if boost == 1 { technique::FIRST } else { 0 }));
+                    }
+                } else { chain(hero, side, swapped, [technique::DRIVE, j, j, z], [technique::FIRST, technique::SECOND, technique::THIRD, rise]); }
                 for spirit in [19, 20, 61] { reverse(hero, side, swapped, spirit); }
                 unconfirmed(hero, side, swapped, true);
                 unconfirmed(hero, side, swapped, false);

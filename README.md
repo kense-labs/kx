@@ -82,14 +82,14 @@ Press keys joined by `+` together. Enter a sequence in order. ↑ and ↓ mean W
 | Special, super | J+L for a special. For a super, enter ↓↑L at full spirit or press J+L within 5 seconds of bursting |
 | Signature technique, combo assist | Land J J L on the ground. W+L enters one assisted combo step |
 | Launch, free | ↓↑J or ↓ forward ↑ J |
-| Pursue, free | ↓ forward J, ↑↓↓J or ↑↓↑↓J. Follow with up to two J presses, each 150–250 ms after the previous hit |
+| Pursue, free | ↓ forward J, ↑↓↓J or ↑↓↑↓J. Other than Zhao Yun, follow with up to two J presses, each 150–250 ms after the previous hit |
 | Knockdown, 20 spirit | ↑↓J |
 | Two-hit spin, 10 spirit | Back, forward, L on the ground or in the air |
 | Ranged attack, 15 spirit | S+L on the ground. Guard from the front, jump or switch lanes to avoid it |
 
 **Facing and recovery**  Use A/D to turn before attacking. Attacks and skills only hit in front. During a skill you cannot move, turn or guard. New attacks pressed during recovery are discarded.
 
-As Zhao Yun, enter **W S W J** to launch, then tap J after about 350 ms for an aerial follow-up. Enter **W S F J** for the pursuit and add up to two J hits. You can replace F with forward (D facing right, A facing left).
+As Zhao Yun, enter **W S W J** to launch, then tap J after 2.4 seconds for an aerial follow-up. Enter **W S F J** for the pursuit and tap J once after 2.2 seconds on hit. Zhao Yun needs burst for **S forward J**. The longer inputs work without burst. You can replace F with forward (D facing right, A facing left).
 
 **Four-hit string.** Land four grounded J attacks. Hits two and three change grip and stance. The fourth ends with an officer-specific flourish and knockback. A miss or block breaks the string.
 

@@ -119,6 +119,14 @@ fn combat(s: const i64[:], side: i64) {
     if air == 0 && (mode == 1 || mode == duel::RUN) && s[match_state::TICK] % (if mode == duel::RUN { 3 } else { 5 }) == 0 {
         cue(score::step, x, 0.17, if s[match_state::TICK] % 2 == 0 { 1.31 } else { 1.53 });
     }
+    if technique::extended(s[k + 8], mode) && !first && lock > 0 {
+        let duration = technique::profile(s[k + 8], mode).recovery;
+        let count = if mode == technique::LAUNCH { 6 } else { 5 };
+        let beat = (duration - lock) * count / duration;
+        if beat > (duration - previous[k + 4]) * count / duration {
+            cue(if mode == technique::LAUNCH && beat >= 4 { 7 } else { 6 }, x, 0.23, if beat % 2 == 0 { 0.91 } else { 1.19 });
+        }
+    }
     if sequence::attack(mode) && first {
         if mode == projectile::CAST {
             cue(score::skill + duel::skill(s[k + 8]).style, x, 0.29, 1.36);

@@ -83,11 +83,12 @@ fn action(a: const motion::Track&, n: i64, age: i64, base: i64) -> i64 {
     if age < motion::span(a) {
         if n == 10 && m == technique::LAUNCH {
             if age < 28 { return 15; }
-            if age < 89 { return 23; }
-            if age < 169 { return 25; }
-            if age < 210 { return 21; }
-            if age < 290 { return 27; }
-            return 22;
+            let cells = [23, 25, 25, 18, 18, 23, 25, 25, 21, 26, 26, 18, 18, 25, 25, 21, 21, 27, 27, 22, 23, 27, 27, 22];
+            return cells[min(age / 100, 23)];
+        }
+        if n == 10 && m == technique::FIRST && age >= 100 {
+            let cells = [14, 14, 13, 15, 13, 26, 26, 18, 13, 14, 14, 15, 21, 23, 25, 18, 13, 26, 14, 13];
+            return cells[min(age / 110, 19)];
         }
         if sequence::basic(m) || m >= technique::FIRST && m <= technique::THIRD { let hit = motion::contact(m);
             let cel = choreography::pose(n, m, a.series, age, hit, true);

@@ -25,7 +25,7 @@
 
 **朝向与收招**　用 A/D 转身后再出招。攻击与技能只打前方。施放技能期间不能移动、转身或格挡，新按的攻击键也不会排队。
 
-赵云按 **W S W J** 使出大鹏展翅，约 350 毫秒后可按 J 空中追击。按 **W S F J** 使出白鹤亮翅，命中后可再接两次 J。F 也可以用前方向键代替，面右按 D，面左按 A。
+赵云按 **W S W J** 使出大鹏展翅，2.4 秒收招后可按 J 空中追击。按 **W S F J** 使出白鹤亮翅，2.2 秒收招后可追加一次 J。短指令 **S 前 J** 需要先爆气，长指令保留为免爆气快捷键。F 也可以用前方向键代替，面右按 D，面左按 A。
 
 加号表示同时按，空格表示依次输入。J 与 K 或 L 的组合允许两个按键相差 48 毫秒，松开单键即可确认单招。方向组合以起手时的朝向为准。
 
@@ -40,7 +40,7 @@
 | 绝技 | J+L | 同左 | [因人而异](officers.md) |
 | 满气直接超杀 | S W L | 同左 | 100 |
 
-短指令的两个方向相距不超过 280 毫秒，全程不超过 380 毫秒。三至四个方向的长指令限时 650 毫秒。最后一个方向后 160 毫秒内按攻击键。追击命中后可追加两次 J，每次落在上一击后 150～250 毫秒。
+短指令的两个方向相距不超过 280 毫秒，全程不超过 380 毫秒。三至四个方向的长指令限时 650 毫秒。最后一个方向后 160 毫秒内按攻击键。除赵云外，追击命中后可追加两次 J，每次落在上一击后 150～250 毫秒。
 
 ### 走位、攻防与爆气
 
@@ -82,6 +82,8 @@
 
 [地裂](earth.jpg) · [突石](stone.jpg) · [旋风](wind.jpg) · [火焰](fire.jpg) · [骤雨](rain.jpg) · [飞雪](snow.jpg) · [雷电](thunder.jpg)
 
+[3DM 原版出招表](https://www.3dmgame.com/gl/3622719.html)和[风云再起篇](https://www.3dmgame.com/gl/3622719_2.html)都把赵云的白鹤亮翅列作爆气招式，可追加一次攻击。地面和空中的三分天下各可追加两次。风云再起篇还区分了同一方向指令在普通与爆气下的不同招式。表中没有给出动作帧数。本作采用 50 毫秒一步的模拟，分别用 48 步和 44 步表现大鹏展翅与白鹤亮翅。每次施放只判定一次起手伤害，后续动作和音效不会重复扣血。
+
 [街机出招表](https://www.jiejimi.com/show-517.html)和[操作资料](https://www.wifijy.com/news/8056.html)提供了方向指令与招式名的参考。双人对战的耗气、追击次数与格挡时机以本作的[战斗规则](../games/arena/domain/duel.k)为准。
 
 ## English
@@ -92,10 +94,10 @@ In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to t
 
 **Facing and recovery**  Use A/D to turn before attacking. Attacks and skills only hit in front. During a skill you cannot move, turn or guard. New attacks pressed during recovery are discarded.
 
-As Zhao Yun, enter **W S W J** to launch, then tap J after about 350 ms for an aerial follow-up. Enter **W S F J** for the pursuit and add up to two J hits. You can replace F with forward (D facing right, A facing left).
+As Zhao Yun, enter **W S W J** to launch, then tap J after 2.4 seconds for an aerial follow-up. Enter **W S F J** for the pursuit and tap J once after 2.2 seconds on hit. Zhao Yun needs burst for **S forward J**. The longer inputs work without burst. You can replace F with forward (D facing right, A facing left).
 
 - **Air combos.** Stand close in the same lane. Press **S W J** to launch, then tap **J** five times. A grounded string can lead into the same juggle with **J J → S W J → J J J**. To knock the target down early, use **S W J → J → L**.
-- **Pursuit.** Tap down, forward, J or **W S S J**. Add two J presses, each 150–250 ms after the last hit. **W S J** is a separate knockdown costing 20 spirit.
+- **Pursuit.** Tap down, forward, J or **W S S J**. With other officers add two J presses, each 150–250 ms after the last hit. **W S J** is a separate knockdown costing 20 spirit.
 - **Running attacks.** Double-tap **A** or **D** within 245 ms and hold the second press to run. Attacks follow the direction of travel. Press **J** for a [dash strike](dash-strike.jpg), **S+J** for a [low slide](slide.jpg) or **L** for a heavy slide. Both J attacks count as forward+J in combos. You can still tap J, S+J or L once within 140 ms of releasing the direction.
 - **Movement.** Outside a run, **S+J** sweeps low. **S+K** crouches. Use **W+K** to step forward up to twice. Press **J+K** to evade, add A or D to roll or add W to leap. After 200 ms of the leap, attack with J or L.
 - **Defense.** Hold **I** to [guard](brace.jpg) with your weapon. Xu Chu and Zhou Tai use bracers, and Cao Ren uses a shield. Blocking in the first 50 ms earns 12 spirit and repels a nearby attacker. Release I and allow 300 ms from the previous guard attempt to rearm. A regular guard can cover the last part of recovery without speeding up the next attack.

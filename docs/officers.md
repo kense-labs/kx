@@ -12,9 +12,9 @@ You can play with just **W A S D J K L I**. At character selection, use **W A S 
 
 **Facing and recovery**  Use A/D to turn before attacking. Attacks and skills only hit in front. During a skill you cannot move, turn or guard. New attacks pressed during recovery are discarded.
 
-赵云按 **W S W J** 使出大鹏展翅，约 350 毫秒后可按 J 空中追击。按 **W S F J** 使出白鹤亮翅，命中后可再接两次 J。F 也可以用前方向键代替，面右按 D，面左按 A。
+赵云按 **W S W J** 使出大鹏展翅，2.4 秒收招后可按 J 空中追击。按 **W S F J** 使出白鹤亮翅，2.2 秒收招后可追加一次 J。短指令 **S 前 J** 需要先爆气，长指令保留为免爆气快捷键。F 也可以用前方向键代替，面右按 D，面左按 A。
 
-As Zhao Yun, enter **W S W J** to launch, then tap J after about 350 ms for an aerial follow-up. Enter **W S F J** for the pursuit and add up to two J hits. You can replace F with forward (D facing right, A facing left).
+As Zhao Yun, enter **W S W J** to launch, then tap J after 2.4 seconds for an aerial follow-up. Enter **W S F J** for the pursuit and tap J once after 2.2 seconds on hit. Zhao Yun needs burst for **S forward J**. The longer inputs work without burst. You can replace F with forward (D facing right, A facing left).
 
 对战时同时按住 **A+D** 400 毫秒打开菜单，松开后可按 **L** 切换木桩和电脑对手（仅单人），按 **A** 切换托管，按 **J** 关闭菜单，按 **K** 退出对战。
 
@@ -146,7 +146,7 @@ Xiahou Dun’s injured left eye is recorded, while the eye covering is conjectur
 | 指令 / Input | 招式与消耗 | Technique and cost |
 |---|---|---|
 | **↓↑J** · **↓前↑J** | 挑空，不耗气，如赵云的「大鹏展翅」。长指令面右按 **S D W J**，面左按 **S A W J**。 | Launch for free. Facing right, the longer input is **S D W J**. Facing left, use **S A W J**. |
-| **↓前J** · **↑↓↓J** · **↑↓↑↓J** | 追击，不耗气。命中后可再按两次 **J** 接力追击。 | Pursuit costs no spirit. After a hit, tap **J** up to twice to continue. |
+| **↓前J** · **↑↓↓J** · **↑↓↑↓J** | 追击，不耗气。除赵云外，命中后可再按两次 **J** 接力追击。 | Pursuit costs no spirit. Except as Zhao Yun, tap **J** up to twice on hit to continue. |
 | **↑↓J** | 消耗 20 气，命中击倒。 | Spend 20 spirit to knock down on hit. |
 | **后前L** | 地面或空中旋转，消耗 10 气。第一击造成 3 点伤害，第二击独立判定，造成 5 至 9 点伤害。 | Spin on the ground or in the air for 10 spirit. The first hit deals 3 damage. The second hit is checked separately and deals 5 to 9 damage. |
 | **S+L** | 地面发出远程气劲，消耗 15 气。每人同一时间只能有一道气劲在场。 | Launch a ranged attack from the ground for 15 spirit. Each officer can have one active projectile. |

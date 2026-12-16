@@ -83,7 +83,7 @@ fn motion_button(key: i64, now: i64, boosted: bool) -> i64 {
     }
     if ready - started > 280 || now - started > 380 { return 0; }
     if key == 16 {
-        if code == 26 { return technique::DRIVE; }
+        if code == 26 { return technique::DOWN_FORWARD; }
         if code == 28 { return technique::RISE; }
         if code == 82 { return technique::REVERSE; }
         if code == 46 && boosted { return 64; }

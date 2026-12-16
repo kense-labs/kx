@@ -303,7 +303,7 @@ fn move_player(w: ecs::World&, id: i64, raw: i64, other: ecs::Value, stunned: bo
             mode = old.x;
         }
         let charged = stance.y > 0 || power;
-        let action = technique::select(keys, old.x, !sprint && combo.y > 1 && stunned, mana, d.y > 0);
+        let action = technique::select(keys, old.x, !sprint && combo.y > 1 && stunned, mana, d.y > 0, h.x, stance.y > 0);
         if keys == projectile::BUTTON && d.y == 0 && jump == 0 &&
            mana >= projectile::COST && ecs::get(w, id, projectile::FLIGHT).x == 0 {
             protection = 0;
@@ -500,7 +500,7 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
         let move = technique::profile(hero, mode);
         hit.damage = move.damage;
         hit.push = dir * move.push;
-        hit.stun = move.stun;
+        hit.stun = if hit.down && technique::extended(hero, mode) { 5 } else { move.stun };
         hit.gain = if mode == technique::SLAM { 0 } else { 5 };
         if mode == technique::SLAM { hit.down = true; hit.push += dir * 24; }
         if mode == technique::LAUNCH && !hit.down { hit.lift = if relay { 10 } else { 14 }; }
@@ -592,6 +592,10 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
         if incoming.down || v.x + own.heal <= loss { ecs::put(w, id, RECOVERY, DOWN_TICKS, 0); }
         ecs::put(w, id, HERO, h.x, incoming.stun);
         let pose = ecs::get(w, id, POSE);
+        if technique::extended(h.x, pose.x) {
+            let timer = ecs::get(w, id, TIMER);
+            ecs::put(w, id, TIMER, 0, timer.y);
+        }
         ecs::put(w, id, POSE, 5, if incoming.lift > 0 { incoming.lift } else { pose.y });
     } else if own.lift > 0 {
         let pose = ecs::get(w, id, POSE);
@@ -634,7 +638,8 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
         ecs::put(w, id, CHAIN, 0, 0);
     } else if own.stun > 0 && own.token > 0 {
         let combo = ecs::get(w, id, CHAIN);
-        ecs::put(w, id, CHAIN, combo.x + 1, 17);
+        let window = if technique::extended(h.x, own.token) { technique::profile(h.x, own.token).recovery + 14 } else { 17 };
+        ecs::put(w, id, CHAIN, combo.x + 1, window);
     }
 }
 
@@ -648,15 +653,18 @@ fn move_both(w: ecs::World&) {
     move_player(w, 2, masks.y, p, left_stunned);
     let a = ecs::get(w, 1, POS);
     let b = ecs::get(w, 2, POS);
-    // Zhao Yun turns the confirmed ascent downward at its apex. Both
-    // timers stay in the snapshot so the next aerial link is deterministic.
+    // Only a confirmed launch carries both fighters. Keep the existing
+    // jump scale so a fresh airborne J can take over at recovery.
     for id in [1, 2] {
         let pose = ecs::get(w, id, POSE);
-        if pose.x != technique::LAUNCH || pose.y == 0 || ecs::get(w, id, HERO).x != 10 || ecs::get(w, id, TIMER).x != 2 { continue; }
+        let remaining = ecs::get(w, id, TIMER).x;
+        if pose.x != technique::LAUNCH || pose.y == 0 || ecs::get(w, id, HERO).x != 10 || remaining >= technique::PENG { continue; }
         let victim = ecs::get(w, 3 - id, POSE);
-        if victim.x == 5 && victim.y == pose.y {
-            ecs::put(w, id, POSE, pose.x, min(5, pose.y));
-            ecs::put(w, 3 - id, POSE, victim.x, min(5, victim.y));
+        if victim.x == 5 && victim.y == pose.y && ecs::get(w, id, CHAIN).x > 0 {
+            let age = technique::PENG - remaining;
+            let arc = if age < 14 { 13 - age / 2 } else if remaining < 12 { 5 + remaining / 4 } else { 7 };
+            ecs::put(w, id, POSE, pose.x, arc);
+            ecs::put(w, 3 - id, POSE, victim.x, arc);
         }
     }
     let first = ecs::get(w, 1, POSE);
