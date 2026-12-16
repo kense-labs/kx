@@ -67,6 +67,7 @@ fn consume(q: Commands&, state: const i64[:], index: i64, tick: i64, held: i64) 
     if down > 2 { q.length = 0; q.link = 0; return held; }
     if down > 0 { return held; }
     expire(q, tick);
+    if duel::committed(state[base + 6], state[base + 4]) { return 0; }
     if stun > 2 || (held & 384) != 0 { q.length = 0; q.link = 0; }
     // Buffer a fresh tap in the final 100 ms of hitstun. Older presses were
     // cleared at impact and cannot accidentally launch a counterattack.
@@ -189,14 +190,16 @@ fn submit(m: Match&, client: i64, seq: i64, op: i64, choice: i64, arena: i64, re
     if op == 3 { let _ = session::join(m.room, client, now); }
     let slot = session::seat(m.room, client);
     if slot != 0 {
-        let held = if op != 5 { keys } else if agility::command(keys) { 0 } else { keys & (15 | duel::DASH) };
+        let base = match_state::fighter(slot - 1);
+        let locked = m.room.phase == session::PLAY && duel::committed(m.state[base + 6], m.state[base + 4]);
+        let held = if locked { 0 } else if op != 5 { keys } else if agility::command(keys) { 0 } else { keys & (15 | duel::DASH) };
         let accepted = session::update(m.room, client, seq, now, held, choice, arena, ready && op != 2);
-        if accepted && m.room.phase == session::PLAY && (keys == duel::BURST || (op == 0 && keys == duel::CHARGE)) {
+        if accepted && !locked && m.room.phase == session::PLAY && (keys == duel::BURST || (op == 0 && keys == duel::CHARGE)) {
             if slot == 1 { complete_chord(m.room.left.controls, m.first); }
             else { complete_chord(m.room.right.controls, m.second); }
         }
-        if accepted && op == 5 && m.room.phase == session::PLAY && ((keys & 1648) != 0 || button) {
-            let mode = m.state[match_state::fighter(slot - 1) + 6];
+        if accepted && !locked && op == 5 && m.room.phase == session::PLAY && ((keys & 1648) != 0 || button) {
+            let mode = m.state[base + 6];
             if slot == 1 { enqueue(m.first, keys, m.room.tick, mode); }
             else { enqueue(m.second, keys, m.room.tick, mode); }
         }

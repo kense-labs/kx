@@ -174,7 +174,10 @@ fn main() {
                 else if auto { held = 256; }
                 else if !smoke {
                     let status = match_state::status(slot - 1);
-                    controls::input_events(pending, held, now, if client.state[status] == 2 { -1 } else { 1 }, client.state[status + 1] > 0);
+                    let actor = match_state::actor(slot - 1);
+                    if duel::committed(client.state[actor + 6], client.state[actor + 4]) {
+                        controls::reset(); pending.clear(); held = 0;
+                    } else { controls::input_events(pending, held, now, if client.state[status] == 2 { -1 } else { 1 }, client.state[status + 1] > 0); }
                 }
                 if smoke {
                     if playStart == 0 { playStart = now; }

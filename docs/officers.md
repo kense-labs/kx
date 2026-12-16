@@ -4,9 +4,17 @@
 
 ## 操作 / Controls
 
-游戏只用 **W A S D J K L I** 八个键。选将时用 **W A S D** 选择武将，**L** 换阵营，**I** 换地图（单人或房主），**J** 确认，**K** 返回。
+全程可用 **W A S D J K L I** 八个键。选将时用 **W A S D** 选择武将，**L** 换阵营，**I** 换地图（单人或房主），**J** 确认，**K** 返回。
 
-The game uses only **W A S D J K L I**. At character selection, use **W A S D** to pick an officer, **L** to switch factions, **I** to change stages (solo or host only), **J** to confirm and **K** to go back.
+You can play with just **W A S D J K L I**. At character selection, use **W A S D** to pick an officer, **L** to switch factions, **I** to change stages (solo or host only), **J** to confirm and **K** to go back.
+
+**朝向与收招**　用 A/D 转身后再出招。攻击与技能只打前方。施放技能期间不能移动、转身或格挡，新按的攻击键也不会排队。
+
+**Facing and recovery**  Use A/D to turn before attacking. Attacks and skills only hit in front. During a skill you cannot move, turn or guard. New attacks pressed during recovery are discarded.
+
+赵云按 **W S W J** 使出大鹏展翅，约 350 毫秒后可按 J 空中追击。按 **W S F J** 使出白鹤亮翅，命中后可再接两次 J。F 也可以用前方向键代替，面右按 D，面左按 A。
+
+As Zhao Yun, enter **W S W J** to launch, then tap J after about 350 ms for an aerial follow-up. Enter **W S F J** for the pursuit and add up to two J hits. You can replace F with forward (D facing right, A facing left).
 
 对战时同时按住 **A+D** 400 毫秒打开菜单，松开后可按 **L** 切换木桩和电脑对手（仅单人），按 **A** 切换托管，按 **J** 关闭菜单，按 **K** 退出对战。
 
@@ -40,7 +48,7 @@ During a match, hold **A+D** for 400 ms to open the menu, then release both keys
 | **J+K** | 后撤闪避。按住 **A** 或 **D** 再按 **J+K**，向该方向翻滚。 | Dodge backward. Hold **A** or **D** and press **J+K** to roll that way. |
 | **W+J+K** | 向前扑跃，200 毫秒后可接 **J** 或 **L** 空中攻击。 | Pounce forward. After 200 ms, follow with **J** or **L** in the air. |
 | **W+L** | 连招辅助。每按一次代输入路线中的下一击，仍需命中并满足气力、冷却条件。 | Combo assist enters the next move in the route once per press. You still need to connect and meet spirit and cooldown requirements. |
-| **S+I** · **W+I** | 按住 **S+I** 集气。满 100 气后按 **W+I** 爆气，震开近身对手。 | Hold **S+I** to charge. At 100 spirit, **W+I** triggers a burst that pushes nearby opponents away. |
+| **S+I** · **W+I** | 按住 **S+I** 集气。满 100 气后按 **W+I** 爆气，震开前方近身对手。 | Hold **S+I** to charge. At 100 spirit, **W+I** triggers a burst that pushes opponents in front of you away. |
 | **J+L** · **↓↑L** | **J+L** 发动绝技，爆气后 5 秒内使用则为超杀。满气时也可直接输入 **↓↑L** 超杀。 | **J+L** uses a special. Within five seconds of a burst it becomes a super. At full spirit, **↓↑L** also triggers a super directly. |
 
 ### 终结路线 / Finisher routes

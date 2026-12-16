@@ -245,7 +245,7 @@ fn guide(n: i64, step: i64) {
     label(480, 164, "J+K 闪身       左右加 J+K 翻滚       W+J+K 扑跃", white);
     label(480, 199, "S+I 集气   W+I 爆气震开   J+L 绝技   满气 下上L 超杀", gold);
     label(480, 234, "下上J 挑空   下前J 追击   上下J 击倒   后前L 旋转   S+L 远程", jade);
-    label(480, 269, "下前上J 挑空    上下下J 或 上下上下J 追击    挑空后连按 J", white);
+    label(480, 269, if n == 10 { "W S W J 大鹏展翅     W S F J 白鹤亮翅     F 也可按前" } else { "下前上J 挑空    上下下J 或 上下上下J 追击    挑空后连按 J" }, white);
     label(480, 302, "前J 突进    下J 低扫    J J L 招式    W+L 辅助", white);
     label(480, 332, "双击 A 或 D 按住奔跑    J 向前突击    S+J 滑铲    L 重滑击", gold);
     if n >= 0 {
@@ -518,7 +518,7 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
     let normal = if status[3] > 0 && now / 70 % 2 == 0 { ui::rgba(172, 225, 255, 157) } else { ui::rgb(255, 255, 255) };
     let form = sequence::variant(n, kind, a.series);
     if mode == 4 && stride::slot(n) >= 0 { brace::draw(c, n, ox + center, oy + foot, height, dir, normal); }
-    else if walking { gait::draw(c, n, ox + center, oy + foot, height, dir, mode == duel::RUN, now - a.step, normal); }
+    else if walking { gait::draw(c, n, ox + center, oy + foot, height, dir, mode == duel::RUN, now - a.step, normal, a.travel + a.delta * blend / 50, appearance::looks[n].height); }
     else if accent { signature::draw(c, n, ox + center, oy + foot, height, dir, normal); }
     else { figure(n, center, foot, height, dir, pose, if flash { ui::rgb(255, 161, 111) } else { normal }); }
     if active && !accent {
@@ -533,6 +533,31 @@ fn fighter(d: const i64[:], status: const i64[:], a: const motion::Track&, x: i6
         tracing::trail(c, n, ox + center, oy + foot, dir, elapsed, arc, release || kind == duel::FORM || kind == 6, choreography::accent(n, kind, a.series));
     } else if kind == projectile::CAST && active {
         if age < 124 { aura::glow(c, ox + center + dir * 58, oy + foot - 87, 24 + age / 5, aura::hue(n), 180 - age); }
+    } else if active && n == 10 && kind == technique::LAUNCH {
+        // A rising crescent passes over the shoulder, then cuts back down.
+        let down = age >= 184;
+        let t = if down { age - 184 } else { age - 25 };
+        if t >= 0 && t < 158 {
+            let sweep = (if down { 2.64 } else { -2.78 }) * min(1.0, (t + 12) / 106.0);
+            let start = if down { -1.53 } else { 1.18 };
+            let alpha = min(240, (158 - t) * 4);
+            for i in 2 {
+                aura::ribbon(c, ox + center + dir * 25, oy + foot - 88, dir, 147 - i * 25, 112 - i * 17,
+                    start, sweep, 14 - i * 9, if i == 0 { ui::rgb(64, 201, 255) } else { white }, alpha);
+            }
+        }
+    } else if active && n == 10 && kind >= technique::FIRST && kind <= technique::THIRD {
+        let t = age - 21;
+        if t >= 0 && t < 135 {
+            let index = kind - technique::FIRST;
+            for i in 3 {
+                let u = max(0, t - i * 13);
+                let dx = 50 + min(88, u);
+                let dy = [-6, 0, -42][index] * dx / 134;
+                aura::ribbon(c, ox + center + dir * dx, oy + foot - 89 + dy, dir, 49, 12 + i * 5,
+                    0.057 * u + i * 2.1, if index == 1 { -4.15 } else { 4.15 }, 6, ui::rgb(126, 232, 255), min(235, (135 - t) * 4));
+            }
+        }
     } else if active && technique::active(kind) && age >= motion::contact(kind) && age < 185 {
         let rise = kind == technique::LAUNCH;
         let slam = kind == technique::SLAM;

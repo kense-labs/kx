@@ -132,6 +132,25 @@ fn extended_motions() {
     }
 }
 
+fn zhao_commands() {
+    for face in [-1, 1] {
+        for last in ["W", "F", if face > 0 { "D" } else { "A" }] {
+            controls::reset();
+            var pending: i64[>..] = [];
+            var held:    i64      = 0;
+            tap("W"); sample(pending, held, 100, face);
+            tap("S"); sample(pending, held, 300, -face);
+            tap(last); sample(pending, held, 590, -face);
+            tap("J"); sample(pending, held, 750, -face);
+            assert(held == 0 && pending[..] == [if last == "W" { technique::RISE } else { technique::DRIVE }]);
+        }
+    }
+    controls::reset();
+    var q: i64[>..] = []; var h: i64 = 0;
+    tap("F"); tap("J"); tap("W"); tap("S"); tap("F");
+    sample(q, h, 900); tap("J"); sample(q, h, 1061);
+    assert(q[..] == [16, 16] && h == 0);
+}
 fn interrupted_motions() {
     controls::reset();
     var pending: i64[>..] = [];
@@ -140,7 +159,7 @@ fn interrupted_motions() {
     tap("S"); tap("D"); tap("A"); tap("J");
     tap("S"); tap("D"); tap("W"); tap("L"); tap("J");
     sample(pending, held, 100);
-    assert(pending[..] == [16, 16, 512, 16]);
+    assert(pending[..] == [technique::RISE, 16, 512, 16]);
     pending.clear();
     tap("W"); tap("S"); tap("L"); tap("S"); tap("J");
     tap("S"); tap("D"); tap("K"); tap("W"); tap("J");
@@ -494,6 +513,7 @@ fn main() {
     commands();
     guard_input();
     extended_motions();
+    zhao_commands();
     interrupted_motions();
     helpers();
     chords();

@@ -152,6 +152,11 @@ fn pose(n: i64, m: i64, step: i64, age: i64, onset: i64, wide: bool) -> i64 {
     }
     if pursuing(m) {
         let i = m - technique::FIRST;
+        if n == 10 && wide {
+            if t < 0 { return [15, 13, 21][i]; }
+            if t < 78 { return [14, 26, 23][i]; }
+            return [13, 14, 25][i];
+        }
         let hit = chase[scores[n][0]][i];
         if t < 0 { return base + (if hit == 3 { 4 } else if i == 2 { 1 } else { 5 }); }
         if t < [74, 65, 83][i] { return base + (if wide && i != 1 { extended(hit) } else { hit }); }

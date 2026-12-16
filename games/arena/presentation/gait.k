@@ -154,11 +154,12 @@ fn bake(n: i64, run: bool) -> gfx::Texture {
     let hx = roots[n][index]; let hy = roots[n][index + 1]; let bottom = roots[n][index + 2];
     var dst: u8[>..] = [];
     let pitch = 8 * w;
-    dst.resize(pitch * h * 2 * 4, 0);
+    let frames = if run { count } else { count * walking::samples };
+    dst.resize(pitch * h * frames, 0);
     var mask: u8[>..] = []; mask.resize(w * h, 0);
     // Group phases by source cel, so even a run needs only two readbacks.
     if !run { assert(gfx::read_texture(source, region, src)); }
-    for i in count {
+    for i in frames {
         if !run { walking::paint(src, dst, n, w, h, hx, bottom, i); continue; }
         let f = [0, 1, 4, 5, 2, 3, 6, 7][i];
         // Reuse the authored extension and bent-knee drawings. Adjust only
@@ -208,7 +209,7 @@ fn bake(n: i64, run: bool) -> gfx::Texture {
             }
         }
     }
-    let page = gfx::texture2d(pitch, h * 2);
+    let page = gfx::texture2d(pitch, h * frames / 4);
     assert(gfx::update_texture(page, dst));
     return page;
 }
@@ -221,19 +222,22 @@ fn retain(a: i64, b: i64) {
         }
     }
 }
-fn draw(c: ui::Context, n: i64, x: i64, foot: i64, h: i64, dir: i64, run: bool, age: i64, tint: ui::Color) {
+fn draw(c: ui::Context, n: i64, x: i64, foot: i64, h: i64, dir: i64, run: bool, age: i64, tint: ui::Color, travel: i64 = -1, stature: i64 = 176) {
     let key = n * 2 + (if run { 1 } else { 0 });
     if pages[key].id == 0 { pages[key] = bake(n, run); }
-    let f = max(0, age) * count / (if run { 332 } else { 496 }) % count;
-    let frame = if run { 4 + f % 4 / 2 } else { 0 };
+    let frames = if run { count } else { count * walking::samples };
     let id = stride::slot(n);
     let wide = id >= 0;
     let sw = if wide { 512 } else { 344 }; let sh = if wide { 416 } else { 264 };
+    let scale = if wide { stride::scaleUnits[id] } else { 220 };
+    let cycle = 4 * walking::reach(n, wide) * stature;
+    let f = if !run && travel >= 0 { (travel * scale * frames + cycle / 2) / cycle % frames } else { max(0, age) * frames / (if run { 332 } else { 496 }) % frames };
+    let frame = if run { 4 + f % 4 / 2 } else { 0 };
     let col = if dir == 1 { f % 4 } else { 7 - f % 4 };
-    let img = ui::subimage_id(pages[key].id, (sw * 8) as u16, (sh * 2) as u16, ui::rect(col * sw, f / 4 * sh, sw, sh));
+    let img = ui::subimage_id(pages[key].id, (sw * 8) as u16, (sh * frames / 4) as u16, ui::rect(col * sw, f / 4 * sh, sw, sh));
     let unit = if wide { stride::scaleUnits[id] } else { 220 };
     let width = h * sw / unit; let height = h * sh / unit;
     let shift = if wide { stride::pivot[id][frame] } else { stride::offsets(n)[frame] };
     let cx = x + dir * shift * h / 176;
-    ui::draw_image(c, ui::rect(cx - width / 2, foot - height + (if wide { 4 } else { 3 }), width, height), img, tint);
+    ui::draw_image(c, ui::rect(cx - width / 2, foot - height + (if run { if wide { 4 } else { 3 } } else { height * (sh - roots[n][2]) / sh }), width, height), img, tint);
 }

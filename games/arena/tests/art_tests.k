@@ -155,7 +155,7 @@ fn replay_battle(frame: i64) {
     var strike: i64 = 0;
     for step in beat { strike += footwork::interval(member, step, false, true); }
     let series = frame >= 82 && frame < 87;
-    let age = if agility_test { [52, 123, 213, 43, 106, 171, 253, 312, 140, 270][frame - 121] } else if combo { strike * 50 + (if release { 159 } else { 62 }) } else if wave || shove { 156 } else if parry { 97 } else if court { 66 } else if dash { 86 } else if sliding { [86, 91, 98][frame - 87] } else if series { [49, 248, 457, 648, 485][frame - 82] } else { [8, 47, 161, 266, 563, 853, 1026, 1340, 78, 94, 52, 107, 193, 207, 260][frame - 59] };
+    let age = if agility_test { [52, 123, 213, 43, 106, 171, 253, 312, 140, 270][frame - 121] } else if combo { strike * 50 + (if release { 159 } else { 62 }) } else if wave || shove { 156 } else if parry { 97 } else if court { 66 } else if dash { 86 } else if sliding { [86, 91, 98][frame - 87] } else if series { [49, 248, 457, 648, 485][frame - 82] } else { [8, 47, 161, 266, 563, 1003, 1176, 1490, 78, 94, 52, 107, 193, 207, 260][frame - 59] };
     let hero = if agility_test { if frame < 124 { 12 } else if frame >= 129 { 10 } else { 30 } } else if dash { 10 } else if frame >= 94 { member } else if parry { 10 } else if court { [5, 15, 35][frame - 91] } else if sliding { [10, 0, 23][frame - 87] } else if series { 10 } else { if frame > 68 { [16, 10, 12, 11, 17][frame - 69] } else { if frame == 67 { 22 } else { if frame == 68 { 30 } else { 10 } } } };
     let stage = if frame == 67 { 3 } else { if frame == 68 { 0 } else { 2 } };
     let opener = if agility_test { agility::BUTTON | (if frame < 124 { 0 } else if frame >= 129 { 4 } else { 1 }) } else if wave { duel::BURST } else if shove { 512 } else if combo { 16 } else if parry || court { 16 } else if sliding { duel::DASH | 2 | (if dash { 16 } else if frame == 88 { 512 } else { 8 | 16 }) } else if frame > 68 { spin::BUTTON } else { if frame == 67 { technique::DRIVE } else { if frame == 68 { technique::REVERSE } else { technique::RISE } } };
@@ -175,7 +175,7 @@ fn replay_battle(frame: i64) {
         let moved = 2000 + tick * 50;
         let seq = 10 + tick * 2;
         let running = tick > 0 && tick < 7;
-        let tap = tick == 7 || (combo && tick > 7 && tick <= 7 + beat) || (frame < 67 && tick > 7 && tick <= 12) || (series && tick >= 8 && tick <= (if frame == 86 { 9 } else { 10 }));
+        let tap = tick == 7 || (combo && tick > 7 && tick <= 7 + beat) || (frame < 67 && tick >= 14 && tick <= 18) || (series && tick >= 8 && tick <= (if frame == 86 { 9 } else { 10 }));
         let action = if series { if frame == 86 && tick == 9 { 512 } else { 16 } } else { if tick == 7 { opener } else { 16 } };
         let keys = if tap { action } else { if running { duel::DASH | 2 } else { 0 } };
         assert(competition::submit(m, 1, seq, if tap { 5 } else { 0 }, hero, stage, false, keys, moved) == 1);
@@ -407,8 +407,29 @@ fn gait_checks() {
             first.resize(pitch * 46 * 4, 0);
             second.resize(pitch * 46 * 4, 0);
             let r = gfx::Region { x: 0, y: (h - 46) as i32, w: pitch as i32, h: 46, d: 1 };
-            var other = r; other.y += h as i32;
+            var other = r; other.y += (h * (if run == 0 { walking::samples } else { 1 })) as i32;
             assert(gfx::read_texture(tx, r, first) && gfx::read_texture(tx, other, second));
+            if run == 0 {
+                var band = r;
+                let bottom = gait::roots[n][2] - h + 46;
+                for row in 2 * walking::samples {
+                    band.y = (h * (row + 1) - 46) as i32;
+                    var pixels: u8[>..] = [];
+                    pixels.resize(first.len, 0);
+                    assert(gfx::read_texture(tx, band, pixels));
+                    for col in 4 {
+                        let support = walking::phase((row * 4 + col) % (4 * walking::samples), walking::reach(n, wide));
+                        for depth in 0..min(36, walking::marks[n][2]) {
+                            let joint = support.ankle + (support.knee - support.ankle) * depth / walking::marks[n][2];
+                            let center = (bottom - depth) * pitch + col * w + leg + joint;
+                            var coverage: i64 = 0;
+                            for dx in -16..24 { if pixels[(center + dx) * 4 + 3] > 100 { coverage += 1; } }
+                            if coverage < 3 { print("gait gap ", n, " ", row, " ", col, " ", depth); }
+                            assert(coverage >= 3);
+                        }
+                    }
+                }
+            }
             gfx::release(tx);
             var changed: i64[2] = [0, 0];
             for y in 46 {

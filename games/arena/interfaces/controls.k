@@ -58,7 +58,7 @@ fn direction_edge(key: i64, now: i64, face: i64) {
         // 26 and 82 are complete motions and prefixes of longer ones.
         let short = (next == 28 || next == 46) && now - started <= 280;
         if short || next == 26 || next == 82 ||
-           next == 268 || next == 822 || next == 828 || next == 8282 {
+           next == 268 || next == 822 || next == 826 || next == 828 || next == 8282 {
             prefix = next;
             ready = now;
             return;
@@ -77,8 +77,8 @@ fn motion_button(key: i64, now: i64, boosted: bool) -> i64 {
     if code < 10 || now - ready > 160 { return 0; }
     if code >= 100 {
         if key != 16 || now - started > 650 { return 0; }
-        if code == 268 { return technique::RISE; }
-        if code == 822 || code == 8282 { return technique::DRIVE; }
+        if code == 268 || code == 828 { return technique::RISE; }
+        if code == 822 || code == 826 || code == 8282 { return technique::DRIVE; }
         return 0;
     }
     if ready - started > 280 || now - started > 380 { return 0; }
@@ -146,6 +146,12 @@ fn input_events(pending: i64[>..]&, held: i64&, now: i64, face: i64 = 1, boosted
     for e in gfx::events() {
         if e.kind == gfx::EVENT_FOCUS_LOST { reset(); held = 0; pending.clear(); continue; }
         if e.kind != gfx::EVENT_KEY || e.repeat { continue; }
+        // F is only a forward alias within W S F J. Use the facing
+        // captured at W, without moving or arming a double tap.
+        if e.down && e.scancode == gfx::scancode("F") && prefix == 82 && now - started <= 650 {
+            direction_edge(front, now, face);
+            continue;
+        }
         for i in keys.len {
             if e.scancode != gfx::scancode(keys[i]) { continue; }
             let bit = bits[i];

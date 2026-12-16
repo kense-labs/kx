@@ -22,6 +22,8 @@ fn policy(w: const ecs::World&, id: i64) -> i64 {
     let q = ecs::get(w, 3 - id, duel::POS);
     let s = duel::skill(ecs::get(w, id, duel::HERO).x);
     let dx = duel::distance(p.x - q.x);
+    // Spend a normal turn input before attacking after a cross-up.
+    if p.x != q.x && ecs::get(w, id, duel::STANCE).x != (if q.x > p.x { 1 } else { 2 }) { return duel::TURN; }
     var keys: i64 = 0;
     if q.y > p.y + 5 { keys |= 8; }
     if q.y < p.y - 5 { keys |= 4; }

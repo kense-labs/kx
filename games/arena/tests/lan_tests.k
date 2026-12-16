@@ -223,7 +223,7 @@ fn desktop_pair(port: i32) -> bool {
         }
         // Tick plus remaining ticks is the same deadline even if the host
         // advanced between the two client requests.
-        if burst && !finisher && a.state[p1 + 1] > 0 && b.state[p1 + 1] > 0 {
+        if a.state[match_state::LEFT + 4] <= 1 && burst && !finisher && a.state[p1 + 1] > 0 && b.state[p1 + 1] > 0 {
             if a.state[match_state::TICK] + a.state[p1 + 1] != b.state[match_state::TICK] + b.state[p1 + 1] { return false; }
             if !link::request(a, 5, duel::SUPER) { return false; }
             finisher = true;
@@ -343,9 +343,8 @@ fn aerial_pair(port: i32) -> bool {
     var second: i64 = 0;
     let deadline = clock_ns() + 9000000000;
     while clock_ns() < deadline {
-        // Start the next key-down immediately, but observe both peers
-        // between inputs so a slow host cannot hide the launch.
-        let tap = sent >= 0 && sent < buttons.len;
+        // Wait for the launch recovery before starting the aerial string.
+        let tap = sent >= 0 && sent < buttons.len && (sent != 1 || first == 1 && a.state[left + 4] <= 1);
         if !tap { sleep_ms(10); }
         let held = if sent < 0 { duel::DASH | 2 } else { 0 };
         if tap {

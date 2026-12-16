@@ -42,7 +42,7 @@ fn step(w: ecs::World&, id: i64, hero: i64, target: ecs::Value, vulnerable: bool
     let end = distance(hero, age * 50);
     let begin = if age <= 2 { 0 } else { end - speed(hero) };
     if age > 1 && vulnerable && depth >= -30 && depth <= 30 &&
-        along >= begin - 18 && along <= end + 18 {
+        along > 0 && along >= begin - 18 && along <= end + 18 {
         clear(w, id);
         return dir;
     }

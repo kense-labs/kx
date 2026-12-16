@@ -496,7 +496,40 @@ fn cast_window(hero: i64, side: i64, variant: i64) {
         assert(tick(m, side) == 0 && m.state[a + 4] == gap - i);
         assert(m.state[a + 5] == duel::skill(hero).cooldown - i && m.state[b + 2] == hp);
     }
+    assert(tick(m, side) == 0 && m.state[a + 6] == 0);
+    assert(competition::submit(m, side + 1, 5, 5, hero, 0, false, 16, 2000 + m.room.tick * 50) == side + 1);
     assert(tick(m, side) == 16 && m.state[a + 6] == 2);
+}
+
+fn facing_lock(hero: i64, side: i64) {
+    for key in [16, 512, 24, 64, duel::SUPER, duel::BURST, technique::RISE, technique::DRIVE, technique::REVERSE, spin::BUTTON, projectile::BUTTON] {
+        var m = competition::Match { .. };
+        start(m, hero, side, false);
+        let a = match_state::fighter(side);
+        let b = match_state::fighter(1 - side);
+        let face = match_state::extra(side);
+        m.state[a + 3] = 100;
+        m.state[face] = 2 - side;
+        let x = m.state[b];
+        queue(m, side, [key]);
+        assert(tick(m, side) == key);
+        let mode = m.state[a + 6];
+        let origin = m.state[a];
+        let gap = m.state[a + 4];
+        assert(competition::submit(m, side + 1, 4, 0, hero, 0, false, 0, 2000 + m.room.tick * 50) == side + 1);
+        for i in 1..gap {
+            if duel::committed(mode, gap) {
+                let now = 2000 + m.room.tick * 50;
+                assert(competition::submit(m, side + 1, 4 + i * 2, 5, hero, 0, false, 16, now) == side + 1);
+                assert(competition::submit(m, side + 1, 5 + i * 2, 0, hero, 0, false, 128 | (2 - side), now) == side + 1);
+                assert(m.first.length == 0 && m.second.length == 0);
+            }
+            assert(tick(m, side) == 0);
+            if technique::active(mode) { assert(m.state[a + 6] == mode); }
+            assert(m.state[face] == 2 - side && m.state[a] == origin);
+            assert(m.state[b] == x && m.state[b + 2] == duel::MAX_HP && m.state[b + 9] == 0);
+        }
+    }
 }
 
 fn main() {
@@ -505,6 +538,7 @@ fn main() {
     let air = duel::AIR_STRIKE;
     let rise = technique::LAUNCH;
     for side in 2 {
+        for hero in 40 { facing_lock(hero, side); }
         parry_variants(side);
         for key in [16, 512, duel::SUPER] { knockback(side, key); }
     }

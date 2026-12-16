@@ -45,6 +45,9 @@ fn profile(hero: i64, mode: i64) -> Move {
     let span = 104 + s.reach / 6;
     let weight = s.damage / 6;
     if mode == SLAM { return Move { 12 + weight * 2, step, span + 12, 8, 5, 72 + s.power }; }
+    if hero == 10 && mode == LAUNCH { return Move { 5 + weight, step, span, 7, 9, 7 }; }
+    if hero == 10 && mode == FIRST { return Move { 3 + weight, step + 26, span + 8, 3, 5, 3 }; }
+    if hero == 10 && mode == THIRD { return Move { 5 + weight, step, span + 8, 4, 6, 23 }; }
     if mode == LAUNCH { return Move { 5 + weight, step, span, 4, 8, 7 }; }
     if mode == FIRST { return Move { 3 + weight, step + 14, span, 3, 5, 6 }; }
     if mode == SECOND { return Move { 2 + weight, step, span, 3, 5, 4 }; }

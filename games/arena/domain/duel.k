@@ -137,13 +137,19 @@ fn init(w: ecs::World&, p1: i64, p2: i64) {
     }
 }
 
-fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: bool) {
+fn committed(mode: i64, timer: i64) -> bool {
+    return timer > 1 && (technique::active(mode) || spin::active(mode) || mode == projectile::CAST ||
+        mode == 3 || mode == FORM || mode == BURSTING);
+}
+
+fn move_player(w: ecs::World&, id: i64, raw: i64, other: ecs::Value, stunned: bool) {
     let h = ecs::get(w, id, HERO);
     let s = skill(h.x);
     let v = ecs::get(w, id, VITAL);
     let t = ecs::get(w, id, TIMER);
     let p = ecs::get(w, id, POS);
     let old = ecs::get(w, id, POSE);
+    let keys = if committed(old.x, t.x) { 0 } else { raw };
     let b = ecs::get(w, id, BUFF);
     let d = ecs::get(w, id, DEBUFF);
     let combo = ecs::get(w, id, CHAIN);
@@ -157,14 +163,14 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
     var speed: i64 = 12;
     if b.y > 0 { speed += 6; }
     if d.x > 0 { speed /= 2; }
-    let dir = if p.x <= other.x { 1 } else { -1 };
+    let toward = if p.x <= other.x { 1 } else { 2 };
     let horizontal = if (keys & 3) == 1 { -1 } else { if (keys & 3) == 2 { 1 } else { 0 } };
     let stance = ecs::get(w, id, STANCE);
     let recovery = ecs::get(w, id, RECOVERY);
     var protection = decay(recovery.y);
     var facing = stance.x;
     var empowered = decay(stance.y);
-    let toward = if dir > 0 { 1 } else { 2 };
+    let dir = if facing == 1 { 1 } else { -1 };
     let power = (keys & SUPER) != 0 && mana == 100;
     var x = p.x;
     var y = p.y;
@@ -187,12 +193,11 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
     } else if h.y > 0 {
         mode = 5;
     } else if lock > 0 && !can_block {
-        if lock >= 2 || technique::active(old.x) { mode = old.x; }
+        if lock >= 2 || committed(old.x, t.x) { mode = old.x; }
         // Release is another contact, never deferred damage. An interruption
         // replaces WIND and cancels this branch, including across snapshots.
         if old.x == spin::WIND && lock == 5 {
             mode = spin::RELEASE;
-            facing = toward;
             ecs::emit(w, 2, id, ecs::Value { x: mode, .. });
         }
         if old.x == AIR_STRIKE && jump > 0 { x += horizontal * speed / 2; }
@@ -252,7 +257,6 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         mana = 0;
         cd = 0;
         empowered = BURST_TICKS;
-        facing = toward;
         mode = BURSTING;
         lock = BURST_STUN;
         protection = 0;
@@ -266,13 +270,14 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         // Consume the chord before either lane movement or takeoff.
         mode = CROUCH;
     } else {
-        if horizontal != 0 { facing = if horizontal == 1 { 1 } else { 2 }; }
         if (keys & 32) != 0 && jump == 0 { jump = 14; }
         let running = jump == 0 && (keys & DASH) != 0 && horizontal != 0;
         let sprint = running && (keys & 528) != 0;
+        let attack = (keys & (528 | 64 | SUPER)) != 0 || technique::command(keys) || keys == spin::BUTTON || keys == projectile::BUTTON;
+        if horizontal != 0 && (!attack || sprint) { facing = if horizontal == 1 { 1 } else { 2 }; }
+        let forward = if facing == 1 { 1 } else { -1 };
         if old.x == agility::POUNCE && jump > 0 {
             mode = agility::POUNCE;
-            facing = toward;
             x += horizontal * speed / 2;
         } else {
             x += horizontal * speed * (if running { 2 } else { 1 });
@@ -283,9 +288,9 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         // The farthest heavy rush lands at 134 and pushes another 28.
         // Its route may close that gap only while the target is stunned.
         let follow = if stunned { 162 } else { 148 };
-        if (!sprint || horizontal == dir) && path.x > 0 && combo.y > 1 && (keys & 592) != 0 &&
+        if forward * (other.x - x) > 0 && path.x > 0 && combo.y > 1 && (keys & 592) != 0 &&
            distance(other.x - x) <= follow && distance(other.y - y) <= 54 {
-            let direction = if other.x > x { 1 } else { -1 };
+            let direction = forward;
             x += direction * clamp(distance(other.x - x) - 90, 0, 48);
             // A low sweep can catch the edge of a lane. Only track while
             // the opponent is still reeling, so a sidestep remains viable.
@@ -301,7 +306,6 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         let action = technique::select(keys, old.x, !sprint && combo.y > 1 && stunned, mana, d.y > 0);
         if keys == projectile::BUTTON && d.y == 0 && jump == 0 &&
            mana >= projectile::COST && ecs::get(w, id, projectile::FLIGHT).x == 0 {
-            facing = toward;
             protection = 0;
             mode = projectile::CAST;
             mana -= projectile::COST;
@@ -311,7 +315,6 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             let turn = spin::style(h.x);
             mode = spin::WIND;
             mana -= spin::COST;
-            facing = toward;
             protection = 0;
             lock = 8;
             x += dir * clamp(dir * (other.x - x) - 96, 0, turn.advance);
@@ -320,7 +323,6 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             let move = technique::profile(h.x, action);
             protection = 0;
             mode = action;
-            facing = toward;
             if mode == technique::SLAM { mana -= technique::COST; }
             x += dir * clamp(dir * (other.x - x) - 96, 0, move.advance);
             lock = move.recovery;
@@ -340,19 +342,12 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             // unconfirmed burst grants no extra reach.
             if stance.y == BURST_TICKS - BURST_STUN + 1 && stunned &&
                distance(other.x - x) <= BURST_RANGE + BURST_PUSH && distance(other.y - y) <= BURST_DEPTH {
-                x += dir * clamp(distance(other.x - x) - 90, 0, BURST_PUSH);
+                x += dir * clamp(dir * (other.x - x) - 90, 0, BURST_PUSH);
             }
-            if s.style == 1 { x += dir * clamp(distance(other.x - x) - 56, 0, 105); }
-            if s.style == 7 { x = other.x - dir * 70; y = other.y; }
-            // Zhao Yun can cross through a nearby target; Ma Chao stops in front.
-            if h.x == 10 && distance(other.x - p.x) <= 155 &&
-               other.x + dir * 64 >= 55 && other.x + dir * 64 <= 905 {
-                x = other.x + dir * 64;
-            }
-            facing = if x <= other.x { 1 } else { 2 };
+            if s.style == 1 { x += dir * clamp(dir * (other.x - x) - 56, 0, 105); }
+            if s.style == 7 && dir * (other.x - x) > 0 { x += dir * max(0, dir * (other.x - x) - 70); y = other.y; }
             ecs::emit(w, 3, id, ecs::Value { x: if charged { 6 } else { 5 }, .. });
         } else if (keys & 528) != 0 {
-            if !sprint { facing = toward; }
             protection = 0;
             var token: i64 = 1;
             if (keys & 512) != 0 { token = 2; }
@@ -455,10 +450,8 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
     var hit = Hit { token: if token == BURSTING { 0 } else { token }, .. };
     if protected(w, target) { return hit; }
     if distance(p.x - q.x) > range || distance(p.y - q.y) > depth { return hit; }
-    if running_attack(mode) {
-        let forward = if ecs::get(w, id, STANCE).x == 1 { 1 } else { -1 };
-        if (q.x - p.x) * forward <= 0 { return hit; }
-    }
+    let forward = if ecs::get(w, id, STANCE).x == 1 { 1 } else { -1 };
+    if (q.x - p.x) * forward <= 0 { return hit; }
     if pose.y > 0 && mode == SWEEP { return hit; }
     if pose.y >= 4 && pose.y <= 11 && mode != AIR_STRIKE && mode != technique::LAUNCH && !((technique_hit || spin::active(token)) && ecs::get(w, id, POSE).y > 0) && !(special && s.style == 8) { return hit; }
     let dir = if p.x < q.x { 1 } else { -1 };
@@ -655,6 +648,17 @@ fn move_both(w: ecs::World&) {
     move_player(w, 2, masks.y, p, left_stunned);
     let a = ecs::get(w, 1, POS);
     let b = ecs::get(w, 2, POS);
+    // Zhao Yun turns the confirmed ascent downward at its apex. Both
+    // timers stay in the snapshot so the next aerial link is deterministic.
+    for id in [1, 2] {
+        let pose = ecs::get(w, id, POSE);
+        if pose.x != technique::LAUNCH || pose.y == 0 || ecs::get(w, id, HERO).x != 10 || ecs::get(w, id, TIMER).x != 2 { continue; }
+        let victim = ecs::get(w, 3 - id, POSE);
+        if victim.x == 5 && victim.y == pose.y {
+            ecs::put(w, id, POSE, pose.x, min(5, pose.y));
+            ecs::put(w, 3 - id, POSE, victim.x, min(5, victim.y));
+        }
+    }
     let first = ecs::get(w, 1, POSE);
     let second = ecs::get(w, 2, POSE);
     // Two simultaneous lunges read the same starting positions. Keep

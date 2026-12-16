@@ -58,9 +58,10 @@ fn charge_and_release(burst: bool) {
         tick(m, duel::BURST);
         assert(m.state[left + 3] == 0 && m.state[left + 6] == duel::BURSTING);
         assert(m.state[stance + 1] == duel::BURST_TICKS);
-        // An early special waits for the burst start-up to finish.
         tick(m, 64);
-        for i in 3 { tick(m); }
+        assert(m.first.length == 0);
+        for i in 2 { tick(m); }
+        tick(m, 64);
     } else {
         tick(m, duel::SUPER);
         assert(m.state[left + 3] == 0);
@@ -92,6 +93,7 @@ fn wave(side: i64, dir: i64, rival: i64) {
     let initial = 480 + dir * 90;
     m.state[a] = 480;
     m.state[b] = initial;
+    m.state[match_state::extra(side)] = if dir == 1 { 1 } else { 2 };
     m.state[a + 3] = 100;
     m.state[b + 3] = 100;
     m.state[b + 10] = 7;
@@ -145,7 +147,7 @@ fn wave_link(late: bool) {
     tick(m, duel::BURST);
     assert(m.state[right] == 540 + duel::BURST_PUSH);
     for i in duel::BURST_STUN {
-        tick(m, if i == 0 && !late { duel::SUPER } else { 0 });
+        tick(m, if i == duel::BURST_STUN - 1 && !late { duel::SUPER } else { 0 });
     }
     if late { tick(m, duel::SUPER); }
     assert(m.state[left + 6] == 3);

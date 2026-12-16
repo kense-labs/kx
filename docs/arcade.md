@@ -23,12 +23,16 @@
 
 **J** 轻击，**K** 跳跃，**L** 重击，**I** 格挡。**A/D** 左右移动，**W/S** 上下移动。按住 **S+K** 下蹲，**S+A** 或 **S+D** 斜向下移。
 
+**朝向与收招**　用 A/D 转身后再出招。攻击与技能只打前方。施放技能期间不能移动、转身或格挡，新按的攻击键也不会排队。
+
+赵云按 **W S W J** 使出大鹏展翅，约 350 毫秒后可按 J 空中追击。按 **W S F J** 使出白鹤亮翅，命中后可再接两次 J。F 也可以用前方向键代替，面右按 D，面左按 A。
+
 加号表示同时按，空格表示依次输入。J 与 K 或 L 的组合允许两个按键相差 48 毫秒，松开单键即可确认单招。方向组合以起手时的朝向为准。
 
 | 动作 | 面向右 | 面向左 | 耗气 |
 | --- | --- | --- | --- |
-| 挑空，赵云「大鹏展翅」 | S W J 或 S D W J | S W J 或 S A W J | 0 |
-| 追击，赵云「白鹤亮翅」 | S D J | S A J | 0 |
+| 挑空，赵云「大鹏展翅」 | W S W J、S W J 或 S D W J | W S W J、S W J 或 S A W J | 0 |
+| 追击，赵云「白鹤亮翅」 | W S F J、W S D J 或 S D J | W S F J、W S A J 或 S A J | 0 |
 | 追击的另一种输入 | W S S J 或 W S W S J | 同左 | 0 |
 | 击倒，赵云「倒转昆仑」 | W S J | 同左 | 20 |
 | 两段旋转，可空中施放 | A D L | D A L | 10 |
@@ -64,7 +68,7 @@
 | 吕布 · 飞将坠岳 | 周瑜 · 曲起潮生 |
 | ![吕布四连](chain-lu.jpg) | ![周瑜四连](chain-zhou.jpg) |
 
-40 位武将走路和奔跑均采用[八相位步态](../games/arena/presentation/gait.k)，左右脚交替着地。每人有四拍[地面动作](../games/arena/domain/footwork.k)，步幅、攻击覆盖宽度和收招时间随动作而变。吕布的轻击连段依次为[腾身下劈](drop.jpg)、[回身横扫](cross.jpg)、[低势扫击](low.jpg)和[抢步前冲](bound.jpg)。
+40 位武将采用[按位移推进的 24 帧行走和 8 帧奔跑](../games/arena/presentation/gait.k)，左右脚交替着地。每人有四拍[地面动作](../games/arena/domain/footwork.k)，步幅、攻击覆盖宽度和收招时间随动作而变。吕布的轻击连段依次为[腾身下劈](drop.jpg)、[回身横扫](cross.jpg)、[低势扫击](low.jpg)和[抢步前冲](bound.jpg)。
 
 地面普攻命中后，轻击 **J** 间隔 200～300 毫秒、重击 **L** 间隔 250～400 毫秒可接下一招。挥空或被挡时分别多等 100 和 200 毫秒。跑动突击和滑铲命中后 150 毫秒可接招，重滑击为 200 毫秒。
 
@@ -86,6 +90,10 @@ Move left or right with **A/D** and up or down with **W/S**. Hold **S+K** to [cr
 
 In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to toggle the stationary target, **A** to toggle auto-play, **J** to resume or **K** to leave. The clock keeps running. The [full controls](../README.md#combat) and [officer list](officers.md) cover all eight keys. A plus sign means press together. Spaces mean press in order.
 
+**Facing and recovery**  Use A/D to turn before attacking. Attacks and skills only hit in front. During a skill you cannot move, turn or guard. New attacks pressed during recovery are discarded.
+
+As Zhao Yun, enter **W S W J** to launch, then tap J after about 350 ms for an aerial follow-up. Enter **W S F J** for the pursuit and add up to two J hits. You can replace F with forward (D facing right, A facing left).
+
 - **Air combos.** Stand close in the same lane. Press **S W J** to launch, then tap **J** five times. A grounded string can lead into the same juggle with **J J → S W J → J J J**. To knock the target down early, use **S W J → J → L**.
 - **Pursuit.** Tap down, forward, J or **W S S J**. Add two J presses, each 150–250 ms after the last hit. **W S J** is a separate knockdown costing 20 spirit.
 - **Running attacks.** Double-tap **A** or **D** within 245 ms and hold the second press to run. Attacks follow the direction of travel. Press **J** for a [dash strike](dash-strike.jpg), **S+J** for a [low slide](slide.jpg) or **L** for a heavy slide. Both J attacks count as forward+J in combos. You can still tap J, S+J or L once within 140 ms of releasing the direction.
@@ -98,4 +106,4 @@ In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to t
 
 ### Comparing poses
 
-All 40 officers alternate their feet through eight phases of walking and running. [Zhao Yun, Guan Yu, Lü Bu](poses-right.jpg), [Zhang Fei, Huang Zhong and Ma Chao](poses-left.jpg) each have four extra attack poses. Their weapon sprites keep the same scale at rest, in attacks and on guard. A small offset separates the fighters at close range without affecting hit detection. The other 34 officers have equipment drawn into each frame and a dedicated pose for the third hit of **J J L**. [Compare nine examples](contact.jpg).
+All 40 officers alternate their feet through 24 walking frames and eight running frames. [Zhao Yun, Guan Yu, Lü Bu](poses-right.jpg), [Zhang Fei, Huang Zhong and Ma Chao](poses-left.jpg) each have four extra attack poses. Their weapon sprites keep the same scale at rest, in attacks and on guard. A small offset separates the fighters at close range without affecting hit detection. The other 34 officers have equipment drawn into each frame and a dedicated pose for the third hit of **J J L**. [Compare nine examples](contact.jpg).

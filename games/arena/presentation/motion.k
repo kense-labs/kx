@@ -23,51 +23,55 @@ struct Flow {
 // The host only sends ticks. Poses advance on the render clock, without
 // delaying input, adding damage, or pausing the other seat in a LAN match.
 struct Track {
-    at:         i64              = -1000,
-    face:       i64              = 1,
-    turn:       i64              = -1000,
-    effect:     affinity::Effect = affinity::Effect { .. },
-    burst:      i64              = -1000,
-    origin:     i64              = 0,
-    floor:      i64              = 0,
-    cast:       aura::Cast       = aura::Cast { .. },
-    move:       i64              = 0,
-    cast_time:  i64              = 650,
-    linked:     bool             = false,
-    bridge:     i64              = 0,
-    form:       i64              = 0,
-    series:     i64              = 0,
-    parry:      i64              = -1000,
-    hit:        i64              = -1000,
-    from:       i64              = 0,
-    step:       i64              = 0,
-    last:       i64              = 0,
-    lock:       i64              = 0,
-    hp:         i64              = duel::MAX_HP,
-    hold:       timing::Hold     = timing::Hold { .. },
-    prior:      i64              = 0,
-    impact:     i64              = -1000,
-    guardFace:  i64              = 0,
-    guardX:     i64              = 0,
-    guardY:     i64              = 0,
-    impactX:    i64              = 0,
-    impactY:    i64              = 0,
-    loss:       i64              = 0,
-    sweep:      i64              = -1000,
-    side:       i64              = 1,
-    weight:     i64              = 0,
-    streak:     i64              = 0,
-    dropHeight: i64              = 0,
-    coast:      i64              = 0,
-    armor:      i64              = 0,
-    stun:       i64              = 0,
-    air:        i64              = 0,
-    height:     i64              = 0,
-    knock:      i64              = 0,
-    x:          i64              = 0,
-    landed:     i64              = -1000,
-    changed:    i64              = -1000,
-    carry:      Flow             = Flow { .. },
+    at:          i64              = -1000,
+    face:        i64              = 1,
+    turn:        i64              = -1000,
+    effect:      affinity::Effect = affinity::Effect { .. },
+    burst:       i64              = -1000,
+    origin:      i64              = 0,
+    floor:       i64              = 0,
+    cast:        aura::Cast       = aura::Cast { .. },
+    move:        i64              = 0,
+    travel:      i64              = 0,
+    delta:       i64              = 0,
+    lane:        i64              = 0,
+    launch_time: i64              = 224,
+    cast_time:   i64              = 650,
+    linked:      bool             = false,
+    bridge:      i64              = 0,
+    form:        i64              = 0,
+    series:      i64              = 0,
+    parry:       i64              = -1000,
+    hit:         i64              = -1000,
+    from:        i64              = 0,
+    step:        i64              = 0,
+    last:        i64              = 0,
+    lock:        i64              = 0,
+    hp:          i64              = duel::MAX_HP,
+    hold:        timing::Hold     = timing::Hold { .. },
+    prior:       i64              = 0,
+    impact:      i64              = -1000,
+    guardFace:   i64              = 0,
+    guardX:      i64              = 0,
+    guardY:      i64              = 0,
+    impactX:     i64              = 0,
+    impactY:     i64              = 0,
+    loss:        i64              = 0,
+    sweep:       i64              = -1000,
+    side:        i64              = 1,
+    weight:      i64              = 0,
+    streak:      i64              = 0,
+    dropHeight:  i64              = 0,
+    coast:       i64              = 0,
+    armor:       i64              = 0,
+    stun:        i64              = 0,
+    air:         i64              = 0,
+    height:      i64              = 0,
+    knock:       i64              = 0,
+    x:           i64              = 0,
+    landed:      i64              = -1000,
+    changed:     i64              = -1000,
+    carry:       Flow             = Flow { .. },
 }
 
 fn burst(a: Track&, x: i64, ground: i64, now: i64) {
@@ -119,12 +123,16 @@ fn sample(a: Track&, d: const i64[:], now: i64, reset: bool, face: i64 = 1) -> b
         a.hold = timing::Hold { .. };
         a.knock = if mode != 5 { 0 } else { a.x - d[0] };
     }
+    a.travel = if mode == 1 && a.last == 1 { a.travel + a.delta } else { 0 };
+    a.delta = if mode == 1 && !reset { max(duel::distance(a.x - d[0]), duel::distance(a.lane - d[1]) * 4 / 3) } else { 0 };
+    a.lane = d[1];
     a.x = d[0];
     if cancel { a.move = 0; a.linked = false; }
     if strike {
         if mode == spin::WIND || mode == spin::RELEASE && a.last != spin::WIND {
             a.sweep = now - (if mode == spin::RELEASE { 150 } else { 0 });
         }
+        if mode == technique::LAUNCH { a.launch_time = technique::profile(d[8], mode).recovery * 50; }
         if mode == 3 { aura::begin(a.cast, d, face, now); a.cast_time = duel::clamp(d[4], 13, 17) * 50; }
         let continuing = sequence::basic(a.move) && now - a.at < 570;
         let priorTime = local(a, now);
@@ -171,7 +179,7 @@ fn hero(n: i64) -> bool { return n == 30 || n == 10 || n == 12 || n == 14 || n =
 fn closing(a: const Track&) -> bool {
     return a.streak == 4 && (a.move == 2 || a.move == 6 || a.move == duel::THRUST);
 }
-fn span(a: const Track&) -> i64 { if closing(a) { return 372; } return if a.move == 3 { a.cast_time } else { duration(a.move) }; }
+fn span(a: const Track&) -> i64 { if a.move == technique::LAUNCH { return a.launch_time; } if closing(a) { return 372; } return if a.move == 3 { a.cast_time } else { duration(a.move) }; }
 
 fn duration(mode: i64) -> i64 {
     if mode == duel::FORM { return 350; }

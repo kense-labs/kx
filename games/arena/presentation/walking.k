@@ -39,7 +39,35 @@ fn step(f: i64, span: i64) -> Step {
     return Step { ankle, knee, [0, 0, 0, 0, 1, 11, 17, 10][f], [0, 0, 0, 0, 0, 19, 5, -14][f] };
 }
 
-fn leg(src: const u8[:], w: i64, hip: i64, d: i64, x: i64, m: const i64[:], s: const Step&) -> i64 {
+let samples: i64 = 3;
+let rear: i64[40] = [
+    -38, -39, -39, -43, -39, -40, -34, -37, -51, -44,
+    -53, -50, -41, -48, -45, -34, -39, -36, -34, -43,
+    -42, -42, -43, -35, -43, -37, -41, -38, -40, -45,
+    -61, -34, -42, -45, -36, -40, -40, -38, -39, -38,
+];
+fn reach(n: i64, wide: bool) -> i64 {
+    return if marks[n][2] < 31 { 26 } else if wide { 35 } else { 38 };
+}
+fn mix(a: i64, b: i64, f: i64) -> i64 { return a + (b - a) * (f % samples) / samples; }
+fn phase(f: i64, span: i64) -> Step {
+    let a = step(f / samples, span);
+    let b = step((f / samples + 1) % 8, span);
+    return Step { mix(a.ankle, b.ankle, f), mix(a.knee, b.knee, f), mix(a.lift, b.lift, f), mix(a.tilt, b.tilt, f) };
+}
+// Standing drawings can have the far foot lower than the sampled boot.
+fn sole(src: const u8[:], w: i64, origin: i64, ankle: i64) -> i64 {
+    for d in 14 {
+        var covered: i64 = 0;
+        for x in ankle - 9..ankle + 24 {
+            if src[(origin - d * w + x) * 4 + 3] > 130 { covered += 1; }
+        }
+        if covered >= 4 { return d; }
+    }
+    return 0;
+}
+
+fn leg(src: const u8[:], w: i64, hip: i64, d: i64, x: i64, m: const i64[:], s: const Step&, offset: i64) -> i64 {
     let length = m[2];
     let dx = x - s.ankle;
     let lift = min(s.lift, length * 31 / 100);
@@ -47,41 +75,50 @@ fn leg(src: const u8[:], w: i64, hip: i64, d: i64, x: i64, m: const i64[:], s: c
     if heel < 0 || d > length + 7 { return -1; }
     let bend = clamp((d - lift - 12) * 100 / max(6, length - lift - 12), 0, 100);
     let u = dx - (s.knee - s.ankle) * bend / 100;
-    let v = if d <= lift + 12 { heel } else { d - lift * (100 - bend) / 100 };
-    if v < 0 || v > length + 5 || u < -m[3] - 2 || u > m[3] + (if v < 18 { 19 } else { 1 }) { return -1; }
+    let v = if d <= lift + 12 { heel + offset } else { d + (offset - lift) * (100 - bend) / 100 };
+    if v < 0 || v > length + 5 || u < -m[3] - 2 || u > m[3] + (if heel < 16 { 22 } else { 1 }) { return -1; }
     let from = hip - v * w + m[1] + (m[0] - m[1]) * bend / 100 + u;
     return if src[from * 4 + 3] > 30 { from * 4 } else { -1 };
 }
 fn paint(src: const u8[:], dst: u8[:], n: i64, w: i64, h: i64, hx: i64, bottom: i64, f: i64) {
     let m = marks[n];
-    let span = if w == 512 { 35 } else { 38 };
-    let near = step(f, span);
-    let far = step((f + 4) % 8, span);
+    let span = reach(n, w == 512);
+    let near = phase(f, span);
+    let far = phase((f + 4 * samples) % (8 * samples), span);
+    let back = min(near.knee, far.knee);
+    let front = max(near.knee, far.knee);
+    let k = f / samples;
+    let heights = [0, 2, 5, 3];
+    let sway = [0, 1, 2, 1, 0, -1, -2, -1];
     let origin = bottom * w + hx;
+    let offset = sole(src, w, origin, m[1]);
     for y in h {
         // Shift the shoulders over the supporting hip. The sole remains on
         // the floor even at the highest point of the passing step.
-        let rise = [0, 2, 5, 3][f % 4] * clamp(bottom - y - 15, 0, 45) / 45;
+        let rise = mix(heights[k % 4], heights[(k + 1) % 4], f) * clamp(bottom - y - 15, 0, 45) / 45;
         let row = y + rise;
         let d = bottom - row;
         if row >= h || d < 0 { continue; }
         let weight = clamp((m[2] + 36 - d) * 100 / 36, 0, 100);
-        let width = 100 - weight * [31, 37, 44, 34][f % 4] / 100;
-        let center = (near.knee + far.knee) * weight / 250;
+        let shift = mix(sway[k], sway[(k + 1) % 8], f) * clamp(d - 45, 0, 60) / 60;
         for x in w {
             let dx = x - hx;
             // Ease into the waist. Keep the original contour on the
             // outer trailing edge and the leading edge of held items.
             let fixed = dx > 0 && d >= edge[n];
             let fade = if fixed { clamp((40 - dx) * 4, 0, 100) } else { 100 };
-            let spread = if dx < 0 && cape[n] > 0 { clamp((150 + dx) / 2, 0, 68) } else { 100 };
-            let u = x - [0, 1, 2, 1, 0, -1, -2, -1][f] * clamp(d - 45, 0, 60) / 60 + ((dx - center) * 100 / width - dx) * fade * spread / 10000;
+            // Map both cuffs to the moving knees and ease back to the
+            // original waist. Preserve the width of the outer silhouette.
+            let cuff = if dx <= back { rear[n] + dx - back } else if dx >= front { m[0] + dx - front } else {
+                rear[n] + (dx - back) * (m[0] - rear[n]) / max(1, front - back)
+            };
+            let u = x - shift + (cuff - dx) * weight * fade / 10000;
             let drape = cape[n] > 0 && u < hx - cape[n] && d > 12 && d > m[2] + (dx + 40) / 2;
             var p = if u >= 0 && u < w && (d >= m[2] || drape || fixed && dx > m[0] + m[3] + 3) { (row * w + u) * 4 } else { -1 };
             var light: i64 = 100;
             if d <= m[2] + 8 {
-                let a = leg(src, w, origin, d, dx, m, near);
-                let b = leg(src, w, origin, d, dx, m, far);
+                let a = leg(src, w, origin, d, dx, m, near, offset);
+                let b = leg(src, w, origin, d, dx, m, far, offset);
                 let cloth = abs(u - hx) < max(8, m[0] - m[3] - 3) && d >= 10 && d < m[2];
                 if cloth && src[((row * w + u) * 4) + 3] > 60 { p = (row * w + u) * 4; }
                 if p < 0 || src[p + 3] < 30 {
