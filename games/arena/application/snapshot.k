@@ -5,7 +5,7 @@ import games.arena.domain.duel;
 import games.arena.domain.projectile;
 
 // Guest snapshot: tick, result, two contiguous fighters, two status blocks,
-// two projectile blocks, then the practice supply. Each block keeps the
+// two projectile blocks, then four reserved legacy slots. Each block keeps the
 // origin and flight of the projectile belonging to the same fighter.
 let FIRST:         i64 = 2;
 let FIELDS:        i64 = duel::ROUTE + 1;

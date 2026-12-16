@@ -3,6 +3,8 @@ import games.arena.domain.technique;
 import games.arena.domain.spin;
 import games.arena.domain.projectile;
 import games.arena.domain.advance;
+import games.arena.domain.agility;
+import games.arena.domain.footwork;
 import std;
 
 import engine.domain.ecs;
@@ -16,10 +18,14 @@ let POSE:        i64 = 3;  // stance, jump frames left
 let HERO:        i64 = 4;  // roster index, stun
 let BUFF:        i64 = 5;  // shield, haste ticks
 let DEBUFF:      i64 = 6;  // slow, seal
-let CHAIN:       i64 = 7;  // combo count, window
+let CHAIN:       i64 = 7;  // hit count and window, or guard rearm ticks at count zero
 let ROUTE:       i64 = 8;  // confirmed steps, finisher display ticks
 let STANCE:      i64 = 14; // facing (1 right, 2 left), empowered ticks
 let RECOVERY:    i64 = 15; // knockdown, wake-up protection
+let PARRY:       i64 = 26; // First-frame guard. Published only on a successful contact.
+let PARRY_GAP:   i64 = 6;
+let PARRY_GAIN:  i64 = 12;
+let PARRY_PUSH:  i64 = 16;
 let FORM:        i64 = 24; // Grounded third-hit technique, still a heavy input for routes.
 let CHARGE:      i64 = 8192;
 let BURST:       i64 = 16384;
@@ -30,7 +36,11 @@ let BURSTING:    i64 = 13;
 let DOWN_TICKS:  i64 = 18;
 let RISE_TICKS:  i64 = 7;
 let BURST_TICKS: i64 = 100;
-let SUPPLY:      i64 = 12; // kind, claimant (zero while available)
+let BURST_RANGE: i64 = 148;
+let BURST_DEPTH: i64 = 54;
+let BURST_PUSH:  i64 = 88;
+let BURST_STUN:  i64 = 4;
+let SUPPLY:      i64 = 12; // Reserved with DROP_POS for older snapshots.
 let DROP_POS:    i64 = 13;
 let INPUT:       i64 = 10;
 let END:         i64 = 11;
@@ -68,6 +78,19 @@ fn clamp(n: i64, low: i64, high: i64) -> i64 {
 
 fn distance(n: i64) -> i64 { if n < 0 { return -n; } return n; }
 fn decay(n: i64) -> i64 { if n > 0 { return n - 1; } return 0; }
+
+fn cast_ticks(hero: i64, empowered: bool) -> i64 {
+    return 13 + footwork::weight[hero] + (if empowered { 2 } else { 0 });
+}
+
+fn interval(hero: i64, step: i64, mode: i64, token: i64, landed: bool) -> i64 {
+    if mode == 2 || mode == 6 || mode == FORM {
+        return footwork::interval(hero, step, token == 2, landed);
+    }
+    if landed { return if token == 2 { 4 } else { 3 }; }
+    if token == 2 { return 8; }
+    return if mode == RUSH || mode == SLIDE { 6 } else { 5 };
+}
 
 fn clear_supply(w: ecs::World&) {
     ecs::put(w, 0, SUPPLY, 0);
@@ -121,10 +144,12 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
     var x = p.x;
     var y = p.y;
     let sliding = advance::active(old.x);
-    if sliding && (keys & 128) != 0 {
-        lock = 0;
-        facing = toward;
-    }
+    let blocking = (keys & 128) != 0 && jump == 0;
+    // A guard can cover the last two recovery ticks, but tapping it
+    // cannot shorten the interval to the next attack.
+    let can_block = blocking && (sliding || t.x <= 3);
+    if can_block && sliding { lock = 0; facing = toward; }
+    if can_block && agility::active(old.x) { facing = toward; }
     if recovery.x > 0 {
         mode = 5;
         lock = 0;
@@ -136,7 +161,7 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         }
     } else if h.y > 0 {
         mode = 5;
-    } else if lock > 0 {
+    } else if lock > 0 && !can_block {
         if lock >= 2 || technique::active(old.x) { mode = old.x; }
         // Release is another contact, never deferred damage. An interruption
         // replaces WIND and cancels this branch, including across snapshots.
@@ -147,7 +172,7 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         }
         if old.x == AIR_STRIKE && jump > 0 { x += horizontal * speed / 2; }
         if old.x == SLIDE {
-            // U starts at recovery 8, J at 6. Each keeps its original
+            // Heavy slide starts at recovery 8, J at 6. Each keeps its original
             // token for exactly two more contact checks, even after release.
             let first = t.x == 8 || t.x == 6;
             let token = if t.x >= 7 { 2 } else { 3 };
@@ -167,11 +192,24 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
             mode = old.x;
             x = advance::slide(p.x, other.x, facing, lock, speed, h.x);
         }
+        if agility::active(old.x) {
+            mode = old.x;
+            x = agility::travel(mode, x, other.x, facing, lock, speed);
+            if lock == 1 { facing = toward; }
+        }
     } else if (keys & TURN) != 0 {
         facing = 3 - facing;
-    } else if (keys & 128) != 0 && jump == 0 {
+    } else if blocking {
         if horizontal != 0 { facing = if horizontal == 1 { 1 } else { 2 }; }
-        mode = 4;
+        let rearming = combo.x == 0 && combo.y > 1;
+        mode = if old.x != 4 && old.x != PARRY && old.x != 5 && !rearming { PARRY } else { 4 };
+    } else if agility::command(keys) && jump == 0 {
+        mode = agility::action(keys);
+        facing = if mode == agility::ROLL { if horizontal == 1 { 1 } else { 2 } } else { toward };
+        protection = 0;
+        lock = agility::ticks(mode);
+        if mode == agility::POUNCE { jump = lock; lock = agility::STARTUP; }
+        x = agility::travel(mode, x, other.x, facing, lock, speed);
     } else if advance::command(keys) && jump == 0 {
         if old.x == advance::REPEAT {
             // A third consecutive tap must break the sequence.
@@ -193,8 +231,9 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         empowered = BURST_TICKS;
         facing = toward;
         mode = BURSTING;
-        lock = 4;
+        lock = BURST_STUN;
         protection = 0;
+        ecs::emit(w, 2, id, ecs::Value { x: BURSTING, .. });
     } else if (keys & CHARGE) != 0 && (keys & (624 | SUPER)) == 0 && jump == 0 {
         // Rooted and vulnerable while building spirit. Releasing has no lock.
         mana = clamp(v.y + 2, 0, 100);
@@ -204,19 +243,32 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         if horizontal != 0 { facing = if horizontal == 1 { 1 } else { 2 }; }
         if (keys & 32) != 0 && jump == 0 { jump = 14; }
         let running = jump == 0 && (keys & DASH) != 0 && horizontal != 0;
-        x += horizontal * speed * (if running { 2 } else { 1 });
-        if (keys & 4) != 0 { y -= speed / 2; }
-        if (keys & 8) != 0 && (keys & 16) == 0 { y += speed / 2; }
-        if x != p.x || y != p.y { mode = if running { RUN } else { 1 }; }
-        // Follow a confirmed opener through its small knockback. The
-        // follow-up still misses a sidestep, retreat or jump.
+        if old.x == agility::POUNCE && jump > 0 {
+            mode = agility::POUNCE;
+            facing = toward;
+            x += horizontal * speed / 2;
+        } else {
+            x += horizontal * speed * (if running { 2 } else { 1 });
+            if (keys & 4) != 0 { y -= speed / 2; }
+            if (keys & 8) != 0 && (keys & 16) == 0 { y += speed / 2; }
+            if x != p.x || y != p.y { mode = if running { RUN } else { 1 }; }
+        }
+        // The farthest heavy rush lands at 134 and pushes another 28.
+        // Its route may close that gap only while the target is stunned.
+        let follow = if stunned { 162 } else { 148 };
         if path.x > 0 && combo.y > 1 && (keys & 592) != 0 &&
-           distance(other.x - x) <= 148 && distance(other.y - y) <= 54 {
+           distance(other.x - x) <= follow && distance(other.y - y) <= 54 {
             let direction = if other.x > x { 1 } else { -1 };
             x += direction * clamp(distance(other.x - x) - 90, 0, 48);
             // A low sweep can catch the edge of a lane. Only track while
             // the opponent is still reeling, so a sidestep remains viable.
             if stunned { y += clamp(other.y - y, -12, 12); }
+        }
+        // Keep a confirmed pursuit link available until its target recovers.
+        // Movement is still sampled while waiting for the next J.
+        if (old.x == technique::FIRST || old.x == technique::SECOND) &&
+           combo.x > 0 && stunned && jump == 0 && (keys & ~15) == 0 {
+            mode = old.x;
         }
         let charged = stance.y > 0 || power;
         let action = technique::select(keys, old.x, combo.y > 1 && stunned, mana, d.y > 0);
@@ -249,13 +301,20 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
         } else if ((keys & 64) != 0 || ((keys & SUPER) != 0 && charged)) &&
            (cd == 0 || charged) && (mana >= s.cost || charged) && d.y == 0 {
             mode = 3;
-            lock = 10;
+            lock = cast_ticks(h.x, charged);
             protection = 0;
             if charged {
                 if stance.y == 0 { mana = 0; }
                 empowered = 0;
             } else { mana -= s.cost; }
             cd = s.cooldown;
+            // A buffered finisher on the first legal beat can follow the
+            // shockwave. Close only the distance it added. A delayed or
+            // unconfirmed burst grants no extra reach.
+            if stance.y == BURST_TICKS - BURST_STUN + 1 && stunned &&
+               distance(other.x - x) <= BURST_RANGE + BURST_PUSH && distance(other.y - y) <= BURST_DEPTH {
+                x += dir * clamp(distance(other.x - x) - 90, 0, BURST_PUSH);
+            }
             if s.style == 1 { x += dir * clamp(distance(other.x - x) - 56, 0, 105); }
             if s.style == 7 { x = other.x - dir * 70; y = other.y; }
             // Zhao Yun can cross through a nearby target; Ma Chao stops in front.
@@ -286,12 +345,14 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
                 mode = FORM;
                 x += dir * clamp(dir * (other.x - x) - 96, 0, 18);
             }
-            if mode == RUSH || mode == THRUST {
+            if mode == 2 || mode == 6 {
+                let step = footwork::advance(h.x, combo.x, mode == 6);
+                x += dir * clamp(dir * (other.x - x) - 90, 0, step);
+            } else if mode == RUSH || mode == THRUST {
                 let stride = if mode == RUSH { speed * 3 } else { speed };
                 x += dir * clamp(dir * (other.x - x) - 64, 0, stride);
             }
-            lock = if token == 2 { 8 } else { 5 };
-            if mode == RUSH && token != 2 { lock = 6; }
+            lock = interval(h.x, combo.x, mode, token, false);
             if mode == RUSH && running && !sliding { mode = SLIDE; }
             ecs::emit(w, 2, id, ecs::Value { x: token, .. });
         }
@@ -305,10 +366,20 @@ fn move_player(w: ecs::World&, id: i64, keys: i64, other: ecs::Value, stunned: b
     ecs::put(w, id, POSE, mode, jump);
     ecs::put(w, id, BUFF, b.x, decay(b.y));
     ecs::put(w, id, DEBUFF, decay(d.x), decay(d.y));
-    ecs::put(w, id, CHAIN, if combo.y > 1 { combo.x } else { 0 }, decay(combo.y));
+    // A guard attempt closes our own string. Its otherwise empty combo
+    // window carries the rearm time across snapshots, including a whiff.
+    if blocking && mode != 4 {
+        ecs::put(w, id, CHAIN, 0, PARRY_GAP);
+        ecs::put(w, id, ROUTE, 0, 0);
+    } else {
+        ecs::put(w, id, CHAIN, if combo.y > 1 { combo.x } else { 0 }, decay(combo.y));
+    }
 }
 
 struct Hit {
+    parried:  bool = false,
+    recoil:   i64  = 0,
+    wave:     bool = false,
     damage:   i64  = 0,
     push:     i64  = 0,
     stun:     i64  = 0,
@@ -325,47 +396,65 @@ struct Hit {
     lift:     i64  = 0,
 }
 
+fn protected(w: const ecs::World&, target: i64) -> bool {
+    let recovery = ecs::get(w, target, RECOVERY);
+    if recovery.x > 0 || recovery.y > 0 { return true; }
+    return agility::evades(ecs::get(w, target, POSE).x, ecs::get(w, target, TIMER).x);
+}
+
 // Evaluate both contacts against the same post-movement snapshot.
 fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
     let special = token == 5 || token == 6;
     let target = 3 - id;
     let p = ecs::get(w, id, POS);
     let q = ecs::get(w, target, POS);
-    let s = skill(ecs::get(w, id, HERO).x);
+    let hero = ecs::get(w, id, HERO).x;
+    let s = skill(hero);
     let pose = ecs::get(w, target, POSE);
     let mode = ecs::get(w, id, POSE).x;
     let technique_hit = technique::active(token);
-    let hero = ecs::get(w, id, HERO).x;
+    let combo = ecs::get(w, id, CHAIN).x;
     var range = if special { s.reach } else { 134 };
     if technique_hit { range = technique::profile(hero, mode).reach; }
     if spin::active(token) { range = spin::style(hero).radius + (if token == spin::RELEASE { 8 } else { 0 }); }
-    let depth = if special && s.style == 4 { 120 } else { if mode == SWEEP { 54 } else { 42 } };
-    var hit = Hit { token: token, .. };
-    let protected = ecs::get(w, target, RECOVERY);
-    if protected.x > 0 || protected.y > 0 { return hit; }
+    var depth = if special && s.style == 4 { 120 } else { if mode == SWEEP { 54 } else { 42 } };
+    if mode == 2 || mode == 6 { depth = footwork::width(hero, combo, mode == 6); }
+    // A burst's wave is a displacement, never an attack or a route token.
+    if token == BURSTING { range = BURST_RANGE; depth = BURST_DEPTH; }
+    var hit = Hit { token: if token == BURSTING { 0 } else { token }, .. };
+    if protected(w, target) { return hit; }
     if distance(p.x - q.x) > range || distance(p.y - q.y) > depth { return hit; }
     if pose.y > 0 && mode == SWEEP { return hit; }
     if pose.y >= 4 && pose.y <= 11 && mode != AIR_STRIKE && mode != technique::LAUNCH && !((technique_hit || spin::active(token)) && ecs::get(w, id, POSE).y > 0) && !(special && s.style == 8) { return hit; }
     let dir = if p.x < q.x { 1 } else { -1 };
+    if token == BURSTING {
+        return Hit { wave: true, push: dir * BURST_PUSH, stun: BURST_STUN, .. };
+    }
     let facing = ecs::get(w, target, STANCE).x;
-    if pose.x == 4 && facing == (if dir > 0 { 2 } else { 1 }) && !(special && s.style == 2) {
-        hit.damage = if special { 4 } else { 1 };
-        hit.push = dir * 6;
+    if (pose.x == 4 || pose.x == PARRY) && facing == (if dir > 0 { 2 } else { 1 }) && !(special && s.style == 2) {
+        hit.parried = pose.x == PARRY;
+        if hit.parried { hit.recoil = -dir * PARRY_PUSH; }
+        else {
+            hit.damage = if special { 4 } else { 1 };
+            hit.push = dir * 6;
+        }
         return hit;
     }
-    let combo = ecs::get(w, id, CHAIN).x;
     hit.down = combo >= 3 || token == 6;
     hit.damage = if token == 2 { 11 } else { 7 + combo % 3 };
-    hit.push = dir * (if token == 2 { 9 } else { 5 });
+    hit.push = dir * (if token == 2 { 20 } else { 5 });
     hit.stun = 2;
     hit.gain = 9;
     if mode == FORM {
         let form = spin::style(hero);
         hit.damage += 2 + form.damage / 3;
         hit.stun = 4;
-        hit.push = dir * (6 + form.advance / 6);
+        hit.push = dir * (22 + form.advance / 6);
     }
-    if mode == RUSH || mode == SLIDE { hit.damage += 3; hit.push = dir * 14; }
+    if mode == RUSH || mode == SLIDE {
+        hit.damage += 3;
+        hit.push = dir * (if token == 2 { 28 } else { 14 });
+    }
     // Only confirmed contact refreshes airtime. A late tap, a whiff,
     // blocking or leaving the lane consumes recovery without suspending gravity.
     let relay = pose.y > 0 && ecs::get(w, target, HERO).y > 0 && combo > 0;
@@ -385,7 +474,7 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
         hit.push = dir * move.push;
         hit.stun = move.stun;
         hit.gain = if mode == technique::SLAM { 0 } else { 5 };
-        if mode == technique::SLAM { hit.down = true; }
+        if mode == technique::SLAM { hit.down = true; hit.push += dir * 24; }
         if mode == technique::LAUNCH && !hit.down { hit.lift = if relay { 10 } else { 14 }; }
         if relay && mode >= technique::FIRST && mode <= technique::THIRD {
             hit.down = combo + 1 >= technique::AIR_LIMIT;
@@ -410,7 +499,7 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
     // first possible follow-up. Repeating a starter can't lock them down.
     let step = ecs::get(w, id, ROUTE).x;
     if !special && !relay && token == expected(s, step) && (step > 0 || combo == 0) {
-        hit.stun = if token == 2 { 4 } else { 3 };
+        hit.stun = interval(hero, combo, mode, token, true);
     }
     if special {
         hit.damage = s.damage;
@@ -444,7 +533,12 @@ fn contact(w: const ecs::World&, id: i64, token: i64) -> Hit {
             if s.finish == 7 { hit.seal += s.power * 2; }
         }
     }
-    if hit.down && distance(hit.push) < 64 { hit.push = dir * 64; }
+    if hit.down {
+        var floor: i64 = 64;
+        if token == 2 { floor = 88; }
+        if special { floor = if hit.finished { 124 } else { 96 }; }
+        hit.push = dir * max(floor, distance(hit.push));
+    }
     return hit;
 }
 
@@ -453,12 +547,14 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
     let b = ecs::get(w, id, BUFF);
     let p = ecs::get(w, id, POS);
     let h = ecs::get(w, id, HERO);
+    let perfect = incoming.parried && incoming.stun == 0;
+    if !perfect && ecs::get(w, id, POSE).x == PARRY { ecs::put(w, id, POSE, 4); }
     let armor = b.x + own.armor - incoming.damage;
     let loss = clamp(-armor, 0, MAX_HP);
     ecs::put(w, id, VITAL, clamp(v.x + own.heal - loss, 0, MAX_HP),
-        clamp(v.y + own.gain - incoming.drain, 0, 100));
+        clamp(v.y + own.gain - incoming.drain + (if perfect { PARRY_GAIN } else { 0 }), 0, 100));
     ecs::put(w, id, BUFF, clamp(armor, 0, 25), clamp(b.y + own.haste, 0, 40));
-    ecs::put(w, id, POS, clamp(p.x + incoming.push, 55, 905), p.y);
+    ecs::put(w, id, POS, clamp(p.x + incoming.push + own.recoil, 55, 905), p.y);
     if incoming.stun > 0 {
         if incoming.down || v.x + own.heal <= loss { ecs::put(w, id, RECOVERY, DOWN_TICKS, 0); }
         ecs::put(w, id, HERO, h.x, incoming.stun);
@@ -477,22 +573,33 @@ fn resolve(w: ecs::World&, id: i64, own: Hit, incoming: Hit) {
         ecs::put(w, id, DEBUFF, max(old.x, incoming.slow), max(old.y, incoming.seal));
     }
     let path = ecs::get(w, id, ROUTE);
+    let normal = own.token > 0 && own.token < 5 && own.stun > 0 && incoming.stun == 0;
     if own.token > 0 || incoming.stun > 0 {
         let s = skill(h.x);
         var next: i64 = 0;
-        if own.stun > 0 && incoming.stun == 0 && own.token < 5 {
+        if normal {
             if own.token == expected(s, path.x) { next = path.x + 1; }
             else if own.token == expected(s, 0) { next = 1; }
         }
         ecs::put(w, id, ROUTE, next, if own.finished { 14 } else { path.y });
     }
-    if own.stun > 0 && own.lift == 0 && incoming.stun == 0 && own.token < 5 && ecs::get(w, id, ROUTE).x > 0 {
+    // A clean grounded normal can chain even off-route. Only the correct
+    // route earns the matching hitstun, so a repeated opener can be guarded.
+    if own.parried && own.token != projectile::CAST {
         let timer = ecs::get(w, id, TIMER);
-        ecs::put(w, id, TIMER, if own.token == 2 { 4 } else { 3 }, timer.y);
+        // A parried wind-up cannot also emit its timed second contact.
+        let recoil = if own.token == spin::WIND { 5 } else { max(5, timer.x) };
+        ecs::put(w, id, TIMER, recoil, timer.y);
+    } else if normal && own.lift == 0 &&
+              (ecs::get(w, id, POSE).y == 0 || ecs::get(w, id, ROUTE).x > 0) {
+        let timer = ecs::get(w, id, TIMER);
+        let mode = ecs::get(w, id, POSE).x;
+        let step = ecs::get(w, id, CHAIN).x;
+        ecs::put(w, id, TIMER, interval(h.x, step, mode, own.token, true), timer.y);
     }
     if incoming.stun > 0 || (own.token > 0 && own.stun == 0) {
         ecs::put(w, id, CHAIN, 0, 0);
-    } else if own.stun > 0 {
+    } else if own.stun > 0 && own.token > 0 {
         let combo = ecs::get(w, id, CHAIN);
         ecs::put(w, id, CHAIN, combo.x + 1, 17);
     }
@@ -508,55 +615,17 @@ fn move_both(w: ecs::World&) {
     move_player(w, 2, masks.y, p, left_stunned);
     let a = ecs::get(w, 1, POS);
     let b = ecs::get(w, 2, POS);
+    let first = ecs::get(w, 1, POSE);
+    let second = ecs::get(w, 2, POSE);
+    // Two simultaneous lunges read the same starting positions. Keep
+    // their landing lanes apart even before their jump timers run out.
     if distance(a.x - b.x) < 64 && distance(a.y - b.y) < 40 &&
-       ecs::get(w, 1, POSE).y == 0 && ecs::get(w, 2, POSE).y == 0 {
+       (first.y == 0 || first.x == agility::POUNCE) && (second.y == 0 || second.x == agility::POUNCE) {
         let middle = clamp((a.x + b.x) / 2, 87, 873);
         let sign = if p.x <= q.x { 1 } else { -1 };
         ecs::put(w, 1, POS, middle - sign * 32, a.y);
         ecs::put(w, 2, POS, middle + sign * 32, b.y);
     }
-}
-
-// Practice only, one drop per twelve-second interval. Equidistant claims leave the
-// drop untouched so simultaneous arrival cannot favor either seat.
-fn supply(w: ecs::World&) {
-    if !ecs::has(w, 0, INPUT) || (ecs::get(w, 0, INPUT).y & PRACTICE) == 0 {
-        // Discard both unclaimed and claimed drops restored from old snapshots.
-        clear_supply(w);
-        return;
-    }
-    let age = w.tick % 240;
-    if age == 40 {
-        let wave = w.tick / 240;
-        let x = if wave == 0 { 480 } else { if wave % 2 == 1 { 310 } else { 650 } };
-        let y = if wave % 2 == 0 { 480 } else { 385 };
-        ecs::put(w, 0, SUPPLY, 1 + wave % 3, 0);
-        ecs::put(w, 0, DROP_POS, x, y);
-    }
-    if age == 220 { clear_supply(w); }
-    let item = ecs::get(w, 0, SUPPLY);
-    if item.x == 0 || item.y != 0 { return; }
-    let point = ecs::get(w, 0, DROP_POS);
-    var best:   i64 = 1000;
-    var winner: i64 = 0;
-    for i in 2 {
-        let id = i + 1;
-        let p = ecs::get(w, id, POS);
-        let dx = distance(p.x - point.x);
-        let dy = distance(p.y - point.y);
-        if dx <= 44 && dy <= 24 && ecs::get(w, id, POSE).y == 0 && ecs::get(w, id, RECOVERY).x == 0 {
-            let score = dx + 2 * dy;
-            if score == best { winner = 0; }
-            if score < best { best = score; winner = id; }
-        }
-    }
-    if winner == 0 { return; }
-    let v = ecs::get(w, winner, VITAL);
-    let b = ecs::get(w, winner, BUFF);
-    if item.x == 1 { ecs::put(w, winner, VITAL, v.x, clamp(v.y + 25, 0, 100)); }
-    if item.x == 2 { ecs::put(w, winner, VITAL, clamp(v.x + 15, 0, MAX_HP), v.y); }
-    if item.x == 3 { ecs::put(w, winner, BUFF, clamp(b.x + 12, 0, 25), b.y); }
-    ecs::put(w, 0, SUPPLY, item.x, winner);
 }
 
 // Each player can keep one travelling effect alive after recovery.
@@ -566,13 +635,13 @@ fn flight(w: ecs::World&, id: i64, hit: Hit&) {
     let hero = ecs::get(w, id, HERO).x;
     let q = ecs::get(w, target, POS);
     let pose = ecs::get(w, target, POSE);
-    let invulnerable = ecs::get(w, target, RECOVERY);
-    let vulnerable = invulnerable.x == 0 && invulnerable.y == 0 && (pose.y < 4 || pose.y > 11);
+    let vulnerable = !protected(w, target) && (pose.y < 4 || pose.y > 11);
     let dir = projectile::step(w, id, hero, q, vulnerable);
     if dir == 0 { return; }
     if hit.token == 0 { hit.token = projectile::CAST; }
-    if pose.x == 4 && ecs::get(w, target, STANCE).x == (if dir > 0 { 2 } else { 1 }) {
-        hit.damage += 1;
+    if (pose.x == 4 || pose.x == PARRY) && ecs::get(w, target, STANCE).x == (if dir > 0 { 2 } else { 1 }) {
+        if pose.x == PARRY { hit.parried = true; }
+        else { hit.damage += 1; }
         return;
     }
     hit.damage += projectile::damage(hero);
@@ -586,18 +655,22 @@ fn flight(w: ecs::World&, id: i64, hit: Hit&) {
 // projectile so an unrelated ranged hit cannot end a slide.
 fn confirm_slide(w: ecs::World&, id: i64, hit: Hit&) {
     if ecs::get(w, id, POSE).x != SLIDE { return; }
-    if hit.damage > 0 { ecs::put(w, id, POSE, RUSH); }
+    if hit.damage > 0 || hit.parried { ecs::put(w, id, POSE, RUSH); }
     else { hit.token = 0; }
 }
 
 fn settle(w: ecs::World&) {
-    supply(w);
+    clear_supply(w);
     var a = Hit { .. };
     var b = Hit { .. };
     for msg in w.messages {
         if msg.entity == 1 { a = contact(w, 1, msg.data.x); }
         else { b = contact(w, 2, msg.data.x); }
     }
+    // Resolve waves symmetrically before merging live projectiles. A wave
+    // interrupts a nearby strike, while simultaneous bursts push both out.
+    if a.wave && !b.wave { b = Hit { .. }; }
+    if b.wave && !a.wave { a = Hit { .. }; }
     confirm_slide(w, 1, a);
     confirm_slide(w, 2, b);
     flight(w, 1, a);

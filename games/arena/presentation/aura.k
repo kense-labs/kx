@@ -81,7 +81,7 @@ fn gather(c: ui::Context, x: i64, y: i64, n: i64, now: i64, energy: i64, burst: 
     }
 }
 
-fn duration(f: const Cast&) -> i64 { return if f.finish { 740 } else { 545 }; }
+fn duration(f: const Cast&) -> i64 { return if f.finish { 1180 } else { 940 }; }
 
 fn backdrop(c: ui::Context, f: const Cast&, image: gfx::Texture, ox: i64, oy: i64, now: i64) {
     let age = now - f.at;
@@ -114,8 +114,8 @@ fn release(c: ui::Context, f: const Cast&, ox: i64, oy: i64, now: i64) {
     let dir = f.dir;
     let x = ox + f.x; let y = oy + f.y - 92;
     let cx = x + dir * profile.reach;
-    let alpha = duel::clamp((duration(f) - age) * 255 / 310, 0, 255);
-    let t = duel::clamp(age, 0, 355);
+    let alpha = if f.finish { duel::clamp((duration(f) - age) * 214 / 310, 0, 214) } else { duel::clamp((303 - age) * 190 / 130, 0, 190) };
+    let t = duel::clamp(age * 2 / 3, 0, 415);
     let scale = if f.finish { 135 } else { 100 };
     let style = profile.style;
     let w = profile.reach + scale / 3;

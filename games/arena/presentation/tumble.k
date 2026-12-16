@@ -1,11 +1,12 @@
 namespace tumble;
+import games.arena.presentation.stride;
 import gfx;
 import ui;
 import math;
 
 // Five recoil angles, rise, landing and rest, then their
 // mirrors. The grounded silhouettes are separately illustrated per fighter.
-let cell:  i64 = 176;
+let cell:  i64 = 256;
 let unit:  i64 = 102;
 let width: i64 = 16 * cell;
 let rows:  i64 = 10;
@@ -64,19 +65,6 @@ fn bake(sheet: gfx::Texture, n: i64, row: i64, w: i64, h: i64, base: i64, out: u
     }
 }
 
-fn dedicated(n: i64) -> i64 {
-    if n == 10 { return 4; }
-    if n == 12 { return 5; }
-    if n == 16 { return 6; }
-    if n == 14 { return 7; }
-    if n == 17 { return 33; }
-    return -1;
-}
-
-fn sheet_index(n: i64) -> i64 {
-    return if n < 10 { n } else { if n == 11 { 10 } else { n - 2 } };
-}
-
 fn init(art: const gfx::Texture[:]) {
     for page in 4 {
         let resting = gfx::load_texture(str("assets/prone-", page, ".png"), 0);
@@ -86,12 +74,13 @@ fn init(art: const gfx::Texture[:]) {
         pixels.resize(width * cell * rows * 4, 0);
         for i in rows {
             let n = page * rows + i;
-            let slot = dedicated(n);
-            let index = sheet_index(n);
-            actors[n] = art[if slot >= 0 { slot } else { 8 + index / 2 }];
-            if slot >= 0 {
-                bake(actors[n], n, 1, 512, 416, 298, pixels, false);
+            let id = stride::slot(n);
+            if id >= 0 {
+                actors[n] = stride::sheets[id];
+                bake(actors[n], n, 1, 512, 416, stride::scaleUnits[id], pixels, false);
             } else {
+                let index = stride::sheet_index(n);
+                actors[n] = art[index / 2];
                 bake(actors[n], n, (index % 2) * 3 + 1, 344, 264, 220, pixels, false);
             }
             bake(resting, n, i / 2, 320, 144, 252, pixels, true);
@@ -103,20 +92,14 @@ fn init(art: const gfx::Texture[:]) {
 
 // Plant the feet in a crouch before returning to the ready stance.
 fn rise(c: ui::Context, n: i64, x: i64, y: i64, h: i64, dir: i64, ms: i64) {
-    let large = dedicated(n) >= 0;
     let crouching = ms < 824;
     let pose: i64 = if crouching { 3 } else { 8 };
-    let col = if dir < 0 { 7 - pose % 4 } else { pose % 4 };
-    let row = pose / 4 + (if large { 0 } else { sheet_index(n) % 2 * 3 });
-    let sw: i64 = if large { 512 } else { 344 };
-    let sh: i64 = if large { 416 } else { 264 };
-    let base = if large { 298 } else { 220 };
-    let widthPx = h * (if large { 512 } else { 365 }) / base;
-    let heightPx = h * sh / base;
-    let rect = ui::rect(col * sw, row * sh, sw, sh);
-    let img = ui::subimage_id(actors[n].id, if large { 4096 } else { 2752 }, if large { 1248 } else { 1584 }, rect);
+    if stride::slot(n) >= 0 {
+        stride::draw(c, n, x, y, h, dir, pose + 12, ui::rgb(255, 255, 255));
+        return;
+    }
     let dx = if crouching { dir * (824 - ms) * h / 880 } else { 0 };
-    ui::draw_image(c, ui::rect(x + dx - widthPx / 2, y - heightPx + 3, widthPx, heightPx), img, ui::rgb(255, 255, 255));
+    stride::compact(c, actors[n], n, x + dx, y, h, dir, pose, ui::rgb(255, 255, 255));
 }
 
 fn draw(c: ui::Context, n: i64, x: i64, y: i64, h: i64, dir: i64, timer: i64, blend: i64) {

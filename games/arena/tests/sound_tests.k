@@ -172,7 +172,7 @@ fn main() {
     assert(sound::played == 3 && render() > 0.01);
 
     // Running, a rushing strike, a jump attack and touchdown.
-    let movement = sound::played;
+    let movementStart = sound::played;
     s[match_state::TICK] = 8; s[match_state::LEFT + 6] = 7;
     sound::frame(s);
     s[match_state::TICK] = 9; s[match_state::LEFT + 6] = 8; s[match_state::LEFT + 4] = 8;
@@ -181,7 +181,7 @@ fn main() {
     sound::frame(s);
     s[match_state::TICK] = 31; s[match_state::LEFT + 6] = 0; s[match_state::LEFT + 7] = 0;
     sound::frame(s);
-    assert(sound::played == movement + 5);
+    assert(sound::played == movementStart + 5);
     for i in 8 { let _ = render(); }
 
     s[match_state::TICK] = 32; s[match_state::LEFT + 6] = 6; s[match_state::LEFT + 4] = 4; s[match_state::LEFT + 14] = 2; s[match_state::RIGHT + 2] = duel::MAX_HP - 11;
@@ -220,13 +220,21 @@ fn main() {
     sound::frame(s);
     s[match_state::TICK] += 1; s[match_state::ITEMS + 1] = 1; s[match_state::ITEMS + 2] = 480;
     sound::frame(s);
-    assert(sound::played == count + 1);
+    assert(sound::played == count);
     s[1] = 3;
     sound::frame(s);
-    assert(sound::played == count + 2 && !audio::playing(sound::track));
+    assert(sound::played == count + 1 && !audio::playing(sound::track));
     sound::silence();
     assert(render() == 0.0);
     action_sounds();
     bell_sounds();
+    sound::silence();
+    var defense: i64[match_state::PACKET] = [0; match_state::PACKET];
+    defense[1] = 2;
+    sound::frame(defense);
+    movement(defense, 1, duel::PARRY, 0, 1);
+    movement(defense, 2, 4, 0, 0);
+    movement(defense, 3, 4, 0, 0);
+    sound::silence();
     print("ok offline effects, guard, charge, burst, knockdown, Gan Ning bells, slide, 40 finishers, all stage loops, mute");
 }

@@ -6,7 +6,9 @@ import engine.domain.ecs;
 import engine.domain.input;
 import games.arena.domain.technique;
 import games.arena.domain.spin;
+import games.arena.domain.footwork;
 import games.arena.domain.advance;
+import games.arena.domain.agility;
 import games.arena.domain.projectile;
 import games.arena.application.combat;
 import games.arena.application.competition;
@@ -16,22 +18,42 @@ import gfx;
 import ui;
 import games.arena.domain.duel;
 import games.arena.presentation.screen;
+import games.arena.presentation.stride;
+import games.arena.presentation.catalog;
+import games.arena.presentation.regalia;
 import games.arena.presentation.motion;
 
 fn main() {
     assert(gfx::open_headless(1440, 1080, 0));
     defer gfx::close();
     screen::init();
+    mirror_checks();
     let c = screen::c;
     assert(ui::set_scale(c, 1.5));
     var s: i64[match_state::PACKET] = [0; match_state::PACKET];
     s[0] = 1; s[1] = 2; s[8] = 1; s[match_state::CONTROLLER] = 1; s[match_state::STATUS] = 1; s[match_state::status(1)] = 2;
     var tracks: motion::Track[2] = [motion::Track { .. }; 2];
-    for frame in 4 + duel::STAGES + 3 + 40 + 6 + 28 + 3 {
+    for frame in 4 + duel::STAGES + 3 + 40 + 6 + 28 + 3 + 4 + 3 + 24 + 10 + 7 + 2 {
         assert(gfx::frame());
         ui::input_begin(c); ui::input_end(c);
         assert(ui::begin(c, "arena", screen::bounds(-5, -5, 970, 730), ui::WINDOW_NO_SCROLLBAR));
-        if frame < 4 {
+        if frame >= 138 { comparison(frame - 138); }
+        else if frame >= 131 {
+            let hero = [6, 7, 15, 25, 22, 5, 10][frame - 131];
+            let xy: i64[4] = [322, 560, 538, 560];
+            for i in s.len { s[i] = 0; }
+            s[0] = 1; s[1] = 2; s[8] = 1; s[4] = 1180; s[3] = 0; s[match_state::status(0)] = 1; s[match_state::status(1)] = 2;
+            for i in 2 {
+                let k = match_state::actor(i);
+                s[k] = xy[i * 2]; s[k + 1] = 420; s[k + 2] = duel::MAX_HP;
+                s[k + 8] = if i == 0 { hero } else { 17 };
+                s[k + 6] = if i == 0 { 3 } else { 5 };
+                let _ = motion::sample(tracks[i], s[k..k + match_state::WIDTH], 1000, true, if i == 0 { 1 } else { -1 });
+            }
+            assert(tracks[0].effect.kind == frame - 131);
+            screen::battle(s, tracks, xy, 1390, 50, 0, hero, 0, false);
+        } else if frame == 96 { screen::select(s, 30, 0, false, 1100); }
+        else if frame < 4 {
             s[9] = (frame * 10 + 13) % 40;
             screen::select(s, frame * 10 + 2, frame, false, 1000);
         } else if frame == 10 {
@@ -72,7 +94,7 @@ fn main() {
             s[3] = if preview { frame - 4 } else { frame % duel::STAGES };
             s[1] = if frame == 9 { 1 } else { 2 }; s[4] = 1350;
             s[match_state::TICK] = if frame == 8 { 1003 } else { 28 };
-            s[match_state::ITEMS] = if preview { frame % 3 + 1 } else { 0 }; s[match_state::ITEMS + 2] = 445; s[match_state::ITEMS + 3] = 464;
+
             let n = if frame == 12 { 10 } else { if preview { frame * 3 } else { frame - 13 } };
             let rival = if frame == 12 { 12 } else { (n + 17) % 40 };
             let x = if preview { 251 } else { 370 };
@@ -94,7 +116,7 @@ fn main() {
         ui::render(c); ui::clear(c);
         assert(gfx::screenshot(str("../../build/view-", frame, ".png")));
     }
-    print("ok rendered 40 finishers, 6 arenas, selection, room, controls, charge, burst, guard, recovery, six-hit replay, five spins, ranged attacks, quick steps, light string, signature form and running slides");
+    print("ok rendered 40 finishers, 6 arenas, selection, room, controls, charge, burst, guard, recovery, six-hit replay, five spins, ranged attacks, quick steps, light string, signature form running slides, perfect guard, three scholars, burst wave, knockback 24 martial poses, evasions, rolls, leaps, seven elements and two comparisons");
 }
 
 fn simulate(state: const i64[:], frame: input::Frame, result: i64[>..]&) -> bool {
@@ -111,16 +133,27 @@ fn simulate(state: const i64[:], frame: input::Frame, result: i64[>..]&) -> bool
 // Frames 59–66 follow Zhao Yun from launch through the sixth hit and landing.
 // Frames 67 and 68 capture Gan Ning's drive and Lü Bu's slam.
 fn replay_battle(frame: i64) {
-    let sliding = frame >= 87;
-    let series = frame >= 82 && !sliding;
-    let age = if sliding { [86, 91, 98][frame - 87] } else if series { [49, 198, 357, 498, 385][frame - 82] } else { [8, 47, 161, 266, 563, 853, 1026, 1340, 78, 94, 52, 107, 193, 207, 260][frame - 59] };
-    let hero = if sliding { [10, 0, 23][frame - 87] } else if series { 10 } else { if frame > 68 { [16, 10, 12, 11, 17][frame - 69] } else { if frame == 67 { 22 } else { if frame == 68 { 30 } else { 10 } } } };
+    let sliding = frame >= 87 && frame <= 89;
+    let parry = frame == 90;
+    let court = frame >= 91 && frame <= 93;
+    let wave = frame == 94;
+    let shove = frame == 95;
+    let agility_test = frame >= 121;
+    let combo = frame >= 97 && frame <= 120;
+    let member = if combo { [30, 17, 10, 12, 16, 14][(frame - 97) / 4] } else { 30 };
+    let beat = if combo { (frame - 97) % 4 } else { 0 };
+    var strike: i64 = 0;
+    for step in beat { strike += footwork::interval(member, step, false, true); }
+    let series = frame >= 82 && frame < 87;
+    let age = if agility_test { [52, 123, 213, 43, 106, 171, 253, 312, 140, 270][frame - 121] } else if combo { strike * 50 + 62 } else if wave || shove { 156 } else if parry { 97 } else if court { 66 } else if sliding { [86, 91, 98][frame - 87] } else if series { [49, 198, 357, 498, 385][frame - 82] } else { [8, 47, 161, 266, 563, 853, 1026, 1340, 78, 94, 52, 107, 193, 207, 260][frame - 59] };
+    let hero = if agility_test { if frame < 124 { 12 } else if frame >= 129 { 10 } else { 30 } } else if frame >= 94 { member } else if parry { 10 } else if court { [5, 15, 35][frame - 91] } else if sliding { [10, 0, 23][frame - 87] } else if series { 10 } else { if frame > 68 { [16, 10, 12, 11, 17][frame - 69] } else { if frame == 67 { 22 } else { if frame == 68 { 30 } else { 10 } } } };
     let stage = if frame == 67 { 3 } else { if frame == 68 { 0 } else { 2 } };
-    let opener = if sliding { duel::DASH | 2 | (if frame == 88 { 512 } else { 16 }) } else if frame > 68 { spin::BUTTON } else { if frame == 67 { technique::DRIVE } else { if frame == 68 { technique::REVERSE } else { technique::RISE } } };
+    let opener = if agility_test { agility::BUTTON | (if frame < 124 { 0 } else if frame >= 129 { 4 } else { 1 }) } else if wave { duel::BURST } else if shove { 512 } else if combo { 16 } else if parry || court { 16 } else if sliding { duel::DASH | 2 | (if frame == 88 { 512 } else { 16 }) } else if frame > 68 { spin::BUTTON } else { if frame == 67 { technique::DRIVE } else { if frame == 68 { technique::REVERSE } else { technique::RISE } } };
     var m = competition::Match { .. };
     assert(competition::submit(m, 1, 1, 1, hero, stage, false, 0, 0) == 1);
     assert(competition::submit(m, 2, 1, 3, 2, stage, true, 0, 0) == 2);
     assert(competition::submit(m, 1, 2, 0, hero, stage, true, 0, 0) == 1);
+    if wave { m.state[match_state::fighter(0) + 3] = 100; }
     var tracks: motion::Track[2] = [motion::Track { .. }; 2];
     var pos:    i64[4]           = [0; 4];
     var previous = pos;
@@ -132,11 +165,11 @@ fn replay_battle(frame: i64) {
         let moved = 2000 + tick * 50;
         let seq = 10 + tick * 2;
         let running = tick > 0 && tick < 7;
-        let tap = tick == 7 || (frame < 67 && tick > 7 && tick <= 12) || (series && tick >= 8 && tick <= (if frame == 86 { 9 } else { 10 }));
+        let tap = tick == 7 || (combo && tick > 7 && tick <= 7 + beat) || (frame < 67 && tick > 7 && tick <= 12) || (series && tick >= 8 && tick <= (if frame == 86 { 9 } else { 10 }));
         let action = if series { if frame == 86 && tick == 9 { 512 } else { 16 } } else { if tick == 7 { opener } else { 16 } };
         let keys = if tap { action } else { if running { duel::DASH | 2 } else { 0 } };
         assert(competition::submit(m, 1, seq, if tap { 5 } else { 0 }, hero, stage, false, keys, moved) == 1);
-        assert(competition::submit(m, 2, seq, 0, 2, stage, false, if running { duel::DASH | 1 } else { 0 }, moved) == 2);
+        assert(competition::submit(m, 2, seq, 0, 2, stage, false, if running { duel::DASH | 1 } else { if parry { 128 } else { 0 } }, moved) == 2);
         assert(competition::advance(m, moved, simulate));
         packet.clear();
         s.clear();
@@ -157,12 +190,20 @@ fn replay_battle(frame: i64) {
     }
     let a = match_state::LEFT;
     let b = match_state::RIGHT;
-    assert(s[a + 8] == hero && s[b + 2] < duel::MAX_HP);
+    assert(s[a + 8] == hero);
+    if agility_test {
+        assert(s[b + 2] == duel::MAX_HP && s[a + 6] == agility::action(opener));
+    } else if wave {
+        assert(s[b + 2] == duel::MAX_HP && tracks[0].burst == 2350 && tracks[1].knock == -duel::BURST_PUSH);
+    } else if parry { assert(s[b + 2] == duel::MAX_HP && tracks[1].parry > 2350); }
+    else { assert(s[b + 2] < duel::MAX_HP); }
+    if combo { assert(s[a + 14] == beat + 1 && tracks[0].at == 2350 + strike * 50); }
+    if shove { assert(tracks[1].knock == -20); }
     if frame <= 63 { assert(s[a + 7] > 0 && s[b + 7] > 0); }
     if frame >= 64 && frame <= 66 { assert(s[a + 14] == 6 && s[match_state::status(1) + 2] > 0); }
     if frame == 66 { assert(s[a + 7] == 0 && s[b + 7] == 0); }
     if sliding { assert(s[a + 6] == duel::RUSH && s[a + 14] == 1 && tracks[0].at == 2350); }
-    if frame > 68 && !series && !sliding { assert(spin::active(s[a + 6])); }
+    if frame > 68 && frame < 74 { assert(spin::active(s[a + 6])); }
     if series {
         assert(s[a + 14] == [1, 2, 3, 4, 3][frame - 82]);
         if frame == 86 { assert(s[a + 6] == duel::FORM); }
@@ -177,7 +218,7 @@ fn replay_battle(frame: i64) {
     screen::battle(s, tracks, xy, now, t, motion::shake(tracks, now), -1, 0, false);
 }
 
-// Captures 74..78 are travelling attacks. 79..81 cover E, E, J.
+// Captures 74..78 are travelling attacks. 79..81 cover two quick steps and a rush.
 fn approach(frame: i64) {
     let n = if frame < 79 { frame - 74 + 10 } else { 17 };
     var m = competition::Match { .. };
@@ -216,4 +257,54 @@ fn approach(frame: i64) {
     for i in 4 { xy[i] = (prev[i] + pos[i]) / 2; }
     for i in 2 { xy[2 * i] += motion::offset(tracks[i], now); }
     screen::battle(s, tracks, xy, now, 25, motion::shake(tracks, now), -1, 0, false);
+}
+
+// Verify the composited pixels at both scales, including the reflected
+// cells. This also catches a missing right-facing sheet during upload.
+fn mirror_checks() {
+    var pixels: u8[>..] = [];
+    pixels.resize(4096 * 416 * 4, 0);
+    for id in 6 {
+        for row in 4 {
+            let slot = stride::accentRows[id];
+            let sheet = if row < 3 { stride::sheets[id] } else { stride::accents[slot / 2] };
+            let unit = if row < 3 { stride::scaleUnits[id] } else { stride::accentUnits[id] };
+            let top = if row < 3 { row } else { slot % 2 };
+            let region = gfx::Region { x: 0, y: (top * 416) as i32, w: 4096, h: 416, d: 1 };
+            assert(gfx::read_texture(sheet, region, pixels));
+            for col in 4 {
+                let a = regalia::placement(id, row * 4 + col, unit);
+                var visible: i64 = 0;
+                for step in 1..20 {
+                    let x = col * 512 + ((a.x + a.dx * a.extent * step / 20) as! i64);
+                    let y = (a.y + a.dy * a.extent * step / 20) as! i64;
+                    let p = (4096 * y + x) * 4;
+                    let q = (4096 * y + 4095 - x) * 4;
+                    for ch in 4 { assert(pixels[p + ch] == pixels[q + ch]); }
+                    if pixels[p + 3] > 128 { visible += 1; }
+                }
+                assert(visible >= 15);
+            }
+        }
+    }
+}
+
+// Both columns have identical camera depth, height and facing.
+fn comparison(page: i64) {
+    screen::box(0, 0, 960, 720, ui::rgb(24, 28, 40));
+    screen::label(260, 16, "准备", screen::gold, 1);
+    screen::label(711, 16, "出招", screen::gold, 1);
+    for row in 3 {
+        let i = 3 * page + row;
+        let n = [10, 12, 30, 16, 14, 17][i];
+        let foot = 224 + row * 235;
+        screen::box(32, foot + 2, 896, 1, ui::rgb(89, 84, 74));
+        screen::label(46, foot - 106, catalog::name[n], screen::white);
+        let dir = if page == 0 { 1 } else { -1 };
+        let white = ui::rgb(255, 255, 255);
+        for side in 2 {
+            let pose = if side == 0 { 12 } else { [14, 25, 27, 23, 25, 25][i] };
+            screen::figure(n, 260 + 451 * side - dir * 46, foot, 139, dir, pose, white);
+        }
+    }
 }

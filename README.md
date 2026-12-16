@@ -50,47 +50,46 @@ make arena
 
 `make arena` builds and opens `build/三国·风云再起.app`. Use `make bundle` to package it without launching. The app uses a local signature and has been tested on Apple Silicon. It includes the [desktop client](games/arena/bin/desktop.k), [room host](games/arena/bin/arena.k), [battle simulation](games/arena/bin/battle.k), KRun, knix and [game assets](games/arena/assets). See [the build rules](games/arena/arena.mk) and [macOS packaging files](games/arena/packaging). The client starts the host automatically when needed.
 
-- **单人切磋** opens practice. Choose an officer and press Return. Press **T** to switch between a sparring opponent and a stationary target.
-- **创建房间** starts a LAN room. Give the displayed IPv4 address to the other player.
-- **加入房间** connects to that address. Type it or paste with V, then press Return. Both players select an officer and ready up. The host chooses the battlefield.
+Use **W A S D J K L I** for the entire game. Select **单人切磋** for solo practice. For a LAN duel, one player selects **创建房间** and shares the IPv4 address. The other selects **加入房间**. Both players choose an officer and press J to ready up.
 
-**Only practice has pickups.** Walk over the gourd for 25 spirit, the bun for 15 health or the charm for 12 armor. LAN matches have no items.
+Use a trusted LAN with TCP port 18765 available. The host chooses the battlefield and runs one room. The room closes when the host leaves. If the guest leaves, the host returns to the waiting screen. All six battlefields are item-free in every mode.
 
-Use a trusted LAN with TCP port 18765 available. Each host runs one room. The room closes when the host leaves. If the guest leaves, the host returns to the waiting screen.
+[Title screen](docs/title.jpg) · [Officer selection](docs/selection.jpg) · [Red Cliffs](docs/chibi.jpg) · [Moves](docs/officers.md) · [Arcade controls](docs/arcade.md) · [Historical references (Chinese)](docs/visual-sources.md)
 
-[Title screen](docs/title.jpg) · [Officer selection](docs/selection.jpg) · [Red Cliffs](docs/chibi.jpg) · [Move list and sources](docs/officers.md) · [Arcade controls and playtests](docs/arcade.md) · [Historical references (Chinese)](docs/visual-sources.md)
-
-| Action | Keys |
+| Screen | Controls |
 | --- | --- |
-| Select faction, officer, battlefield | Q/E, arrows, Tab |
-| Move across or into the screen | WASD or arrows |
-| Sprint | Double-tap and hold left/right, or move while holding Shift |
-| Quick step in combat | E toward the opponent by default, or hold left/right to choose the direction. Tap E twice for two steps, then J for a rush attack |
-| Sliding attack | Double-tap toward your opponent. Press J or U during the run or within 140 ms of releasing the second tap |
-| Aerial strike | J or U after jumping |
-| Signature technique, no spirit cost | Land two hits and press U for the third on the ground, e.g. J J U |
-| Thrust, low sweep | Toward + J, S + J |
-| Light, heavy, special | J, U, L |
-| Launch, no spirit cost | Z or ↓↑ + J |
-| Pursue, no spirit cost | X or ↓ forward + J, then tap J up to twice |
-| Knock down, 20 spirit | V or ↑↓ + J |
-| Two-hit spin on the ground or in the air, 10 spirit | R or back, forward + U |
-| Ranged attack, 15 spirit | Y on the ground. Face the incoming attack and guard, jump over it or move to another lane |
-| Jump, turn in place, guard from the front | K, C, hold Space |
-| Build spirit, burst at 100 spirit | Hold O, press P |
-| Super | ↓↑ + U at 100 spirit, or L within 5 seconds of bursting |
-| Enter one assisted combo step | H |
-| Let AI take over | Hold I |
-| Show controls and the current combo while play continues | F1 |
-| Full screen, music, master sound, back | F, B, M, Esc |
+| Main menu | W/S select, J confirm, K back or quit, L help |
+| Join a room | W/S cycle through digits and the dot, D append, A delete, L paste an IPv4 address, J join, K back |
+| Officer selection | WASD move, L change faction, I change battlefield (host), J confirm, K back |
+| Match menu | Hold A+D for 400 ms, then release. J closes the menu, K returns to the main menu, L toggles the stationary target in solo practice |
+| Match settings in the same menu | I toggles full screen, W music, S sound and A AI control |
 
-**Try a juggle.** All 40 officers have 200 health and a 100-point spirit gauge. In practice, select Zhao Yun (赵云) and press T for a stationary target. Start close and tap **Z → J → J → J → J → J** for a six-hit juggle. Try **Z → Z → Z → Z** or **X → J → J → Z** for a knockdown on the fourth hit.
+### Combat
 
-**Try a finisher.** Choose Guan Yu (关羽) and move within one body length in the same lane. Tap **J U U L** or tap **H** four times. Land all four hits for the finisher. A regular special requires enough spirit and a completed cooldown.
+Press keys joined by `+` together. Enter a sequence in order. ↑ and ↓ mean W and S. Forward is D when facing right and A when facing left. Back is the opposite.
 
-**Face your opponent to guard.** A/D set facing. A clean V or super knocks the target down for 0.9 seconds. Getting up grants 0.35 seconds of protection. Attacking, charging or bursting ends it early. See [directional inputs and timing](docs/arcade.md#english) for more.
+| Action | Input |
+| --- | --- |
+| Move, sprint, slide | WASD. Double-tap and hold A or D to run. Press J or L while running toward the opponent to slide |
+| Light attack, jump, heavy attack | J, K, L. Press J or L in the air for an aerial attack |
+| Thrust, low sweep, turn | Forward+J, S+J, S+K |
+| Quick step | W+K, up to twice in succession |
+| Dodge, roll, pounce | J+K to dodge, A+J+K or D+J+K to roll, W+J+K to pounce. After 200 ms of a pounce, press J or L in the air |
+| Frontal guard | Hold I. A perfect guard in the first 50 ms awards 12 spirit. Release and press again at least 300 ms after the last attempt |
+| Charge, burst | Hold S+I to charge. At 100 spirit, W+I pushes nearby opponents away |
+| Special, super | J+L for a special. For a super, enter ↓↑L at full spirit or press J+L within 5 seconds of bursting |
+| Signature technique, combo assist | Land J J L on the ground. W+L enters one assisted combo step |
+| Launch, free | ↓↑J or ↓ forward ↑ J |
+| Pursue, free | ↓ forward J, ↑↓↓J or ↑↓↑↓J. Follow with up to two J presses, each 150–250 ms after the previous hit |
+| Knockdown, 20 spirit | ↑↓J |
+| Two-hit spin, 10 spirit | Back, forward, L on the ground or in the air |
+| Ranged attack, 15 spirit | S+L on the ground. Guard from the front, jump or switch lanes to avoid it |
 
-The desktop game uses K’s `gfx` for the native window and `ui` for the interface and sprites. It opens in a resizable 1440 × 1080 window and preserves a 4∶3 playfield in full screen. Each officer has a distinct attack sequence, a separate standing illustration, 12 base poses and a knockdown pose. Zhao Yun, Guan Yu, Zhang Fei, Huang Zhong and Ma Chao each have 12 additional poses. Each of the six stages has a musical variation. Hit sounds change as the combo builds. All audio plays locally.
+**Try a six-hit combo.** In solo practice, hold A+D for 400 ms, release and press L to switch to a stationary target. Start close in the same lane. All 40 officers can land `J J ↓↑J J J J` (`J J S W J J J J`). Use `↓↑J J L` for an early knockdown. Each officer has 200 health and up to 100 spirit.
+
+The desktop game uses K’s `gfx` for the native window and `ui` for the interface and sprites. It opens in a resizable 1440 × 1080 window and preserves a 4∶3 playfield in full screen. Each officer has a distinct attack sequence, 12 base poses and separate roll and knockdown illustrations. [Zhao Yun, Guan Yu, Lü Bu](docs/poses-right.jpg), [Zhang Fei, Huang Zhong and Ma Chao](docs/poses-left.jpg) each have four additional attack poses. Their weapons use a separate layer with a consistent scale across poses. Guo Jia, Zhuge Liang and Chen Gong appear with swords in their combat animations.
+
+The client draws [seven elemental effects](games/arena/presentation/element.k) depicting ground fissures, rock pillars, wind, fire, rain, snow and lightning. Each stage has a musical variation. Hit sounds change as the combo builds. All audio plays locally.
 
 ![Zhao Yun in the dungeon](docs/dragon.jpg)
 

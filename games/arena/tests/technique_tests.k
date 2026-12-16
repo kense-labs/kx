@@ -2,6 +2,7 @@ import engine.application.app;
 import engine.domain.ecs;
 import engine.domain.input;
 import games.arena.domain.duel;
+import games.arena.domain.footwork;
 import games.arena.domain.technique;
 import games.arena.domain.spin;
 import games.arena.domain.projectile;
@@ -92,6 +93,50 @@ fn chain(hero: i64, side: i64, swapped: bool, buttons: const i64[:], poses: cons
     assert(tick(m, side) == 0 && m.state[b + 2] == hp && m.state[b + 7] == 0);
 }
 
+// Ground normals keep their own timing and counter windows. Once the
+// launcher connects both players stay aloft until hit six or an early L.
+fn juggle(hero: i64, side: i64, swapped: bool, buttons: const i64[:], launch: i64) {
+    var m = competition::Match { .. };
+    start(m, hero, side, swapped);
+    queue(m, side, buttons);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    let down = match_state::extra(1 - side) + 2;
+    let rise = technique::profile(hero, technique::LAUNCH);
+    var hp = duel::MAX_HP;
+    for i in buttons.len {
+        let key = tick(m, side);
+        assert(key == buttons[i] && m.state[a + 14] == i + 1);
+        let pose = if i < launch { 2 } else { if i == launch { technique::LAUNCH } else { duel::AIR_STRIKE } };
+        assert(m.state[a + 6] == pose && m.state[b + 6] == 5 && m.state[b + 9] > 0);
+        hp -= if i < launch { 7 + i } else if i == launch { rise.damage } else { if key == 512 { 13 } else { 5 } };
+        assert(m.state[b + 2] == hp);
+        if i + 1 == buttons.len {
+            assert(i + 1 == technique::AIR_LIMIT || key == 512);
+            assert(m.state[down] == duel::DOWN_TICKS);
+            break;
+        }
+        let gap = if i < launch { footwork::interval(hero, i, false, true) } else if i == launch { rise.recovery } else { 3 };
+        for j in gap {
+            if j > 0 { assert(tick(m, side) == 0); }
+            assert(m.state[a + 4] == gap - j && m.state[a + 14] == i + 1);
+            assert(m.state[b + 2] == hp && m.state[down] == 0);
+            if i < launch {
+                assert(m.state[a + 7] == 0 && m.state[b + 7] == 0);
+            } else {
+                assert(m.state[a + 7] > 0 && m.state[b + 7] > 0);
+                assert(m.state[b + 6] == 5 && m.state[b + 9] > 0);
+            }
+        }
+    }
+    assert(m.first.length == 0 && m.second.length == 0);
+    for i in 10 {
+        assert(tick(m, side) == 0 && m.state[b + 2] == hp);
+        assert(m.state[b + 7] == 0 && m.state[down] == duel::DOWN_TICKS - i - 1);
+    }
+    assert(m.state[a + 7] == 0);
+}
+
 // Queue the entire string, then count actual contacts across restored
 // snapshots. Only a grounded heavy after two confirmed hits can use FORM.
 fn ground_chain(hero: i64, side: i64, swapped: bool, buttons: const i64[:], sealed: bool) {
@@ -111,8 +156,7 @@ fn ground_chain(hero: i64, side: i64, swapped: bool, buttons: const i64[:], seal
         let third_heavy = hits == 2 && buttons[hits] == 512;
         if third_heavy && m.state[a + 4] == 1 {
             // Strip the two openers' spirit gains on the final recovery
-            // tick. The next tick has no passive spirit regeneration.
-            assert(m.room.tick % 2 == 1);
+            // tick. Different phrases can end on either tick parity.
             m.state[a + 3] = 0;
         }
         let key = tick(m, side);
@@ -126,7 +170,7 @@ fn ground_chain(hero: i64, side: i64, swapped: bool, buttons: const i64[:], seal
             assert(m.state[a + 6] == (if form { duel::FORM } else { 6 }));
             let bonus = if form { 2 + spin::style(hero).damage / 3 } else { 0 };
             assert(hp - m.state[b + 2] == 11 + bonus);
-            if third_heavy { assert(m.state[a + 3] == 9); }
+            if third_heavy { assert(m.state[a + 3] == 9 + m.room.tick % 2); }
             // The new pose must still advance or restart a heavy route.
             let next = if duel::expected(skill, step) == 2 { step + 1 } else { if duel::expected(skill, 0) == 2 { 1 } else { 0 } };
             assert(m.state[a + 16] == next);
@@ -151,15 +195,24 @@ fn guarded_openers(hero: i64, side: i64, swapped: bool) {
     var blocked: i64 = 0;
     for i in 16 {
         let held = if blocked < 2 { 128 } else { 0 };
-        assert(competition::submit(m, rival, 3 + i, 0, 0, 0, false, held, 2000 + 50 * m.room.tick) == rival);
+        let now = 2000 + 50 * m.room.tick;
+        // The initial string did not connect. Only a fresh press can
+        // follow each guard, and neither block earns the third-hit form.
+        if m.state[a + 4] == 1 {
+            assert(m.first.length == 0 && m.second.length == 0);
+            let key = if blocked == 1 { 16 } else { 512 };
+            assert(competition::submit(m, side + 1, 8 + i, 5, hero, 0, false, key, now) == side + 1);
+        }
+        assert(competition::submit(m, rival, 3 + i, 0, 0, 0, false, held, now) == rival);
         let key = tick(m, side);
         if key == 16 { blocked += 1; }
         if key == 512 {
             assert(blocked == 2 && m.state[a + 6] == 6 && m.state[a + 14] == 1);
-            assert(m.state[b + 2] == duel::MAX_HP - 2 - 11);
+            assert(m.state[b + 2] == duel::MAX_HP - 1 - 11);
             return;
         }
-        assert(m.state[a + 14] == 0 && m.state[b + 2] == duel::MAX_HP - blocked);
+        if key == 16 { assert(m.state[b + 6] == (if blocked == 1 { duel::PARRY } else { 4 })); }
+        assert(m.state[a + 14] == 0 && m.state[b + 2] == duel::MAX_HP - (if blocked == 2 { 1 } else { 0 }));
     }
     assert(false);
 }
@@ -198,7 +251,8 @@ fn unconfirmed(hero: i64, side: i64, swapped: bool, blocking: bool) {
     }
     queue(m, side, [technique::RISE]);
     assert(tick(m, side) == technique::RISE && m.state[a + 6] == technique::LAUNCH);
-    assert(m.state[b + 2] == duel::MAX_HP - (if blocking { 1 } else { 0 }));
+    assert(m.state[b + 2] == duel::MAX_HP);
+    if blocking { assert(m.state[b + 6] == duel::PARRY); }
     for i in 5 {
         assert(m.state[a + 7] == 0 && m.state[b + 7] == 0);
         assert(m.state[a + 14] == 0 && m.state[b + 9] == 0);
@@ -273,13 +327,198 @@ fn ranged(hero: i64, side: i64, scenario: i64) {
     assert(m.state[b + 2] == duel::MAX_HP - loss && m.state[missile + 2] == 0);
 }
 
+fn manual_drive(hero: i64, side: i64, delay: i64) {
+    var m = competition::Match { .. };
+    start(m, hero, side, false);
+    let a = match_state::fighter(side);
+    queue(m, side, [technique::DRIVE]);
+    assert(tick(m, side) == technique::DRIVE && m.state[a + 6] == technique::FIRST);
+    for i in 2 {
+        for j in delay - 1 { assert(tick(m, side) == 0); }
+        let now = 2000 + 50 * m.room.tick;
+        assert(competition::submit(m, side + 1, 4 + i, 5, hero, 0, false, 16, now) == side + 1);
+        assert(tick(m, side) == 16);
+        if delay > 5 {
+            assert(m.state[a + 6] == 2);
+            return;
+        }
+        assert(m.state[a + 6] == technique::SECOND + i && m.state[a + 14] == i + 2);
+    }
+}
+
+// Compare actual recorded button ticks, including an off-route string.
+// Four heavy hits must finish before the host discards the input queue.
+fn cadence(hero: i64, side: i64, key: i64) {
+    var m = competition::Match { .. };
+    start(m, hero, side, false);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    m.state[b] = m.state[a] + (if side == 0 { 90 } else { -90 });
+    queue(m, side, [key, key, key, key, key, key]);
+    for step in 4 {
+        let gap = footwork::interval(hero, step, key == 512, true);
+        if key == 16 { assert(gap >= 3 && gap <= 5); }
+        else { assert(gap >= 4 && gap <= 7); }
+        if hero == 10 { assert(gap == (if key == 16 { 3 } else { 4 })); }
+        assert(tick(m, side) == key && m.state[a + 4] == gap);
+        assert(m.state[a + 14] == 1 + step);
+        if step == 3 { break; }
+        for i in gap - 1 {
+            assert(tick(m, side) == 0 && m.state[a + 4] == gap - i - 1);
+            assert(m.state[a + 14] == 1 + step);
+        }
+    }
+    assert(m.state[match_state::extra(1 - side) + 2] == duel::DOWN_TICKS);
+    assert(m.first.length == 0 && m.second.length == 0);
+}
+
+fn whiff_cadence(hero: i64, side: i64, key: i64) {
+    var m = competition::Match { .. };
+    start(m, hero, side, false);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    m.state[b + 1] = 490;
+    let gap = footwork::interval(hero, 0, key == 512, false);
+    let hit = footwork::interval(hero, 0, key == 512, true);
+    assert(gap == hit + (if key == 16 { 2 } else { 4 }));
+    queue(m, side, [key, key, key, key, key, key]);
+    assert(tick(m, side) == key && m.state[a + 4] == gap);
+    for i in 22 {
+        assert(tick(m, side) == 0 && m.state[a + 4] == max(0, gap - i - 1));
+        assert(m.state[a + 14] == 0 && m.state[b + 2] == duel::MAX_HP);
+    }
+    assert(m.first.length == 0 && m.second.length == 0);
+    // Cover the last two recovery ticks with guard. Attack as early as
+    // possible after releasing. Guard must not advance the firing tick.
+    let player = side + 1;
+    for i in gap + 1 {
+        let guarding = i == gap - 2;
+        let press = i == 0 || i == gap - 1;
+        let mask = if guarding { 128 } else { if press { key } else { 0 } };
+        assert(competition::submit(m, player, 12 + i, if press { 5 } else { 0 }, hero, 0, false,
+            mask, 2000 + 50 * m.room.tick) == player);
+        let actual = tick(m, side);
+        if guarding { assert(m.state[a + 6] == 4); }
+        assert(actual == (if i == 0 || i == gap { key } else { mask & 128 }));
+        assert(m.state[a + 4] == (if i == gap { gap } else { gap - i }));
+    }
+}
+
+fn parry_variants(side: i64) {
+    for action in [spin::BUTTON, projectile::BUTTON] {
+        var m = competition::Match { .. };
+        start(m, 10, side, false);
+        let a = match_state::fighter(side);
+        let b = match_state::fighter(1 - side);
+        let origin = m.state[a];
+        m.state[b] = m.state[a] + (if side == 0 { 92 } else { -92 });
+        queue(m, side, [action]);
+        // A projectile fired at this distance arrives on its second tick.
+        if action == projectile::BUTTON { assert(tick(m, side) == action); }
+        let slot = 2 - side;
+        assert(competition::submit(m, slot, 4, 0, 0, 0, false, 128, 2000 + 50 * m.room.tick) == slot);
+        let _ = tick(m, side);
+        assert(m.state[b + 6] == duel::PARRY && m.state[b + 2] == duel::MAX_HP);
+        let recoil = if action == spin::BUTTON { duel::PARRY_PUSH } else { 0 };
+        assert(m.state[a] == origin + (if side == 0 { -recoil } else { recoil }));
+        assert(competition::submit(m, slot, 5, 0, 0, 0, false, 0, 2000 + 50 * m.room.tick) == slot);
+        for i in 7 {
+            let _ = tick(m, side);
+            assert(m.state[b + 2] == duel::MAX_HP && m.state[a + 6] != spin::RELEASE);
+        }
+    }
+}
+
+// The same grounded step controls both contact distance and lane width.
+// Sample one pixel past the edge as well as a hit on the exact boundary.
+fn strike_edge(hero: i64, side: i64, heavy: bool, off: i64) {
+    var m = competition::Match { .. };
+    start(m, hero, side, false);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    let dir = if side == 0 { 1 } else { -1 };
+    let step = footwork::advance(hero, 0, heavy);
+    let origin = m.state[a];
+    let target = origin + dir * (134 + step);
+    m.state[b] = target;
+    m.state[b + 1] = m.state[a + 1] + footwork::width(hero, 0, heavy) + off;
+    let key = if heavy { 512 } else { 16 };
+    queue(m, side, [key]);
+    assert(tick(m, side) == key && m.state[a] == origin + dir * step);
+    let push = if heavy { 20 } else { 5 };
+    assert(m.state[b] == target + (if off == 0 { dir * push } else { 0 }));
+    assert(m.state[a + 14] == (if off == 0 { 1 } else { 0 }));
+}
+
+fn knockback(side: i64, key: i64) {
+    var m = competition::Match { .. };
+    start(m, 0, side, false);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    let dir = if side == 0 { 1 } else { -1 };
+    let target = m.state[a] + dir * 88;
+    m.state[b] = target;
+    m.state[a + 3] = 100;
+    if key != duel::SUPER {
+        m.state[a + 14] = 3;
+        m.state[a + 15] = 15;
+    }
+    queue(m, side, [key]);
+    assert(tick(m, side) == key);
+    let push = if key == duel::SUPER { 124 } else { if key == 512 { 88 } else { 64 } };
+    assert(m.state[b] == target + dir * push);
+    assert(m.state[match_state::extra(1 - side) + 2] == duel::DOWN_TICKS);
+}
+
+// The normal skill, a full-meter super and a skill during burst share
+// the same cooldown. Only the latter two add two ticks of casting time.
+fn cast_window(hero: i64, side: i64, variant: i64) {
+    var m = competition::Match { .. };
+    start(m, hero, side, false);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    m.state[b] = m.state[a] + (if side == 0 { 90 } else { -90 });
+    if variant == 1 { m.state[a + 3] = 100; }
+    if variant == 2 { m.state[match_state::extra(side) + 1] = 80; }
+    let key = if variant == 1 { duel::SUPER } else { 64 };
+    let gap = (if variant == 0 { 13 } else { 15 }) + footwork::weight[hero];
+    assert(gap == duel::cast_ticks(hero, variant != 0));
+    queue(m, side, [key]);
+    assert(tick(m, side) == key && m.state[a + 6] == 3);
+    let hp = m.state[b + 2];
+    assert(hp < duel::MAX_HP && m.state[a + 4] == gap);
+    for i in 1..gap {
+        if i == gap - 2 {
+            let player = side + 1;
+            assert(competition::submit(m, player, 4, 5, hero, 0, false, 16, 2000 + m.room.tick * 50) == player);
+        }
+        assert(tick(m, side) == 0 && m.state[a + 4] == gap - i);
+        assert(m.state[a + 5] == duel::skill(hero).cooldown - i && m.state[b + 2] == hp);
+    }
+    assert(tick(m, side) == 16 && m.state[a + 6] == 2);
+}
+
 fn main() {
     let z = technique::RISE;
     let j: i64 = 16;
     let air = duel::AIR_STRIKE;
     let rise = technique::LAUNCH;
+    for side in 2 {
+        parry_variants(side);
+        for key in [16, 512, duel::SUPER] { knockback(side, key); }
+    }
     for hero in 40 {
         for side in 2 {
+            for variant in 3 { cast_window(hero, side, variant); }
+            for off in 2 {
+                strike_edge(hero, side, false, off);
+                strike_edge(hero, side, true, off);
+            }
+            for delay in [3, 4, 5, 6] { manual_drive(hero, side, delay); }
+            for key in [16, 512] {
+                cadence(hero, side, key);
+                whiff_cadence(hero, side, key);
+            }
             for scenario in 5 { ranged(hero, side, scenario); }
             for position in 2 {
                 let swapped = position == 1;
@@ -288,6 +527,8 @@ fn main() {
                 ground_chain(hero, side, swapped, [j, j, 512], false);
                 ground_chain(hero, side, swapped, [j, j, 512], true);
                 ground_chain(hero, side, swapped, [j, j, j, j], false);
+                juggle(hero, side, swapped, [j, j, z, j, j, j], 2);
+                juggle(hero, side, swapped, [z, j, 512], 0);
                 chain(hero, side, swapped, [z, j, j, j, j, j], [rise, air, air, air, air, air]);
                 chain(hero, side, swapped, [z, z, z, z], [rise, rise, rise, rise]);
                 chain(hero, side, swapped, [technique::DRIVE, j, j, z], [technique::FIRST, technique::SECOND, technique::THIRD, rise]);
@@ -298,5 +539,5 @@ fn main() {
             }
         }
     }
-    print("ok 40 officers in both seats and directions, zero-spirit forms, sealed heavies, fourth-hit knockdown, six airborne hits, four launches, drive chain, slam cost, guard, miss, ground and airborne spins, interrupted release, projectile travel, jump and sidestep");
+    print("ok 40 officers in both seats and directions, J J S W J J J J ground-to-air, S W J J L early knockdown, J/L cadence, drive window, parried spins and missiles, zero-spirit forms, sealed heavies, fourth-hit knockdown, six airborne hits, four launches, drive chain, slam cost, guard, miss, ground and airborne spins, interrupted release, projectile travel, jump and sidestep");
 }

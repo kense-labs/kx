@@ -3,6 +3,7 @@ import games.arena.domain.technique;
 import games.arena.domain.spin;
 import games.arena.domain.projectile;
 import games.arena.domain.advance;
+import games.arena.domain.agility;
 
 import games.arena.application.snapshot;
 import engine.domain.input;
@@ -12,19 +13,39 @@ import games.arena.domain.duel;
 
 // Above the wire parser's 15-digit client range. Only a waiting host
 // can invite the local controller into the second seat.
-let BOT: i64 = 1000000000000000;
+let BOT:    i64 = 1000000000000000;
+let BUFFER: i64 = 4; // Each tap waits up to 200 ms for an action.
 
 // Native key-down events are queued separately from held movement. Preserve
 // the direction at the instant of the attack, even if released before a tick.
 struct Commands {
     masks:   i64[6] = [0; 6],
+    expires: i64[6] = [0; 6],
     length:  i64    = 0,
-    expires: i64    = 0,
+    link:    i64    = 0,
+}
+
+fn discard(q: Commands&, count: i64) {
+    q.length -= count;
+    for i in q.length {
+        q.masks[i] = q.masks[i + count];
+        q.expires[i] = q.expires[i + count];
+    }
+}
+
+fn expire(q: Commands&, tick: i64) {
+    var count: i64 = 0;
+    while count < q.length && tick > q.expires[count] { count += 1; }
+    if count > 0 { discard(q, count); }
 }
 
 fn enqueue(q: Commands&, mask: i64, tick: i64, mode: i64 = 0) {
-    if tick > q.expires { q.length = 0; }
+    expire(q, tick + 1);
     if q.length == q.masks.len { return; }
+    if agility::command(mask) {
+        if agility::active(mode) { return; }
+        for i in q.length { if agility::command(q.masks[i]) { return; } }
+    }
     if advance::command(mask) {
         // Ignore excess taps instead of filling the buffer or postponing
         // the next attack until a new pair of steps becomes legal.
@@ -35,18 +56,19 @@ fn enqueue(q: Commands&, mask: i64, tick: i64, mode: i64 = 0) {
         if steps >= 2 { return; }
     }
     q.masks[q.length] = mask;
+    q.expires[q.length] = max(q.link, tick + BUFFER);
     q.length += 1;
-    q.expires = tick + 22;
 }
 
 fn consume(q: Commands&, state: const i64[:], index: i64, tick: i64, held: i64) -> i64 {
     let base = match_state::fighter(index);
     let down = state[match_state::extra(index) + 2];
     let stun = state[base + 9];
-    if down > 2 { q.length = 0; return held; }
+    if down > 2 { q.length = 0; q.link = 0; return held; }
     if down > 0 { return held; }
-    if tick > q.expires || stun > 1 || (held & 384) != 0 { q.length = 0; }
-    // Accept a new tap on the last frame of hitstun. Older presses were
+    expire(q, tick);
+    if stun > 2 || (held & 384) != 0 { q.length = 0; q.link = 0; }
+    // Buffer a fresh tap in the final 100 ms of hitstun. Older presses were
     // cleared at impact and cannot accidentally launch a counterattack.
     if q.length == 0 || state[base + 4] > 1 || stun > 0 { return held; }
     let mask = q.masks[0];
@@ -60,6 +82,14 @@ fn consume(q: Commands&, state: const i64[:], index: i64, tick: i64, held: i64) 
         let enemy = match_state::fighter(1 - index);
         result = [16, 512, if state[base] <= state[enemy] { 18 } else { 17 }, 24, 64][token - 1];
     }
+    // A tap packet replaces the held mask. Complete at most three more
+    // charge ticks for an almost-ready burst or super, without spending
+    // the queued input or inventing spirit. A guard or hit still cancels it.
+    let spirit = state[base + 3];
+    if (result == duel::BURST || result == duel::SUPER) && state[base + 6] == duel::CHARGING &&
+       spirit >= 94 && spirit < 100 && state[base + 13] == 0 && state[match_state::extra(index) + 1] == 0 {
+        return duel::CHARGE;
+    }
     // A special tapped up to 150 ms early fires on its first legal tick.
     // Don't stall a later, different command behind a cooling skill.
     let cooldown = state[base + 5];
@@ -67,9 +97,30 @@ fn consume(q: Commands&, state: const i64[:], index: i64, tick: i64, held: i64) 
         q.masks[0] = result;
         return held;
     }
-    q.length -= 1;
-    for i in q.length { q.masks[i] = q.masks[i + 1]; }
+    discard(q, 1);
     return result;
+}
+
+// Only a confirmed hit or a completed step input earns enough time for
+// its next link. New taps cannot refresh earlier ones. Knockdown closes
+// the string, so spare taps cannot attack the invulnerable opponent.
+fn confirm(q: Commands&, before: const i64[:], after: const i64[:], side: i64, key: i64) {
+    let base = match_state::fighter(side);
+    let down = match_state::extra(1 - side) + 2;
+    let interrupted = after[base + 9] > 0 && (after[base + 9] != before[base + 9] - 1 ||
+        after[base + 2] < before[base + 2] || after[base + 10] < before[base + 10]);
+    if interrupted || (after[down] > 0 && before[down] == 0) {
+        q.length = 0;
+        q.link = 0;
+        return;
+    }
+    let hit = after[base + 14] > before[base + 14];
+    let step = advance::command(key) && advance::active(after[base + 6]);
+    let pounce = agility::command(key) && after[base + 6] == agility::POUNCE;
+    if hit || step || pounce {
+        q.link = after[0] + after[base + 4];
+        for i in q.length { q.expires[i] = max(q.expires[i], q.link); }
+    }
 }
 
 root struct Match {
@@ -108,6 +159,8 @@ fn advance<Execute: fn(const i64[:], input::Frame, i64[>..]&) -> bool>(m: Match&
     }
     var data: i64[>..] = [];
     if !Execute(m.state, frame, data) || data.len != match_state::STATE_SIZE || data[0] != frame.tick { return false; }
+    confirm(first, m.state, data, 0, frame.left);
+    confirm(second, m.state, data, 1, frame.right);
     if !input::record(m.history, frame) { return false; }
     m.state.clear();
     m.state.append(data);
@@ -118,17 +171,30 @@ fn advance<Execute: fn(const i64[:], input::Frame, i64[>..]&) -> bool>(m: Match&
     return true;
 }
 
+// A later chord packet can refine an unsampled I press. Keep its
+// cancellation of older attacks, but do not also send a guard this tick.
+fn complete_chord(c: input::Channel&, q: Commands&) {
+    if (c.pressed & 128) == 0 || (c.held & 128) != 0 { return; }
+    c.pressed &= ~128;
+    q.length = 0;
+    q.link = 0;
+}
+
 fn submit(m: Match&, client: i64, seq: i64, op: i64, choice: i64, arena: i64, ready: bool, keys: i64, now: i64) -> i64 {
     if client <= 0 || op < 0 || op > 6 || choice < 0 || choice >= 40 || arena < 0 || arena >= duel::STAGES || keys < 0 { return -1; }
-    let button = op == 5 && (advance::command(keys) || technique::command(keys) || keys == spin::BUTTON || keys == projectile::BUTTON || keys == 1024 || keys == duel::BURST || keys == duel::SUPER || keys == duel::TURN);
+    let button = op == 5 && (agility::command(keys) || advance::command(keys) || technique::command(keys) || keys == spin::BUTTON || keys == projectile::BUTTON || keys == 1024 || keys == duel::BURST || keys == duel::SUPER || keys == duel::TURN);
     if (keys & ~(1023 | duel::DASH | duel::CHARGE)) != 0 && !button { return -1; }
     let epoch = m.room.epoch;
     if op == 1 { let _ = session::create(m.room, client, now); }
     if op == 3 { let _ = session::join(m.room, client, now); }
     let slot = session::seat(m.room, client);
     if slot != 0 {
-        let held = if op == 5 { keys & (15 | duel::DASH) } else { keys };
+        let held = if op != 5 { keys } else if agility::command(keys) { 0 } else { keys & (15 | duel::DASH) };
         let accepted = session::update(m.room, client, seq, now, held, choice, arena, ready && op != 2);
+        if accepted && m.room.phase == session::PLAY && (keys == duel::BURST || (op == 0 && keys == duel::CHARGE)) {
+            if slot == 1 { complete_chord(m.room.left.controls, m.first); }
+            else { complete_chord(m.room.right.controls, m.second); }
+        }
         if accepted && op == 5 && m.room.phase == session::PLAY && ((keys & 1648) != 0 || button) {
             let mode = m.state[match_state::fighter(slot - 1) + 6];
             if slot == 1 { enqueue(m.first, keys, m.room.tick, mode); }

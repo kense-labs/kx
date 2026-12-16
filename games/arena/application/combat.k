@@ -45,7 +45,7 @@ fn policy(w: const ecs::World&, id: i64) -> i64 {
 
 fn step(a: app::App&, w: ecs::World&, r: ecs::World&, left: i64, right: i64) {
     if ecs::get(w, 0, duel::END).x != 0 {
-        if (right & duel::PRACTICE) == 0 { duel::clear_supply(w); }
+        duel::clear_supply(w);
         return;
     }
     let a1 = if (left & 256) != 0 { policy(w, 1) } else { left };

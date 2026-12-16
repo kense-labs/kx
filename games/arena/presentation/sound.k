@@ -1,4 +1,5 @@
 namespace sound;
+import games.arena.domain.agility;
 import games.arena.presentation.sequence;
 import games.arena.domain.technique;
 import games.arena.domain.spin;
@@ -113,6 +114,7 @@ fn combat(s: const i64[:], side: i64) {
     }
     if air > 0 && previous[k + 7] == 0 && mode != 5 { cue(score::jump, x, 0.29, 1.0); }
     if down == 0 && air == 0 && previous[k + 7] > 0 { cue(score::step, x, 0.37, 0.94); }
+    if agility::active(mode) && (entered || lock > previous[k + 4]) { cue(score::dash, x, 0.39, if mode == agility::ROLL { 0.71 } else { 1.18 }); }
     if advance::active(mode) && entered { cue(score::dash, x, 0.36, if mode == advance::STEP { 1.08 } else { 1.41 }); }
     if mode == duel::RUN && entered { cue(score::dash, x, 0.30, 1.14); }
     if air == 0 && (mode == 1 || mode == duel::RUN) && s[match_state::TICK] % (if mode == duel::RUN { 3 } else { 5 }) == 0 {
@@ -135,6 +137,10 @@ fn combat(s: const i64[:], side: i64) {
 
     // Include hits absorbed entirely by armor. Repeated snapshots must not
     // retrigger the same contact or turn a guard sound into a successful hit.
+    if s[k + 6] == duel::PARRY && previous[k + 6] != duel::PARRY {
+        cue(score::perfect, x, 0.66, 1.0);
+        return;
+    }
     let loss = previous[k + 2] - s[k + 2] + previous[k + 10] - s[k + 10];
     if s[k + 2] < previous[k + 2] || s[k + 10] < previous[k + 10] || s[k + 9] > previous[k + 9] {
         let count = s[opponent + 14];
@@ -152,8 +158,6 @@ fn frame(s: const i64[:]) {
     if previous[1] == s[1] && previous[match_state::TICK] == s[match_state::TICK] { return; }
     if previous[1] > 0 && previous[1] != 3 && s[match_state::TICK] >= previous[match_state::TICK] {
         for side in 2 { combat(s, side); }
-        let item = match_state::ITEMS;
-        if s[s.len - 1] > 0 && s[item + 1] > 0 && previous[item + 1] == 0 { cue(score::pickup, s[item + 2], 0.47, 1.0); }
         if s[1] == 3 { cue(score::result, 480, 0.32, 1.0); }
     } else {
         stride_start = [s[match_state::TICK]; 2];

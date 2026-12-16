@@ -1,4 +1,6 @@
 namespace sequence;
+import games.arena.domain.footwork;
+import games.arena.domain.technique;
 import games.arena.presentation.appearance;
 
 import games.arena.domain.duel;
@@ -8,6 +10,7 @@ import ui;
 
 fn visual_mode(m: i64) -> i64 {
     // Pending and confirmed contact share a single animation and sound.
+    if m == duel::PARRY { return 4; }
     return if m == duel::SLIDE { duel::RUSH } else { m };
 }
 
@@ -17,19 +20,24 @@ fn basic(m: i64) -> bool {
 
 fn variant(n: i64, m: i64, step: i64) -> i64 {
     if m == duel::FORM { return spin::style(n).path; }
-    if m == duel::THRUST { return [4, 1, 2, 3][step]; }
-    if m == 6 { return [2, 1, 0, 3][step]; }
-    return step;
+    if m == duel::THRUST && step == 0 { return footwork::BOUND; }
+    if m >= technique::FIRST && m <= technique::THIRD { return footwork::form(n, m - technique::FIRST, false); }
+    return footwork::form(n, step, m == 6);
 }
 
 fn pose(form: i64, age: i64, onset: i64, wide: bool) -> i64 {
-    let base: i64[4][5] = [
-        [4, 3, 2, 8], [3, 11, 6, 5], [1, 2, 9, 3], [6, 10, 3, 8], [5, 2, 4, 0],
+    // Four contacts and a separate approach. Recover through animated
+    // passing poses, leaving a useful stance for the next button.
+    let base: i64[5][5] = [
+        [4, 3, 2, 4, 8], [3, 11, 6, 5, 8], [1, 2, 4, 9, 8], [6, 10, 3, 4, 8], [5, 6, 2, 4, 8],
     ];
-    let long: i64[4][5] = [
-        [13, 15, 20, 8], [15, 23, 18, 5], [21, 20, 9, 13], [1, 22, 15, 8], [16, 14, 17, 13],
+    let long: i64[5][5] = [
+        [13, 24, 15, 13, 12], [15, 25, 23, 18, 13], [21, 26, 14, 21, 13], [18, 27, 22, 15, 13], [16, 18, 14, 13, 12],
     ];
-    let phase = if age < onset { 0 } else { if age < 87 { 1 } else { if age < 124 { 2 } else { 3 } } };
+    // Settle a low stance, turn the hips through a cross, or hang at the
+    // top of a jump. Heavy beats stay extended longer after contact.
+    let end = [89, 88, 86, 93, 75][form] + onset - 22;
+    let phase = if age < onset { 0 } else { if age < end { 1 } else { if age < end + 33 { 2 } else { if age < end + 64 { 3 } else { 4 } } } };
     return if wide { long[form][phase] } else { base[form][phase] };
 }
 

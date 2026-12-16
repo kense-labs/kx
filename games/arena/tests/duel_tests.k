@@ -52,6 +52,7 @@ fn duel_checks() {
     ecs::reset(w);
     duel::init(w, 0, 2);
     ecs::put(w, 1, duel::POS, 600, 420);
+    combat::step(a, w, r, 0, 128);
     combat::step(a, w, r, 64, 128);
     assert(ecs::get(w, 2, duel::VITAL).x == duel::MAX_HP - 4);
     ecs::reset(w);
@@ -210,46 +211,61 @@ fn practice() {
     let strike, active = input::lookup(m.history, 25);
     let pause, paused = input::lookup(m.history, 40);
     assert(active && paused && strike.right == (duel::PRACTICE | 256) && pause.right == duel::PRACTICE);
-    assert(m.state[match_state::SUPPLY] == 1);
+    for value in m.state[match_state::SUPPLY..] { assert(value == 0); }
     assert(competition::submit(m, 8, 5, 2, 10, 0, false, 0, 4000) == 0);
     assert(m.room.right.client == 0);
     print("ok practice admission, AI input and exit");
 }
 
-fn supplies() {
-    var w = ecs::World { .. };
-    duel::init(w, 10, 0);
-    ecs::put(w, 0, duel::INPUT, 0, duel::PRACTICE);
-    w.tick = 40;
-    ecs::put(w, 1, duel::POS, 448, 480);
-    ecs::put(w, 2, duel::POS, 512, 480);
-    duel::supply(w);
-    assert(ecs::get(w, 0, duel::SUPPLY).y == 0);
-    w.tick += 1;
-    ecs::put(w, 1, duel::POS, 460, 480);
-    duel::supply(w);
-    assert(ecs::get(w, 0, duel::SUPPLY).y == 1);
-    w.tick += 1;
-    duel::supply(w);
-    assert(ecs::get(w, 1, duel::VITAL).y == 85 && ecs::get(w, 2, duel::VITAL).y == 60);
-    w.tick = 280;
-    ecs::put(w, 2, duel::POS, 310, 385);
-    ecs::put(w, 2, duel::VITAL, duel::MAX_HP - 20, 50);
-    duel::supply(w);
-    assert(ecs::get(w, 2, duel::VITAL).x == duel::MAX_HP - 5);
-    w.tick = 520;
-    ecs::put(w, 1, duel::POS, 650, 480);
-    duel::supply(w);
-    assert(ecs::get(w, 1, duel::BUFF).x == 12);
-    w.tick = 700;
-    duel::supply(w);
-    assert(ecs::get(w, 0, duel::SUPPLY).x == 0);
-    w.tick = 1000;
-    ecs::put(w, 2, duel::POS, 650, 480);
-    ecs::put(w, 1, duel::POS, 460, 480);
-    duel::supply(w);
-    assert(ecs::get(w, 2, duel::VITAL).x == duel::MAX_HP);
-    print("ok supply tie, single claim, effects and expiry");
+// Exercise all three admissions on every map, including the first retired
+// spawn tick. Simulate legacy snapshots with each item under either player.
+fn no_items(stage: i64, bot: bool, dummy: bool) {
+    var m = competition::Match { .. };
+    assert(competition::submit(m, 1, 1, 1, 10, stage, false, 0, 0) == 1);
+    if bot {
+        assert(competition::submit(m, 1, 2, 4, 10, stage, false, 0, 0) == 1);
+        if dummy { assert(competition::submit(m, 1, 3, 6, 10, stage, false, 0, 0) == 1); }
+    } else {
+        assert(competition::submit(m, 2, 1, 3, 20, stage, true, 0, 0) == 2);
+    }
+    assert(competition::submit(m, 1, 4, 0, 10, stage, true, 0, 0) == 1);
+    assert(m.room.arena == stage && m.dummy == dummy);
+    let reserved = match_state::SUPPLY;
+    for value in m.state[reserved..] { assert(value == 0); }
+    for side in 2 {
+        let index = match_state::fighter(side);
+        m.state[index] = if side == 0 { 480 } else { 905 };
+        m.state[index + 1] = 480;
+        m.state[index + 2] = 70;
+    }
+    for i in 41 {
+        if i < 6 {
+            let index = match_state::fighter(i / 3);
+            m.state[reserved] = i % 3 + 1;
+            m.state[reserved + 2] = m.state[index];
+            m.state[reserved + 3] = m.state[index + 1];
+        }
+        assert(competition::advance(m, 2000 + i * 50, simulation));
+        assert(m.state[0] == i + 1);
+        for value in m.state[reserved..] { assert(value == 0); }
+        for side in 2 {
+            let index = match_state::fighter(side);
+            assert(m.state[index + 2] == 70 && m.state[index + 3] == 61 + i / 2);
+            assert(m.state[index + 10] == 0);
+        }
+    }
+    let frame, found = input::lookup(m.history, 25);
+    let expected = if !bot { 0 } else { if dummy { duel::PRACTICE } else { duel::PRACTICE | 256 } };
+    assert(found && frame.right == expected);
+}
+
+fn no_supplies() {
+    for stage in duel::STAGES {
+        no_items(stage, false, false);
+        no_items(stage, true, false);
+        no_items(stage, true, true);
+    }
+    print("ok no drops or pickups in LAN, solo and dummy matches on all six stages");
 }
 
 fn pk_supplies() {
@@ -290,16 +306,19 @@ fn pk_supplies() {
             assert(m.room.epoch == 2 && m.state[0] == 0);
         }
     }
-    // AI controls alone never opt a human match into practice.
+    // Every replay mask ignores the full retired drop schedule.
     var a = app::App { .. };
     var w = ecs::World { .. };
     var r = ecs::World { .. };
     configure(a);
     duel::init(w, 0, 1);
     for keys in [0, 256, duel::PRACTICE, duel::PRACTICE | 256] {
-        w.tick = 39;
-        combat::step(a, w, r, 256, keys);
-        assert((ecs::get(w, 0, duel::SUPPLY).x == 1) == ((keys & duel::PRACTICE) != 0));
+        for start in [39, 279, 519, 759, 999] {
+            w.tick = start;
+            combat::step(a, w, r, 256, keys);
+            assert(ecs::get(w, 0, duel::SUPPLY).x == 0 && ecs::get(w, 0, duel::SUPPLY).y == 0);
+            assert(ecs::get(w, 0, duel::DROP_POS).x == 0 && ecs::get(w, 0, duel::DROP_POS).y == 0);
+        }
     }
     print("ok no PK supplies, even with old drops, rematches and AI controls");
 }
@@ -319,13 +338,15 @@ fn rapid(hero: i64, side: i64, assist: bool) {
         let mask = if assist { 1024 } else { keys[token - 1] };
         assert(competition::submit(m, side + 1, 3 + i, 5, hero, 0, false, mask, 2002 + i) == side + 1);
     }
-    for i in 14 {
+    let base = match_state::fighter(side);
+    // Three heavy beats can take up to 7 ticks each.
+    for i in 22 {
         let now = 2050 + i * 50;
         let rival = 2 - side;
         if i > 0 { assert(competition::submit(m, rival, 3 + i, 0, hero, 0, false, 128, now) == rival); }
         assert(competition::advance(m, now, simulation));
+        if m.state[base + 17] > 0 { break; }
     }
-    let base = match_state::fighter(side);
     assert(m.state[base + 14] == 4 && m.state[base + 17] > 0);
 }
 
@@ -421,15 +442,27 @@ fn buffer() {
         assert(competition::consume(q, state, 0, i + 1, 0) == (if i == 3 { 64 } else { 0 }));
     }
     assert(q.length == 0);
-    state[match_state::FIRST + 9] = 2;
+    state[match_state::FIRST + 9] = 3;
     competition::enqueue(q, 16, 4);
     assert(competition::consume(q, state, 0, 5, 0) == 0 && q.length == 0);
-    state[match_state::FIRST + 9] = 1;
+    state[match_state::FIRST + 9] = 2;
     competition::enqueue(q, 512, 5);
     assert(competition::consume(q, state, 0, 6, 0) == 0 && q.length == 1);
+    state[match_state::FIRST + 9] = 1;
+    assert(competition::consume(q, state, 0, 7, 0) == 0 && q.length == 1);
     state[match_state::FIRST + 9] = 0;
-    assert(competition::consume(q, state, 0, 7, 0) == 512 && q.length == 0);
-    print("ok cooldown and recovery buffer, both dash routes and fifth stage");
+    assert(competition::consume(q, state, 0, 8, 0) == 512 && q.length == 0);
+    // A newer L must not refresh an older J. Expiring just the old
+    // command keeps FIFO order among the remaining live commands.
+    competition::enqueue(q, 16, 8);
+    competition::enqueue(q, 512, 10);
+    competition::enqueue(q, 24, 11);
+    state[match_state::FIRST + 4] = 2;
+    assert(competition::consume(q, state, 0, 12, 0) == 0 && q.length == 3);
+    state[match_state::FIRST + 4] = 1;
+    assert(competition::consume(q, state, 0, 13, 0) == 512 && q.length == 1);
+    assert(competition::consume(q, state, 0, 14, 0) == 24 && q.length == 0);
+    print("ok independent tap expiry, cooldown and recovery buffer, both dash routes and fifth stage");
 }
 
 fn main() {
@@ -440,7 +473,7 @@ fn main() {
         for j in 2 { rapid(i, j, false); rapid(i, j, true); }
     }
     print("ok 160 rapid manual and assisted routes at max range");
-    supplies();
+    no_supplies();
     pk_supplies();
     practice();
     for i in 40 { routes(i); }

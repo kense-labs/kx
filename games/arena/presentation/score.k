@@ -12,7 +12,7 @@ let finish = 8;
 let jump = 9;
 let step = 10;
 let dash = 11;
-let pickup = 12;
+let perfect = 12;
 let result = 13;
 let skill = 14;
 let charge = skill + 10;
@@ -119,6 +119,9 @@ fn effect(id: i64) -> audio::Sound {
                 sample += 0.74 * sin(z * 75.0) * exp(-13.0 * t);
             }
             if id == finish && t > 0.069 { sample += 0.82 * drum(t - 0.069, 89.0, hiss); }
+        } else if id == perfect {
+            sample = (sin(z * 1432.0) + 0.65 * sin(z * 2192.0) + 0.36 * sin(z * 2876.0)) * exp(-14.0 * t);
+            sample += drum(t, 210.0, hiss) * 0.85 + hiss * exp(-55.0 * t);
         } else if id == parry {
             sample = (sin(z * 1060.0) + 0.7 * sin(z * 1728.0) + 0.5 * sin(z * 2590.0)) * exp(-17.0 * t);
             sample += 0.55 * drum(t, 188.0, hiss) + hiss * exp(-77.0 * t);
@@ -126,7 +129,7 @@ fn effect(id: i64) -> audio::Sound {
             let hz = if id == jump { 235.0 + 340.0 * u } else { if id == 6 { 558.0 - 224.0 * u } else { 318.0 - 132.0 * u } };
             sample = (wind * 2.4 + 0.23 * sin(z * hz) + hiss * 0.1) * sin(PI * u) * (1.0 - u);
         } else {
-            let base = if id == 0 { 880.0 } else { if id == pickup { 659.3 } else { 293.7 } };
+            let base = if id == 0 { 880.0 } else { 293.7 };
             sample = (sin(z * base) + sin(z * base * 2.01) * 0.36) * exp(-14.0 * t);
             if u > 0.22 { sample += sin((t - ms[id] * 0.00022) * TAU * base * 1.5) * (1.0 - u); }
             if id == result && u > 0.45 { sample += sin((t - 0.297) * TAU * base * 2.0) * (1.0 - u); }

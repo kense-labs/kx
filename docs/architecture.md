@@ -69,9 +69,17 @@ The [domain](../games/arena/domain) defines officers, moves, movement and damage
 
 [游戏领域层](../games/arena/domain)定义武将、招式、移动和伤害规则。[应用层](../games/arena/application)编排固定步长模拟、输入队列、陪练 AI 与对局状态。[接口层](../games/arena/interfaces)转换按键事件和房间消息。[表现层](../games/arena/presentation)绘制场景与人物并播放声音。[美术资源](../games/arena/assets)、[macOS 打包文件](../games/arena/packaging)和[测试](../games/arena/tests)均归游戏模块管理。
 
-The [room host](../games/arena/bin/arena.k) supplies the [KRun adapter](../games/arena/infrastructure/guest.k) to `competition::advance`. Tests can inject an in-process simulation through the same function parameter. Every 50 ms, the host passes a match snapshot and two input masks to the [battle guest](../games/arena/bin/battle.k). The guest executes movement in `FixedUpdate` and settles hits in `FixedPostUpdate`. The [client](../games/arena/bin/desktop.k) renders the confirmed result. Camera shake and impact flashes run locally.
+The [room host](../games/arena/bin/arena.k) supplies the [KRun adapter](../games/arena/infrastructure/guest.k) to `competition::advance`. Tests can inject an in-process simulation through the same function parameter. Every 50 ms, the host passes a match snapshot and two input masks to the [battle guest](../games/arena/bin/battle.k). The guest executes movement in `FixedUpdate` and settles hits in `FixedPostUpdate`. The [client](../games/arena/bin/desktop.k) renders the confirmed result. Camera shake, impact flashes and [seven elemental effects](../games/arena/presentation/element.k) run locally.
 
-[房间主机](../games/arena/bin/arena.k)向 `competition::advance` 传入 [KRun 适配器](../games/arena/infrastructure/guest.k)，测试可通过同一参数注入进程内模拟。主机以 50 毫秒为一步，将对局快照和双方输入传给[战斗客体](../games/arena/bin/battle.k)。客体在 `FixedUpdate` 更新移动，在 `FixedPostUpdate` 结算命中。[客户端](../games/arena/bin/desktop.k)根据主机确认的结果绘制画面，震屏和受击闪光在本地播放。
+[房间主机](../games/arena/bin/arena.k)向 `competition::advance` 传入 [KRun 适配器](../games/arena/infrastructure/guest.k)，测试可通过同一参数注入进程内模拟。主机以 50 毫秒为一步，将对局快照和双方输入传给[战斗客体](../games/arena/bin/battle.k)。客体在 `FixedUpdate` 更新移动，在 `FixedPostUpdate` 结算命中。[客户端](../games/arena/bin/desktop.k)根据主机确认的结果绘制画面，震屏、受击闪光和[七种元素特效](../games/arena/presentation/element.k)均在本地播放。
+
+The [desktop client](../games/arena/bin/desktop.k) uses eight keys throughout the game. The active screen decides how to interpret W, A, S, D, J, K, L and I. Holding A+D for 400 ms opens the match menu. The [combat input adapter](../games/arena/interfaces/controls.k) recognizes directional sequences relative to the initial facing and pairs J with K or L within 48 ms. It sends the direction with J+K so the [simulation](../games/arena/domain/agility.k) can distinguish a dodge, roll or pounce.
+
+[桌面客户端](../games/arena/bin/desktop.k)按当前界面解释 W、A、S、D、J、K、L、I 八个键。对战时按住 A+D 400 毫秒打开说明菜单。[战斗输入适配器](../games/arena/interfaces/controls.k)以首次输入方向时的朝向识别方向序列，在 48 毫秒内识别 J+K 和 J+L。J+K 会携带方向，[模拟层](../games/arena/domain/agility.k)据此区分闪避、翻滚和扑跃。
+
+Combat timing uses 50 ms steps. A pounce allows an aerial attack after four steps. Pursuit follow-ups land on steps 3–5 after each hit. The first step of a frontal guard with I can earn 12 spirit. A new perfect guard requires a fresh press at least six steps after the previous attempt.
+
+战斗按每步 50 毫秒计时。扑跃 4 步后可接跳攻，追击在每次命中后第 3 至 5 步衔接下一段。按 I 正面起防的第 1 步可精准格挡并获得 12 气。再次尝试需松开重按，两次起防至少相隔 6 步。
 
 ## Multiplayer · 联机
 
@@ -93,6 +101,6 @@ The [session](../engine/domain/session.k) tracks both seats, readiness, battlefi
 
 [会话](../engine/domain/session.k)维护双方席位、准备状态、战场、倒计时和输入序号。房主需等对手入座才能准备。挑战者离开会清除准备状态，房主离开会解散房间。短按保留至采样，持续按键超过 240 毫秒未刷新会清空，席位超过 5 秒未响应会回收。
 
-The game’s compact match snapshot contains the simulation tick, outcome, both fighters’ state and practice pickups. A new match clears input history. The host checks the returned snapshot size and tick before recording inputs and committing the step. The current host stops on a failed guest call. Replay includes the practice control flags so the same deterministic policy can reproduce the opponent’s actions.
+The [match snapshot](../games/arena/application/snapshot.k) stores the simulation tick, outcome, both fighters’ state and each projectile’s origin, direction and age. All modes and maps are item-free. The simulation clears four reserved fields to preserve the packet layout. A new match clears input history. The host checks the returned snapshot size and tick before recording inputs and committing the step. The current host stops on a failed guest call. Replay includes the practice control flags so the same deterministic policy can reproduce the opponent’s actions.
 
-游戏对局快照保存模拟步数、胜负、双方武将状态与练习补给。新比赛会清空输入历史。主机校验返回的快照长度与步数后才记录输入并提交本步。当前实现会在客体调用失败时停止主机。回放保留陪练控制标记，可用同一确定性策略复现对手动作。
+[对局快照](../games/arena/application/snapshot.k)保存模拟步数、胜负、双方武将状态及各自气劲的起点、方向和飞行步数。所有模式和地图均无道具。为兼容原有数据包布局，模拟层将四个预留字段清零。新比赛会清空输入历史。主机校验返回的快照长度与步数后才记录输入并提交本步。当前实现会在客体调用失败时停止主机。回放保留陪练控制标记，可用同一确定性策略复现对手动作。

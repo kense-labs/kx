@@ -1,4 +1,5 @@
 namespace dust;
+import games.arena.domain.agility;
 
 import ui;
 import games.arena.domain.duel;
@@ -110,11 +111,15 @@ fn update(c: ui::Context, a: Track&, map: i64, x: i64, y: i64, dir: i64, mode: i
         if a.fall < 400 && fall >= 400 { emit(a, now, x, y, 0, 5); }
         if a.fall < 550 && fall >= 550 { emit(a, now, x, y, 0, 2); }
     } else if air > 0 {
-        if a.air == 0 && air >= 13 { emit(a, now, x - dir * 19, y, -dir, 3); }
+        if a.air == 0 && (air >= 13 || mode == agility::POUNCE) { emit(a, now, x - dir * 19, y, -dir, 3); }
     } else if landing >= 0 && landing < 80 {
         if landing >= 35 { emit(a, now - landing + 35, x, y, 0, 4); }
     } else if elapsed >= 0 {
-        if mode == 1 || mode == duel::RUN {
+        if mode == agility::ROLL && elapsed < 350 {
+            emit(a, now - elapsed % 100, x - dir * 24, y, -dir, 3);
+        } else if mode == agility::DODGE && elapsed < 60 {
+            emit(a, now - elapsed, x + dir * 22, y, dir, 3);
+        } else if mode == 1 || mode == duel::RUN {
             let running = mode == duel::RUN;
             let interval = if running { 83 } else { 124 };
             let phase = elapsed % interval;

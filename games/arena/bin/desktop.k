@@ -26,10 +26,13 @@ fn main() {
     let argv = args();
     let smoke = argv.len > 1 && argv[1] == "--smoke";
     let alternate = smoke && argv.len > 3 && argv[3] == "--alternate";
+    // Exercise the same packaged client offscreen while a player is active.
+    let offscreen = smoke && argv[argv.len - 1] == "--offscreen";
     let dir = resource_dir();
     assert(chdir(dir));
     assert(setenv("KRUN_KNIX_BIN", str(dir, "knix")));
-    if !gfx::open("三国 · 风云再起", 1440, 1080, gfx::WINDOW_RESIZABLE) { print(gfx::error()); return; }
+    if offscreen { assert(gfx::open_headless(1440, 1080, 0)); }
+    else if !gfx::open("三国 · 风云再起", 1440, 1080, gfx::WINDOW_RESIZABLE) { print(gfx::error()); return; }
     defer gfx::close();
     screen::init();
     sound::init();
@@ -44,6 +47,9 @@ fn main() {
     var cursor: i64 = 0;
     var editing = false;
     var help = false;
+    var auto = false;
+    var menuAt: i64 = -1;
+    var latch = false;
     var failed = false;
     var result_seen = false;
     var next: i64    = 0;
@@ -77,48 +83,62 @@ fn main() {
         let scale32 = scale as! f32;
         screen::ox = (((viewport.x / scale) - 960.0) * 0.5) as! i64;
         screen::oy = (((viewport.y / scale) - 720.0) * 0.5) as! i64;
-        let mouse = gfx::mouse_pos();
-        let mx = (mouse.x / scale32) as! i64 - screen::ox;
-        let my = (mouse.y / scale32) as! i64 - screen::oy;
-        if gfx::key_pressed("F1") { help = !help; }
-        let click = !help && gfx::mouse_pressed(1);
-        let confirm = !help && gfx::key_pressed("Return");
-        if gfx::key_pressed("B") { sound::music = !sound::music; }
-        if gfx::key_pressed("M") { sound::enabled = !sound::enabled; sound::silence(); sound::play(0); }
-        if gfx::key_pressed("F") { let _ = gfx::set_fullscreen(!gfx::fullscreen()); }
-        if gfx::key_pressed("Escape") {
-            if help { help = false; }
-            else if editing { editing = false; }
-            else if client.state.len != 0 { link::disconnect(client); pending.clear(); sound::silence(); tick = -1; }
-            else { break; }
-            failed = false;
+        let inBattle = client.state.len > 0 && client.state[1] == 2;
+        let openMenu = gfx::key_down("A") && gfx::key_down("D");
+        if !openMenu { menuAt = -1; latch = false; }
+        if openMenu && menuAt < 0 { menuAt = now; }
+        let menuBefore = help;
+        if !smoke && !help && !editing && ((inBattle && openMenu && !latch && now - menuAt >= 400) ||
+            (client.state.len == 0 && gfx::key_pressed("L"))) {
+            help = true; latch = true; held = 0; pending.clear(); controls::reset();
         }
-        if client.state.len == 0 && !help {
+        let confirm = !smoke && !menuBefore && !help && gfx::key_pressed("J");
+        if menuBefore {
+            if gfx::key_pressed("J") { help = false; }
+            if gfx::key_pressed("W") { sound::music = !sound::music; }
+            if gfx::key_pressed("S") { sound::enabled = !sound::enabled; sound::silence(); sound::play(0); }
+            if gfx::key_pressed("I") { let _ = gfx::set_fullscreen(!gfx::fullscreen()); }
+            if inBattle && !openMenu && gfx::key_pressed("A") { auto = !auto; help = false; }
+            if inBattle && gfx::key_pressed("L") && client.state[0] == 1 && client.state[client.state.len - 1] > 0 {
+                let _ = link::request(client, 6, 0); help = false; auto = false;
+            }
+        }
+        if !smoke && gfx::key_pressed("K") && (!inBattle || menuBefore) {
+            if editing { editing = false; }
+            else if client.state.len > 0 {
+                link::disconnect(client); pending.clear(); held = 0; controls::reset(); sound::silence();
+                tick = -1; auto = false;
+            } else if !help { break; }
+            help = false; failed = false; continue;
+        }
+        if client.state.len == 0 && !help && !menuBefore {
             var go = false;
             if editing {
-                for e in gfx::events() {
-                    if e.kind != gfx::EVENT_KEY || !e.down { continue; }
-                    if ((e.keycode >= 48 && e.keycode <= 57) || e.keycode == 46) && client.address.len < 15 { client.address.push(e.keycode as u8); }
-                    if e.scancode == gfx::scancode("Backspace") && client.address.len > 0 { client.address.resize(client.address.len - 1, 0); }
+                if gfx::key_pressed("A") && client.address.len > 0 { client.address.resize(client.address.len - 1, 0); }
+                if gfx::key_pressed("D") && client.address.len < 15 { client.address.push(48); }
+                if gfx::key_pressed("W") || gfx::key_pressed("S") {
+                    if client.address.len == 0 { client.address.push(48); }
+                    let at = client.address.len - 1;
+                    let old = if client.address[at] == 46 { 10 } else { (client.address[at] as i64) - 48 };
+                    let n = (old + (if gfx::key_pressed("W") { 1 } else { 10 })) % 11;
+                    client.address[at] = if n == 10 { 46 } else { (n + 48) as u8 };
                 }
-                if gfx::key_pressed("V") {
+                if gfx::key_pressed("L") {
                     client.address.clear();
                     for b in gfx::clipboard() { if ((b >= 48 && b <= 57) || b == 46) && client.address.len < 15 { client.address.push(b); } }
                 }
                 go = confirm && client.address.len > 0;
             } else {
-                if gfx::key_pressed("Up") { cursor = (cursor + 2) % 3; sound::play(0); }
-                if gfx::key_pressed("Down") { cursor = (cursor + 1) % 3; sound::play(0); }
-                let hit = click && mx >= 300 && mx < 660 && my >= 407 && my < 584;
-                if hit { cursor = (my - 407) / 59; }
-                if confirm || hit || (smoke && frame == 6) {
-                    if cursor == 2 { editing = true; client.address.clear(); }
+                if !smoke && gfx::key_pressed("W") { cursor = (cursor + 2) % 3; sound::play(0); }
+                if !smoke && gfx::key_pressed("S") { cursor = (cursor + 1) % 3; sound::play(0); }
+                if confirm || (smoke && frame == 6) {
+                    if cursor == 2 { editing = true; client.address.clear(); client.address.push(48); }
                     else { go = true; }
                 }
             }
             if go {
                 failed = !link::enter(client, cursor != 2, cursor == 0);
-                if !failed { editing = false; next = 0; last = now; result_seen = false; tick = -1; }
+                if !failed { auto = false; editing = false; next = 0; last = now; result_seen = false; tick = -1; }
             }
         }
         if smoke && frame == 12 { assert(link::request(client, 6, 0)); }
@@ -130,33 +150,29 @@ fn main() {
             let phase = client.state[1];
             let slot = client.state[0];
             if slot == 2 { client.arena = client.state[3]; }
-            if gfx::key_pressed("T") && slot == 1 && client.state[client.state.len - 1] > 0 {
-                let _ = link::request(client, 6, 0);
-            }
             if phase == 0 && client.state[8] == 0 { client.ready = false; }
-            if phase == 3 && !result_seen && now - ending >= 620 && (confirm || click) { result_seen = true; client.ready = false; sound::silence(); }
+            if phase == 3 && !result_seen && now - ending >= 620 && confirm { result_seen = true; client.ready = false; sound::silence(); }
             else if (phase == 0 || result_seen) && client.state[8] == 1 {
                 let old = client.choice;
-                if !client.ready && !help {
+                if !smoke && !client.ready && !help {
                     var step: i64 = 0;
-                    if gfx::key_pressed("Left") || gfx::key_pressed("A") { step = -1; }
-                    if gfx::key_pressed("Right") || gfx::key_pressed("D") { step = 1; }
-                    if gfx::key_pressed("Down") || gfx::key_pressed("Up") || gfx::key_pressed("W") || gfx::key_pressed("S") { step = 5; }
+                    if gfx::key_pressed("A") { step = -1; }
+                    if gfx::key_pressed("D") { step = 1; }
+                    if gfx::key_pressed("W") || gfx::key_pressed("S") { step = 5; }
                     client.choice = old / 10 * 10 + (old % 10 + step + 10) % 10;
-                    if gfx::key_pressed("Q") { client.choice = (old + 30) % 40; }
-                    if gfx::key_pressed("E") { client.choice = (old + 10) % 40; }
-                    if click && mx >= 261 && mx < 673 && my < 60 { client.choice = (mx - 261) / 103 * 10 + old % 10; }
-                    if click && mx >= 0 && mx < 960 && my >= 60 && my < 614 { client.choice = old / 10 * 10 + duel::clamp((mx - 19) / 184, 0, 4) + (my - 60) / 277 * 5; }
-                    if slot == 1 && (gfx::key_pressed("Tab") || (click && mx >= 340 && mx < 620 && my >= 614 && my < 680)) { client.arena = (client.arena + 1) % duel::STAGES; }
+                    if gfx::key_pressed("L") { client.choice = (old + 10) % 40; }
+                    if slot == 1 && gfx::key_pressed("I") { client.arena = (client.arena + 1) % duel::STAGES; }
                     if old != client.choice { sound::play(0); next = 0; }
                 }
-                if confirm || (click && mx >= 33 && mx < 253 && my >= 614 && my < 710) || (smoke && frame == 28) {
+                if confirm || (smoke && frame == 28) {
                     client.ready = !client.ready;
                     sound::play(4); next = 0;
                 }
             }
             if phase == 2 {
-                if !smoke {
+                if help || menuBefore { held = 0; pending.clear(); controls::reset(); }
+                else if auto { held = 256; }
+                else if !smoke {
                     let status = match_state::status(slot - 1);
                     controls::input_events(pending, held, now, if client.state[status] == 2 { -1 } else { 1 }, client.state[status + 1] > 0);
                 }
@@ -172,7 +188,7 @@ fn main() {
                         combo_sent = true;
                     } else if finisher { held = 256; }
                 }
-            } else { pending.clear(); held = 0; controls::reset(); }
+            } else { pending.clear(); held = 0; controls::reset(); auto = false; help = false; }
             if client.inflight == 0 && (now >= next || pending.len > 0) {
                 if send(client, pending, held, now) {
                     next = now + (if phase == 2 { 13 } else { 52 });
@@ -206,6 +222,9 @@ fn main() {
                         let n = s[k + 8];
                         let facing = if s[match_state::status(i)] == 1 { 1 } else { -1 };
                         let strike = motion::sample(actors[i], s[k..k + match_state::WIDTH], now, reset, facing);
+                        if s[match_state::status(i) + 1] == duel::BURST_TICKS {
+                            motion::burst(actors[i], if mode == 5 { previous[i * 2] + actors[i].knock } else { pos[i * 2] }, pos[i * 2 + 1], now);
+                        }
                         if !reset && strike && mode == 3 {
                             finishing = s[k + 17] > 0;
                             moveName = n; until = now + 1100;
@@ -222,6 +241,7 @@ fn main() {
                 // Keep the announced move stable after the hit flash expires.
                 screen::battle(s, actors, xy, now, t, shake, if now < until { moveName } else { -1 }, now - ending, finishing);
             }
+            if auto && !help { screen::label(480, 77, "托管", screen::jade); }
             if help {
                 let fighting = s.len > 0 && s[1] == 2;
                 let base = match_state::actor(if fighting && s[0] == 2 { 1 } else { 0 });
@@ -245,7 +265,7 @@ fn main() {
                         assert(heard && sound::played >= 8);
                     }
                     if playStart > 0 { print("render frames ", playFrames, ", gameplay ms ", ending - playStart); }
-                    print("desktop smoke passed, buffered ", if alternate { "J J forward-J L" } else { "J U U L" });
+                    print("desktop smoke passed, buffered ", if alternate { "J J forward-J J+L" } else { "J L L J+L" });
                     break;
                 }
             }

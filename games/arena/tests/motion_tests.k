@@ -1,9 +1,13 @@
+import games.arena.domain.footwork;
+import games.arena.domain.technique;
+import games.arena.domain.spin;
+import games.arena.presentation.sequence;
 import games.arena.application.snapshot;
 import games.arena.presentation.motion;
 import games.arena.presentation.stance;
+import games.arena.presentation.regalia;
 import games.arena.presentation.appearance;
 import games.arena.presentation.stride;
-import games.arena.presentation.flex;
 import games.arena.domain.duel;
 
 fn flow_checks(n: i64) {
@@ -76,7 +80,7 @@ fn numbered_hits(n: i64) {
                 d[6] = action; d[4] = 5; d[14] = confirmed * (step + 1);
                 assert(motion::sample(a, d, t, step == 0));
                 let base = motion::pose(a, n, t + 57);
-                let pose = stride::cel(a, n, 57, base, 118);
+                let pose = stride::cel(a, n, 57, base);
                 assert((seen & (1 << pose)) == 0);
                 seen |= 1 << pose;
                 d[6] = 0; d[4] = 0;
@@ -84,30 +88,108 @@ fn numbered_hits(n: i64) {
             }
         }
     }
-    assert(flex::bend(10, 2, 15, 34, 0, true) < 0 && flex::bend(10, 2, 15, 86, 0, true) > 0);
-    assert(flex::bend(10, 2, 15, 220, 0, true) == 0);
+}
+
+fn transitions(n: i64) {
+    var a = motion::Track { .. };
+    var d: i64[match_state::WIDTH] = [0; match_state::WIDTH];
+    d[2] = duel::MAX_HP; d[8] = n;
+    let _ = motion::sample(a, d, 0, true);
+    for i in 4 {
+        let start = 100 + i * 150;
+        let prior = motion::pose(a, n, start);
+        let old = stride::cel(a, n, start - a.at, prior);
+        d[4] = 3; d[6] = 2; d[14] = i + 1;
+        assert(motion::sample(a, d, start, false));
+        if i > 0 {
+            assert(a.linked && stride::cel(a, n, 0, motion::pose(a, n, start)) == old);
+        }
+        for t in 15 {
+            let pose = stride::cel(a, n, t * 10, motion::pose(a, n, start + t * 10));
+            assert((pose >= 12) == (stride::slot(n) >= 0) && pose < 28);
+        }
+        d[4] = 1;
+        assert(!motion::sample(a, d, start + 100, false));
+    }
+    d[6] = duel::PARRY; d[4] = 0;
+    assert(!motion::sample(a, d, 710, false));
+    assert(a.last == 4 && a.move == 0 && a.parry == 710 && a.hit == 710 && a.loss == 0);
+    d[6] = 4;
+    assert(!motion::sample(a, d, 760, false) && a.parry == 710 && a.hit == 710);
+}
+
+fn elements() {
+    var seen: i64                     = 0;
+    var d:    i64[match_state::WIDTH] = [0; match_state::WIDTH];
+    d[0] = 702; d[1] = 420; d[2] = duel::MAX_HP;
+    for n in 40 {
+        d[8] = n;
+        var a = motion::Track { .. };
+        for mode in [3, technique::LAUNCH, technique::FIRST, technique::SLAM, spin::RELEASE, duel::FORM] {
+            d[6] = mode;
+            assert(motion::sample(a, d, 1000, true, -1));
+            let fx = a.effect;
+            assert(fx.dir == -1 && fx.x == 586 && fx.ground == 560 && fx.at == 1000 + motion::contact(mode));
+            assert(fx.power == (if mode == 3 { 3 } else { if mode == technique::FIRST || mode == technique::LAUNCH { 1 } else { 2 } }));
+            assert(fx.kind >= 0 && fx.kind <= 6);
+            if mode == 3 { seen |= 1 << fx.kind; }
+            d[6] = 0;
+            assert(!motion::sample(a, d, 1040, false) && a.effect.at == fx.at);
+            assert(!motion::sample(a, d, 0, true) && a.effect.power == 0);
+        }
+        for prior in n {
+            var different = false;
+            for j in 4 { if sequence::variant(n, 2, j) != sequence::variant(prior, 2, j) { different = true; } }
+            assert(different);
+        }
+    }
+    assert(seen == 127);
+}
+
+fn fixed_proportions() {
+    for id in 6 {
+        let idle = regalia::placement(id, 0, stride::scaleUnits[id]);
+        assert(idle.dx == 1.0 && idle.dy == 0.0);
+        for k in 16 {
+            let unit = if k < 12 { stride::scaleUnits[id] } else { stride::accentUnits[id] };
+            let axis = regalia::placement(id, k, unit);
+            let endX = axis.x + axis.dx * axis.extent;
+            let endY = axis.y + axis.dy * axis.extent;
+            assert(axis.x >= 0 && axis.y >= 0 && axis.y < 416);
+            assert(endX < 512 && endY >= 0 && endY < 416);
+            let x = (endX - axis.x) * 176 / unit;
+            let y = (endY - axis.y) * 176 / unit;
+            let length = regalia::span[id];
+            let error = x * x + y * y - length * length;
+            assert(error > -0.001 && error < 0.001);
+        }
+    }
 }
 
 fn main() {
+    fixed_proportions();
+    elements();
     contact_time();
     for n in 40 {
         let look = appearance::looks[n];
         assert(stance::column(n, 0) == n % 5 && stance::column(n, -1) + stance::column(n, 1) == 9);
         assert(stance::column(n, stance::facing[n]) == n % 5);
         assert(look.height >= 160 && look.height <= 192 && look.radius >= 80 && look.radius <= 160);
-        assert((look.trail == appearance::LONG) == (flex::bend(n, 2, 2, 34, 0, true) != 0));
         for other in n { assert(look.dress != appearance::looks[other].dress); }
         flow_checks(n);
         numbered_hits(n);
+        transitions(n);
         var a = motion::Track { .. };
         var d: i64[match_state::WIDTH] = [0; match_state::WIDTH];
         d[2] = duel::MAX_HP; d[8] = n;
         assert(!motion::sample(a, d, 0, true));
         assert(motion::pose(a, n, 0) == 0);
-        assert(stance::relaxed(a, 0, 410) && stance::relaxed(a, 500, 310) && !stance::relaxed(a, 500, 270));
+        for t in [0, 500, 5000] {
+            assert(stride::cel(a, n, t - a.at, motion::pose(a, n, t)) == stride::combat(n, 0));
+        }
         d[6] = duel::RUN;
         assert(!motion::sample(a, d, 50, false));
-        assert(!stance::relaxed(a, 500, 400));
+        assert(stride::cel(a, n, 50 - a.at, motion::pose(a, n, 50)) == stride::combat(n, 4));
         assert(motion::pose(a, n, 50) == 4 && motion::pose(a, n, 134) == 5);
         d[6] = 4;
         let _ = motion::sample(a, d, 200, false);
@@ -126,7 +208,7 @@ fn main() {
             assert(!motion::sample(a, d, t + 50, false));
             assert(motion::pose(a, n, t + 60) != start);
             var turns: i64 = 0;
-            for j in 50 {
+            for j in 90 {
                 let time = t + j * 10;
                 let pose = motion::pose(a, n, time);
                 assert(pose >= 0 && pose < 12);
@@ -137,10 +219,10 @@ fn main() {
                 let next = motion::flow(a, n, time + 10);
                 assert(duel::distance(next.lift - f.lift) <= 6 && duel::distance(next.forward - f.forward) <= 5);
             }
-            assert(turns <= 4 && (actions[i] == 3 || turns == 0));
-            let done = motion::flow(a, n, t + 499);
+            assert(turns <= 4 && (actions[i] == 3 || a.form == footwork::CROSS || turns == 0));
+            let done = motion::flow(a, n, t + 899);
             assert(done.forward == 0 && done.lift == 0 && done.trail == 0);
-            assert(motion::pose(a, n, t + 499) == 0);
+            assert(motion::pose(a, n, t + 899) == 0);
         }
         d[6] = 2; d[4] = 3;
         assert(motion::sample(a, d, 4000, false));
@@ -148,7 +230,8 @@ fn main() {
         assert(!motion::sample(a, d, 4100, false));
         d[4] = 3; d[16] = 2;
         assert(motion::sample(a, d, 4150, false));
-        assert(motion::pose(a, n, 4200) == 11);
+        assert(a.series == 1 && a.form == footwork::form(n, 1, false));
+        assert(motion::pose(a, n, 4200) == [3, 11, 2, 10, 6][a.form]);
         d[6] = 5; d[9] = 2; d[0] = 128;
         let _ = motion::sample(a, d, 4220, false);
         assert(motion::pose(a, n, 4220) == 7 && a.move == 0);
@@ -163,5 +246,5 @@ fn main() {
             assert(unique);
         }
     }
-    print("ok 40 animation tracks, four distinct light and heavy contacts, flex recovery, footwork, landings and hit-stop");
+    print("ok 40 animation tracks, four distinct light and heavy contacts, rigid sprite continuity, footwork, landings and hit-stop");
 }

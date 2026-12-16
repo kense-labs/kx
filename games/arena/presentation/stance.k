@@ -4,7 +4,6 @@ import gfx;
 import ui;
 import math;
 import games.arena.presentation.appearance;
-import games.arena.presentation.motion;
 
 // Standing portraits occupy ten slots per faction, exactly like the HUD.
 // Left-facing cels use a mirrored copy, including the trailing cloth.
@@ -19,13 +18,8 @@ fn init() {
     }
 }
 
-fn relaxed(a: const motion::Track&, now: i64, gap: i64) -> bool {
-    if a.last != 0 || a.air > 0 || gap < 298 || now - a.turn < 170 || now - a.landed < 340 { return false; }
-    return now - a.step >= 440 && now - a.at >= motion::duration(a.move) + 230;
-}
-
-// Selection preserves each illustration's original gaze. In a duel
-// the same cell is mirrored only if the actor turns the other way.
+// Selection preserves the original gaze. In combat, idle and attack
+// use a single atlas regardless of the distance between players.
 let facing: i64[40] = [
     1, -1, 1, -1, -1, 1, 1, -1, 1, -1,
     1, -1, 1, -1, 1, 1, -1, 1, -1, 1,
@@ -43,6 +37,6 @@ fn draw(c: ui::Context, n: i64, x: i64, foot: i64, h: i64, dir: i64, now: i64) {
     let rect = ui::rect(col * 384, n % 10 / 5 * 416, 384, 416);
     let image = ui::subimage_id(sheets[n / 10].id, 3840, 832, rect);
     let w = h * 384 / 340;
-    let height = h * 416 / 340 + breath;
-    ui::draw_image(c, ui::rect(x - w / 2, foot - height + 4 * h / 340, w, height), image, ui::rgb(255, 255, 255));
+    let height = h * 416 / 340;
+    ui::draw_image(c, ui::rect(x - w / 2 + breath, foot - height + 4 * h / 340, w, height), image, ui::rgb(255, 255, 255));
 }

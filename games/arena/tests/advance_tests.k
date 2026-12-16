@@ -6,6 +6,8 @@ import games.arena.application.competition;
 import games.arena.application.snapshot;
 import games.arena.domain.duel;
 import games.arena.domain.advance;
+import games.arena.domain.agility;
+import games.arena.domain.projectile;
 import games.arena.interfaces.wire;
 
 fn simulate(state: const i64[:], frame: input::Frame, result: i64[>..]&) -> bool {
@@ -77,7 +79,7 @@ fn rush(hero: i64, side: i64, attack: i64, blocking: bool) {
 }
 
 // Release all buttons after the first frame. The pending contact must
-// survive world restoration with the original J/U route and no extra tap.
+// survive world restoration with the original J/L route and no extra tap.
 fn running_attack(side: i64, attack: i64, gap: i64, contact: i64, blocking: bool) {
     var m = competition::Match { .. };
     let hero = if attack == 16 { 2 } else { 6 };
@@ -99,7 +101,12 @@ fn running_attack(side: i64, attack: i64, gap: i64, contact: i64, blocking: bool
         tick(m);
         let frame, ok = input::lookup(m.history, m.room.tick);
         assert(ok && (if side == 0 { frame.left } else { frame.right }) == (if i == 0 { rush } else { 0 }));
-        let travel = (m.state[a] - x) * dir;
+        // The slide advances before the perfect guard rebounds the
+        // attacker. Verify both contacts instead of assuming a net advance.
+        let rebound = blocking && i == contact;
+        let net = (m.state[a] - x) * dir;
+        let travel = net + (if rebound { duel::PARRY_PUSH } else { 0 });
+        if rebound { assert(net == [60, 24, 16][i] - duel::PARRY_PUSH); }
         assert(travel >= 0 && (m.state[b] - m.state[a]) * dir >= 64);
         if i == 0 { assert(travel == 60); }
         else if travel > 0 { assert(!resting && travel < prior); }
@@ -108,10 +115,11 @@ fn running_attack(side: i64, attack: i64, gap: i64, contact: i64, blocking: bool
         if i < 2 && i < contact { assert(m.state[a + 6] == duel::SLIDE); }
         if i == contact {
             assert(m.state[a + 6] == duel::RUSH);
+            if blocking { assert(m.state[b + 6] == duel::PARRY); }
             assert(m.state[a + 16] == (if blocking { 0 } else { 1 }));
             assert(m.state[a + 14] == (if blocking { 0 } else { 1 }));
         }
-        let damage = if blocking { 1 } else { if attack == 16 { 10 } else { 14 } };
+        let damage = if blocking { 0 } else { if attack == 16 { 10 } else { 14 } };
         assert(m.state[b + 2] == duel::MAX_HP - (if i >= contact { damage } else { 0 }));
         if !blocking && i <= 2 { assert(travel > 0); }
     }
@@ -127,7 +135,8 @@ fn slide_route(side: i64, attack: i64) {
     m.state[a] = m.state[b] + (if side == 0 { -228 } else { 228 });
     send(m, side, duel::DASH | attack | (if side == 0 { 2 } else { 1 }));
     for i in 3 { send(m, side, 1024); }
-    for i in 19 {
+    // Two slide ticks, the opener, and up to two 7-tick standing heavies.
+    for i in 21 {
         // A late opener still lets the other player guard as soon as the
         // attacker misses a route window.
         if i > 2 { send(m, 1 - side, 128, 0); }
@@ -208,10 +217,10 @@ fn interrupt(blocking: bool) {
     if blocking { send(m, 0, 128, 0); }
     send(m, 1, 16);
     tick(m);
-    assert(m.state[a + 6] == (if blocking { 4 } else { 5 }));
-    if blocking { assert(m.state[a] == x - 6); }
+    assert(m.state[a + 6] == (if blocking { duel::PARRY } else { 5 }));
+    if blocking { assert(m.state[a] == x); }
     else { assert(m.state[a] > x && m.state[b] - m.state[a] >= 64); }
-    assert(m.state[a + 2] == duel::MAX_HP - (if blocking { 1 } else { 7 }));
+    assert(m.state[a + 2] == duel::MAX_HP - (if blocking { 0 } else { 7 }));
     send(m, 0, 0, 0);
     for i in 6 { tick(m); }
     assert(m.first.length == 0 && m.state[a + 6] == 0 && m.state[b + 2] == duel::MAX_HP);
@@ -227,6 +236,11 @@ fn limits() {
     assert(competition::submit(m, 1, 3, 0, 6, 0, false, e, 2001) == -1);
     for bits in [3, 4, 8, 16, 128, duel::DASH, duel::SUPER] {
         assert(competition::submit(m, 1, 3, 5, 6, 0, false, e | bits, 2001) == -1);
+    }
+    let evade = agility::BUTTON;
+    assert(competition::submit(m, 1, 3, 0, 6, 0, false, evade, 2001) == -1);
+    for bits in [3, 5, 6, 8, 16, 32, 128, duel::DASH, e, projectile::BUTTON] {
+        assert(competition::submit(m, 1, 3, 5, 6, 0, false, evade | bits, 2001) == -1);
     }
     let a = match_state::fighter(0);
     let b = match_state::fighter(1);
@@ -251,16 +265,134 @@ fn limits() {
     assert(m.state[a + 7] > 0 && !advance::active(m.state[a + 6]));
 }
 
+fn movement(hero: i64, side: i64, direction: i64) {
+    var m = competition::Match { .. };
+    start(m, hero);
+    let a = match_state::fighter(side);
+    let sign = if side == 0 { 1 } else { -1 };
+    let status = match_state::extra(side);
+    let start_x = m.state[a];
+    let mask = agility::BUTTON | direction;
+    let mode = if direction == 0 { agility::DODGE } else if direction == 4 { agility::POUNCE } else { agility::ROLL };
+    let duration = agility::ticks(mode);
+    let airborne = mode == agility::POUNCE;
+    let face = if direction == 1 { 2 } else { 1 };
+    // Start turned away. A dodge or pounce must face the rival, whereas
+    // a roll must obey the chosen direction until the last recovery tick.
+    m.state[status] = 2 - side;
+    for i in 3 { send(m, side, mask); }
+    assert(m.first.length + m.second.length == 1);
+    for i in duration {
+        if i > 0 { send(m, side, mask); }
+        tick(m);
+        let frame, ok = input::lookup(m.history, m.room.tick);
+        assert(ok && (if side == 0 { frame.left } else { frame.right }) == (if i == 0 { mask } else { 0 }));
+        assert(m.state[a + 6] == mode && m.state[a + 1] == 420);
+        assert(m.state[a + 7] == (if airborne { 12 - i } else { 0 }));
+        assert(m.state[a + 4] == (if airborne { max(0, 4 - i) } else { duration - i }));
+        assert(m.state[status] == (if mode == agility::ROLL && i < duration - 1 { face } else { side + 1 }));
+        assert(m.state[status + 2] == 0 && m.state[status + 3] == 0);
+    }
+    let travel = if direction == 0 { -36 * sign } else if airborne { 130 * sign } else if direction == 1 { -142 } else { 142 };
+    assert(m.state[a] == start_x + travel);
+    tick(m);
+    assert(m.state[a + 6] == 0 && m.state[a + 7] == 0 && m.state[a] == start_x + travel);
+}
+
+fn leap_strike(hero: i64, side: i64, attack: i64) {
+    var m = competition::Match { .. };
+    start(m, hero);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    m.state[a] = m.state[b] + (if side == 0 { -250 } else { 250 });
+    send(m, side, agility::BUTTON | 4);
+    send(m, side, attack);
+    for i in agility::STARTUP {
+        tick(m);
+        assert(m.state[a + 6] == agility::POUNCE && m.state[b + 2] == duel::MAX_HP);
+    }
+    tick(m);
+    assert(m.state[a + 6] == duel::AIR_STRIKE && m.state[a + 7] == 8 && m.state[a + 14] == 1);
+    let hp = duel::MAX_HP - (if attack == 16 { 9 } else { 13 });
+    assert(m.state[b + 2] == hp && m.first.length + m.second.length == 0);
+    for i in 8 { tick(m); assert(m.state[b + 2] == hp); }
+    assert(m.state[a + 7] == 0);
+}
+
+fn evade_window(side: i64, direction: i64, moment: i64, safe: bool) {
+    var m = competition::Match { .. };
+    start(m, 10);
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    m.state[a] = m.state[b] + (if side == 0 { -78 } else { 78 });
+    send(m, side, agility::BUTTON | direction);
+    for i in moment { tick(m); }
+    send(m, 1 - side, 16);
+    tick(m);
+    assert(m.state[a + 2] == duel::MAX_HP - (if safe { 0 } else { 7 }));
+    assert((m.state[a + 6] == 5) == !safe);
+    assert(m.state[b + 14] == (if safe { 0 } else { 1 }));
+}
+
+fn corners_and_flight(side: i64) {
+    let a = match_state::fighter(side);
+    let b = match_state::fighter(1 - side);
+    let toward = 2 - side;
+    let corner = if side == 0 { 55 } else { 905 };
+    for direction in [0, side + 1] {
+        var m = competition::Match { .. };
+        start(m, 12);
+        m.state[a] = corner;
+        send(m, side, agility::BUTTON | direction);
+        for i in 9 { tick(m); assert(m.state[a] == corner); }
+    }
+    // At a fixed gap a travelling attack normally connects on tick two.
+    // Rolling into a stationary rival cannot clip through their body.
+    for roll in 2 {
+        var m = competition::Match { .. };
+        start(m, 10);
+        m.state[a] = m.state[b] + (if side == 0 { -72 } else { 72 });
+        if roll == 1 { send(m, side, agility::BUTTON | toward); }
+        send(m, 1 - side, projectile::BUTTON);
+        for i in 9 {
+            tick(m);
+            assert(duel::distance(m.state[b] - m.state[a]) >= 72);
+        }
+        assert(m.state[a + 2] == duel::MAX_HP - (if roll == 1 { 0 } else { projectile::damage(10) }));
+    }
+}
+
+fn opposing_moves() {
+    for first in [2, 4] {
+        for second in [1, 4] {
+            var m = competition::Match { .. };
+            start(m, 10);
+            let a = match_state::fighter(0);
+            let b = match_state::fighter(1);
+            m.state[a] = m.state[b] - 164;
+            send(m, 0, agility::BUTTON | first);
+            send(m, 1, agility::BUTTON | second);
+            for i in 13 { tick(m); assert(m.state[b] - m.state[a] >= 64); }
+        }
+    }
+}
+
 fn main() {
     for hero in 40 {
         for side in 2 {
+            for direction in [0, 1, 2, 4] { movement(hero, side, direction); }
             for key in [16, 512] {
+                leap_strike(hero, side, key);
                 rush(hero, side, key, false);
                 rush(hero, side, key, true);
             }
         }
     }
     for side in 2 {
+        corners_and_flight(side);
+        for moment in 6 { evade_window(side, 0, moment, moment < 2); }
+        for moment in 8 { evade_window(side, 2 - side, moment, moment < 3); }
+        for moment in 12 { evade_window(side, 4, moment, moment >= 1 && moment <= 8); }
         steering(side);
         for key in [16, 512] {
             single(side, key);
@@ -273,6 +405,8 @@ fn main() {
             running_attack(side, key, 246, 10, false);
         }
     }
+    opposing_moves();
+    print("ok 40 officers, dodge and roll windows, wall stops, projectile evasion, pounce, airborne J/L and landing");
     slide_interrupted();
     interrupt(true);
     interrupt(false);
