@@ -19,9 +19,11 @@ make engine-test
 make arena
 ```
 
-1. On the host, open [localhost:8765](http://127.0.0.1:8765/). On the second device, open the LAN URL printed by the host. Use the same trusted network.
-2. The first two clients get P1 and P2. Choose a faction and officer. P1 selects Tiger Gate, Guandu, Changban or Red Cliffs. Both players press **准备出战** (Ready).
+1. On the host, open [localhost:8765](http://127.0.0.1:8765/). Select **创建游戏** (Create) to claim P1. Copy the address from the [waiting room](docs/room.jpg) and share it with your opponent on the same trusted LAN.
+2. Open that address on the second device and select **加入游戏** (Join) to claim P2. Choose a faction and officer. P1 selects Tiger Gate, Guandu, Changban or Red Cliffs. Both players press **准备出战** (Ready).
 3. Win by reducing your opponent's health to zero or leading on health after 60 simulation seconds. Equal health at timeout or simultaneous knockouts produce a draw. Choose **返回选将** to select again. Stop the host with Ctrl+C.
+
+Each server hosts one room. Opening the [title screen](docs/title.jpg) leaves both seats untouched. Select **观看对战** to watch a match in progress. After a five-second disconnect or an explicit exit, P2 leaves P1 waiting and P1 closes the room for both players.
 
 The game interface is in Simplified Chinese. The main selection screen shows damage, range, spirit cost and cooldown. Each officer has a distinct special and a four-input combo. See the [roster, sources and move list](docs/officers.md). On an unblocked special, Wei gains armor, Shu heals, Wu drains spirit and the coalition gains speed.
 

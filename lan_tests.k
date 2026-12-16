@@ -34,11 +34,15 @@ fn exercise(port: i32) -> bool {
         sleep_ms(30);
     }
     if !starts(a, "[1,0,0,2,") { return false; }
-    if !exchange(port, "22,1,1,14,0,1,0", b) || !starts(b, "[2,1,1,2,") { return false; }
+    if !exchange(port, "22,1,1,14,0,1,0", b) || !starts(b, "[0,0,0,2,") { return false; }
+    b.clear();
+    if !exchange(port, "22,2,3,14,0,1,0", b) || !starts(b, "[2,0,0,2,") { return false; }
+    a.clear();
+    if !exchange(port, "11,2,0,3,2,1,0", a) || !starts(a, "[1,1,1,2,") { return false; }
     var spectator: u8[>..] = [];
     if !exchange(port, "33,1,1,20,1,1,255", spectator) || !starts(spectator, "[0,1,1,2,") { return false; }
     let start = clock_ns();
-    var seq: i64 = 1;
+    var seq: i64 = 2;
     var played = false;
     while clock_ns() - start < 25000000000 {
         sleep_ms(60);

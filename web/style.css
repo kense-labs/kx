@@ -96,3 +96,66 @@ kbd.next{background:#9d341e;border-color:#ffdf94}kbd.done{background:#1e685a;col
 @media(max-width:760px){#stats{gap:3px 8px}#stats span{white-space:nowrap}#hero{height:195px}.pick[data-seats]:not([data-seats=""]):before{font-size:10px}#hud .icon{width:7cqw;height:7cqw}.profile p{margin-bottom:3px}}
 
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Cabinet title, waiting room and selection */
+#gate,#lobby,#arena{border:2px solid #966036;outline:1px solid #ffdb8e;outline-offset:-6px;box-shadow:0 14px 36px #0009}
+#gate{min-height:490px;aspect-ratio:16/9;isolation:isolate;position:relative;overflow:hidden;display:grid;place-items:center;text-align:center;background:linear-gradient(#17090766,#21090026 48%,#0c0306de),url(/stages.jpg) right bottom/200% 200%;container-type:inline-size}
+#gate:after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0001 0 1px,transparent 1px 4px);box-shadow:inset 0 0 70px #120501}
+#gate canvas{position:absolute;bottom:4%;height:80%;z-index:-1;filter:drop-shadow(0 9px 9px #130606)}
+#west{left:-4%}#east{right:0;transform:scaleX(-1)}
+.banner{text-shadow:0 2px 6px black;width:100%;font-weight:900}
+.seal{display:inline-block;border:3px double #ffdda1;color:#fff4c5;background:#a11c0a;transform:rotate(-6deg);font-size:clamp(22px,3cqw,40px);padding:0 .36em;box-shadow:0 4px 1px #380900}
+.logo{font:1000 clamp(58px,9.6cqw,115px)/1.42 "STKaiti","Kaiti SC",serif;letter-spacing:.04em;transform:skew(-9deg) rotate(-4deg);color:transparent;background:linear-gradient(#ffffda 26%,#ffca53 52%,#bc340b 76%);background-clip:text;-webkit-text-stroke:1px #ffe6a5;text-shadow:none;filter:drop-shadow(2px 4px #640f05) drop-shadow(0 5px 3px #120300)}
+.strap{color:#ffda93;font-size:clamp(16px,2cqw,23px);margin:1% auto 3%;background:linear-gradient(90deg,transparent 24%,#230906df 46% 54%,transparent 76%);line-height:2}
+#title button,#waiting strong{display:block;margin:10px auto;font-size:clamp(19px,2.4cqw,30px);font-weight:900;letter-spacing:.14em;padding:.24em 1.7em;color:#ffebac;background:linear-gradient(90deg,transparent,#681305 13%,#b62a0d,#681305 87%,transparent);border:solid #f2b954;border-width:1px 0;text-shadow:0 2px #270200}
+#title button:enabled:before{content:'▶';position:absolute;margin-left:-1.25em;color:#fff89e}
+#title button:enabled:hover,#ready:hover,#again:hover{color:white;filter:brightness(1.25)}
+#title button:disabled{filter:grayscale(1);opacity:.68}
+#status,#waiting p{color:#ffebce;letter-spacing:.05em;margin:1em auto 0}
+#waiting{margin:auto;background:linear-gradient(90deg,transparent,#10090aeb 10% 90%,transparent);width:min(560px,99%);padding:2px 4% 20px}
+#waiting strong{font-size:clamp(16px,2cqw,22px);padding:.32em 0}
+#waiting span{color:white}
+#address,#copy{font:bold 16px/2.4 Georgia,serif;padding:0 6px;border:1px solid #f6be72;margin-top:1em;color:#ffe8ba;background:#270e07}
+#address{width:68%;max-width:270px;user-select:text;text-align:center}
+#copy{background:#882717}
+#lobby{grid-template-columns:25% 1fr 25%;gap:1.5%;padding:1.4%;background:linear-gradient(#150d08bd,#1c0c07ed),url(/stages.jpg) left top/200% 200%}
+#lobby.right #hero{order:2}#lobby.right article{order:1}
+#hero,#rival{position:relative;overflow:hidden;border:1px solid #bd884c;background:#0d0a09}
+#rival:after{content:"";position:absolute;inset:7px;border:1px solid #ffde9f55;pointer-events:none}
+#art,#enemyArt{position:absolute;inset:0 0 auto;height:61%;background-repeat:no-repeat}
+.shade{background:linear-gradient(transparent 30%,#10090766 42%,#100907 61%,#211008)}
+#lobby .profile{padding:6%;height:55%;display:flex;flex-direction:column;justify-content:center}
+#lobby h2{margin:0;color:#fff2c9;text-shadow:0 3px #802618;font-size:clamp(30px,3.3vw,48px)}
+#bio,#enemyBio{color:#f2d6ae;font-size:14px;line-height:1.6;margin-bottom:10px}
+#lobby .profile p,#stats,#route,#enemyRoute{font-size:13px;margin:5px 0}
+#enemyRoute{margin-bottom:10px}
+#stats{gap:7px}#stats b{font-size:13px}
+.seat,.seat.me{background:linear-gradient(110deg,#123651,#100b0a);border-color:#5fa2bc;padding:7px;font-weight:900}
+.seat+.seat{background:linear-gradient(250deg,#8d2312,#100b0a);border-color:#cd6845}
+.seat b{color:#89efff}.seat+.seat b{color:#ffb179}
+#sides{position:relative}
+#sides:after{content:'VS';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-9deg);font:italic 900 28px Georgia;color:#ffda73;text-shadow:0 3px #6c1005,0 0 6px black}
+#sides,nav,#maps,#roster{gap:7px}
+#sides{margin-bottom:12px;gap:38px}
+nav button,.map,.pick,#leave{background:#241611;border-color:#865938}
+nav .active,#ready,#again{background:linear-gradient(#be461e,#741105);border:1px solid #f8c271;color:#ffe9a6;text-shadow:0 2px #471907}
+#ready{padding:10px 14px}#hint{font-size:12px}
+#callout{font-style:italic;text-shadow:0 4px #8e1b04,0 7px 8px black}
+@media(min-width:761px) and (max-width:1000px){
+  #lobby{grid-template-columns:29% 1fr}#rival{display:none}
+}
+@media(max-width:760px){
+  #gate{aspect-ratio:auto;min-height:min(76svh,620px)}
+  #gate canvas{height:min(50%,72vw);bottom:21%}#west{left:-26%}#east{right:-17%}
+  #title{margin-top:110px}#status,#waiting p{font-size:13px}#address,#copy{font-size:13px}
+  #rival{display:none}#lobby{padding:10px}#lobby.right #hero{order:0}
+  #hero{height:195px}#art{height:100%;width:38%}
+  #hero .shade{background:linear-gradient(90deg,transparent 26%,#140b07 39%,#24130c)}
+  #lobby .profile{height:100%;padding:2% 1%;width:62%}
+  #lobby .profile p,#stats,#stats b,#route,#bio{font-size:10px;margin:2px 0;line-height:1.4}
+  #lobby h2{font-size:23px}.seat,.seat.me{padding:5px}
+  #ready{font-size:14px;padding:7px}#hint{font-size:10px}
+}
+.cut{position:absolute;top:24%;width:15%;aspect-ratio:1.26;display:grid;align-items:end;text-align:center;font:bold 2cqw serif;color:#ffdf88;text-shadow:0 2px 3px black,0 0 6px #230400;border-block:2px solid #ebb765;box-shadow:inset 0 -2.4cqw 1.5cqw #180904bb;pointer-events:none}
+#rightCut{right:0;clip-path:polygon(14% 0,100% 0,100% 100%,0 100%)}
+#leftCut{left:0;clip-path:polygon(0 0,100% 0,86% 100%,0 100%)}

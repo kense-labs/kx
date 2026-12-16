@@ -47,6 +47,10 @@ The spatial system propagates translation through parent links. Axis sweeps reso
 
 ## Multiplayer · 联机
 
+The host exposes its advertised LAN URL as plain text at `/room`. The third field of each sync packet selects the operation. 0 polls or updates, 1 creates an empty room as P1, 2 leaves and 3 joins as P2. P1 cannot ready alone. P2 departure clears readiness. P1 departure closes both seats.
+
+主机通过 `/room` 返回供分享的局域网地址。同步包第三项为操作码，0 查询或更新，1 创建房间成为房主，2 退出，3 加入房间成为挑战者。房主不能独自准备。挑战者离开会清除准备状态，房主离开释放双方席位。
+
 The room owns two seats, readiness, arena selection, a countdown and a monotonic input sequence per seat. Short taps survive until sampled. Input expires after 240 ms and an unresponsive seat is released after 5 s. A new match clears history. A failed kernel call never commits a partial frame. Current hosts stop on kernel failure.
 
 房间维护双方席位、准备状态、战场、倒计时和各自递增的输入序号。短按会暂存至下一次采样。输入超过 240 毫秒未刷新会清空，席位超过 5 秒未响应会回收。开始新比赛时清空历史。客体调用失败不会提交半帧状态，当前主机会停止运行。

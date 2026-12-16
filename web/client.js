@@ -1,8 +1,8 @@
 // Browser adapter: forward buttons, display the authoritative KRun snapshot.
 const $ = id => document.getElementById(id)
-const factions = ['魏','蜀','吴','群雄'], files = ['wei','shu','wu','qun']
+const factions = ['魏','蜀','吴','群雄']
 const maps = ['虎牢关','官渡','长坂坡','赤壁']
-const names=[],skills=[],extras=[3,7,13,17,20,23,27,33,37]
+const names=[],skills=[]
 const endings=['追伤','震慑','回血','护甲','削气','减速','击退','封技']
 function combo(n,progress=0){
   const route=String(skillsData[n][5])+'5'
@@ -15,7 +15,7 @@ const effects = ['震慑 0.45 秒','突进 105，击退 70','击穿防御','远�
 const bonuses = ['获得 9 点护甲','回复 7 点体力','削减对方 18 点气','加速 2 秒']
 const faction = id => Math.floor(id/10)
 const pos = i => (i%2)*100+'% '+Math.floor(i/2)*100+'%'
-let choice=0, arena=0, slot=0, ready=false, op=1, seq=0, phase=-1, exiting=false
+let choice=0, arena=0, slot=0, ready=false, op=0, seq=0, phase=-1, watching=false
 let held=0, taps=0, skillsData, lastEpoch=-1, seen=false, lastTick=-1
 let sound
 function cue(freq,end,length){
@@ -37,21 +37,62 @@ function enableSound(){
 document.addEventListener('pointerdown',enableSound)
 document.addEventListener('keydown',enableSound)
 const id=crypto.getRandomValues(new Uint32Array(1))[0]+1
+const profiles=[
+  ["孟德", "官渡袭乌巢，善断战机，以威势震慑敌阵。", 16], // 曹操
+  ["子桓", "自述好驰射，取其好胜，以快步突进抢先。", 17], // 曹丕
+  ["文远", "合肥率敢死之士出击，迎面破防，震慑敌军。", 18], // 张辽
+  ["儁乂", "善处营阵、料地形，远袭牵制敌步。", 19], // 张郃
+  ["元让", "伤左目仍领军，亲率军民兴修水利，震慑稳阵。", 0], // 夏侯惇
+  ["奉孝", "力主轻兵疾进，善料敌情，封住对方后手。", 1], // 郭嘉
+  ["仲康", "体貌雄毅，谨慎宿卫，近身强力击退。", 2], // 许褚
+  ["公明", "治军严整，解樊城之围，切入敌侧制胜。", 20], // 徐晃
+  ["战法·忠卫", "宛城当门拒敌，忠勇死战，负伤后威力更强。", 21], // 典韦
+  ["子孝", "江陵亲出救围，危急之时愈战愈勇。", 3], // 曹仁
+  ["子龙", "长坂护幼主脱险，突入敌后，再击退追兵。", 22], // 赵云
+  ["伯约", "据险守剑阁，临机拦截跃进之敌。", 23], // 姜维
+  ["云长", "美须髯，白马直入敌阵，破防后追加重击。", 4], // 关羽
+  ["文长", "镇守汉中，性矜高，出奇兵切入侧翼。", 24], // 魏延
+  ["汉升", "定军山推锋必进，突进击退，迟滞敌军。", 25], // 黄忠
+  ["孔明", "治军严明，推演八阵，以封技限制敌手。", 7], // 诸葛亮
+  ["益德", "当阳据水断桥，瞋目横喝，震慑追兵。", 6], // 张飞
+  ["孟起", "潼关率骑出战，取其骁勇，疾冲追击。", 26], // 马超
+  ["战法·追击", "奉命追斩魏延，纵深追击，封住退路。", 27], // 马岱
+  ["玄德", "宽厚得众，屡败复起，逆境中恢复体力。", 5], // 刘备
+  ["文台", "常著赤罽帻，勇挚刚毅，先声夺人。", 28], // 孙坚
+  ["伯言", "夷陵持重待机，火攻连营，覆盖纵深。", 11], // 陆逊
+  ["兴霸", "少时好锦，敢以少袭众，绕侧骤击。", 29], // 甘宁
+  ["子义", "美须髯，善射，远袭截住敌步。", 30], // 太史慈
+  ["公覆", "赤壁献诈降火攻之策，纵深覆盖连船。", 31], // 黄盖
+  ["公瑾", "长壮有姿貌，雅量高致，截断敌方攻势。", 8], // 周瑜
+  ["幼平", "屡受创仍奋身护主，近身击退后回血。", 9], // 周泰
+  ["公绩", "合肥突围护主，迅速切入，打断追袭。", 32], // 凌统
+  ["子明", "白衣潜行袭取荆州，出敌不意破开防守。", 33], // 吕蒙
+  ["伯符", "美姿颜，好笑语，勇于争先，凌空截击。", 10], // 孙策
+  ["奉先", "便弓马，随袁绍突张燕军，疾驰追击。", 15], // 吕布
+  ["本初", "有威容，合并四州，以大阵覆盖纵深。", 12], // 袁绍
+  ["战法·陷阵", "清白有威严，所领号陷阵营，专破坚阵。", 34], // 高顺
+  ["战法·奇袭", "宛城降而复袭，突然近身，封锁反击。", 35], // 张绣
+  ["文约", "久据凉州，周旋诸军，远程牵制。", 36], // 韩遂
+  ["公台", "下邳献分兵之策，封技削气，困敌于阵。", 37], // 陈宫
+  ["仲颖", "性情暴烈，胁迫朝廷，震慑并迟滞敌手。", 13], // 董卓
+  ["伯珪", "好乘白马，常身先冲突，连续突进。", 38], // 公孙瓒
+  ["寿成", "久历西州征战，以骑阵截击，护甲稳势。", 39], // 马腾
+  ["公路", "据淮南僭号，势穷孤注，低体力时伤害提高。", 14], // 袁术
+]
 function portrait(el,n){
-  const f=faction(n), extra=extras.indexOf(n), i=extra>=0?extra:n%10-1
-  el.style.backgroundImage='url(/'+(extra>=0?'extra':i<0?'heroes':files[f])+'.jpg)'
-  const width=el.clientWidth||100, height=el.clientHeight||100
-  const ratio=i<0?0.375:1
-  const w=Math.max(width,height*ratio), h=w/ratio
-  const x=i<0?f:i%3, y=i<0?0:Math.floor(i/3)
-  el.style.backgroundSize=w*(i<0?4:3)+'px '+h*(i<0?1:3)+'px'
-  el.style.backgroundPosition=(-x*w+(width-w)*.5)+'px '+(-y*h+(height-h)*(i<0?.28:.4))+'px'
+  const tile=profiles[n][2], cols=tile<16?4:6, i=tile<16?tile:tile-16
+  const width=el.clientWidth,height=el.clientHeight
+  const size=Math.max(width,height)*1.02
+  el.style.backgroundImage='url(/portraits-'+(cols===4?'a':'b')+'.jpg)'
+  el.style.backgroundSize=size*cols+'px '+size*4+'px'
+  el.style.backgroundPosition=(-(i%cols)*size+(width-size)*.5)+'px '+(-Math.floor(i/cols)*size+(height-size)*.36)+'px'
 }
 function select(n){
   if(choice!==n)cue(520,820,.08)
   choice=n
   const f=faction(n), i=n%10
-  $('number').textContent=factions[f]+'　 /　武将 '+String(n+1).padStart(2,'0')
+  $('number').textContent=(slot||1)+'P　◆　'+factions[f]+'　/　'+profiles[n][0]
+  $('bio').textContent=profiles[n][1]
   $('name').textContent=names[n]
   const [reach,damage,cost,cd,style,,finish,power,,,finisher]=skillsData[n]
   $('move').textContent=skills[n]+'　·　'+finisher
@@ -89,8 +130,26 @@ function menu(){
     b.firstChild.style.backgroundPosition=pos(i)
   })
   select(0);mapSelect(0)
-  $('ready').onclick=()=>{if(slot)ready=!ready;else{exiting=false;op=1}}
-  $('leave').onclick=()=>{ready=false;exiting=true;op=2;resetInput()}
+  $('create').onclick=()=>{choice=0;arena=0;op=1}
+  $('join').onclick=()=>{choice=10;op=3}
+  $('watch').onclick=()=>{watching=true;lastTick=-1}
+  $('ready').onclick=()=>{if(slot)ready=!ready}
+  $('copy').onclick=async()=>{
+    $('address').select()
+    try{await navigator.clipboard.writeText($('address').value)}
+    catch{if(!document.execCommand('copy')){$('copy').textContent='请手动复制';return}}
+    $('copy').textContent='已复制'
+    setTimeout(()=>$('copy').textContent='复制地址',1800)
+  }
+  fetch('/room').then(r=>r.text()).then(url=>$('address').value=url)
+  for(const [id,role] of [['west','veteran'],['east','rider']]){
+    art[role].decode().then(()=>{
+      const canvas=$(id),rect=sheets[role][0]
+      canvas.width=rect[2];canvas.height=rect[3]
+      canvas.getContext('2d').drawImage(art[role],...rect,0,0,rect[2],rect[3])
+    })
+  }
+  $('leave').onclick=()=>{ready=false;watching=false;op=slot?2:0;resetInput()}
   window.addEventListener('resize',()=>{if(!$('lobby').hidden) select(choice)})
 }
 const keys={KeyA:1,KeyD:2,KeyW:4,KeyS:8,KeyU:512,KeyJ:16,KeyK:32,KeyL:64,KeyI:256,Space:128,
@@ -99,6 +158,14 @@ function down(bit){held|=bit;taps|=bit}
 function resetInput(){held=0;taps=0}
 window.addEventListener('blur',resetInput)
 window.addEventListener('keydown',e=>{
+  if(!$('gate').hidden){
+    if(e.code==='Enter'&&!e.repeat&&e.target.tagName!=='BUTTON'){
+      e.preventDefault()
+      if(!$('waiting').hidden)$('copy').click()
+      else $('title').querySelector('button:enabled:not([hidden])')?.click()
+    }
+    return
+  }
   if(!$('lobby').hidden){
     if(e.target.tagName==='BUTTON'&&e.code==='Space')return
     const moves={ArrowLeft:-1,ArrowRight:1,ArrowUp:5,ArrowDown:5,KeyA:-1,KeyD:1,KeyW:5,KeyS:5}
@@ -110,6 +177,7 @@ window.addEventListener('keydown',e=>{
     if(e.code==='Enter'){e.preventDefault();if(!e.repeat)$('ready').click()}
     return
   }
+  if(!slot)return
   if(phase===3&&e.code==='Enter'){e.preventDefault();$('again')?.click();return}
   if(keys[e.code]&&phase===2){e.preventDefault();if(!e.repeat)down(keys[e.code])}
 })
@@ -120,7 +188,16 @@ document.querySelectorAll('[data-bit]').forEach(b=>{
 })
 function lobby(s){
   if(slot!==1)mapSelect(s[3])
-  const seat=(p,k)=>'<div class="seat '+(slot===p?'me':'')+'"><b>P'+p+'</b>'+
+  const rival=slot===2?1:2, n=s[rival===1?6:9]
+  $('lobby').classList.toggle('right',slot===2)
+  $('rivalSide').textContent=rival+'P　◆　'+factions[faction(n)]+'　/　'+profiles[n][0]
+  $('enemy').textContent=names[n]
+  $('enemyBio').textContent=profiles[n][1]
+  $('enemyRoute').innerHTML=combo(n)
+  $('enemyMove').textContent=skills[n]+'　·　'+skillsData[n][10]
+  $('enemyEffect').textContent=n===10?'突进后绕至敌后':effects[skillsData[n][4]]
+  portrait($('enemyArt'),n)
+  const seat=(p,k)=>'<div class="seat '+(slot===p?'me':'')+'"><b>'+p+'P</b>'+
     (s[k]?names[s[k+1]]:'等待加入')+'<small>'+(s[k]?(s[k+2]?'已准备':'选将中'):'空席')+'</small></div>'
   $('sides').innerHTML=seat(1,5)+seat(2,8)
   Array.from($('roster').children).forEach((b,i)=>{
@@ -130,8 +207,9 @@ function lobby(s){
   $('mapHint').textContent=slot===1?'由你选择战场':'由 P1 选择战场'
   const guide=matchMedia('(pointer:coarse)').matches?'点选武将 · 前指朝对手方向':'方向键选将 · Q / E 换阵营 · 回车准备'
   $('hint').textContent=!slot?'当前为观战席':ready?'已锁定，等待对手准备':guide
-  $('ready').textContent=!slot?'加入席位':ready?'取消准备':'准备出战'
-  $('ready').disabled=!slot&&s[5]&&s[8]
+  $('ready').hidden=!slot
+  $('ready').textContent=ready?'取消准备':'准备出战'
+  $('ready').disabled=!slot
   for(const b of document.querySelectorAll('#maps button')) b.disabled=slot!==1||ready
 }
 // Independent artist-authored poses. Each source rectangle is anchored at
@@ -154,6 +232,12 @@ const accents=['#8af4ff','#ffbb77']
 let fighters=[],bursts=[],received=0,shake=0
 function hud(el,p,d){
   const [,,hp,spirit,,cd,,,n,,shield,haste,slow,seal,chain,,progress,finish]=d
+  const cutin=$(p===1?'leftCut':'rightCut')
+  cutin.hidden=d[6]!==3&&!finish
+  if(!cutin.hidden){
+    portrait(cutin,n)
+    cutin.textContent=finish?skillsData[n][10]:skills[n]
+  }
   const status=[shield?'甲 '+shield:'',haste?'疾行':'',slow?'减速':'',seal?'封技':''].filter(Boolean).join(' · ')
   if(el.dataset.hero!==String(n)){
     el.dataset.hero=n
@@ -302,7 +386,7 @@ function paint(t){
     }
     caption(b.loss?'-'+b.loss:'格挡',0,-43-age*75,33,'#fff3bc')
     ctx.restore()
-    if(b.combo>1)caption(b.combo+' 连击',b.side?795:165,173,34,'#ffcd63')
+    if(b.combo>1)caption(b.combo+' 连击',b.side?730:230,173,31,'#ffcd63')
   }
 }
 function match(s){
@@ -316,14 +400,15 @@ function match(s){
     hud($('one'),1,a);hud($('two'),2,b)
   }
   $('callout').hidden=phase===2
+  if(phase===3&&!slot)$('callout').textContent=winner===3?'平局':names[winner===1?a[8]:b[8]]+' · 胜'
   if(phase===1)$('callout').textContent=maps[s[3]]+'　'+Math.max(1,Math.ceil(s[4]/1000))
-  if(phase===3&&!$('again')){
+  if(phase===3&&slot&&!$('again')){
     $('callout').textContent=winner===3?'平局':names[winner===1?a[8]:b[8]]+' · 胜'
     button('callout','','返回选将',()=>{seen=true;render(s)}).id='again'
   }
 }
 function render(s){
-  const old=phase
+  const old=phase,previous=slot
   phase=s[1];slot=s[0]
   if(phase!==old||lastEpoch!==s[2]){
     if(phase===2)cue(240,740,.3)
@@ -331,12 +416,31 @@ function render(s){
     resetInput();ready=false;lastTick=-1;seen=false;lastEpoch=s[2]
     $('callout').replaceChildren()
   }
+  if(!s[8]||phase===0)watching=false
+  const waiting=slot===1&&!s[8],gate=waiting||(!slot&&!watching)
+  $('gate').hidden=!gate
+  $('waiting').hidden=!waiting
+  $('title').hidden=waiting
+  $('leave').hidden=!slot&&!watching
+  $('leave').textContent=slot===1?'解散房间':slot?'退出房间':'退出观战'
+  $('network').textContent=slot?slot+'P　/　'+(slot===1?'房主':'挑战者'):watching?'观战席':'局域网已连接'
+  $('note').textContent=gate?(waiting?'双方入场后开始选将':'ENTER　确认　·　每台主机一个房间'):'三国 · 风云再起　/　双人擂台'
+  if(gate){
+    ready=false
+    $('match').hidden=$('lobby').hidden=true
+    $('create').disabled=s[5]
+    $('join').disabled=!s[5]||s[8]
+    $('watch').hidden=!s[8]||phase===0
+    $('status').textContent=!s[5]?'擂台空闲　·　创建房间，邀友对战':!s[8]?'房主已就位　·　等待挑战者':phase===0?'双方选将中　·　房间已满':'擂台已满　·　可入场观战'
+    return
+  }
+  const entering=$('lobby').hidden||previous!==slot
   const show=phase===0||(phase===3&&seen)
   $('match').hidden=show;$('lobby').hidden=!show
-  $('network').textContent=slot?'已连接　/　P'+slot:'已连接　/　观战'
-  $('note').textContent=location.host+'　·　同一局域网的另一台设备打开本页即可加入'
-  $('leave').disabled=!slot
-  if(show){if(old!==phase||seen&&$('again')){select(choice);$('callout').replaceChildren()}lobby(s)}
+  if(show){
+    if(entering){select(choice);mapSelect(slot===1?arena:s[3]);$('callout').replaceChildren()}
+    lobby(s)
+  }
   else match(s)
 }
 async function poll(){
@@ -346,14 +450,12 @@ async function poll(){
     const response=await fetch('/sync/'+[id,++seq,command,choice,arena,+ready,bits].join(','),{signal:AbortSignal.timeout(1800)})
     if(!response.ok)throw Error()
     const state=await response.json()
-    if(!slot&&state[0]===2&&choice===0)select(10)
     render(state)
-    if(!slot&&!exiting&&(!state[5]||!state[8])&&phase===0)op=1
   }catch(e){
     $('network').textContent='连接中断 · 正在重试'
     if(command&&op===0)op=command
     resetInput()
   }
-  setTimeout(poll,phase===2?25:130)
+  setTimeout(poll,slot||watching?(phase===2?25:130):300)
 }
 fetch('/skills').then(r=>r.json()).then(data=>{skillsData=data;names.push(...data.map(d=>d[8]));skills.push(...data.map(d=>d[9]));menu();poll();requestAnimationFrame(paint)})

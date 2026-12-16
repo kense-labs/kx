@@ -83,13 +83,14 @@ fn replay() {
     var m = competition::Match { .. };
     assert(competition::submit(m, 1, 1, 1, 40, 0, true, 0, 0) == -1);
     assert(competition::submit(m, 1, 1, 1, 3, 0, true, 0, 0) == 1);
-    assert(competition::submit(m, 2, 1, 1, 15, 0, true, 0, 0) == 2);
+    assert(competition::submit(m, 2, 1, 3, 15, 0, true, 0, 0) == 2);
+    assert(competition::submit(m, 1, 2, 0, 3, 0, true, 0, 0) == 1);
     assert(competition::submit(m, 1, 0, 2, 3, 0, false, 0, 1) == 1);
     let failed = competition::advance(m, 2000) { state, frame, result => false };
     assert(!failed && m.room.tick == 0 && m.history.last == 0);
     for i in 600 {
         let now = 2000 + i * 50;
-        assert(competition::submit(m, 1, i + 2, 0, 3, 0, false, 256, now) == 1);
+        assert(competition::submit(m, 1, i + 3, 0, 3, 0, false, 256, now) == 1);
         assert(competition::submit(m, 2, i + 2, 0, 15, 0, false, 0, now) == 2);
         assert(competition::advance(m, now, simulation));
         if m.state[1] != 0 { break; }

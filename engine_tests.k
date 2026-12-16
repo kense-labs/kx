@@ -171,7 +171,11 @@ fn rollback() {
 
 fn sessions() {
     var r = session::Room { .. };
-    assert(session::join(r, 10, 0) == 1);
+    assert(session::join(r, 20, 0) == 0);
+    assert(session::create(r, 10, 0) == 1);
+    assert(session::create(r, 20, 0) == 0);
+    assert(session::update(r, 10, 0, 0, 0, 3, 0, true));
+    assert(!r.left.ready);
     assert(session::join(r, 20, 0) == 2);
     assert(session::join(r, 30, 0) == 0);
     assert(!session::update(r, 30, 1, 0, 0, 1, 0, true));
@@ -192,6 +196,14 @@ fn sessions() {
     assert(r.epoch == 2 && r.tick == 0 && r.phase == session::COUNTDOWN);
     let _, expired = session::poll(r, 7100);
     assert(!expired && r.left.client == 0 && r.right.client == 0);
+    assert(session::create(r, 40, 7200) == 1);
+    assert(session::join(r, 50, 7200) == 2);
+    assert(session::update(r, 40, 1, 7500, 0, 2, 3, true));
+    let _, idle = session::poll(r, 12200);
+    assert(!idle && r.left.client == 40 && !r.left.ready && r.right.client == 0);
+    assert(session::join(r, 60, 12201) == 2);
+    session::leave(r, 40);
+    assert(r.right.client == 0 && r.arena == 0);
     print("ok session admission, countdown, rematch and dropout");
 }
 

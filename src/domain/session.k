@@ -35,13 +35,18 @@ fn seat(r: const Room&, client: i64) -> i64 {
     return 0;
 }
 
+fn create(r: Room&, client: i64, now: i64) -> i64 {
+    if client <= 0 || r.left.client != 0 || r.phase != LOBBY { return 0; }
+    r.left = Seat { client: client, controls: input::Channel { received: now, .. }, .. };
+    return 1;
+}
+
 fn join(r: Room&, client: i64, now: i64) -> i64 {
     if client <= 0 { return 0; }
     let current = seat(r, client);
     if current != 0 { return current; }
-    if r.phase != LOBBY { return 0; }
+    if r.left.client == 0 || r.phase != LOBBY { return 0; }
     let player = Seat { client: client, controls: input::Channel { received: now, .. }, .. };
-    if r.left.client == 0 { r.left = player; return 1; }
     if r.right.client == 0 { r.right = player; return 2; }
     return 0;
 }
@@ -49,8 +54,8 @@ fn join(r: Room&, client: i64, now: i64) -> i64 {
 fn leave(r: Room&, client: i64) {
     let slot = seat(r, client);
     if slot == 0 { return; }
-    if slot == 1 { r.left = Seat { .. }; }
-    else { r.right = Seat { .. }; }
+    if slot == 1 { r.left = Seat { .. }; r.arena = 0; }
+    r.right = Seat { .. };
     r.left.ready = false;
     r.right.ready = false;
     r.phase = LOBBY;
@@ -67,7 +72,7 @@ fn update(r: Room&, client: i64, seq: i64, now: i64, keys: i64, choice: i64,
         if !input::submit(r.left.controls, seq, mask, now) { return false; }
         if selecting {
             r.left.choice = choice;
-            r.left.ready = ready;
+            r.left.ready = ready && r.right.client != 0;
             r.arena = arena;
         }
     } else {

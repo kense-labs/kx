@@ -32,9 +32,10 @@ fn file(fd: i64, path: const u8[:], mime: const u8[:], cache: bool) {
     else { transport::reply(fd, "text/plain", "missing asset", false, false); }
 }
 
-fn serve(m: competition::Match&, fd: i64) {
+fn serve(m: competition::Match&, fd: i64, address: const u8[:]) {
     var path: u8[>..] = [];
     if !transport::request(fd, path) { return; }
+    if path == "/room" { transport::reply(fd, "text/plain", address); return; }
     if path == "/" { file(fd, "web/index.html", "text/html; charset=utf-8", false); return; }
     if path == "/client.js" { file(fd, "web/client.js", "text/javascript", false); return; }
     if path == "/style.css" { file(fd, "web/style.css", "text/css", false); return; }
@@ -45,8 +46,7 @@ fn serve(m: competition::Match&, fd: i64) {
         file(fd, asset, "image/webp", true);
         return;
     }
-    if path == "/extra.jpg" || path == "/heroes.jpg" || path == "/stages.jpg" || path == "/wei.jpg" ||
-       path == "/shu.jpg" || path == "/wu.jpg" || path == "/qun.jpg" {
+    if path == "/portraits-a.jpg" || path == "/portraits-b.jpg" || path == "/stages.jpg" {
         var name: u8[>..] = [];
         format(name, "web", path);
         file(fd, name, "image/jpeg", true);
@@ -88,6 +88,8 @@ fn main() {
     }
     else { ip.append(argv[3]); }
     print("KX  |  三国 · 风云再起    http://", ip, ":", port[0], "/");
+    var address: u8[>..] = [];
+    format(address, "http://", ip, ":", port[0], "/");
     flush_stdout();
     while true {
         let ok = competition::advance(m, clock_ns() / 1000000) { state, frame, result =>
@@ -103,7 +105,7 @@ fn main() {
         }
         let fd = net::accept(listener, 4);
         if fd > 0 {
-            serve(m, fd);
+            serve(m, fd, address);
             net::close(fd);
         }
     }

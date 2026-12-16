@@ -43,9 +43,10 @@ fn advance<Execute: fn(const i64[:], input::Frame, i64[>..]&) -> bool>(m: Match&
 }
 
 fn submit(m: Match&, client: i64, seq: i64, op: i64, choice: i64, arena: i64, ready: bool, keys: i64, now: i64) -> i64 {
-    if client <= 0 || op < 0 || op > 2 || choice < 0 || choice >= 40 || arena < 0 || arena >= 4 || keys < 0 || keys > 1023 { return -1; }
+    if client <= 0 || op < 0 || op > 3 || choice < 0 || choice >= 40 || arena < 0 || arena >= 4 || keys < 0 || keys > 1023 { return -1; }
     let epoch = m.room.epoch;
-    if op == 1 { let _ = session::join(m.room, client, now); }
+    if op == 1 { let _ = session::create(m.room, client, now); }
+    if op == 3 { let _ = session::join(m.room, client, now); }
     let slot = session::seat(m.room, client);
     if slot != 0 {
         let accepted = session::update(m.room, client, seq, now, keys, choice, arena, ready && op != 2);
