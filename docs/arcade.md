@@ -1,6 +1,6 @@
 # 三国·风云再起 · 操作与练习
 
-[中文首页](../README.zh-CN.md) · [English guide](#english) · [40 位武将出招表](officers.md)
+[桌面版指南](desktop.md) · [English guide](#english) · [40 位武将出招表](officers.md)
 
 ## 练一套浮空六连
 
@@ -90,7 +90,7 @@
 
 Move left or right with **A/D** and up or down with **W/S**. Hold **S+K** to [crouch](crouch.jpg). Use **S+A** or **S+D** to move diagonally down. **J** attacks, **K** jumps, **L** hits hard and **I** guards. Use **J** to confirm and **K** to go back in menus. From the title screen press **L** for instructions. During selection, **L** changes faction and the host can change the stage with **I**. No items appear on any of the six stages.
 
-In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to toggle the stationary target, **A** to toggle auto-play, **J** to resume or **K** to leave. The clock keeps running. The [full controls](../README.md#combat) and [officer list](officers.md) cover all eight keys. A plus sign means press together. Spaces mean press in order.
+In a fight, hold **A+D** for 400 ms, then release. Press **L** in solo play to toggle the stationary target, **A** to toggle auto-play, **J** to resume or **K** to leave. The clock keeps running. The [full controls](desktop.md#combat) and [officer list](officers.md) cover all eight keys. A plus sign means press together. Spaces mean press in order.
 
 **Facing and recovery**  Use A/D to turn before attacking. Attacks and skills only hit in front. During a skill you cannot move, turn or guard. New attacks pressed during recovery are discarded.
 
