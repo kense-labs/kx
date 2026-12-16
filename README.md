@@ -28,11 +28,12 @@ Use a trusted LAN with TCP port 18765 available. Each instance hosts one room. I
 | Jump, guard | K, Space |
 | Enter one assisted combo step | H |
 | Let AI take over | Hold I |
+| Show controls and the current combo | F1 |
 | Full screen, sound, back | F, M, Esc |
 
-**Try a combo.** In practice, select Guan Yu and press T. Move close until 可连招 appears. Tap **J U U L** or tap **H** four times. Each step must land. The special still requires enough spirit and a completed cooldown. Collect the gourd for 25 spirit, the bun for 15 health or the charm for 12 armor.
+**Try a combo.** In practice, select Guan Yu and press T. Stand on the same horizontal line within one body length. Tap **J U U L** or tap **H** four times. Each step must land. The special still requires enough spirit and a completed cooldown. Collect the gourd for 25 spirit, the bun for 15 health or the charm for 12 armor.
 
-The selection and combat views use the same officer art. Guan Yu has six distinct poses. The remaining officers currently use individual still sprites with movement and combat effects. Spoken lines use the local macOS Chinese speech synthesizer.
+The selection and combat views use the same officer art. Guan Yu has six distinct poses. The other 39 officers have individual stance, windup, strike and recovery frames. Finishers add effects such as crossing arcs, spear trails and waves of fire. The first build uses macOS Mandarin voices to generate 120 local clips for selection, specials and victories. Run `make desktop-audio-test` to play a match with sound and verify playback progress.
 
 ## Build on macOS
 
