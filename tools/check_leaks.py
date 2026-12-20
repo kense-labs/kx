@@ -30,16 +30,35 @@ def scan_kx_zombies() -> list[str]:
         ["ps", "-axo", "pid,ppid,stat,comm,args"],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True,
     )
-    bad = []
-    me = str(os.getpid())
+    rows = []
+    parents: dict[str, str] = {}
     for line in proc.stdout.splitlines()[1:]:
         parts = line.split(None, 4)
         if len(parts) < 5:
             continue
-        pid, _ppid, stat, _comm, args = parts
-        if pid == me or "check_leaks.py" in args:
+        pid, ppid, stat, comm, args = parts
+        parents[pid] = ppid
+        rows.append((pid, stat, comm, args))
+
+    ancestors = set()
+    cur = str(os.getpid())
+    while cur and cur not in ancestors:
+        ancestors.add(cur)
+        cur = parents.get(cur, "")
+
+    targets = {"breach", "breach_server", "breach_kernel", "resource_leak_tests"}
+    bad = []
+    for pid, stat, comm, args in rows:
+        if pid in ancestors:
             continue
-        if any(tok in args for tok in ("build/breach", "breach_server", "breach_kernel", "resource_leak_tests")):
+        comm_base = os.path.basename(comm).strip("()")
+        exe_base = os.path.basename(args.split(None, 1)[0]).strip("()")
+        is_target = (
+            comm_base in targets
+            or exe_base in targets
+            or ((comm_base == "krun" or exe_base == "krun") and "breach_kernel" in args)
+        )
+        if is_target:
             bad.append(f"{pid} ({stat}) {args}")
     return bad
 

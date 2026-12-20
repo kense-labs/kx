@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC = "2960007d294285287931e87c4ba3b92ddba8fbf0"
+SYNC = "600ab3463e7f789833f051503ff2eb6069d63e21"
 DMOKA = Path(os.environ.get(
     "DMOKA_SKILLS",
     str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
@@ -31,6 +31,11 @@ def prepare():
         "engine/domain/destruction.k",
         "engine/domain/terrain.k",
         "engine/domain/mesh_obj.k",
+        "engine/domain/lifecycle.k",
+        "engine/infrastructure/transport.k",
+        "engine/application/render3d.k",
+        "engine/application/physics3d.k",
+        "engine/application/audio_mix.k",
         "games/breach/bin/breach_server.k",
     ]
     run("git", "diff", "--exit-code", SYNC, "--", *verified_sources)
@@ -55,6 +60,8 @@ def verify_tla():
          ["specs/tla/DestructionChain.cfg", "specs/tla/DestructionChainLarger.cfg"]),
         ("specs/tla/DestructionSync.tla",
          ["specs/tla/DestructionSync.cfg", "specs/tla/DestructionSyncLarger.cfg"]),
+        ("specs/tla/ResourceLifecycle.tla",
+         ["specs/tla/ResourceLifecycle.cfg", "specs/tla/ResourceLifecycleLarger.cfg"]),
     ]
     for spec, cfgs in specs:
         run(TLA / "anchors.sh", spec, "--repo", ".", expect="ANCHORS OK")
@@ -79,6 +86,20 @@ def verify_tla():
          52, "ELSE UNCHANGED <<weldIntact, brokenCount, everBroken>>",
          r"ELSE /\ weldIntact' = [weldIntact EXCEPT ![w] = TRUE] /\ brokenCount' = brokenCount - 1 /\ UNCHANGED everBroken",
          "BrokenWeldMonotone"),
+        ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
+         95, 'IF procState[s] \\in {"running", "exited_unreaped"} THEN "reaped" ELSE procState[s]]',
+         'procState[s]]',
+         "NoZombieAfterShutdown"),
+        ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
+         91, "gpuHandles' = 0", "gpuHandles' = gpuHandles",
+         "ZeroLeaksAfterShutdown"),
+        ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
+         33, "gpuHandles' = 1", "gpuHandles' = gpuHandles + 1",
+         "BoundedHandles"),
+        ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
+         81, "ELSE UNCHANGED <<procState, doubleRelease>>",
+         "ELSE /\\ UNCHANGED procState /\\ doubleRelease' = TRUE",
+         "NoDoubleRelease"),
     ]
     for spec, cfg, line, old, new, inv in mutants:
         run(TLA / "able-to-fail.sh", spec, "--config", cfg,

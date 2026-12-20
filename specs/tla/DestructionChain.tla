@@ -1,13 +1,13 @@
 ---- MODULE DestructionChain ----
-\* sync: 2960007d294285287931e87c4ba3b92ddba8fbf0
+\* sync: 600ab3463e7f789833f051503ff2eb6069d63e21
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Barrels, Welds
 
-\* anchor barrelState: engine/domain/destruction.k:69-77@2960007
-\* anchor weldIntact: engine/domain/destruction.k:79-83@2960007
-\* anchor brokenCount: engine/domain/destruction.k:84@2960007
-\* anchor detTotal: engine/domain/destruction.k:85@2960007
+\* anchor barrelState: engine/domain/destruction.k:69-77@600ab34
+\* anchor weldIntact: engine/domain/destruction.k:79-83@600ab34
+\* anchor brokenCount: engine/domain/destruction.k:84@600ab34
+\* anchor detTotal: engine/domain/destruction.k:85@600ab34
 \* anchor detCount: model-only — per-barrel detonation counter to check at-most-once
 \* anchor everBroken: model-only — monotone history set of welds broken since reset
 VARIABLES barrelState, weldIntact, brokenCount, detTotal, detCount, everBroken
@@ -21,7 +21,7 @@ Init == /\ barrelState = [b \in Barrels |-> "intact"]
         /\ everBroken = {}
 
 \* Direct or radial blast damage primes an intact explosive barrel's fuse.
-\* anchor PrimeBarrel: engine/domain/destruction.k:142-154@2960007
+\* anchor PrimeBarrel: engine/domain/destruction.k:142-154@600ab34
 PrimeBarrel ==
     /\ \E b \in Barrels :
          /\ barrelState[b] = "intact"
@@ -29,7 +29,7 @@ PrimeBarrel ==
     /\ UNCHANGED <<weldIntact, brokenCount, detTotal, detCount, everBroken>>
 
 \* Fuse expires: barrel detonates once, increments detTotal, and may prime another intact barrel.
-\* anchor DetonateBarrel: engine/domain/destruction.k:157-172@2960007
+\* anchor DetonateBarrel: engine/domain/destruction.k:157-172@600ab34
 DetonateBarrel ==
     /\ \E b \in Barrels :
          /\ barrelState[b] = "primed"
@@ -42,7 +42,7 @@ DetonateBarrel ==
     /\ UNCHANGED <<weldIntact, brokenCount, everBroken>>
 
 \* Stress threshold or blast core breaks an intact weld (duplicate breaks are idempotent no-ops).
-\* anchor BreakWeld: engine/domain/destruction.k:119-128@2960007
+\* anchor BreakWeld: engine/domain/destruction.k:119-128@600ab34
 BreakWeld ==
     /\ \E w \in Welds :
          /\ IF weldIntact[w]

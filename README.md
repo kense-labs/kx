@@ -14,7 +14,8 @@ Install the K compiler (`>= 0.8.5`), Make and [Zig](https://ziglang.org/download
 git clone https://github.com/kense-labs/kx.git
 cd kx
 make                # Build headless KRun engine_tests
-make test           # Architecture + engine_tests + relay + breach E2E & GPU smoke
+make test           # Architecture + engine_tests + relay + breach E2E, leak/anti-zombie & GPU smoke
+make leak-test      # Stress-test GPU/Physics/Audio/UI/Child handles + OS RSS & zero-zombie gate (`k task leaks`)
 make verify         # Reproduce TLA+/TLC + CBMC formal proofs
 ```
 
@@ -36,7 +37,7 @@ k task dev -- --connect 127.0.0.1 18766  # Join live LAN room from 1-2 clients
 
 ## Formal verification
 
-Run `make verify` to reproduce all frozen [TLA+/TLC](specs/tla) protocol/destruction-chain proofs (including a 17.97M-state multi-client sync exploration) and [CBMC](bmc) bounded model checks on unmodified K-generated C (`terrain::cell_index`, `mesh_obj::parse_face_index`, `net_sync::parse_i64_field`, `net_sync::valid_event`), with targeted mutants and zero escape hatches. See [verification/README.md](verification/README.md).
+Run `make verify` to reproduce all frozen [TLA+/TLC](specs/tla) protocol, destruction-chain, and resource-lifecycle/anti-zombie proofs (`DestructionChain`, `DestructionSync`, `ResourceLifecycle` — up to 17.97M states) and [CBMC](bmc) bounded model checks on unmodified K-generated C (`terrain::cell_index`, `mesh_obj::parse_face_index`, `net_sync::parse_i64_field`, `net_sync::valid_event`), with 15/15 targeted mutants caught and zero escape hatches. Static architecture checks (`tools/architecture.k`) also ban raw `proc_spawn*` outside `engine/infrastructure/transport.k`, ensuring every subprocess is bounded and reaped. See [verification/README.md](verification/README.md).
 
 ## First system
 

@@ -14,7 +14,8 @@ KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 与�
 git clone https://github.com/kense-labs/kx.git
 cd kx
 make                # 构建无头 KRun engine_tests
-make test           # 模块边界 + KRun 引擎测试 + relay + breach 端到端与 GPU 冒烟测试
+make test           # 模块边界 + KRun 引擎测试 + relay + breach 端到端、反僵尸/泄漏与 GPU 冒烟测试
+make leak-test      # GPU/物理/音频/UI/子进程句柄压测 + 进程 RSS 与零僵尸门禁（`k task leaks`）
 make verify         # 一键复现 TLA+/TLC 与 CBMC 形式化证明
 ```
 
@@ -36,7 +37,7 @@ k task dev -- --connect 127.0.0.1 18766  # 1-2 个客户端实时接入局域网
 
 ## 形式化验证
 
-运行 `make verify` 可零修改复现全部冻结的 [TLA+/TLC](specs/tla) 协议/破坏链证明（含 1,797 万状态的双端联机状态空间探索）与针对未修改 K 生成 C 代码的 [CBMC](bmc) 有界模型检测（`terrain::cell_index`、`mesh_obj::parse_face_index`、`net_sync::parse_i64_field`、`net_sync::valid_event`），附带定向变异体拦截与零逃生舱门检查。详见 [verification/README.md](verification/README.md)。
+运行 `make verify` 可零修改复现全部冻结的 [TLA+/TLC](specs/tla) 协议、破坏链与资源生命周期/反僵尸证明（`DestructionChain`、`DestructionSync`、`ResourceLifecycle`，最高 1,797 万状态探索）以及针对未修改 K 生成 C 代码的 [CBMC](bmc) 有界模型检测（`terrain::cell_index`、`mesh_obj::parse_face_index`、`net_sync::parse_i64_field`、`net_sync::valid_event`），全部 15 个定向变异体 100% 拦截且零逃生舱门。架构检查（`tools/architecture.k`）还在编译前静态禁止在 `engine/infrastructure/transport.k` 之外调用裸 `proc_spawn*`，保证所有子进程受控并被回收。详见 [verification/README.md](verification/README.md)。
 
 ## 第一个系统
 
