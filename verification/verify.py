@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC = "43fc040323b347d395194fcb44b00c21fd9a7294"
+SYNC = "13183122e7576e7ee3a02f54c94d6caac678523f"
 DMOKA = Path(os.environ.get(
     "DMOKA_SKILLS",
     str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
@@ -28,11 +28,18 @@ def prepare():
     verified_sources = [
         "engine/domain/session.k",
         "engine/domain/net_sync.k",
+        "engine/domain/net_udp.k",
         "engine/domain/destruction.k",
         "engine/domain/terrain.k",
         "engine/domain/mesh_obj.k",
+        "engine/domain/gltf.k",
+        "engine/domain/skeleton.k",
+        "engine/domain/materials.k",
+        "engine/domain/fracture.k",
+        "engine/domain/world_stream.k",
         "engine/domain/lifecycle.k",
         "engine/infrastructure/transport.k",
+        "engine/infrastructure/udp_transport.k",
         "engine/application/render3d.k",
         "engine/application/physics3d.k",
         "engine/application/audio_mix.k",
@@ -62,6 +69,8 @@ def verify_tla():
          ["specs/tla/DestructionSync.cfg", "specs/tla/DestructionSyncLarger.cfg"]),
         ("specs/tla/ResourceLifecycle.tla",
          ["specs/tla/ResourceLifecycle.cfg", "specs/tla/ResourceLifecycleLarger.cfg"]),
+        ("specs/tla/UdpReconciliation.tla",
+         ["specs/tla/UdpReconciliation.cfg", "specs/tla/UdpReconciliationLarger.cfg"]),
     ]
     for spec, cfgs in specs:
         run(TLA / "anchors.sh", spec, "--repo", ".", expect="ANCHORS OK")
@@ -100,6 +109,18 @@ def verify_tla():
          81, "ELSE UNCHANGED <<procState, doubleRelease>>",
          "ELSE /\\ UNCHANGED procState /\\ doubleRelease' = TRUE",
          "NoDoubleRelease"),
+        ("specs/tla/UdpReconciliation.tla", "specs/tla/UdpReconciliation.cfg",
+         50, "IF Len(pending) >= MaxPending THEN Tail(pending) ELSE pending", "pending",
+         "BoundedPendingInputs"),
+        ("specs/tla/UdpReconciliation.tla", "specs/tla/UdpReconciliation.cfg",
+         107, "ELSE IF s.ack < cliLastAck", "ELSE IF FALSE",
+         "MonotonicAck"),
+        ("specs/tla/UdpReconciliation.tla", "specs/tla/UdpReconciliation.cfg",
+         104, "pending' = <<>>", "pending' = pending",
+         "EpochResetClearsStale"),
+        ("specs/tla/UdpReconciliation.tla", "specs/tla/UdpReconciliation.cfg",
+         112, "cliState' = s.st + SumSeq(kept)", "cliState' = cliState",
+         "StateConvergenceAfterReconcile"),
     ]
     for spec, cfg, line, old, new, inv in mutants:
         run(TLA / "able-to-fail.sh", spec, "--config", cfg,
@@ -113,16 +134,18 @@ def verify_bmc():
     run(sys.executable, "bmc/extract.py")
     check = BMC / "bmc-run.sh"
     kissat = shutil.which("kissat")
-    net_cmd = ["cbmc"]
-    if kissat:
-        net_cmd += ["--external-sat-solver", kissat]
-    net_cmd += ["-I.bmc", "bmc/net_parser.c", "--function", "harness_net_parser", "--unwind", "12"]
+    sat_args = ["--external-sat-solver", kissat] if kissat else []
+    net_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/net_parser.c", "--function", "harness_net_parser", "--unwind", "12"]
+    gltf_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/gltf_parser.c", "--function", "harness_gltf_parser", "--unwind", "12"]
+    udp_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/udp_header.c", "--function", "harness_udp_header", "--unwind", "46"]
 
     harnesses = [
         ("terrain_index", "5/5", ["cbmc", "-I.bmc", "bmc/terrain_index.c", "--function", "harness_terrain_index"]),
         ("obj_parser", "6/6", ["cbmc", "-I.bmc", "bmc/obj_parser.c", "--function", "harness_obj_parser", "--unwind", "12"]),
         ("net_parser", "5/5", net_cmd),
         ("event_valid", "6/6", ["cbmc", "-I.bmc", "bmc/event_valid.c", "--function", "harness_event_valid"]),
+        ("gltf_parser", "6/6", gltf_cmd),
+        ("udp_header", "6/6", udp_cmd),
     ]
     for name, cov, cmd in harnesses:
         out = run(check, f".bmc/{name}.log", *cmd, expect="VERIFIED")
@@ -153,6 +176,12 @@ def verify_bmc():
          "> (k_i64)(6)", "> (k_i64)(7)",
          "R4: net_sync valid_event full 64-bit domain predicate",
          ["cbmc", "-I.bmc", "bmc/event_valid.c", "--function", "harness_event_valid"]),
+        (find_line("(k_i64)(val_g)) > (k_i64)(max_val_g)"),
+         "> (k_i64)(max_val_g)", ">= (k_i64)(max_val_g)",
+         "R5: gltf parse_u32_token oracle equivalence", gltf_cmd),
+        (find_line("(k_u32)(kind_g)) > (k_u32)(4)"),
+         "> (k_u32)(4)", "> (k_u32)(5)",
+         "R6: net_udp decode_header binary wire oracle equivalence", udp_cmd),
     ]
     for idx, (ln, old, new, rule, cmd) in enumerate(mutants, 1):
         run(BMC / "plant-mutant.sh", header, str(ln), old, new, "--",

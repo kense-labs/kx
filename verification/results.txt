@@ -5,7 +5,7 @@ ok: Java 27 (/opt/homebrew/opt/openjdk/bin/java)
 == tla2tools.jar v1.7.4
 ok: /Users/roylin/.cache/model-check-design/tla2tools-1.7.4.jar (SHA-256 matches)
 READY
-sync commit: 43fc040323b347d395194fcb44b00c21fd9a7294
+sync commit: 13183122e7576e7ee3a02f54c94d6caac678523f
 ok       variable barrelState: engine/domain/destruction.k:69  explosive:    bool = false,
 ok       variable weldIntact: engine/domain/destruction.k:79  }
 ok       variable brokenCount: engine/domain/destruction.k:84  broken_welds: i64        = 0,
@@ -30,7 +30,7 @@ states: 250 generated, 56 distinct, 0 left on queue, depth 7
 actions (times enabled): BreakWeld=168 DetonateBarrel=48 Done=1 PrimeBarrel=32
 VERDICT: PASS
 reason: 56 distinct states, every action enabled, checks hold: DetonateAtMostOnce WeldCountConsistent BrokenWeldMonotone
-log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionChain-DestructionChain.DPFuln/tlc.log
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionChain-DestructionChain.7JTrO7/tlc.log
 ok       invariant DetonateAtMostOnce
 ok       invariant WeldCountConsistent
 ok       invariant BrokenWeldMonotone
@@ -44,8 +44,8 @@ states: 1490 generated, 240 distinct, 0 left on queue, depth 9
 actions (times enabled): BreakWeld=960 DetonateBarrel=336 Done=1 PrimeBarrel=192
 VERDICT: PASS
 reason: 240 distinct states, every action enabled, checks hold: DetonateAtMostOnce WeldCountConsistent BrokenWeldMonotone
-log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionChain-DestructionChainLarger.RsrvWT/tlc.log
-sync commit: 43fc040323b347d395194fcb44b00c21fd9a7294
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionChain-DestructionChainLarger.PJhiwF/tlc.log
+sync commit: 13183122e7576e7ee3a02f54c94d6caac678523f
 ok       variable seats: engine/domain/session.k:19  struct Room {
 ok       variable epoch: engine/domain/net_sync.k:29  epoch:        i64        = 1,
 ok       variable lastSeq: engine/domain/net_sync.k:31  last_seq:     i64        = 0,
@@ -75,7 +75,7 @@ states: 32513 generated, 6733 distinct, 0 left on queue, depth 18
 actions (times enabled): CommitEvent=8576 Done=124 JoinRoom=5388 LeaveRoom=8078 PollSync=6170 ResetEpoch=720 SendCommand=3456
 VERDICT: PASS
 reason: 6733 distinct states, every action enabled, checks hold: MonotonicEventSeq NoPostResetLeak ClientConvergence HostSeatInvariant
-log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionSync-DestructionSync.osXoVV/tlc.log
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionSync-DestructionSync.8YR29a/tlc.log
 ok       invariant MonotonicEventSeq
 ok       invariant NoPostResetLeak
 ok       invariant ClientConvergence
@@ -90,27 +90,27 @@ states: 17972821 generated, 3186834 distinct, 0 left on queue, depth 33
 actions (times enabled): CommitEvent=4741608 Done=32292 JoinRoom=3877995 LeaveRoom=4208073 PollSync=3493482 ResetEpoch=98658 SendCommand=1520712
 VERDICT: PASS
 reason: 3186834 distinct states, every action enabled, checks hold: MonotonicEventSeq NoPostResetLeak ClientConvergence HostSeatInvariant
-log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionSync-DestructionSyncLarger.fgOILn/tlc.log
-sync commit: 43fc040323b347d395194fcb44b00c21fd9a7294
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionSync-DestructionSyncLarger.czjN6K/tlc.log
+sync commit: 13183122e7576e7ee3a02f54c94d6caac678523f
 ok       variable phase: model-only — game process phase (running vs after defer shutdown)
-ok       variable gpuHandles: engine/application/render3d.k:2090  fn shutdown(r: Renderer3D&) {
-ok       variable physHandles: engine/application/physics3d.k:98  fn init(pw: World3D&, max_bodies: i32 = 4096, workers: i32 = 4) {
+ok       variable gpuHandles: engine/application/render3d.k:2575  fn shutdown(r: Renderer3D&) {
+ok       variable physHandles: engine/application/physics3d.k:99  fn init(pw: World3D&, max_bodies: i32 = 4096, workers: i32 = 4) {
 ok       variable audioHandles: engine/application/audio_mix.k:163  fn init(m: Mixer&, offline: bool = false) -> bool {
 ok       variable procState: engine/infrastructure/transport.k:51  struct Child {
 ok       variable ops: model-only — bounded churn operation counter
 ok       variable doubleRelease: engine/domain/lifecycle.k:37  }
-ok       action InitSubsystems: engine/application/render3d.k:2177  fn init(r: Renderer3D&) {
-ok       action InitSubsystems: engine/application/physics3d.k:98  fn init(pw: World3D&, max_bodies: i32 = 4096, workers: i32 = 4) {
+ok       action InitSubsystems: engine/application/render3d.k:2681  fn init(r: Renderer3D&) {
+ok       action InitSubsystems: engine/application/physics3d.k:99  fn init(pw: World3D&, max_bodies: i32 = 4096, workers: i32 = 4) {
 ok       action InitSubsystems: engine/application/audio_mix.k:163  fn init(m: Mixer&, offline: bool = false) -> bool {
-ok       action ResizeOrReset: engine/application/render3d.k:1956  fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
-ok       action ResizeOrReset: engine/application/physics3d.k:156  fn sync_terrain_collider(pw: World3D&, tf: const terrain::Field&) {
+ok       action ResizeOrReset: engine/application/render3d.k:2334  fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
+ok       action ResizeOrReset: engine/application/physics3d.k:157  fn sync_terrain_collider(pw: World3D&, tf: const terrain::Field&) {
 ok       action SpawnChild: engine/infrastructure/transport.k:96  fn start_child(c: Child&, argv: const u8[:], capture_out: bool = true) -> bool {
 ok       action ChildSelfExit: model-only — OS marks exited child as transient zombie until reaped
 ok       action PollReapChild: engine/infrastructure/transport.k:113  fn child_alive(c: Child&) -> bool {
 ok       action StopChild: engine/infrastructure/transport.k:71  fn stop_child(c: Child&, grace_ms: i64 = 500) {
 ok       action ShutdownGame: engine/infrastructure/transport.k:57  fn reap_child(c: Child&) {
-ok       action ShutdownGame: engine/application/render3d.k:2090  fn shutdown(r: Renderer3D&) {
-ok       action ShutdownGame: engine/application/physics3d.k:127  fn shutdown(pw: World3D&) {
+ok       action ShutdownGame: engine/application/render3d.k:2575  fn shutdown(r: Renderer3D&) {
+ok       action ShutdownGame: engine/application/physics3d.k:128  fn shutdown(pw: World3D&) {
 ok       action ShutdownGame: engine/application/audio_mix.k:187  fn close(m: Mixer&) {
 ok       action Done: model-only — finite termination witness keeping deadlock check enabled
 ANCHORS OK
@@ -129,7 +129,7 @@ states: 363 generated, 72 distinct, 0 left on queue, depth 7
 actions (times enabled): ChildSelfExit=26 Done=16 InitSubsystems=40 PollReapChild=26 ResizeOrReset=40 ShutdownGame=56 SpawnChild=80 StopChild=78
 VERDICT: PASS
 reason: 72 distinct states, every action enabled, checks hold: TypeOK NoZombieAfterShutdown ZeroLeaksAfterShutdown BoundedHandles NoDoubleRelease
-log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/ResourceLifecycle-ResourceLifecycle.0K9EpE/tlc.log
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/ResourceLifecycle-ResourceLifecycle.Umd3pg/tlc.log
 ok       invariant TypeOK
 ok       invariant NoZombieAfterShutdown
 ok       invariant ZeroLeaksAfterShutdown
@@ -145,7 +145,56 @@ states: 1997 generated, 276 distinct, 0 left on queue, depth 9
 actions (times enabled): ChildSelfExit=168 Done=36 InitSubsystems=176 PollReapChild=168 ResizeOrReset=176 ShutdownGame=240 SpawnChild=528 StopChild=504
 VERDICT: PASS
 reason: 276 distinct states, every action enabled, checks hold: TypeOK NoZombieAfterShutdown ZeroLeaksAfterShutdown BoundedHandles NoDoubleRelease
-log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/ResourceLifecycle-ResourceLifecycleLarger.kc20KG/tlc.log
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/ResourceLifecycle-ResourceLifecycleLarger.eaAYC9/tlc.log
+sync commit: 13183122e7576e7ee3a02f54c94d6caac678523f
+ok       variable epoch: engine/domain/net_udp.k:43  epoch:    u32 = 1,
+ok       variable srvSeq: engine/domain/net_udp.k:42  ack_seq:  u32 = 0,
+ok       variable srvState: engine/domain/net_udp.k:44  pos_x_mm: i64 = 0,
+ok       variable cliEpoch: engine/domain/net_udp.k:52  state:         EntityState     = EntityState { .. },
+ok       variable cliNextSeq: engine/domain/net_udp.k:54  next_seq:      u32             = 1,
+ok       variable cliLastAck: engine/domain/net_udp.k:55  last_ack:      u32             = 0,
+ok       variable cliState: engine/domain/net_udp.k:52  state:         EntityState     = EntityState { .. },
+ok       variable pending: engine/domain/net_udp.k:53  pending:       InputCmd[>..]   = [],
+ok       variable inWire: model-only — lossy/reordering/duplicating UDP input datagram channel
+ok       variable snapWire: model-only — lossy/reordering/duplicating UDP snapshot datagram channel
+ok       variable ackRegressed: model-only — witness flag detecting non-monotonic ack within an epoch
+ok       action PredictInput: engine/domain/net_udp.k:207  fn predict_input(p: Predictor&, move_x: i32, move_z: i32, buttons: u32) -> Input
+ok       action DropInput: model-only — UDP datagram packet loss
+ok       action ServerStep: engine/domain/net_udp.k:189  fn step_entity(st: EntityState&, cmd: InputCmd) {
+ok       action ServerSendSnap: engine/domain/net_udp.k:156  fn encode_snapshot(seq: u32, ack: u32, ack_bits: u32, st: EntityState, out: u8[>
+ok       action ServerResetEpoch: engine/domain/net_udp.k:229  if auth.epoch > p.state.epoch {
+ok       action Done: model-only — finite termination witness keeping deadlock check enabled
+ANCHORS OK
+ok       invariant BoundedPendingInputs
+ok       invariant MonotonicAck
+ok       invariant EpochResetClearsStale
+ok       invariant StateConvergenceAfterReconcile
+FROZEN OK
+spec: /Volumes/GXF-Q-8T/kense/kx/specs/tla/UdpReconciliation.tla
+config: /Volumes/GXF-Q-8T/kense/kx/specs/tla/UdpReconciliation.cfg
+checks: BoundedPendingInputs MonotonicAck EpochResetClearsStale StateConvergenceAfterReconcile
+deadlock check: on
+time limit: 600s
+states: 107162 generated, 19701 distinct, 0 left on queue, depth 22
+actions (times enabled): ClientReconcile=41781 Done=7 DropInput=26313 PredictInput=3515 ServerResetEpoch=508 ServerSendSnap=8724 ServerStep=26313
+VERDICT: PASS
+reason: 19701 distinct states, every action enabled, checks hold: BoundedPendingInputs MonotonicAck EpochResetClearsStale StateConvergenceAfterReconcile
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/UdpReconciliation-UdpReconciliation.MTQ2Pe/tlc.log
+ok       invariant BoundedPendingInputs
+ok       invariant MonotonicAck
+ok       invariant EpochResetClearsStale
+ok       invariant StateConvergenceAfterReconcile
+FROZEN OK
+spec: /Volumes/GXF-Q-8T/kense/kx/specs/tla/UdpReconciliation.tla
+config: /Volumes/GXF-Q-8T/kense/kx/specs/tla/UdpReconciliationLarger.cfg
+checks: BoundedPendingInputs MonotonicAck EpochResetClearsStale StateConvergenceAfterReconcile
+deadlock check: on
+time limit: 600s
+states: 83739 generated, 15295 distinct, 0 left on queue, depth 21
+actions (times enabled): ClientReconcile=32453 Done=7 DropInput=20277 PredictInput=3515 ServerResetEpoch=385 ServerSendSnap=6824 ServerStep=20277
+VERDICT: PASS
+reason: 15295 distinct states, every action enabled, checks hold: BoundedPendingInputs MonotonicAck EpochResetClearsStale StateConvergenceAfterReconcile
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/UdpReconciliation-UdpReconciliationLarger.FbWIV5/tlc.log
 mutated line 74: /\ log' = Append(log, [seq |-> lastSeq, epoch |-> req.ep, client |-> req.client])
 reason: Invariant MonotonicEventSeq is violated.
 mutant: DestructionSync.tla:74 'seq |-> lastSeq + 1' -> 'seq |-> lastSeq' : VIOLATION
@@ -190,49 +239,85 @@ mutated line 81: ELSE /\ UNCHANGED procState /\ doubleRelease' = TRUE
 reason: Invariant NoDoubleRelease is violated.
 mutant: ResourceLifecycle.tla:81 'ELSE UNCHANGED <<procState, doubleRelease>>' -> 'ELSE /\ UNCHANGED procState /\ doubleRelease' = TRUE' : VIOLATION
 ABLE TO FAIL
+mutated line 50: trimmed == pending
+reason: Invariant BoundedPendingInputs is violated.
+mutant: UdpReconciliation.tla:50 'IF Len(pending) >= MaxPending THEN Tail(pending) ELSE pending' -> 'pending' : VIOLATION
+ABLE TO FAIL
+mutated line 107: ELSE IF FALSE
+reason: Invariant MonotonicAck is violated.
+mutant: UdpReconciliation.tla:107 'ELSE IF s.ack < cliLastAck' -> 'ELSE IF FALSE' : VIOLATION
+ABLE TO FAIL
+mutated line 104: /\ pending' = pending
+reason: Invariant EpochResetClearsStale is violated.
+mutant: UdpReconciliation.tla:104 'pending' = <<>>' -> 'pending' = pending' : VIOLATION
+ABLE TO FAIL
+mutated line 112: /\ cliState' = cliState
+reason: Invariant StateConvergenceAfterReconcile is violated.
+mutant: UdpReconciliation.tla:112 'cliState' = s.st + SumSeq(kept)' -> 'cliState' = cliState' : VIOLATION
+ABLE TO FAIL
 escape hatches: 0
-FROZEN  verification/bmc-rules.md  332a6dd192c5f973a7e2c6b32a9a46781c319af49390e5a6d9135779aa048919
-extracted: terrain_cell_index_g7 mesh_obj_parse_face_index_g8 net_sync_parse_i64_field_g8_58 net_sync_valid_event_g8
+FROZEN  verification/bmc-rules.md  7781ebe9716528facd71cb6dc9c7a7ae6ecc6a44bd332214f6c249ddb4f3e8cf
+extracted: terrain_cell_index_g7 mesh_obj_parse_face_index_g8 net_sync_parse_i64_field_g8_58 net_sync_valid_event_g8 gltf_parse_u32_token_g4 net_udp_decode_header_g7_104
 + cbmc -I.bmc bmc/terrain_index.c --function harness_terrain_index
 checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.0s, log: .bmc/terrain_index.log
 VERIFIED       harness_terrain_index (covers 5/5 reached)
 + cbmc -I.bmc bmc/obj_parser.c --function harness_obj_parser --unwind 12
-checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 4.5s, log: .bmc/obj_parser.log
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 3.7s, log: .bmc/obj_parser.log
 VERIFIED       harness_obj_parser (covers 6/6 reached)
 + cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/net_parser.c --function harness_net_parser --unwind 12
-checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 18.3s, log: .bmc/net_parser.log
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 18.5s, log: .bmc/net_parser.log
 VERIFIED       harness_net_parser (covers 5/5 reached)
 + cbmc -I.bmc bmc/event_valid.c --function harness_event_valid
-checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.0s, log: .bmc/event_valid.log
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.1s, log: .bmc/event_valid.log
 VERIFIED       harness_event_valid (covers 6/6 reached)
-planted: .bmc/extracted.h:55
++ cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/gltf_parser.c --function harness_gltf_parser --unwind 12
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 58.5s, log: .bmc/gltf_parser.log
+VERIFIED       harness_gltf_parser (covers 6/6 reached)
++ cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/udp_header.c --function harness_udp_header --unwind 46
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.6s, log: .bmc/udp_header.log
+VERIFIED       harness_udp_header (covers 6/6 reached)
+planted: .bmc/extracted.h:66
     t3 = k_add_i64((k_i64)(k_mul_i64((k_i64)(gz_g), 47, k_at->file, k_at->line)), gx_g, k_at->file, k_at->line);
 + cbmc -I.bmc bmc/terrain_index.c --function harness_terrain_index
 checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.1s, log: .bmc/mutant_r1.log
 FAILED         harness_terrain_index (covers 5/5 reached)
                failed: [harness_terrain_index.assertion.6] line 32 R1: terrain cell_index bounds and bijection
-mutant: .bmc/extracted.h:55 ', 48,' -> ', 47,'  CAUGHT
-planted: .bmc/extracted.h:126
+mutant: .bmc/extracted.h:66 ', 48,' -> ', 47,'  CAUGHT
+planted: .bmc/extracted.h:137
         idx_g = k_sub_i64((k_i64)(val_g), 0, k_at->file, k_at->line);
 + cbmc -I.bmc bmc/obj_parser.c --function harness_obj_parser --unwind 12
-checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 1.6s, log: .bmc/mutant_r2.log
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 1.9s, log: .bmc/mutant_r2.log
 FAILED         harness_obj_parser (covers 6/6 reached)
                failed: [harness_obj_parser.assertion.7] line 60 R2: obj parse_face_index oracle equivalence
-mutant: .bmc/extracted.h:126 '(val_g), 1,' -> '(val_g), 0,'  CAUGHT
-planted: .bmc/extracted.h:250
+mutant: .bmc/extracted.h:137 '(val_g), 1,' -> '(val_g), 0,'  CAUGHT
+planted: .bmc/extracted.h:261
         t30 = val_g;
 + cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/net_parser.c --function harness_net_parser --unwind 12
-checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 10.9s, log: .bmc/mutant_r3.log
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 12.4s, log: .bmc/mutant_r3.log
 FAILED         harness_net_parser (covers 4/5 reached)
                failed: [harness_net_parser.assertion.7] line 71 R3: net_sync parse_i64_field oracle equivalence
-mutant: .bmc/extracted.h:250 'k_neg_i64(val_g, k_at->file, k_at->line)' -> 'val_g'  CAUGHT
-planted: .bmc/extracted.h:287
+mutant: .bmc/extracted.h:261 'k_neg_i64(val_g, k_at->file, k_at->line)' -> 'val_g'  CAUGHT
+planted: .bmc/extracted.h:298
     if (!((uint8_t)((k_i64)((k_i64)(ev_g.kind_g)) > (k_i64)(7)))) goto L3;
 + cbmc -I.bmc bmc/event_valid.c --function harness_event_valid
-checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.1s, log: .bmc/mutant_r4.log
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.0s, log: .bmc/mutant_r4.log
 FAILED         harness_event_valid (covers 6/6 reached)
                failed: [harness_event_valid.assertion.7] line 54 R4: net_sync valid_event full 64-bit domain predicate
-mutant: .bmc/extracted.h:287 '> (k_i64)(6)' -> '> (k_i64)(7)'  CAUGHT
-0 new escape hatch(es) since 43fc040323b347d395194fcb44b00c21fd9a7294
+mutant: .bmc/extracted.h:298 '> (k_i64)(6)' -> '> (k_i64)(7)'  CAUGHT
+planted: .bmc/extracted.h:427
+    if (!((uint8_t)((k_i64)((k_i64)(val_g)) >= (k_i64)(max_val_g)))) goto L25;
++ cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/gltf_parser.c --function harness_gltf_parser --unwind 12
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 32.3s, log: .bmc/mutant_r5.log
+FAILED         harness_gltf_parser (covers 6/6 reached)
+               failed: [harness_gltf_parser.assertion.7] line 86 R5: gltf parse_u32_token oracle equivalence
+mutant: .bmc/extracted.h:427 '> (k_i64)(max_val_g)' -> '>= (k_i64)(max_val_g)'  CAUGHT
+planted: .bmc/extracted.h:552
+    if (!((uint8_t)((k_u32)((k_u32)(kind_g)) > (k_u32)(5)))) goto L9;
++ cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/udp_header.c --function harness_udp_header --unwind 46
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.9s, log: .bmc/mutant_r6.log
+FAILED         harness_udp_header (covers 6/6 reached)
+               failed: [harness_udp_header.assertion.7] line 83 R6: net_udp decode_header binary wire oracle equivalence
+mutant: .bmc/extracted.h:552 '> (k_u32)(4)' -> '> (k_u32)(5)'  CAUGHT
+0 new escape hatch(es) since 13183122e7576e7ee3a02f54c94d6caac678523f
 
 ALL TLA+/TLC AND CBMC FORMAL PROOFS VERIFIED.

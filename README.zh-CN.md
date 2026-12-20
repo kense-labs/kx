@@ -31,13 +31,14 @@ make breach-server                       # 启动由 KRun 内核裁决的局域�
 k task dev -- --connect 127.0.0.1 18766  # 1-2 个客户端实时接入局域网房间
 ```
 
-- **结构破坏与地形形变**：Box3D SI 标定焊接断裂、预破碎 OBJ 凸包碎片、油桶链式引爆与 48×48 实时弹坑高度场形变。
-- **载具与编辑器**：支持自由相机、FPS 胶囊体步行（`F`）与可驾驶四轮 `JOINT_WHEEL` 装甲战车（`V`），内置 FrostEd-lite 场景编辑器（`F2`，支持 `.kxscene` 存取）与 `F9` 一键反馈快照导出（`feedback/report.jsonl` + PNG）。
-- **渲染、天气与 HDR 音频**：2 级 2048² 旋转 Vogel-PCF 级联阴影、`RGBA16F` 13 种材质三平面过程式 PBR + Kaplanyan 高光抗锯齿 + 距离法线衰减、4 盏动态爆炸点光源与黄昏探照灯聚光池、屏幕空间体积丁达尔光柱、黄金时刻 / 暴雨（斜向雨丝与全场景湿面反射）/ 黄昏三种天气预设（`L` 键切换）、16 采样 IGN SSAO + 7 采样双边滤波、Bloom + FXAA + FidelityFX CAS 锐化 + ACES、16k GPU 粒子与 FBM 体积火球烟柱、64 棵多层松林 + 雕塑花岗岩 + 280 簇风动草丛、手套握持第一人称武器、战地风罗盘/命中标记/破坏得分 HUD 以及寒霜 HDR 响度窗口动态压缩音频。
+- **结构破坏、Voronoi 与地形形变**：Box3D SI 标定焊接断裂、确定性 3D Voronoi 破碎（`fracture.k`）驱动多面体凸包碎片、油桶链式引爆与 48×48 实时弹坑高度场形变。
+- **资产、GPU 骨骼蒙皮与世界分区**：纯 K glTF 2.0 解析器（`gltf.k`）、骨骼层级与双骨解析 IK（`skeleton.k`）驱动 6 骨骼 GPU 蒙皮 FPS 手臂与五指战术手套（`SKIN_VS`）、热重载 `.kmat` 材质库（`materials.k`）以及 64m×64m World Partition 网格流式加载与 f64→f32 浮动原点重定位（`world_stream.k`）。
+- **载具、FrostEd v2 与联机网络**：支持自由相机、FPS 步行（`F`）与四轮 `JOINT_WHEEL` 装甲战车（`V`），内置 FrostEd v2 编辑器（`F2`：3D 青色放置预览 Gizmo、Undo/Redo 撤回栈、`.kxscene` 存取、`.kmat` 实时热重载）、60 帧滚动 Pass 性能分析器（`profiler.k`）、画质分档（`Low/Med/High/Ultra`）、`F9` 一键快照反馈、KRun 裁决局域网联机，以及 24 字节二进制 UDP 客户端预测与权威和解（`net_udp.k` + `udp_transport.k`）。
+- **渲染、实时 GI、贴花、TAA 与 HDR 音频**：2 级 2048² Vogel-PCF 级联阴影、`RGBA16F` 13 材质三平面 PBR + Kaplanyan 高光抗锯齿 + 数据驱动材质 SSBO、64 盏动态光源 SSBO（爆炸、RPG 尾焰、IFV 双大灯聚光、黄昏/暴雨探照灯）、实时 108 探针 3D 辐照度网格 GI（`DEBUG_GI`）、128 个持久化世界空间贴花（弹孔、爆炸焦痕、油渍，`DEBUG_DECALS`）、Halton(2,3) 抖动 TAA（`prev_view_proj` 重投影 + 3×3 YCoCg 方差钳制）、32 采样平滑体积丁达尔光柱、黄金/暴雨/黄昏天气预设（`L`）、16 采样 IGN SSAO、Bloom + FXAA + CAS + ACES、16k GPU 计算粒子以及寒霜 HDR 动态响度遮挡音频。
 
 ## 形式化验证
 
-运行 `make verify` 可零修改复现全部冻结的 [TLA+/TLC](specs/tla) 协议、破坏链与资源生命周期/反僵尸证明（`DestructionChain`、`DestructionSync`、`ResourceLifecycle`，最高 1,797 万状态探索）以及针对未修改 K 生成 C 代码的 [CBMC](bmc) 有界模型检测（`terrain::cell_index`、`mesh_obj::parse_face_index`、`net_sync::parse_i64_field`、`net_sync::valid_event`），全部 15 个定向变异体 100% 拦截且零逃生舱门。架构检查（`tools/architecture.k`）还在编译前静态禁止在 `engine/infrastructure/transport.k` 之外调用裸 `proc_spawn*`，保证所有子进程受控并被回收。详见 [verification/README.md](verification/README.md)。
+运行 `make verify` 可零修改复现全部冻结的 [TLA+/TLC](specs/tla) 证明（`DestructionChain`、`DestructionSync`、`ResourceLifecycle`、`UdpReconciliation`——4 份规约、8 组配置、15 条安全不变量，最高 1,797 万状态探索）以及针对未修改 K 生成 C 代码的 [CBMC](bmc) 有界模型检测（`terrain::cell_index`、`mesh_obj::parse_face_index`、`net_sync::parse_i64_field`、`net_sync::valid_event`、`gltf::parse_u32_token`、`net_udp::decode_header`），全部 21/21 个定向变异体 100% 拦截、34/34 覆盖点 100% 触达且零逃生舱门。架构检查（`tools/architecture.k`）还在编译前静态禁止在 `engine/infrastructure/transport.k` 之外调用裸 `proc_spawn*`，保证所有子进程受控并被回收。详见 [verification/README.md](verification/README.md)。
 
 ## 第一个系统
 

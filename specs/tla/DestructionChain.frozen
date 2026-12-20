@@ -1,4 +1,4 @@
-# model-check-design freeze: spec=DestructionChain.tla config=DestructionChain.cfg at 2026-12-20T10:11Z
+# model-check-design freeze: spec=DestructionChain.tla config=DestructionChain.cfg at 2026-12-20T14:21Z
 # Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
 inv 649979dbee6098cce25b83acb73fd2f13149c03e4b068107a985cc0c9fff097e DetonateAtMostOnce
 inv 48d28023fbc5a250a9e165637be19b18f083b066c0f31e96d208f8e528a55f35 WeldCountConsistent

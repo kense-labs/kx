@@ -27,27 +27,42 @@ fn_obj = unique(r"^static k_i64 (mesh_obj_parse_face_index_\w+)\([^;\n]+\) \{\n(
 fn_net = unique(r"^static k_i64 (net_sync_parse_i64_field_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 ty_event = unique(r"^typedef struct (net_sync_Event_\w+) \1;\nstruct \1 \{\n(?:[^\n]*\n)*?^\};")
 fn_valid = unique(r"^static uint8_t (net_sync_valid_event_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_gltf = unique(r"^static k_i64 (gltf_parse_u32_token_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+ty_udp_hdr = unique(r"^typedef struct (net_udp_Header_\w+) \1;\nstruct \1 \{\n(?:[^\n]*\n)*?^\};")
+fn_udp_read32 = unique(r"^static k_u32 (net_udp_read_u32_le_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_udp_hdr = unique(r"^static net_udp_Header_\w+ (net_udp_decode_header_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 
 if fn_obj.group(0).count("K_IDX(") < 2:
     raise SystemExit("Expected checked slice reads in mesh_obj_parse_face_index")
 if fn_net.group(0).count("K_IDX(") < 4:
     raise SystemExit("Expected checked slice reads in net_sync_parse_i64_field")
+if fn_gltf.group(0).count("K_IDX(") < 4:
+    raise SystemExit("Expected checked slice reads in gltf_parse_u32_token")
+if fn_udp_read32.group(0).count("K_IDX(") < 4:
+    raise SystemExit("Expected checked slice reads in net_udp_read_u32_le")
 
 k_idx = unique(r"^#define K_IDX\(i, n, f, l\) \\\n.*\\\n.*").group(0)
 k_add = unique(r"^static int64_t k_add_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
 k_sub = unique(r"^static int64_t k_sub_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
 k_mul = unique(r"^static int64_t k_mul_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
 k_neg = unique(r"^static int64_t k_neg_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
+k_div = unique(r"^#define k_div_i64\(a, b, f, l\) \\\n.*\\\n.*\\\n.*").group(0)
 k_sub_u8 = unique(r"^#define k_sub_u8\(a, b\).*").group(0)
+k_shl_u32 = unique(r"^#define k_shl_u32\(a, n\).*").group(0)
+k_shr_u32 = unique(r"^#define k_shr_u32\(a, n\).*").group(0)
 
 parts = [
     "/* Auto-extracted unmodified K-generated C for CBMC bounded model checking. */",
     "typedef int64_t k_i64;",
+    "typedef uint32_t k_u32;",
     "typedef k_i64 *r_i64;",
     "typedef struct { uint8_t *data; int64_t len; } sl_u8;",
     "typedef struct { const char *file; int line; } k_loc;",
     k_idx,
     k_sub_u8,
+    k_shl_u32,
+    k_shr_u32,
+    k_div,
     k_add,
     k_sub,
     k_mul,
@@ -57,11 +72,19 @@ parts = [
     fn_net.group(0),
     ty_event.group(0),
     fn_valid.group(0),
+    fn_gltf.group(0),
+    ty_udp_hdr.group(0),
+    fn_udp_read32.group(0),
+    fn_udp_hdr.group(0),
     "#define k_terrain_cell_index " + fn_terrain.group(1),
     "#define k_obj_parse_face_index " + fn_obj.group(1),
     "#define k_net_parse_i64_field " + fn_net.group(1),
     "#define k_net_event_t " + ty_event.group(1),
     "#define k_net_valid_event " + fn_valid.group(1),
+    "#define k_gltf_parse_u32_token " + fn_gltf.group(1),
+    "#define k_udp_header_t " + ty_udp_hdr.group(1),
+    "#define k_udp_decode_header " + fn_udp_hdr.group(1),
 ]
 (ROOT / "extracted.h").write_text("\n\n".join(parts) + "\n")
-print("extracted:", fn_terrain.group(1), fn_obj.group(1), fn_net.group(1), fn_valid.group(1))
+print("extracted:", fn_terrain.group(1), fn_obj.group(1), fn_net.group(1),
+      fn_valid.group(1), fn_gltf.group(1), fn_udp_hdr.group(1))

@@ -1,13 +1,13 @@
 ---- MODULE DestructionSync ----
-\* sync: 43fc040323b347d395194fcb44b00c21fd9a7294
+\* sync: 13183122e7576e7ee3a02f54c94d6caac678523f
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Clients, MaxEpoch, MaxEvents
 
-\* anchor seats: engine/domain/session.k:19-29@43fc040
-\* anchor epoch: engine/domain/net_sync.k:29@43fc040
-\* anchor lastSeq: engine/domain/net_sync.k:31@43fc040
-\* anchor log: engine/domain/net_sync.k:33@43fc040
+\* anchor seats: engine/domain/session.k:19-29@1318312
+\* anchor epoch: engine/domain/net_sync.k:29@1318312
+\* anchor lastSeq: engine/domain/net_sync.k:31@1318312
+\* anchor log: engine/domain/net_sync.k:33@1318312
 \* anchor inflight: model-only — in-flight HTTP /event requests carrying client-observed epoch
 \* anchor cEpoch: model-only — last epoch observed by each client after /join or /poll
 \* anchor cSeq: model-only — last sequence number replayed by each client
@@ -27,8 +27,8 @@ Init == /\ seats = [s \in {1, 2} |-> 0]
         /\ cLog = [c \in Clients |-> <<>>]
 
 \* Seat admission: first client becomes host (seat 1), second becomes guest (seat 2).
-\* anchor JoinRoom: engine/domain/session.k:38-52@43fc040
-\* anchor JoinRoom: games/breach/bin/breach_server.k:101-118@43fc040
+\* anchor JoinRoom: engine/domain/session.k:38-52@1318312
+\* anchor JoinRoom: games/breach/bin/breach_server.k:101-118@1318312
 JoinRoom ==
     /\ \E c \in Clients :
          /\ ~Seated(c)
@@ -42,7 +42,7 @@ JoinRoom ==
     /\ UNCHANGED <<epoch, lastSeq, log, inflight>>
 
 \* Seat departure: host leaving clears both seats; guest leaving clears only seat 2.
-\* anchor LeaveRoom: engine/domain/session.k:54-63@43fc040
+\* anchor LeaveRoom: engine/domain/session.k:54-63@1318312
 LeaveRoom ==
     /\ \E c \in Clients :
          /\ Seated(c)
@@ -52,7 +52,7 @@ LeaveRoom ==
     /\ UNCHANGED <<epoch, lastSeq, log, inflight, cEpoch, cSeq, cLog>>
 
 \* A seated client sends an /event tagged with its locally known epoch (may become stale).
-\* anchor SendCommand: games/breach/bin/breach_server.k:119-135@43fc040
+\* anchor SendCommand: games/breach/bin/breach_server.k:119-135@1318312
 SendCommand ==
     /\ \E c \in Clients :
          /\ Seated(c)
@@ -64,8 +64,8 @@ SendCommand ==
 
 \* Authoritative server processes an in-flight /event: rejects stale epochs or unseated clients,
 \* otherwise commits monotonically with seq = lastSeq + 1.
-\* anchor CommitEvent: engine/domain/net_sync.k:72-96@43fc040
-\* anchor CommitEvent: games/breach/bin/breach_server.k:136-151@43fc040
+\* anchor CommitEvent: engine/domain/net_sync.k:72-96@1318312
+\* anchor CommitEvent: games/breach/bin/breach_server.k:136-151@1318312
 CommitEvent ==
     /\ \E req \in inflight :
          /\ inflight' = inflight \ {req}
@@ -76,8 +76,8 @@ CommitEvent ==
     /\ UNCHANGED <<seats, epoch, cEpoch, cSeq, cLog>>
 
 \* Host triggers /reset: advances epoch, clears log and lastSeq (stale in-flight commands remain).
-\* anchor ResetEpoch: engine/domain/net_sync.k:49-58@43fc040
-\* anchor ResetEpoch: games/breach/bin/breach_server.k:170-182@43fc040
+\* anchor ResetEpoch: engine/domain/net_sync.k:49-58@1318312
+\* anchor ResetEpoch: games/breach/bin/breach_server.k:170-182@1318312
 ResetEpoch ==
     /\ seats[1] # 0
     /\ epoch < MaxEpoch
@@ -87,7 +87,7 @@ ResetEpoch ==
     /\ UNCHANGED <<seats, inflight, cEpoch, cSeq, cLog>>
 
 \* Seated client polls /poll and catches up on all missing events in the current epoch.
-\* anchor PollSync: games/breach/bin/breach_server.k:152-169@43fc040
+\* anchor PollSync: games/breach/bin/breach_server.k:152-169@1318312
 PollSync ==
     /\ \E c \in Clients :
          /\ Seated(c)

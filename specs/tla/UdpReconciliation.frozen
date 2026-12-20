@@ -1,0 +1,16 @@
+# model-check-design freeze: spec=UdpReconciliation.tla config=UdpReconciliation.cfg at 2026-12-20T14:21Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv acffcb4a50f48e6d8120096681dd9ee3d4577ea37241b85af4a4e873d0298e75 BoundedPendingInputs
+inv fb20d2a157b6af0bffb79031d0aecf46fd9ed080f64b15d60b2cf7a5f86b7966 MonotonicAck
+inv fc727e4bdae04c2194404ca656b3531adb20f9047c0a528849a4d796482a905a EpochResetClearsStale
+inv f6ffab5b05822a50ab8508d186bb838ef844aaff8ae85a51688bbb2da0349e91 StateConvergenceAfterReconcile
+const MaxSeq 3
+const MaxPending 2
+const MaxEpoch 2
+action Done
+action DropInput
+action PredictInput
+action ServerResetEpoch
+action ServerSendSnap
+action ServerStep
+deadlock on

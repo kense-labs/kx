@@ -1,4 +1,4 @@
-# Bounded Model Checking Rules (KX @ 2960007)
+# Bounded Model Checking Rules (KX @ 1318312)
 
 Status: headless / not approved by a human (auto-frozen under `/goal`).
 
@@ -25,3 +25,15 @@ Status: headless / not approved by a human (auto-frozen under `/goal`).
 - **Source**: Authoritative event domain invariants (`seq > 0`, `epoch > 0`, `client > 0`, `kind in [1, 6]`, `x_mm/y_mm/z_mm in [-1000000, 1000000]`, `param in [0, 100000]`).
 - **Rule**: For every 8-tuple of unconstrained 64-bit signed integers `(seq, epoch, client, kind, x_mm, y_mm, z_mm, param)` (full `int64_t` range; no bound, no assumptions), `valid_event` never triggers a K runtime overflow/unreachable trap and returns `true` iff all four domain predicates hold simultaneously.
 - **Assertion**: `__CPROVER_assert((bool)actual == expected, "R4: net_sync valid_event full 64-bit domain predicate")` + built-in K runtime traps.
+
+## R5: glTF 2.0 Unsigned Integer Token Parser Safety and Oracle Equivalence
+- **Target**: `engine/domain/gltf.k:49-76` (`gltf::parse_u32_token`)
+- **Source**: Module doc comment ("Bounds- and overflow-checked non-negative integer token parser for untrusted glTF JSON.") and `MAX_U32_VAL = 100000000`.
+- **Rule**: For every byte slice `src` of length `0..10` (covers empty, leading whitespace, multi-digit values exceeding `10^8`, negative signs, and non-digit tokens), symbolic start offset `pos` in `[-1, len + 1]`, and unconstrained 64-bit signed `max_val`, `parse_u32_token` never triggers a K slice OOB, division-by-zero, or signed overflow trap, advances `pos` strictly within `(start_pos, len]` on success, bounds `0 <= val <= max_val`, and matches an independent reference oracle on `(ok, val, pos)`.
+- **Assertion**: `__CPROVER_assert(((bool)ok == exp_ok) && actual == exp_val && pos == exp_pos, "R5: gltf parse_u32_token oracle equivalence")` + built-in K slice/overflow traps.
+
+## R6: Binary UDP Wire Header Decoder Safety and Oracle Equivalence
+- **Target**: `engine/domain/net_udp.k:100-126` (`net_udp::decode_header`)
+- **Source**: Module doc comment ("Strictly bounds- and domain-checked binary UDP header decoder") and fixed 24-byte LE header (`MAGIC=0x4B585533`, `PROTO_VER=1`, `kind in 1..4`, `epoch > 0`, `seq > 0`, `payload + 24 == buf.len <= 1200`).
+- **Rule**: For every byte buffer of length `0..44` plus oversized `1201` (covering `<24` short, exact `24`, `40`, arbitrary payload lengths, and `>1200` oversized datagrams; only bytes `0..23` are indexed after length gating), `decode_header` never triggers a K slice OOB or signed overflow trap and matches an independent reference oracle on `ok` and all 8 decoded header fields.
+- **Assertion**: `__CPROVER_assert(eq, "R6: net_udp decode_header binary wire oracle equivalence")` + built-in K slice/overflow traps.
