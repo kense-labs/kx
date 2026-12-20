@@ -1,4 +1,4 @@
-# KX Formal Verification Report (@ 600ab34)
+# KX Formal Verification Report (@ 43fc040)
 
 **All 11 TLA+ safety invariants (across `DestructionChain`, `DestructionSync`, and `ResourceLifecycle`) passed exhaustively at both base and larger model sizes (up to 17.97M generated / 3.19M distinct states). All 4 CBMC bounded model checks passed on unmodified K-generated C code with 100% cover reachability and 100% targeted mutant detection. Zero escape hatches.**
 
@@ -17,7 +17,7 @@ Prerequisites: Python 3, Git, Java 11+ (tested on OpenJDK 27), `tla2tools-1.7.4.
 
 ## 1. TLA+ / TLC Model Checking (`specs/tla/`)
 
-All three specifications are anchored line-by-line to sync commit `600ab3463e7f789833f051503ff2eb6069d63e21`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh`, checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
+All three specifications are anchored line-by-line to sync commit `43fc040323b347d395194fcb44b00c21fd9a7294`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh`, checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
 
 | Model & Config | Parameters | Generated | Distinct | Queue Left | Depth | Verdict |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
@@ -40,8 +40,8 @@ All three specifications are anchored line-by-line to sync commit `600ab3463e7f7
 | `DestructionChain` | `WeldCountConsistent` | `engine/domain/destruction.k:119-128` | `L48: IF weldIntact[w]` → `IF TRUE` | **sync** (VIOLATION) |
 | `DestructionChain` | `BrokenWeldMonotone` | `engine/domain/destruction.k:119-128` | `L52: restore weldIntact[w]=TRUE & dec brokenCount` | **sync** (VIOLATION) |
 | `ResourceLifecycle` | `NoZombieAfterShutdown` | `engine/infrastructure/transport.k:51-122` | `L95: skip reaping active/exited child on shutdown` | **sync** (VIOLATION) |
-| `ResourceLifecycle` | `ZeroLeaksAfterShutdown` | `engine/application/render3d.k:1592-1670` | `L91: gpuHandles' = 0` → `gpuHandles` | **sync** (VIOLATION) |
-| `ResourceLifecycle` | `BoundedHandles` | `engine/application/render3d.k:1669` | `L33: gpuHandles' = 1` → `gpuHandles + 1` | **sync** (VIOLATION) |
+| `ResourceLifecycle` | `ZeroLeaksAfterShutdown` | `engine/application/render3d.k:2090-2178` | `L91: gpuHandles' = 0` → `gpuHandles` | **sync** (VIOLATION) |
+| `ResourceLifecycle` | `BoundedHandles` | `engine/application/render3d.k:2177` | `L33: gpuHandles' = 1` → `gpuHandles + 1` | **sync** (VIOLATION) |
 | `ResourceLifecycle` | `NoDoubleRelease` | `engine/domain/lifecycle.k:37-46` | `L81: flag doubleRelease on idempotent stop` | **sync** (VIOLATION) |
 
 ---

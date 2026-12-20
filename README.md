@@ -33,7 +33,7 @@ k task dev -- --connect 127.0.0.1 18766  # Join live LAN room from 1-2 clients
 
 - **Destruction & Terrain**: Box3D SI-calibrated weld fracture, convex hull OBJ debris shards, barrel chain-reaction fuses, and real-time 48×48 crater heightfield deformation.
 - **Vehicles & Controls**: Free-Cam, FPS capsule walk (`F`), and drivable 4-wheel `JOINT_WHEEL` armored vehicle (`V`), plus FrostEd-lite in-game scene editor (`F2`, `.kxscene` save/load) and one-click `F9` feedback snapshot (`feedback/report.jsonl` + PNG).
-- **Renderer & HDR Audio**: 2-cascade 2048² CSM shadows, `RGBA16F` Cook-Torrance PBR, 4 dynamic blast lights, volumetric height fog, half-res SSAO, half-res Bloom + ACES, 16,384 GPU compute particles, 6 render debug channels, and raycast-occluded Frostbite HDR dynamic loudness audio.
+- **Renderer, Atmosphere & HDR Audio**: 2-cascade 2048² rotated Vogel-PCF CSM shadows, `RGBA16F` 13-material triplanar procedural PBR + Kaplanyan Specular AA + distance bump fade, 4 dynamic blast lights + Dusk floodlight spotlights, volumetric sun god-rays, Golden Hour / Overcast Storm (rain streaks + wet reflections) / Dusk weather presets (`L`), 16-tap IGN SSAO + 7-tap bilateral blur, Bloom + FXAA + FidelityFX CAS + ACES, 16,384 GPU compute sparks + FBM fireballs/smoke, 64-tree sculpted alpine forest + boulders + 280 wind-swaying grass tufts, gloved FPS weapon viewmodels, Battlefield compass/hitmarker/score HUD, and raycast-occluded Frostbite HDR dynamic loudness audio.
 
 ## Formal verification
 
