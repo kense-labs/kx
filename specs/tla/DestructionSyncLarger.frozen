@@ -1,0 +1,15 @@
+# model-check-design freeze: spec=DestructionSync.tla config=DestructionSyncLarger.cfg at 2026-12-20T08:29Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv bbecb21072d1eb2b21cf95545217b8f4336291dbd7517940e9bccb221cb7b36c MonotonicEventSeq
+inv 53020af5ad4da7ceafac86eb3a7eea38798105d649cefa95a81c74d24fa7e3d3 NoPostResetLeak
+inv 244bbed00c159c4665f9db1c006948b8d8c7e14723cc5c1f03dc62427f4a2291 ClientConvergence
+inv 5d1820a7bb05d0f61dd596f4e55d0facfbca4398db718371f49ac0c443c7a3ed HostSeatInvariant
+const Clients {1, 2, 3}
+const MaxEpoch 2
+const MaxEvents 3
+action CommitEvent
+action Done
+action LeaveRoom
+action PollSync
+action SendCommand
+deadlock on

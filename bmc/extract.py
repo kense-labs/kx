@@ -1,0 +1,61 @@
+"""Extract the unmodified K-generated C functions and checked runtime ops for CBMC."""
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(".bmc").resolve()
+ROOT.mkdir(exist_ok=True)
+PROBE = ROOT / "probe.c"
+
+subprocess.run(
+    ["k", "--stdlib", str(Path.cwd()), "-O0", "--no-bce", "-o", str(PROBE),
+     "engine/tests/engine_tests.k"],
+    check=True,
+)
+code = PROBE.read_text()
+
+
+def unique(pattern: str):
+    matches = list(re.finditer(pattern, code, re.M))
+    if len({m.group(0) for m in matches}) != 1:
+        raise SystemExit(f"Expected unique match for pattern: {pattern} (got {len(matches)})")
+    return matches[0]
+
+
+fn_terrain = unique(r"^static k_i64 (terrain_cell_index_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_obj = unique(r"^static k_i64 (mesh_obj_parse_face_index_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_net = unique(r"^static k_i64 (net_sync_parse_i64_field_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+
+if fn_obj.group(0).count("K_IDX(") < 2:
+    raise SystemExit("Expected checked slice reads in mesh_obj_parse_face_index")
+if fn_net.group(0).count("K_IDX(") < 4:
+    raise SystemExit("Expected checked slice reads in net_sync_parse_i64_field")
+
+k_idx = unique(r"^#define K_IDX\(i, n, f, l\) \\\n.*\\\n.*").group(0)
+k_add = unique(r"^static int64_t k_add_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
+k_sub = unique(r"^static int64_t k_sub_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
+k_mul = unique(r"^static int64_t k_mul_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
+k_neg = unique(r"^static int64_t k_neg_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
+k_sub_u8 = unique(r"^#define k_sub_u8\(a, b\).*").group(0)
+
+parts = [
+    "/* Auto-extracted unmodified K-generated C for CBMC bounded model checking. */",
+    "typedef int64_t k_i64;",
+    "typedef k_i64 *r_i64;",
+    "typedef struct { uint8_t *data; int64_t len; } sl_u8;",
+    "typedef struct { const char *file; int line; } k_loc;",
+    k_idx,
+    k_sub_u8,
+    k_add,
+    k_sub,
+    k_mul,
+    k_neg,
+    fn_terrain.group(0),
+    fn_obj.group(0),
+    fn_net.group(0),
+    "#define k_terrain_cell_index " + fn_terrain.group(1),
+    "#define k_obj_parse_face_index " + fn_obj.group(1),
+    "#define k_net_parse_i64_field " + fn_net.group(1),
+]
+(ROOT / "extracted.h").write_text("\n\n".join(parts) + "\n")
+print("extracted:", fn_terrain.group(1), fn_obj.group(1), fn_net.group(1))

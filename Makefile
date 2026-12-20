@@ -13,7 +13,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test
+.PHONY: all check boundaries engine-test test verify
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -41,3 +41,6 @@ check: boundaries
 	@set -e; for file in engine/tests/*.k $(RELAY_ENTRY) $(BREACH_ENTRY); do $(K) check "$$file" $(KFLAGS); done
 
 test: check engine-test relay-test breach-test
+
+verify:
+	python3 verification/verify.py

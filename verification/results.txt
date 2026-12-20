@@ -1,0 +1,158 @@
+python3 verification/verify.py
+6.11.0 (cbmc-6.11.0)
+k v0.8.5 (runtime 05df1a2ae2ee)
+== java
+ok: Java 27 (/opt/homebrew/opt/openjdk/bin/java)
+== tla2tools.jar v1.7.4
+ok: /Users/roylin/.cache/model-check-design/tla2tools-1.7.4.jar (SHA-256 matches)
+READY
+sync commit: bc0e6b2c3589ceb99052afcfec176c35b935c06d
+ok       variable barrelState: engine/domain/destruction.k:69  explosive:    bool = false,
+ok       variable weldIntact: engine/domain/destruction.k:79  }
+ok       variable brokenCount: engine/domain/destruction.k:84  broken_welds: i64        = 0,
+ok       variable detTotal: engine/domain/destruction.k:85  detonations:  i64        = 0,
+ok       variable detCount: model-only — per-barrel detonation counter to check at-most-once
+ok       variable everBroken: model-only — monotone history set of welds broken since reset
+ok       action PrimeBarrel: engine/domain/destruction.k:142  fn apply_damage(s: State&, block_id: i64, amount: f32, chain_delay: f32 = 0.08) 
+ok       action DetonateBarrel: engine/domain/destruction.k:157  fn step_fuses(s: State&, dt: f32, fired: i64[>..]&) {
+ok       action BreakWeld: engine/domain/destruction.k:119  fn mark_weld_broken(s: State&, weld_id: i64) -> bool {
+ok       action Done: model-only — finite termination witness keeping deadlock check enabled
+ANCHORS OK
+ok       invariant DetonateAtMostOnce
+ok       invariant WeldCountConsistent
+ok       invariant BrokenWeldMonotone
+FROZEN OK
+spec: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionChain.tla
+config: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionChain.cfg
+checks: DetonateAtMostOnce WeldCountConsistent BrokenWeldMonotone
+deadlock check: on
+time limit: 600s
+states: 250 generated, 56 distinct, 0 left on queue, depth 7
+actions (times enabled): BreakWeld=168 DetonateBarrel=48 Done=1 PrimeBarrel=32
+VERDICT: PASS
+reason: 56 distinct states, every action enabled, checks hold: DetonateAtMostOnce WeldCountConsistent BrokenWeldMonotone
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionChain-DestructionChain.hn19jL/tlc.log
+ok       invariant DetonateAtMostOnce
+ok       invariant WeldCountConsistent
+ok       invariant BrokenWeldMonotone
+FROZEN OK
+spec: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionChain.tla
+config: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionChainLarger.cfg
+checks: DetonateAtMostOnce WeldCountConsistent BrokenWeldMonotone
+deadlock check: on
+time limit: 600s
+states: 1490 generated, 240 distinct, 0 left on queue, depth 9
+actions (times enabled): BreakWeld=960 DetonateBarrel=336 Done=1 PrimeBarrel=192
+VERDICT: PASS
+reason: 240 distinct states, every action enabled, checks hold: DetonateAtMostOnce WeldCountConsistent BrokenWeldMonotone
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionChain-DestructionChainLarger.dmFtnI/tlc.log
+sync commit: bc0e6b2c3589ceb99052afcfec176c35b935c06d
+ok       variable seats: engine/domain/session.k:19  struct Room {
+ok       variable epoch: engine/domain/net_sync.k:29  epoch:        i64        = 1,
+ok       variable lastSeq: engine/domain/net_sync.k:31  last_seq:     i64        = 0,
+ok       variable log: engine/domain/net_sync.k:33  events:       Event[>..] = [],
+ok       variable inflight: model-only — in-flight HTTP /event requests carrying client-observed epoch
+ok       variable cEpoch: model-only — last epoch observed by each client after /join or /poll
+ok       variable cSeq: model-only — last sequence number replayed by each client
+ok       variable cLog: model-only — local replayed event log per client
+ok       action LeaveRoom: engine/domain/session.k:54  fn leave(r: Room&, client: i64) {
+ok       action SendCommand: games/breach/bin/breach_server.k:119  } else if op == "event" {
+ok       action CommitEvent: engine/domain/net_sync.k:72  fn commit(log: Log&, ev: Event) -> bool {
+ok       action CommitEvent: games/breach/bin/breach_server.k:136  transport::reply(fd, "text/plain", "err,unauthorized_or_malformed", false, false
+ok       action PollSync: games/breach/bin/breach_server.k:152  } else if op == "poll" {
+ok       action Done: model-only — finite termination witness keeping deadlock check enabled
+ANCHORS OK
+ok       invariant MonotonicEventSeq
+ok       invariant NoPostResetLeak
+ok       invariant ClientConvergence
+ok       invariant HostSeatInvariant
+FROZEN OK
+spec: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionSync.tla
+config: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionSync.cfg
+checks: MonotonicEventSeq NoPostResetLeak ClientConvergence HostSeatInvariant
+deadlock check: on
+time limit: 600s
+states: 32513 generated, 6733 distinct, 0 left on queue, depth 18
+actions (times enabled): CommitEvent=8576 Done=124 JoinRoom=5388 LeaveRoom=8078 PollSync=6170 ResetEpoch=720 SendCommand=3456
+VERDICT: PASS
+reason: 6733 distinct states, every action enabled, checks hold: MonotonicEventSeq NoPostResetLeak ClientConvergence HostSeatInvariant
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionSync-DestructionSync.wFSDIM/tlc.log
+ok       invariant MonotonicEventSeq
+ok       invariant NoPostResetLeak
+ok       invariant ClientConvergence
+ok       invariant HostSeatInvariant
+FROZEN OK
+spec: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionSync.tla
+config: /Volumes/GXF-Q-8T/kense/kx/specs/tla/DestructionSyncLarger.cfg
+checks: MonotonicEventSeq NoPostResetLeak ClientConvergence HostSeatInvariant
+deadlock check: on
+time limit: 600s
+states: 17972821 generated, 3186834 distinct, 0 left on queue, depth 33
+actions (times enabled): CommitEvent=4741608 Done=32292 JoinRoom=3877995 LeaveRoom=4208073 PollSync=3493482 ResetEpoch=98658 SendCommand=1520712
+VERDICT: PASS
+reason: 3186834 distinct states, every action enabled, checks hold: MonotonicEventSeq NoPostResetLeak ClientConvergence HostSeatInvariant
+log: /var/folders/t3/cjqzxlxs5yq7j1cwxw0tcth00000gn/T//model-check-design/DestructionSync-DestructionSyncLarger.RkcvHo/tlc.log
+mutated line 74: /\ log' = Append(log, [seq |-> lastSeq, epoch |-> req.ep, client |-> req.client])
+reason: Invariant MonotonicEventSeq is violated.
+mutant: DestructionSync.tla:74 'seq |-> lastSeq + 1' -> 'seq |-> lastSeq' : VIOLATION
+ABLE TO FAIL
+mutated line 72: /\ IF Seated(req.client) /\ req.ep <= epoch /\ lastSeq < MaxEvents
+reason: Invariant NoPostResetLeak is violated.
+mutant: DestructionSync.tla:72 'req.ep = epoch' -> 'req.ep <= epoch' : VIOLATION
+ABLE TO FAIL
+mutated line 97: /\ cLog' = cLog
+reason: Invariant ClientConvergence is violated.
+mutant: DestructionSync.tla:97 '[cLog EXCEPT ![c] = log]' -> 'cLog' : VIOLATION
+ABLE TO FAIL
+mutated line 50: THEN seats' = [seats EXCEPT ![1] = 0]
+reason: Invariant HostSeatInvariant is violated.
+mutant: DestructionSync.tla:50 '[s \in {1, 2} |-> 0]' -> '[seats EXCEPT ![1] = 0]' : VIOLATION
+ABLE TO FAIL
+mutated line 37: IF x = b THEN "primed"
+reason: Invariant DetonateAtMostOnce is violated.
+mutant: DestructionChain.tla:37 'THEN "detonated"' -> 'THEN "primed"' : VIOLATION
+ABLE TO FAIL
+mutated line 48: /\ IF TRUE
+reason: Invariant WeldCountConsistent is violated.
+mutant: DestructionChain.tla:48 'IF weldIntact[w]' -> 'IF TRUE' : VIOLATION
+ABLE TO FAIL
+mutated line 52: ELSE /\ weldIntact' = [weldIntact EXCEPT ![w] = TRUE] /\ brokenCount' = brokenCount - 1 /\ UNCHANGED everBroken
+reason: Invariant BrokenWeldMonotone is violated.
+mutant: DestructionChain.tla:52 'ELSE UNCHANGED <<weldIntact, brokenCount, everBroken>>' -> 'ELSE /\ weldIntact' = [weldIntact EXCEPT ![w] = TRUE] /\ brokenCount' = brokenCount - 1 /\ UNCHANGED everBroken' : VIOLATION
+ABLE TO FAIL
+escape hatches: 0
+FROZEN  verification/bmc-rules.md  e3cc6624697d43ddf9e3ac9cd1a790c46b928339cf8d28c44ad6359967e2c202
+extracted: terrain_cell_index_g7 mesh_obj_parse_face_index_g8 net_sync_parse_i64_field_g8_58
++ cbmc -I.bmc bmc/terrain_index.c --function harness_terrain_index
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.1s, log: .bmc/terrain_index.log
+VERIFIED       harness_terrain_index (covers 5/5 reached)
++ cbmc -I.bmc bmc/obj_parser.c --function harness_obj_parser --unwind 12
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 10.6s, log: .bmc/obj_parser.log
+VERIFIED       harness_obj_parser (covers 6/6 reached)
++ cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/net_parser.c --function harness_net_parser --unwind 12
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 38.8s, log: .bmc/net_parser.log
+VERIFIED       harness_net_parser (covers 5/5 reached)
+planted: .bmc/extracted.h:55
+    t3 = k_add_i64((k_i64)(k_mul_i64((k_i64)(gz_g), 47, k_at->file, k_at->line)), gx_g, k_at->file, k_at->line);
++ cbmc -I.bmc bmc/terrain_index.c --function harness_terrain_index
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 0.1s, log: .bmc/mutant_r1.log
+FAILED         harness_terrain_index (covers 5/5 reached)
+               failed: [harness_terrain_index.assertion.6] line 32 R1: terrain cell_index bounds and bijection
+mutant: .bmc/extracted.h:55 ', 48,' -> ', 47,'  CAUGHT
+planted: .bmc/extracted.h:126
+        idx_g = k_sub_i64((k_i64)(val_g), 0, k_at->file, k_at->line);
++ cbmc -I.bmc bmc/obj_parser.c --function harness_obj_parser --unwind 12
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 3.4s, log: .bmc/mutant_r2.log
+FAILED         harness_obj_parser (covers 6/6 reached)
+               failed: [harness_obj_parser.assertion.7] line 60 R2: obj parse_face_index oracle equivalence
+mutant: .bmc/extracted.h:126 '(val_g), 1,' -> '(val_g), 0,'  CAUGHT
+planted: .bmc/extracted.h:250
+        t30 = val_g;
++ cbmc --external-sat-solver /Users/roylin/.kani/kani-0.68.0/bin/kissat -I.bmc bmc/net_parser.c --function harness_net_parser --unwind 12
+checker exit 10 (Kani exits 1 on any failure; the verdict below is what counts), 38.2s, log: .bmc/mutant_r3.log
+FAILED         harness_net_parser (covers 4/5 reached)
+               failed: [harness_net_parser.assertion.7] line 71 R3: net_sync parse_i64_field oracle equivalence
+mutant: .bmc/extracted.h:250 'k_neg_i64(val_g, k_at->file, k_at->line)' -> 'val_g'  CAUGHT
+0 new escape hatch(es) since bc0e6b2c3589ceb99052afcfec176c35b935c06d
+
+ALL TLA+/TLC AND CBMC FORMAL PROOFS VERIFIED.

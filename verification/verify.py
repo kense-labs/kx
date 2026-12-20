@@ -1,0 +1,148 @@
+"""Reproduce all frozen TLA+/TLC and CBMC formal verification checks for KX."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+
+SYNC = "bc0e6b2c3589ceb99052afcfec176c35b935c06d"
+DMOKA = Path(os.environ.get(
+    "DMOKA_SKILLS",
+    str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
+))
+TLA = DMOKA / "model-check-design/scripts"
+BMC = DMOKA / "bounded-model-check/scripts"
+
+
+def run(*args, expect=None):
+    proc = subprocess.run([str(a) for a in args], text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(proc.stdout, end="", flush=True)
+    proc.check_returncode()
+    if expect and expect not in proc.stdout:
+        raise SystemExit(f"Missing expected output: {expect}")
+    return proc.stdout
+
+
+def prepare():
+    verified_sources = [
+        "engine/domain/session.k",
+        "engine/domain/net_sync.k",
+        "engine/domain/destruction.k",
+        "engine/domain/terrain.k",
+        "engine/domain/mesh_obj.k",
+        "games/breach/bin/breach_server.k",
+    ]
+    run("git", "diff", "--exit-code", SYNC, "--", *verified_sources)
+    if Path("/opt/homebrew/opt/openjdk/bin/java").exists():
+        os.environ.setdefault("JAVA", "/opt/homebrew/opt/openjdk/bin/java")
+    elif Path("/opt/homebrew/opt/openjdk@21/bin/java").exists():
+        os.environ.setdefault("JAVA", "/opt/homebrew/opt/openjdk@21/bin/java")
+    cached_jar = Path.home() / ".cache/model-check-design/tla2tools-1.7.4.jar"
+    if cached_jar.is_file():
+        os.environ.setdefault("TLA2TOOLS_JAR", str(cached_jar))
+    bundled = Path.home() / ".kani/kani-0.68.0/bin"
+    if not shutil.which("cbmc") and (bundled / "cbmc").is_file():
+        os.environ["PATH"] = str(bundled) + os.pathsep + os.environ["PATH"]
+    run("cbmc", "--version")
+    run("k", "--version")
+    run(TLA / "setup.sh", expect="READY")
+
+
+def verify_tla():
+    specs = [
+        ("specs/tla/DestructionChain.tla",
+         ["specs/tla/DestructionChain.cfg", "specs/tla/DestructionChainLarger.cfg"]),
+        ("specs/tla/DestructionSync.tla",
+         ["specs/tla/DestructionSync.cfg", "specs/tla/DestructionSyncLarger.cfg"]),
+    ]
+    for spec, cfgs in specs:
+        run(TLA / "anchors.sh", spec, "--repo", ".", expect="ANCHORS OK")
+        for cfg in cfgs:
+            run(TLA / "freeze.sh", "check", spec, "--config", cfg)
+            run(TLA / "model-check-design.sh", spec, "--config", cfg, expect="VERDICT: PASS")
+
+    mutants = [
+        ("specs/tla/DestructionSync.tla", "specs/tla/DestructionSync.cfg",
+         74, "seq |-> lastSeq + 1", "seq |-> lastSeq", "MonotonicEventSeq"),
+        ("specs/tla/DestructionSync.tla", "specs/tla/DestructionSync.cfg",
+         72, "req.ep = epoch", "req.ep <= epoch", "NoPostResetLeak"),
+        ("specs/tla/DestructionSync.tla", "specs/tla/DestructionSync.cfg",
+         97, "[cLog EXCEPT ![c] = log]", "cLog", "ClientConvergence"),
+        ("specs/tla/DestructionSync.tla", "specs/tla/DestructionSync.cfg",
+         50, r"[s \in {1, 2} |-> 0]", "[seats EXCEPT ![1] = 0]", "HostSeatInvariant"),
+        ("specs/tla/DestructionChain.tla", "specs/tla/DestructionChain.cfg",
+         37, 'THEN "detonated"', 'THEN "primed"', "DetonateAtMostOnce"),
+        ("specs/tla/DestructionChain.tla", "specs/tla/DestructionChain.cfg",
+         48, "IF weldIntact[w]", "IF TRUE", "WeldCountConsistent"),
+        ("specs/tla/DestructionChain.tla", "specs/tla/DestructionChain.cfg",
+         52, "ELSE UNCHANGED <<weldIntact, brokenCount, everBroken>>",
+         r"ELSE /\ weldIntact' = [weldIntact EXCEPT ![w] = TRUE] /\ brokenCount' = brokenCount - 1 /\ UNCHANGED everBroken",
+         "BrokenWeldMonotone"),
+    ]
+    for spec, cfg, line, old, new, inv in mutants:
+        run(TLA / "able-to-fail.sh", spec, "--config", cfg,
+            "--line", str(line), "--from", old, "--to", new,
+            expect=f"Invariant {inv} is violated.")
+    run(TLA / "escape-hatches.sh", SYNC, expect="escape hatches: 0")
+
+
+def verify_bmc():
+    run(BMC / "freeze-rule.sh", "--check", "verification/bmc-rules.md", expect="FROZEN")
+    run(sys.executable, "bmc/extract.py")
+    check = BMC / "bmc-run.sh"
+    kissat = shutil.which("kissat")
+    net_cmd = ["cbmc"]
+    if kissat:
+        net_cmd += ["--external-sat-solver", kissat]
+    net_cmd += ["-I.bmc", "bmc/net_parser.c", "--function", "harness_net_parser", "--unwind", "12"]
+
+    harnesses = [
+        ("terrain_index", "5/5", ["cbmc", "-I.bmc", "bmc/terrain_index.c", "--function", "harness_terrain_index"]),
+        ("obj_parser", "6/6", ["cbmc", "-I.bmc", "bmc/obj_parser.c", "--function", "harness_obj_parser", "--unwind", "12"]),
+        ("net_parser", "5/5", net_cmd),
+    ]
+    for name, cov, cmd in harnesses:
+        out = run(check, f".bmc/{name}.log", *cmd, expect="VERIFIED")
+        if f"covers {cov} reached" not in out:
+            raise SystemExit(f"Incomplete coverage for {name}: expected {cov}")
+
+    header = Path(".bmc/extracted.h")
+    orig = header.read_bytes()
+    lines = header.read_text().splitlines()
+
+    def find_line(needle: str) -> int:
+        hits = [i for i, l in enumerate(lines, 1) if needle in l]
+        if len(hits) != 1:
+            raise SystemExit(f"Expected 1 line for {needle}, found {hits}")
+        return hits[0]
+
+    mutants = [
+        (find_line("k_mul_i64((k_i64)(gz_g), 48,"), ", 48,", ", 47,",
+         "R1: terrain cell_index bounds and bijection",
+         ["cbmc", "-I.bmc", "bmc/terrain_index.c", "--function", "harness_terrain_index"]),
+        (find_line("k_sub_i64((k_i64)(val_g), 1,"), "(val_g), 1,", "(val_g), 0,",
+         "R2: obj parse_face_index oracle equivalence",
+         ["cbmc", "-I.bmc", "bmc/obj_parser.c", "--function", "harness_obj_parser", "--unwind", "12"]),
+        (find_line("k_neg_i64(val_g, k_at->file, k_at->line)"),
+         "k_neg_i64(val_g, k_at->file, k_at->line)", "val_g",
+         "R3: net_sync parse_i64_field oracle equivalence", net_cmd),
+    ]
+    for idx, (ln, old, new, rule, cmd) in enumerate(mutants, 1):
+        run(BMC / "plant-mutant.sh", header, str(ln), old, new, "--",
+            check, f".bmc/mutant_r{idx}.log", *cmd, expect="CAUGHT")
+        if header.read_bytes() != orig:
+            raise SystemExit("Extracted header was not restored after mutant")
+        fails = [l for l in Path(f".bmc/mutant_r{idx}.log").read_text().splitlines()
+                 if l.endswith(": FAILURE") and "cover:" not in l]
+        if not any(rule in l for l in fails):
+            raise SystemExit(f"Mutant R{idx} did not trigger {rule}: {fails}")
+
+    run(BMC / "escape-hatches.sh", SYNC, expect="0 new escape hatch")
+
+
+if __name__ == "__main__":
+    prepare()
+    verify_tla()
+    verify_bmc()
+    print("\nALL TLA+/TLC AND CBMC FORMAL PROOFS VERIFIED.")
