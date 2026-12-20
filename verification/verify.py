@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC = "bc0e6b2c3589ceb99052afcfec176c35b935c06d"
+SYNC = "2960007d294285287931e87c4ba3b92ddba8fbf0"
 DMOKA = Path(os.environ.get(
     "DMOKA_SKILLS",
     str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
@@ -101,6 +101,7 @@ def verify_bmc():
         ("terrain_index", "5/5", ["cbmc", "-I.bmc", "bmc/terrain_index.c", "--function", "harness_terrain_index"]),
         ("obj_parser", "6/6", ["cbmc", "-I.bmc", "bmc/obj_parser.c", "--function", "harness_obj_parser", "--unwind", "12"]),
         ("net_parser", "5/5", net_cmd),
+        ("event_valid", "6/6", ["cbmc", "-I.bmc", "bmc/event_valid.c", "--function", "harness_event_valid"]),
     ]
     for name, cov, cmd in harnesses:
         out = run(check, f".bmc/{name}.log", *cmd, expect="VERIFIED")
@@ -127,6 +128,10 @@ def verify_bmc():
         (find_line("k_neg_i64(val_g, k_at->file, k_at->line)"),
          "k_neg_i64(val_g, k_at->file, k_at->line)", "val_g",
          "R3: net_sync parse_i64_field oracle equivalence", net_cmd),
+        (find_line("(ev_g.kind_g)) > (k_i64)(6)"),
+         "> (k_i64)(6)", "> (k_i64)(7)",
+         "R4: net_sync valid_event full 64-bit domain predicate",
+         ["cbmc", "-I.bmc", "bmc/event_valid.c", "--function", "harness_event_valid"]),
     ]
     for idx, (ln, old, new, rule, cmd) in enumerate(mutants, 1):
         run(BMC / "plant-mutant.sh", header, str(ln), old, new, "--",

@@ -1,4 +1,4 @@
-# model-check-design freeze: spec=DestructionSync.tla config=DestructionSync.cfg at 2026-12-20T08:29Z
+# model-check-design freeze: spec=DestructionSync.tla config=DestructionSync.cfg at 2026-12-20T09:06Z
 # Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
 inv bbecb21072d1eb2b21cf95545217b8f4336291dbd7517940e9bccb221cb7b36c MonotonicEventSeq
 inv 53020af5ad4da7ceafac86eb3a7eea38798105d649cefa95a81c74d24fa7e3d3 NoPostResetLeak

@@ -25,6 +25,8 @@ def unique(pattern: str):
 fn_terrain = unique(r"^static k_i64 (terrain_cell_index_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 fn_obj = unique(r"^static k_i64 (mesh_obj_parse_face_index_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 fn_net = unique(r"^static k_i64 (net_sync_parse_i64_field_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+ty_event = unique(r"^typedef struct (net_sync_Event_\w+) \1;\nstruct \1 \{\n(?:[^\n]*\n)*?^\};")
+fn_valid = unique(r"^static uint8_t (net_sync_valid_event_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 
 if fn_obj.group(0).count("K_IDX(") < 2:
     raise SystemExit("Expected checked slice reads in mesh_obj_parse_face_index")
@@ -53,9 +55,13 @@ parts = [
     fn_terrain.group(0),
     fn_obj.group(0),
     fn_net.group(0),
+    ty_event.group(0),
+    fn_valid.group(0),
     "#define k_terrain_cell_index " + fn_terrain.group(1),
     "#define k_obj_parse_face_index " + fn_obj.group(1),
     "#define k_net_parse_i64_field " + fn_net.group(1),
+    "#define k_net_event_t " + ty_event.group(1),
+    "#define k_net_valid_event " + fn_valid.group(1),
 ]
 (ROOT / "extracted.h").write_text("\n\n".join(parts) + "\n")
-print("extracted:", fn_terrain.group(1), fn_obj.group(1), fn_net.group(1))
+print("extracted:", fn_terrain.group(1), fn_obj.group(1), fn_net.group(1), fn_valid.group(1))

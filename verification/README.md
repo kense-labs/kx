@@ -1,6 +1,6 @@
-# KX Formal Verification Report (@ bc0e6b2)
+# KX Formal Verification Report (@ 2960007)
 
-**All 7 TLA+ safety invariants passed exhaustively at both base and larger model sizes (up to 17.97M generated / 3.19M distinct states). All 3 CBMC bounded model checks passed on unmodified K-generated C code with 100% cover reachability and 100% targeted mutant detection. Zero escape hatches.**
+**All 7 TLA+ safety invariants passed exhaustively at both base and larger model sizes (up to 17.97M generated / 3.19M distinct states). All 4 CBMC bounded model checks passed on unmodified K-generated C code with 100% cover reachability and 100% targeted mutant detection. Zero escape hatches.**
 
 > Note: Rules and invariants were frozen under headless `/goal` execution (marked "not approved by a human").
 
@@ -17,7 +17,7 @@ Prerequisites: Python 3, Git, Java 11+ (tested on OpenJDK 27), `tla2tools-1.7.4.
 
 ## 1. TLA+ / TLC Model Checking (`specs/tla/`)
 
-Both specifications are anchored line-by-line to sync commit `bc0e6b2c3589ceb99052afcfec176c35b935c06d`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh`, checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
+Both specifications are anchored line-by-line to sync commit `2960007d294285287931e87c4ba3b92ddba8fbf0`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh`, checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
 
 | Model & Config | Parameters | Generated | Distinct | Queue Left | Depth | Verdict |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
@@ -42,13 +42,14 @@ Both specifications are anchored line-by-line to sync commit `bc0e6b2c3589ceb990
 
 ## 2. CBMC Bounded Model Checking on Unmodified K-Generated C (`bmc/`)
 
-[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts the **unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`), turning every K runtime trap into a CBMC assertion. Frozen rules SHA-256 (`verification/bmc-rules.md`): `e3cc6624697d43ddf9e3ac9cd1a790c46b928339cf8d28c44ad6359967e2c202`.
+[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts the **unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`), turning every K runtime trap into a CBMC assertion. Frozen rules SHA-256 (`verification/bmc-rules.md`): `332a6dd192c5f973a7e2c6b32a9a46781c319af49390e5a6d9135779aa048919`.
 
 | Harness | Target K Function | Bounds & Reason | Covers | Verdict & Time | Targeted Mutant |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `harness_terrain_index` | `engine/domain/terrain.k:22` (`terrain::cell_index`) | Full 64-bit signed `(gx, gz)` (no bound) | 5/5 | **VERIFIED** (0.1 s) | `, 48,` → `, 47,` (**CAUGHT** R1) |
-| `harness_obj_parser` | `engine/domain/mesh_obj.k:16` (`mesh_obj::parse_face_index`) | `len` 0..10 (`unwind 12`: covers empty, sign, slash, >`10^6` guard); `vcount` in `[-4, 16] U {1000001}` | 6/6 | **VERIFIED** (12.8 s) | `(val_g), 1,` → `(val_g), 0,` (**CAUGHT** R2) |
-| `harness_net_parser` | `engine/domain/net_sync.k:99` (`net_sync::parse_i64_field`) | `len` 0..10 (`unwind 12`: covers empty, sign, sep, CR/LF, >`10^8` guard); `start_pos` in `[0, len]`, `last` in `{0, 1}` | 5/5 | **VERIFIED** (47.9 s, kissat) | `k_neg_i64(...)` → `val_g` (**CAUGHT** R3) |
+| `harness_obj_parser` | `engine/domain/mesh_obj.k:16` (`mesh_obj::parse_face_index`) | `len` 0..10 (`unwind 12`: covers empty, sign, slash, >`10^6` guard); `vcount` in `[-4, 16] U {1000001}` | 6/6 | **VERIFIED** (26.5 s) | `(val_g), 1,` → `(val_g), 0,` (**CAUGHT** R2) |
+| `harness_net_parser` | `engine/domain/net_sync.k:99` (`net_sync::parse_i64_field`) | `len` 0..10 (`unwind 12`: covers empty, sign, sep, CR/LF, >`10^8` guard); `start_pos` in `[0, len]`, `last` in `{0, 1}` | 5/5 | **VERIFIED** (116.9 s, kissat) | `k_neg_i64(...)` → `val_g` (**CAUGHT** R3) |
+| `harness_event_valid` | `engine/domain/net_sync.k:60` (`net_sync::valid_event`) | Full 64-bit signed 8-tuple (no bound, no assumptions) | 6/6 | **VERIFIED** (0.1 s) | `> (k_i64)(6)` → `> (k_i64)(7)` (**CAUGHT** R4) |
 
 ### Scope Limits (What Formal Verification Does Not Cover)
 - Inputs longer than 10 bytes for `parse_face_index` / `parse_i64_field` (longer digit strings terminate at the `10^6` / `10^8` overflow guards before iteration 10; longer slash suffixes are ignored after `'/'`).
