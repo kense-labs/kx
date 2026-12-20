@@ -5,10 +5,11 @@ import std;
 import vec;
 import math;
 
-let KIND_FIRE:  i64 = 0; // Additive bright fireball / muzzle flash
-let KIND_SPARK: i64 = 1; // Additive gravity-affected hot sparks
-let KIND_SMOKE: i64 = 2; // Alpha-blended rising smoke plume
+let KIND_FIRE:  i64 = 0; // Additive turbulent HDR fireball / muzzle flash
+let KIND_SPARK: i64 = 1; // Additive gravity-affected molten sparks
+let KIND_SMOKE: i64 = 2; // Alpha-blended 3D-shaded billowing smoke plume
 let KIND_DUST:  i64 = 3; // Alpha-blended concrete/rubble dust
+let KIND_RING:  i64 = 4; // Expanding horizontal ground shockwave dust ring
 
 let MAX_PARTICLES: i64 = 4096;
 let MAX_LIGHTS:    i64 = 4;
@@ -103,52 +104,63 @@ fn emit_explosion(p: Pool&, origin: float3, power: f32) {
     add_trauma(p, 0.55 * scale);
     p.exposure_flash = min(1.0, p.exposure_flash + 0.35 * scale);
 
-    // Core incandescent fireball (HDR > 1.0 triggers bloom)
-    for i in 18 {
+    // Core incandescent fireball (HDR > 1.0 triggers bloom + anamorphic glow)
+    for i in 22 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.8 + 0.2;
-        let spd = randf(p, 1.5, 6.5) * scale;
+        dir.y = abs(dir.y) * 0.85 + 0.15;
+        let spd = randf(p, 1.4, 7.2) * scale;
         spawn(p, Particle {
-            pos: origin + dir * float3 { 0.3, 0.3, 0.3 },
+            pos: origin + dir * float3 { 0.35, 0.35, 0.35 },
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.55, 1.35) * scale,
-            grow: 2.2 * scale,
+            size: randf(p, 0.75, 1.65) * scale,
+            grow: 2.6 * scale,
             age: 0.0,
-            life: randf(p, 0.22, 0.48),
-            color: float4 { 3.8, randf(p, 1.2, 2.4), 0.35, 0.95 },
+            life: randf(p, 0.24, 0.56),
+            color: float4 { 4.2, randf(p, 1.4, 2.5), 0.42, 0.96 },
             kind: KIND_FIRE,
         });
     }
+    // Expanding ground shockwave pressure & dust ring
+    spawn(p, Particle {
+        pos: float3 { origin.x, max(0.18, min(origin.y, 1.2)), origin.z },
+        vel: float3 { 0.0, 0.2, 0.0 },
+        size: 1.0 * scale,
+        grow: 18.0 * scale,
+        age: 0.0,
+        life: 0.42,
+        color: float4 { 0.72, 0.62, 0.50, 0.55 },
+        kind: KIND_RING,
+    });
     // Hot flying sparks
-    for i in 34 {
+    for i in 36 {
         var dir = rand_dir(p);
         dir.y = abs(dir.y) * 0.9 + 0.15;
-        let spd = randf(p, 7.0, 19.0) * scale;
+        let spd = randf(p, 7.5, 20.0) * scale;
         spawn(p, Particle {
             pos: origin,
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.09, 0.18),
+            size: randf(p, 0.09, 0.19),
             grow: -0.05,
             age: 0.0,
-            life: randf(p, 0.35, 0.9),
-            color: float4 { 4.2, 2.5, 0.7, 1.0 },
+            life: randf(p, 0.38, 0.95),
+            color: float4 { 5.0, 2.6, 0.7, 1.0 },
             kind: KIND_SPARK,
         });
     }
-    // Expanding dark smoke & concrete dust cloud (kept translucent so rubble stays crisp)
-    for i in 16 {
+    // Billowing volumetric dark-charcoal & warm-underlit smoke column
+    for i in 26 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.6 + 0.25;
-        let spd = randf(p, 1.5, 4.6) * scale;
-        let shade = randf(p, 0.20, 0.36);
+        dir.y = abs(dir.y) * 0.85 + 0.32;
+        let spd = randf(p, 1.2, 4.8) * scale;
+        let shade = randf(p, 0.10, 0.22);
         spawn(p, Particle {
-            pos: origin + dir * float3 { 0.4, 0.4, 0.4 },
+            pos: origin + dir * float3 { 0.45, 0.55, 0.45 },
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.55, 1.05) * scale,
-            grow: randf(p, 0.75, 1.35) * scale,
+            size: randf(p, 0.90, 1.65) * scale,
+            grow: randf(p, 1.15, 1.95) * scale,
             age: 0.0,
-            life: randf(p, 0.9, 1.9),
-            color: float4 { shade, shade * 0.96, shade * 0.92, 0.32 },
+            life: randf(p, 1.3, 2.8),
+            color: float4 { shade, shade * 0.94, shade * 0.88, 0.68 },
             kind: KIND_SMOKE,
         });
     }
@@ -211,7 +223,9 @@ fn step(p: Pool&, dt: f32) {
         var item = p.items[i];
         item.age += dt;
         if item.age >= item.life { continue; }
-        if item.kind == KIND_SPARK {
+        if item.kind == KIND_RING {
+            item.vel = float3 { 0.0, 0.15, 0.0 };
+        } else if item.kind == KIND_SPARK {
             item.vel.y -= 14.0 * dt;
             item.vel = item.vel * float3 { 1.0 - min(0.5, dt * 1.4), 1.0, 1.0 - min(0.5, dt * 1.4) };
         } else if item.kind == KIND_SMOKE || item.kind == KIND_DUST {

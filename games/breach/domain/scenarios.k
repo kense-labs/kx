@@ -128,7 +128,7 @@ fn build_watchtower(bp: Blueprint&) {
             }
         }
 
-        // Brick infill masonry panels on all 4 sides (3 bricks x 2 courses)
+        // Brick infill masonry panels on all 4 sides with recessed bunker window embrasures on upper floors
         let brick_w: f32 = 0.85;
         let brick_h: f32 = 0.68;
         let brick_t: f32 = 0.28;
@@ -138,6 +138,11 @@ fn build_watchtower(bp: Blueprint&) {
                 let by = base_y + brick_h + r * (brick_h * 2.02);
                 var prev_b: i64 = -1;
                 for k in 3 {
+                    // Leave central upper window embrasure open on floors 1..3 for authentic bunker silhouette & light shafts
+                    if f >= 1 && r == 1 && k == 1 {
+                        prev_b = -1;
+                        continue;
+                    }
                     let off = (k - 1) * (brick_w * 2.04);
                     var bpos = float3 { 0.0, by, 0.0 };
                     var bhalf = float3 { brick_w, brick_h, brick_t };
@@ -156,7 +161,7 @@ fn build_watchtower(bp: Blueprint&) {
                     let bid = add_block(bp, bpos, bhalf, destruction::MAT_BRICK, true, false,
                                         [shade, (shade as i64 * 92 / 100) as u8, (shade as i64 * 88 / 100) as u8, 255]);
                     if prev_b >= 0 { add_weld(bp, prev_b, bid); }
-                    if r == 0 { add_weld(bp, prev_slab, bid); } else { add_weld(bp, row_prev[k], bid); }
+                    if r == 0 { add_weld(bp, prev_slab, bid); } else if row_prev[k] >= 0 { add_weld(bp, row_prev[k], bid); }
                     if k == 0 {
                         let p0 = if side == 0 { 3 } else if side == 1 { 0 } else if side == 2 { 1 } else { 0 };
                         add_weld(bp, cur_pillars[p0], bid);
@@ -194,9 +199,12 @@ fn build_watchtower(bp: Blueprint&) {
             add_weld(bp, prev_slab, par);
         }
     }
-    let mast = add_block(bp, float3 { cx, roof_y + 2.4, cz }, float3 { 0.18, 2.4, 0.18 },
-                         destruction::MAT_STEEL, true, false, [235, 240, 248, 255]);
+    let mast = add_block(bp, float3 { cx, roof_y + 2.4, cz }, float3 { 0.16, 2.4, 0.16 },
+                         destruction::MAT_STEEL, true, false, [220, 228, 238, 255]);
     add_weld(bp, prev_slab, mast);
+    let radar = add_block(bp, float3 { cx + 0.55, roof_y + 3.6, cz }, float3 { 0.85, 0.42, 0.14 },
+                          destruction::MAT_STEEL, true, false, [205, 214, 224, 255]);
+    add_weld(bp, mast, radar);
 
     // Explosive red fuel barrels at key base pillars + foreground concrete cover walls
     let _ = add_block(bp, float3 { cx + span + 1.15, 0.72, cz + span + 0.2 }, float3 { 0.44, 0.72, 0.44 },

@@ -77,6 +77,7 @@ fn apply_remote_event(ev: net_sync::Event, dest: destruction::State&, tf: terrai
 
 fn main() {
     var smoke = false;
+    var force_viewmodel = false;
     var smoke_frames: i64 = 100;
     var before_path: u8[>..] = [];
     var after_path:  u8[>..] = [];
@@ -87,6 +88,7 @@ fn main() {
     var a: i64 = 1;
     while a < argv.len {
         if argv[a] == "--smoke" { smoke = true; a += 1; continue; }
+        if argv[a] == "--viewmodel" { force_viewmodel = true; a += 1; continue; }
         if a + 2 < argv.len && argv[a] == "--connect" {
             connect_host.clear();
             connect_host.append(argv[a + 1]);
@@ -249,17 +251,20 @@ fn main() {
                 if gfx::key_down("S") { wish = wish - h_fwd * float3 { move_spd, move_spd, move_spd }; }
                 if gfx::key_down("D") { wish = wish + right * float3 { move_spd, move_spd, move_spd }; }
                 if gfx::key_down("A") { wish = wish - right * float3 { move_spd, move_spd, move_spd }; }
+                if length(wish) > 0.001 { cfg.walk_bob += raw_dt * 11.0; }
                 physics3d::step_character(phys, tf, cam_pos, wish, char_vel_y,
                                           gfx::key_pressed("Space") && !ui_busy, raw_dt);
             } else {
                 physics3d::drive_vehicle(phys, 0.0, 0.0, true);
                 let move_spd: f32 = (if gfx::key_down("Left Shift") { 20.0 } else { 10.5 }) * raw_dt;
-                if gfx::key_down("W") { cam_pos = cam_pos + fwd * float3 { move_spd, move_spd, move_spd }; }
-                if gfx::key_down("S") { cam_pos = cam_pos - fwd * float3 { move_spd, move_spd, move_spd }; }
-                if gfx::key_down("D") { cam_pos = cam_pos + right * float3 { move_spd, move_spd, move_spd }; }
-                if gfx::key_down("A") { cam_pos = cam_pos - right * float3 { move_spd, move_spd, move_spd }; }
+                var moved = false;
+                if gfx::key_down("W") { cam_pos = cam_pos + fwd * float3 { move_spd, move_spd, move_spd }; moved = true; }
+                if gfx::key_down("S") { cam_pos = cam_pos - fwd * float3 { move_spd, move_spd, move_spd }; moved = true; }
+                if gfx::key_down("D") { cam_pos = cam_pos + right * float3 { move_spd, move_spd, move_spd }; moved = true; }
+                if gfx::key_down("A") { cam_pos = cam_pos - right * float3 { move_spd, move_spd, move_spd }; moved = true; }
                 if gfx::key_down("E") { cam_pos.y += move_spd; }
                 if gfx::key_down("Q") { cam_pos.y = max(1.1, cam_pos.y - move_spd); }
+                if moved { cfg.walk_bob += raw_dt * 6.5; }
                 cam_pos.y = max(terrain::sample_height(tf, cam_pos.x, cam_pos.z) + 1.0, cam_pos.y);
             }
         }
@@ -304,6 +309,7 @@ fn main() {
                 physics3d::spawn_rpg(phys, muz, dir, ui_state.blast_power * 1.2, 58.0);
                 if sync.connected { local_rpg_pending += 1; }
             } else if ui_state.weapon == scenarios::WEAPON_RIFLE {
+                cfg.recoil = 0.45;
                 audio_mix::trigger(mix, audio_mix::SFX_RIFLE, cam_pos, 96.0, 2.0,
                                    0.95 + particles::randf(vfx, 0.0, 0.1), false);
                 particles::add_flash(vfx, cam_pos + fwd * float3 { 1.0, 1.0, 1.0 },
@@ -317,6 +323,7 @@ fn main() {
                     }
                 }
             } else if ui_state.weapon == scenarios::WEAPON_RPG {
+                cfg.recoil = 1.0;
                 audio_mix::trigger(mix, audio_mix::SFX_RIFLE, cam_pos, 98.0, 3.0, 0.65, false);
                 particles::add_flash(vfx, cam_pos + fwd * float3 { 1.2, 1.2, 1.2 },
                                      float3 { 1.0, 0.58, 0.18 }, 32.0, 7.5, 0.12);
@@ -349,6 +356,9 @@ fn main() {
         cfg.time_scale = ui_state.time_scale;
         cfg.sun_elev = ui_state.sun_elev;
         cfg.debug_mode = ui_state.debug_mode;
+        cfg.show_viewmodel = (force_viewmodel || !smoke) && !ui_state.editor_mode && ui_state.control_mode != hud::MODE_VEHICLE;
+        cfg.weapon_id = ui_state.weapon;
+        cfg.c4_armed = phys.c4s.len;
         mix.muted = ui_state.muted;
         let prev_proj = phys.projectiles.len;
         engine3d::step(cfg, dest, tf, phys, vfx, gfx3d, mix, raw_dt, cam_pos, right);

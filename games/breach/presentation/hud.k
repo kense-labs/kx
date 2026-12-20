@@ -62,7 +62,7 @@ root struct State {
     blast_power:    f32         = 120.0,
     weld_strength:  f32         = 1.0,
     time_scale:     f32         = 1.0,
-    sun_elev:       f32         = 0.82,
+    sun_elev:       f32         = 0.44,
     debug_mode:     i32         = 0,
     muted:          bool        = false,
     mouse_locked:   bool        = false,
@@ -277,7 +277,11 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
             ui::label(h.ctx, str("Time Scale [T]: ", round(h.time_scale * 100.0) as i64, "%"), ui::TEXT_LEFT);
             let _ = ui::slider_float(h.ctx, 0.1, h.time_scale, 1.5, 0.05);
             ui::label(h.ctx, str("Sun Elevation: ", round(h.sun_elev * 57.3) as i64, " deg"), ui::TEXT_LEFT);
-            let _ = ui::slider_float(h.ctx, 0.2, h.sun_elev, 1.4, 0.02);
+            let _ = ui::slider_float(h.ctx, 0.18, h.sun_elev, 1.4, 0.02);
+            ui::layout_row_dynamic(h.ctx, 20.0, 3);
+            if ui::button_label(h.ctx, "Golden") { h.sun_elev = 0.36; }
+            if ui::button_label(h.ctx, "Tactical") { h.sun_elev = 0.58; }
+            if ui::button_label(h.ctx, "Noon") { h.sun_elev = 1.08; }
 
             ui::layout_row_dynamic(h.ctx, 20.0, 1);
             ui::label(h.ctx, "--- Render Channel ---", ui::TEXT_CENTERED);
