@@ -61,6 +61,19 @@ fn synth_explosion(m: Mixer&) -> audio::Sound {
         let rumble = lp * exp(-t * 1.9) * 1.65;
         buf[i] = clamp((sub + crack + rumble) * 0.72, -1.0, 1.0);
     }
+    // Early concrete/canyon reflections + damped low-pass valley echo tail for Frostbite punch
+    let n_ref1 = RATE * 7 / 100;  // 70 ms early slapback
+    let n_ref2 = RATE * 17 / 100; // 170 ms valley tail reflection
+    var tail_lp: f32 = 0.0;
+    for i in n {
+        var s = buf[i];
+        if i >= n_ref1 { s += buf[i - n_ref1] * 0.22; }
+        if i >= n_ref2 {
+            tail_lp = tail_lp + (buf[i - n_ref2] - tail_lp) * 0.14;
+            s += tail_lp * 0.28;
+        }
+        buf[i] = clamp(s, -1.0, 1.0);
+    }
     return audio::create_sound(buf, RATE, 1);
 }
 

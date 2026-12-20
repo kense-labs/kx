@@ -337,3 +337,90 @@ fn parse_gltf(src: const u8[:], out: Asset&) -> bool {
     out.valid = true;
     return true;
 }
+
+let GLB_MAGIC:      u32 = 1179937895; // "glTF" little-endian 0x46546C67
+let GLB_VER:        u32 = 2;
+let GLB_CHUNK_JSON: u32 = 1313821514; // "JSON" little-endian 0x4E4F534A
+let GLB_CHUNK_BIN:  u32 = 5130562;    // "BIN\0" little-endian 0x004E4942
+let GLB_MAX_BYTES:  i64 = 16777216;   // 16 MiB hard safety cap
+
+struct GlbHeader {
+    magic:    u32 = 0,
+    version:  u32 = 0,
+    length:   u32 = 0,
+    json_len: u32 = 0,
+    bin_off:  u32 = 0,
+    bin_len:  u32 = 0,
+}
+
+fn read_u32_le(buf: const u8[:], off: i64) -> u32 {
+    let b0 = buf[off] as u32;
+    let b1 = (buf[off + 1] as u32) << 8;
+    let b2 = (buf[off + 2] as u32) << 16;
+    let b3 = (buf[off + 3] as u32) << 24;
+    return b0 | b1 | b2 | b3;
+}
+
+// Strictly bounds- and alignment-checked binary glTF 2.0 (.glb) header & chunk validator (CBMC Rule R7 target).
+// Returns (GlbHeader, true) iff buf is a valid GLB v2 container with 4-byte aligned JSON chunk
+// (and optional BIN chunk) fitting completely inside buf.len <= GLB_MAX_BYTES.
+fn parse_glb_header(buf: const u8[:]) -> GlbHeader, bool {
+    var h = GlbHeader { .. };
+    if buf.len < 20 || buf.len > GLB_MAX_BYTES {
+        return h, false;
+    }
+    let magic = read_u32_le(buf, 0);
+    let ver = read_u32_le(buf, 4);
+    let total = read_u32_le(buf, 8);
+    if magic != GLB_MAGIC || ver != GLB_VER {
+        return h, false;
+    }
+    if total != buf.len || (total & 3) != 0 {
+        return h, false;
+    }
+    let jlen = read_u32_le(buf, 12);
+    let jtype = read_u32_le(buf, 16);
+    if jtype != GLB_CHUNK_JSON || jlen == 0 || (jlen & 3) != 0 {
+        return h, false;
+    }
+    let json_end: i64 = 20 + jlen;
+    if json_end > buf.len {
+        return h, false;
+    }
+    var bin_off: u32 = 0;
+    var bin_len: u32 = 0;
+    if json_end < buf.len {
+        if json_end + 8 > buf.len {
+            return h, false;
+        }
+        let blen = read_u32_le(buf, json_end);
+        let btype = read_u32_le(buf, json_end + 4);
+        if btype != GLB_CHUNK_BIN || (blen & 3) != 0 {
+            return h, false;
+        }
+        if json_end + 8 + blen != buf.len {
+            return h, false;
+        }
+        bin_off = (json_end + 8) as u32;
+        bin_len = blen;
+    }
+    h = GlbHeader {
+        magic: magic, version: ver, length: total,
+        json_len: jlen, bin_off: bin_off, bin_len: bin_len,
+    };
+    return h, true;
+}
+
+fn parse_glb(buf: const u8[:], out: Asset&) -> bool {
+    let hdr, ok = parse_glb_header(buf);
+    if !ok { return false; }
+    let jend: i64 = 20 + hdr.json_len;
+    if !parse_gltf(buf[20..jend], out) { return false; }
+    if hdr.bin_len > 0 {
+        let b0: i64 = hdr.bin_off;
+        let b1: i64 = b0 + hdr.bin_len;
+        out.buffer_bytes.clear();
+        out.buffer_bytes.append(buf[b0..b1]);
+    }
+    return true;
+}

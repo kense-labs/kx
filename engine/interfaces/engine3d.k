@@ -35,6 +35,8 @@ struct Config {
     editor_preview_active: bool   = false,
     editor_preview_pos:    float3 = float3 { 0.0, 0.0, 0.0 },
     editor_preview_half:   float3 = float3 { 0.75, 0.75, 0.75 },
+    crater_fires:          float4[4] = [float4 { 0.0, 0.0, 0.0, 0.0 }; 4],
+    fire_cursor:           i64       = 0,
 }
 
 fn init(dest: destruction::State&, tf: terrain::Field&, phys: physics3d::World3D&,
@@ -119,12 +121,52 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
             let r = clamp(2.8 + bl.power * 0.018, 2.5, 6.5);
             let d = clamp(bl.power * 0.0085, 0.45, 1.55);
             let _ = terrain::deform_crater(tf, bl.point.x, bl.point.z, r, d);
+            // Ignite a lingering smoldering crater fire patch (embers + warm flickering light on rubble & puddles!)
+            let fi = cfg.fire_cursor % 4;
+            cfg.fire_cursor += 1;
+            let cy = terrain::sample_height(tf, bl.point.x, bl.point.z) + 0.35;
+            cfg.crater_fires[fi] = float4 { bl.point.x, cy, bl.point.z, 16.0 };
         }
         let occ = physics3d::measure_occlusion_db(phys, bl.point, listener_pos);
         audio_mix::trigger(mix, audio_mix::SFX_EXPLOSION, bl.point, 116.0, 5.5,
                            0.92 + particles::randf(vfx, 0.0, 0.16), true, occ * 0.5);
     }
     if tf.dirty { physics3d::sync_terrain_collider(phys, tf); }
+
+    // Step lingering crater fire patches: rising incandescent embers + curling dark smoke wisps
+    for i in 4 {
+        let cf = cfg.crater_fires[i];
+        if cf.w <= 0.0 { continue; }
+        cfg.crater_fires[i].w = max(0.0, cf.w - dt);
+        let fp = float3 { cf.x, cf.y, cf.z };
+        if particles::randf(vfx, 0.0, 1.0) < dt * 14.0 {
+            particles::spawn(vfx, particles::Particle {
+                pos: fp + float3 { particles::randf(vfx, -0.9, 0.9), 0.1, particles::randf(vfx, -0.9, 0.9) },
+                vel: float3 { particles::randf(vfx, -0.8, 0.8), particles::randf(vfx, 2.2, 4.8), particles::randf(vfx, -0.8, 0.8) },
+                size: 0.09, grow: -0.04, age: 0.0, life: 1.15,
+                color: float4 { 9.0, 3.8, 0.65, 0.95 },
+                kind: particles::KIND_SPARK,
+            });
+        }
+        if particles::randf(vfx, 0.0, 1.0) < dt * 4.5 {
+            particles::spawn(vfx, particles::Particle {
+                pos: fp + float3 { particles::randf(vfx, -0.6, 0.6), 0.18, particles::randf(vfx, -0.6, 0.6) },
+                vel: float3 { particles::randf(vfx, -0.35, 0.35), particles::randf(vfx, 1.0, 2.0), particles::randf(vfx, -0.35, 0.35) },
+                size: 0.55, grow: 0.65, age: 0.0, life: 2.1,
+                color: float4 { 0.16, 0.14, 0.13, 0.42 },
+                kind: particles::KIND_SMOKE,
+            });
+        }
+        if particles::randf(vfx, 0.0, 1.0) < dt * 6.0 {
+            particles::spawn(vfx, particles::Particle {
+                pos: fp + float3 { particles::randf(vfx, -0.5, 0.5), 0.05, particles::randf(vfx, -0.5, 0.5) },
+                vel: float3 { particles::randf(vfx, -0.2, 0.2), particles::randf(vfx, 0.6, 1.4), particles::randf(vfx, -0.2, 0.2) },
+                size: 0.42, grow: -0.22, age: 0.0, life: 0.48,
+                color: float4 { 3.6, 1.35, 0.25, 0.72 },
+                kind: particles::KIND_FIRE,
+            });
+        }
+    }
 
     var snaps: i64 = 0;
     for fr in phys.fractures {
@@ -657,24 +699,60 @@ fn emit_viewmodel(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstanc
     let gun_mat = float4 { 0.24, 0.90, 0.0, 0.0 };
 
     if cfg.weapon_id == 0 {
-        // Tactical AP Assault Rifle (SCAR/M4) + Picatinny Rail + PEQ-15 Laser + EOTech Sight + Suppressor
+        // Tactical FDE/Matte SCAR-H Assault Rifle: contoured upper/lower, cheekrest stock, open EOTech hood, PEQ-15 & Suppressor
         let red_dot: u8[4] = [255, 35, 25, render3d::MAT_TAG_GLASS];
         let laser_g: u8[4] = [45, 255, 95, render3d::MAT_TAG_GLASS];
-        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.0, 0.0 }, float3 { 0.028, 0.042, 0.20 }, id_q, gun_col, gun_mat);
-        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.046, 0.08 }, float3 { 0.018, 0.008, 0.26 }, id_q, dark_col, gun_mat);
-        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.006, 0.24 }, float3 { 0.024, 0.030, 0.14 }, id_q, dark_col, float4 { 0.42, 0.48, 0.0, 0.0 });
-        push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.012, 0.48 }, float3 { 0.015, 0.145, 0.015 }, cyl_z, gun_col, gun_mat);
-        push_rel_box(boxes, wp, wq, float3 { 0.0, -0.088, 0.06 }, float3 { 0.018, 0.072, 0.036 },
-                     physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 0.18), dark_col, gun_mat);
-        // Angled foregrip + PEQ-15 side laser box
-        push_rel_box(boxes, wp, wq, float3 { 0.0, -0.044, 0.24 }, float3 { 0.014, 0.030, 0.024 },
-                     physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, -0.30), dark_col, float4 { 0.55, 0.2, 0.0, 0.0 });
-        push_rel_box(boxes, wp, wq, float3 { -0.030, 0.018, 0.28 }, float3 { 0.014, 0.014, 0.046 }, id_q, olive, float4 { 0.48, 0.35, 0.0, 0.0 });
-        push_rel_box(boxes, wp, wq, float3 { -0.030, 0.018, 0.328 }, float3 { 0.004, 0.004, 0.004 }, id_q, laser_g, float4 { 0.1, 0.1, 0.0, 3.0 });
-        // EOTech holographic sight housing + glowing reticle
-        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.068, 0.02 }, float3 { 0.026, 0.024, 0.046 }, id_q, dark_col, gun_mat);
-        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.070, 0.05 }, float3 { 0.004, 0.004, 0.004 }, id_q,
-                     red_dot, float4 { 0.1, 0.1, 0.0, 3.4 });
+        let fde_col: u8[4] = [138, 122, 92, render3d::MAT_TAG_ARMOR];
+        let fde_mat = float4 { 0.56, 0.28, 0.0, 0.0 };
+        let matte_gun = float4 { 0.44, 0.62, 0.0, 0.0 };
+        // Matte FDE upper receiver + dark lower receiver + beveled stock cheekrest
+        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.012, 0.02 }, float3 { 0.024, 0.024, 0.21 }, id_q, fde_col, fde_mat);
+        push_rel_box(boxes, wp, wq, float3 { 0.0, -0.020, 0.00 }, float3 { 0.022, 0.018, 0.14 }, id_q, dark_col, matte_gun);
+        push_rel_box(boxes, wp, wq, float3 { 0.0, -0.006, -0.22 }, float3 { 0.018, 0.026, 0.085 },
+                     physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, -0.08), fde_col, fde_mat);
+        // Full-length top Picatinny rail + perforated handguard + matte suppressor
+        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.040, 0.08 }, float3 { 0.016, 0.007, 0.26 }, id_q, dark_col, matte_gun);
+        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.004, 0.25 }, float3 { 0.022, 0.024, 0.13 }, id_q, fde_col, fde_mat);
+        push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.010, 0.48 }, float3 { 0.015, 0.145, 0.015 }, cyl_z, dark_col, matte_gun);
+        // Curved STANAG magazine + angled foregrip + desert-tan PEQ-15 laser module
+        push_rel_box(boxes, wp, wq, float3 { 0.0, -0.086, 0.06 }, float3 { 0.016, 0.068, 0.032 },
+                     physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 0.18), dark_col, matte_gun);
+        push_rel_box(boxes, wp, wq, float3 { 0.0, -0.042, 0.24 }, float3 { 0.014, 0.028, 0.024 },
+                     physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, -0.28), dark_col, float4 { 0.65, 0.15, 0.0, 0.0 });
+        push_rel_box(boxes, wp, wq, float3 { 0.026, 0.022, 0.27 }, float3 { 0.015, 0.013, 0.046 }, id_q, fde_col, fde_mat);
+        push_rel_box(boxes, wp, wq, float3 { 0.026, 0.022, 0.318 }, float3 { 0.004, 0.004, 0.004 }, id_q, laser_g, float4 { 0.1, 0.1, 0.0, 3.0 });
+        // Open hollow EOTech holographic sight frame (base + left/right protective arches + top hood + reticle dot!)
+        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.050, 0.03 }, float3 { 0.022, 0.006, 0.044 }, id_q, dark_col, matte_gun);
+        push_rel_box(boxes, wp, wq, float3 { 0.020, 0.072, 0.03 }, float3 { 0.004, 0.018, 0.038 }, id_q, dark_col, matte_gun);
+        push_rel_box(boxes, wp, wq, float3 { -0.020, 0.072, 0.03 }, float3 { 0.004, 0.018, 0.038 }, id_q, dark_col, matte_gun);
+        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.088, 0.03 }, float3 { 0.022, 0.004, 0.038 }, id_q, dark_col, matte_gun);
+        push_rel_box(boxes, wp, wq, float3 { 0.0, 0.070, 0.03 }, float3 { 0.003, 0.003, 0.003 }, id_q,
+                     red_dot, float4 { 0.1, 0.1, 0.0, 3.8 });
+        // Rear rifle pistol grip (z = -0.09)
+        push_rel_box(boxes, wp, wq, float3 { 0.0, -0.062, -0.09 }, float3 { 0.015, 0.048, 0.020 },
+                     physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 0.24), dark_col, matte_gun);
+        // 2-bone IK GPU-skinned arms gripping AP Rifle foregrip (+Z=0.24) & rear pistol grip (-Z=0.09) squarely!
+        let l_sh = eye - right * float3 { 0.18, 0.18, 0.18 } - up * float3 { 0.24, 0.24, 0.24 } + fwd * float3 { 0.22, 0.22, 0.22 };
+        let l_pole = eye - right * float3 { 0.28, 0.28, 0.28 } - up * float3 { 0.28, 0.28, 0.28 } + fwd * float3 { 0.48, 0.48, 0.48 };
+        let l_target = wp + physics3d::rotate_quat(wq, float3 { 0.056, -0.044, 0.18 });
+        let l_elb, l_wri = skeleton::solve_two_bone_ik(l_sh, l_target, l_pole, 0.28, 0.30);
+        let l_tip = wp + physics3d::rotate_quat(wq, float3 { 0.000, -0.034, 0.265 });
+
+        let r_sh = eye + right * float3 { 0.28, 0.28, 0.28 } - up * float3 { 0.24, 0.24, 0.24 } + fwd * float3 { 0.34, 0.34, 0.34 };
+        let r_pole = eye + right * float3 { 0.35, 0.35, 0.35 } - up * float3 { 0.27, 0.27, 0.27 } + fwd * float3 { 0.50, 0.50, 0.50 };
+        let r_target = wp + physics3d::rotate_quat(wq, float3 { -0.056, -0.074, -0.115 });
+        let r_elb, r_wri = skeleton::solve_two_bone_ik(r_sh, r_target, r_pole, 0.20, 0.22);
+        let r_tip = wp + physics3d::rotate_quat(wq, float3 { 0.002, -0.056, -0.062 });
+
+        let rifle_bones: skeleton::Mat4[6] = [
+            skeleton::build_limb_bone(l_sh,  l_elb, up),
+            skeleton::build_limb_bone(l_elb, l_wri, up),
+            skeleton::build_limb_bone(l_wri, l_tip, up),
+            skeleton::build_limb_bone(r_sh,  r_elb, up),
+            skeleton::build_limb_bone(r_elb, r_wri, up),
+            skeleton::build_limb_bone(r_wri, r_tip, up),
+        ];
+        render3d::upload_bones(gfx3d, rifle_bones[..]);
     } else if cfg.weapon_id == 1 {
         // Authentic RPG-7: olive steel tube, smooth oiled walnut heat-shield capped by brushed steel bands,
         // LEFT-side PGO-7 optical scope with matte rubber eyecup & dark recessed AR glass,
@@ -684,7 +762,11 @@ fn emit_viewmodel(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstanc
         let glove_col: u8[4] = [38, 42, 40, render3d::MAT_TAG_FABRIC];
         let sleeve_col: u8[4] = [66, 74, 58, render3d::MAT_TAG_FABRIC];
         let copper_hi: u8[4] = [218, 144, 82, render3d::MAT_TAG_STEEL];
-        push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, 0.06 }, float3 { 0.034, 0.36, 0.034 }, cyl_z, olive, float4 { 0.42, 0.62, 0.0, 0.0 });
+        push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, 0.06 }, float3 { 0.034, 0.36, 0.034 }, cyl_z, olive, float4 { 0.50, 0.50, 0.0, 0.0 });
+        // Flared steel venturi backblast exhaust nozzle + dark hollow inner bore
+        let bore_col: u8[4] = [10, 11, 12, render3d::MAT_TAG_FABRIC];
+        push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, -0.305 }, float3 { 0.044, 0.022, 0.044 }, cyl_z, dark_col, float4 { 0.42, 0.72, 0.0, 0.0 });
+        push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, -0.312 }, float3 { 0.034, 0.020, 0.034 }, cyl_z, bore_col, float4 { 0.96, 0.0, 0.0, 0.0 });
         // Oiled walnut heat-shield + full end-cap steel clamping collars (hides orange wood end-face)
         push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, 0.04 }, float3 { 0.042, 0.138, 0.042 }, cyl_z, walnut, float4 { 0.46, 0.03, 0.0, 0.0 });
         push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, -0.105 }, float3 { 0.045, 0.018, 0.045 }, cyl_z, gun_col, gun_mat);
@@ -737,12 +819,44 @@ fn emit_viewmodel(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstanc
         push_rel_cyl(cyls, wp, wq, float3 { -0.028, 0.082, -0.02 }, float3 { 0.006, 0.060, 0.006 }, id_q, gun_col, gun_mat);
         let led_col: u8[4] = if cfg.c4_armed > 0 { [255, 40, 28, render3d::MAT_TAG_GLASS] } else { [45, 240, 100, render3d::MAT_TAG_GLASS] };
         push_rel_box(boxes, wp, wq, float3 { 0.016, 0.030, -0.05 }, float3 { 0.010, 0.010, 0.006 }, id_q, led_col, float4 { 0.1, 0.1, 0.0, 3.0 });
+        let r_sh = eye + right * float3 { 0.28, 0.28, 0.28 } - up * float3 { 0.25, 0.25, 0.25 } + fwd * float3 { 0.28, 0.28, 0.28 };
+        let r_pole = eye + right * float3 { 0.34, 0.34, 0.34 } - up * float3 { 0.28, 0.28, 0.28 } + fwd * float3 { 0.46, 0.46, 0.46 };
+        let r_target = wp + physics3d::rotate_quat(wq, float3 { -0.050, -0.055, -0.07 });
+        let r_elb, r_wri = skeleton::solve_two_bone_ik(r_sh, r_target, r_pole, 0.22, 0.24);
+        let r_tip = wp + physics3d::rotate_quat(wq, float3 { 0.0, -0.02, -0.01 });
+        let hide = skeleton::mat4_from_trs(float3 { 0.0, -50.0, 0.0 }, float4 { 0.0, 0.0, 0.0, 1.0 }, float3 { 0.01, 0.01, 0.01 });
+        let c4_bones: skeleton::Mat4[6] = [
+            hide, hide, hide,
+            skeleton::build_limb_bone(r_sh,  r_elb, up),
+            skeleton::build_limb_bone(r_elb, r_wri, up),
+            skeleton::build_limb_bone(r_wri, r_tip, up),
+        ];
+        render3d::upload_bones(gfx3d, c4_bones[..]);
     } else {
         // Shockwave Pulse Emitter with twin glowing cyan plasma rings
         let cyan_col: u8[4] = [55, 225, 255, render3d::MAT_TAG_GLASS];
         push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, 0.16 }, float3 { 0.040, 0.24, 0.040 }, cyl_z, gun_col, gun_mat);
         push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, 0.22 }, float3 { 0.048, 0.022, 0.048 }, cyl_z, cyan_col, float4 { 0.1, 0.1, 0.0, 3.0 });
         push_rel_cyl(cyls, wp, wq, float3 { 0.0, 0.0, 0.30 }, float3 { 0.048, 0.022, 0.048 }, cyl_z, cyan_col, float4 { 0.1, 0.1, 0.0, 3.4 });
+        let l_sh = eye - right * float3 { 0.20, 0.20, 0.20 } - up * float3 { 0.25, 0.25, 0.25 } + fwd * float3 { 0.20, 0.20, 0.20 };
+        let l_pole = eye - right * float3 { 0.28, 0.28, 0.28 } - up * float3 { 0.29, 0.29, 0.29 } + fwd * float3 { 0.46, 0.46, 0.46 };
+        let l_target = wp + physics3d::rotate_quat(wq, float3 { 0.058, -0.042, 0.14 });
+        let l_elb, l_wri = skeleton::solve_two_bone_ik(l_sh, l_target, l_pole, 0.28, 0.30);
+        let l_tip = wp + physics3d::rotate_quat(wq, float3 { 0.004, -0.028, 0.22 });
+        let r_sh = eye + right * float3 { 0.30, 0.30, 0.30 } - up * float3 { 0.25, 0.25, 0.25 } + fwd * float3 { 0.30, 0.30, 0.30 };
+        let r_pole = eye + right * float3 { 0.35, 0.35, 0.35 } - up * float3 { 0.28, 0.28, 0.28 } + fwd * float3 { 0.48, 0.48, 0.48 };
+        let r_target = wp + physics3d::rotate_quat(wq, float3 { -0.058, -0.058, -0.04 });
+        let r_elb, r_wri = skeleton::solve_two_bone_ik(r_sh, r_target, r_pole, 0.22, 0.24);
+        let r_tip = wp + physics3d::rotate_quat(wq, float3 { -0.004, -0.036, 0.03 });
+        let pulse_bones: skeleton::Mat4[6] = [
+            skeleton::build_limb_bone(l_sh,  l_elb, up),
+            skeleton::build_limb_bone(l_elb, l_wri, up),
+            skeleton::build_limb_bone(l_wri, l_tip, up),
+            skeleton::build_limb_bone(r_sh,  r_elb, up),
+            skeleton::build_limb_bone(r_elb, r_wri, up),
+            skeleton::build_limb_bone(r_wri, r_tip, up),
+        ];
+        render3d::upload_bones(gfx3d, pulse_bones[..]);
     }
 }
 
@@ -804,7 +918,6 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
     emit_battlefield_props(boxes, cylinders, rocks, pines, grass, cfg.time_sec, cfg.weather);
 
     if cfg.show_viewmodel {
-        if cfg.weapon_id != 1 { gfx3d.skin_draw_ready = false; }
         emit_viewmodel(boxes, cylinders, cones, gfx3d, cfg, eye, target);
     } else {
         gfx3d.skin_draw_ready = false;
@@ -840,6 +953,20 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
             pos_rad: float4 { hl_r.x, hl_r.y, hl_r.z, 38.0 },
             color_kind: float4 { 1.0 * hl_pwr, 0.94 * hl_pwr, 0.78 * hl_pwr, 2.0 },
             dir_cone: float4 { vfwd.x, vfwd.y, vfwd.z, 0.70 },
+        });
+    }
+
+    // Lingering smoldering crater fire lights (flickering warm orange glow illuminating collapsed rubble & puddles!)
+    for i in 4 {
+        let cf = cfg.crater_fires[i];
+        if cf.w <= 0.0 { continue; }
+        let fade = clamp(cf.w / 4.0, 0.0, 1.0);
+        let flk = 0.78 + 0.22 * sin(cfg.time_sec * 11.3 + i * 2.1) * cos(cfg.time_sec * 7.1);
+        let fpwr = 22.0 * fade * flk;
+        extra_lights.push(render3d::GpuLight {
+            pos_rad: float4 { cf.x, cf.y + 0.55, cf.z, 14.0 },
+            color_kind: float4 { 1.0 * fpwr, 0.38 * fpwr, 0.08 * fpwr, 1.0 },
+            dir_cone: float4 { 0.0, -1.0, 0.0, 0.0 },
         });
     }
 

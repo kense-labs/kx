@@ -46,6 +46,8 @@ struct Telemetry {
     stream_cells:  i64  = 0,
     render_ms:     f32  = 0.0,
     frame_p95_ms:  f32  = 16.6,
+    drawn_inst:    i64  = 0,
+    culled_inst:   i64  = 0,
     undo_depth:    i64  = 0,
     redo_depth:    i64  = 0,
 }
@@ -285,8 +287,8 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
             ui::layout_row_dynamic(h.ctx, 18.0, 1);
             ui::label(h.ctx, str("FPS: ", round(t.fps) as i64, "  p95: ", round(t.frame_p95_ms * 10.0) as i64 / 10, "ms  Rdr: ", round(t.render_ms * 10.0) as i64 / 10, "ms"), ui::TEXT_LEFT);
             ui::label(h.ctx, str("Box3D: ", round(t.phys_ms * 100.0) as i64, "x0.01ms (", t.workers, "T)  Draws: ", t.draw_calls), ui::TEXT_LEFT);
-            ui::label(h.ctx, str("Bodies: ", t.awake_bodies, "/", t.total_bodies, "  Lights: ", t.active_lights, "  Decals: ", t.decals), ui::TEXT_LEFT);
-            ui::label(h.ctx, str("VFX: ", t.particles, "+16k GPU  Cells: ", t.stream_cells, "  HDR: ", round(t.hdr_db) as i64, "dB"), ui::TEXT_LEFT);
+            ui::label(h.ctx, str("Vis: ", t.drawn_inst, " (cull ", t.culled_inst, ")  Lights: ", t.active_lights, "  Decals: ", t.decals), ui::TEXT_LEFT);
+            ui::label(h.ctx, str("Bodies: ", t.awake_bodies, "/", t.total_bodies, "  Cells: ", t.stream_cells, "  HDR: ", round(t.hdr_db) as i64, "dB"), ui::TEXT_LEFT);
             if t.net_connected {
                 ui::label(h.ctx, str("LAN: Seat ", t.net_seat, " Ep ", t.net_epoch,
                                      " Seq ", t.net_seq, " #", (t.net_digest % 1000000) as i64), ui::TEXT_LEFT);

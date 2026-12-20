@@ -23,6 +23,7 @@ import engine.domain.fracture;
 import engine.domain.net_udp;
 import engine.domain.world_stream;
 import engine.domain.profiler;
+import engine.domain.culling;
 import vec;
 
 fn systems(key: i64, w: ecs::World&, r: ecs::World&) {
@@ -452,7 +453,39 @@ fn frost_domain() {
     let ps = profiler::summarize(prof);
     assert(abs(ps.avg_ms - 10.0) < 0.01 && abs(ps.max_ms - 12.0) < 0.01 && ps.lights == 10);
 
-    print("ok destruction, particles, HDR audio, terrain, OBJ, glTF, skeleton/IK, materials, Voronoi, net_udp, world_stream, profiler & lifecycle");
+    // glTF 2.0 binary .glb container header & chunk validation + parsing.
+    let glb_json = "{\"asset\":{\"version\":\"2.0\"},\"meshes\":[{}]}   "; // 44 bytes (4-byte aligned)
+    var glb_bytes: u8[>..] = [];
+    // 12-byte GLB header: magic="glTF"(0x46546C67), ver=2, total=20+44=64
+    glb_bytes.append([0x67, 0x6C, 0x54, 0x46,  2, 0, 0, 0,  64, 0, 0, 0]);
+    // 8-byte JSON chunk header: len=44, type="JSON"(0x4E4F534A)
+    glb_bytes.append([44, 0, 0, 0,  0x4A, 0x53, 0x4F, 0x4E]);
+    glb_bytes.append(glb_json);
+    let ghdr, gok_glb = gltf::parse_glb_header(glb_bytes);
+    assert(gok_glb && ghdr.version == 2 && ghdr.json_len == 44 && ghdr.bin_len == 0);
+    var glb_asset = gltf::Asset { .. };
+    assert(gltf::parse_glb(glb_bytes, glb_asset) && glb_asset.valid && glb_asset.mesh_count == 1);
+    let _, gbad_glb = gltf::parse_glb_header("short");
+    assert(!gbad_glb);
+
+    // Frustum culling & integer hysteresis LOD selector.
+    let id_frust = culling::extract_frustum(
+        float4 { 1.0, 0.0, 0.0, 0.0 },
+        float4 { 0.0, 1.0, 0.0, 0.0 },
+        float4 { 0.0, 0.0, 1.0, 0.0 },
+        float4 { 0.0, 0.0, 0.0, 1.0 });
+    assert(culling::sphere_visible(id_frust, float3 { 0.0, 0.0, 0.5 }, 0.25));
+    assert(!culling::sphere_visible(id_frust, float3 { 5.0, 0.0, 0.5 }, 0.25));
+    assert(culling::aabb_visible(id_frust, float3 { 0.0, 0.0, 0.5 }, float3 { 0.2, 0.2, 0.2 }));
+    assert(!culling::aabb_visible(id_frust, float3 { 0.0, 0.0, -3.0 }, float3 { 0.2, 0.2, 0.2 }));
+    assert(culling::select_lod(10000, -1, 2000) == culling::LOD_ULTRA);
+    assert(culling::select_lod(29500, culling::LOD_ULTRA, 2000) == culling::LOD_ULTRA); // hysteresis holds LOD0
+    assert(culling::select_lod(30500, culling::LOD_ULTRA, 2000) == culling::LOD_HIGH);  // crossed 28m+2m
+    assert(culling::select_lod(27000, culling::LOD_HIGH, 2000) == culling::LOD_HIGH);   // hysteresis holds LOD1
+    assert(culling::select_lod(25000, culling::LOD_HIGH, 2000) == culling::LOD_ULTRA);  // crossed 28m-2m
+    assert(culling::select_lod(200000, culling::LOD_MEDIUM, 2000) == culling::LOD_FAR);
+
+    print("ok destruction, particles, HDR audio, terrain, OBJ, glTF/GLB, skeleton/IK, materials, Voronoi, net_udp, world_stream, culling, profiler & lifecycle");
 }
 
 fn main() {

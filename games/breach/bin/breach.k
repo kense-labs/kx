@@ -111,6 +111,7 @@ fn main() {
     var init_weather: i32 = render3d::WEATHER_GOLDEN;
     var init_debug: i32 = render3d::DEBUG_PBR;
     var init_taa: bool = true;
+    var init_weapon: i64 = scenarios::WEAPON_RPG;
     var smoke_frames: i64 = 100;
     var before_path: u8[>..] = [];
     var mid_path:    u8[>..] = [];
@@ -153,6 +154,11 @@ fn main() {
                 if ok && dm >= 0 && dm <= 7 { init_debug = dm as i32; }
                 a += 2; continue;
             }
+            if argv[a] == "--weapon" {
+                let wm, ok = parse_int(argv[a + 1]);
+                if ok && wm >= 0 && wm <= 3 { init_weapon = wm; }
+                a += 2; continue;
+            }
             if argv[a] == "--before" { before_path.clear(); before_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--mid"    { mid_path.clear();    mid_path.append(argv[a + 1]);    a += 2; continue; }
             if argv[a] == "--after"  { after_path.clear();  after_path.append(argv[a + 1]);  a += 2; continue; }
@@ -187,6 +193,7 @@ fn main() {
     ui_state.weather = init_weather;
     ui_state.debug_mode = init_debug;
     ui_state.taa_enabled = init_taa;
+    ui_state.weapon = init_weapon;
     if init_weather == render3d::WEATHER_DUSK { ui_state.sun_elev = 0.16; }
     var sync = sync_client::Client { .. };
     var remote_evs: net_sync::Event[>..] = [];
@@ -554,6 +561,8 @@ fn main() {
                 stream_cells: wstream.resident.len,
                 render_ms: ps.render_ms,
                 frame_p95_ms: ps.max_ms,
+                drawn_inst: gfx3d.last_drawn,
+                culled_inst: gfx3d.last_culled,
                 undo_depth: undo_lens.len,
                 redo_depth: redo_lens.len,
             };

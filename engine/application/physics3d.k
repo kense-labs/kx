@@ -560,7 +560,7 @@ fn detonate(pw: World3D&, ds: destruction::State&, center: float3, power: f32, r
     let n_v = min(vcells.len, 12);
     for k in n_v {
         let vc = vcells[k];
-        let sc = clamp((vc.half.x + vc.half.y + vc.half.z) * 0.78, 0.46, 0.92);
+        let sc = clamp((vc.half.x + vc.half.y + vc.half.z) * 0.96, 0.58, 1.15);
         let col: u8[4] = if vc.interior { [108, 102, 96, 255] } else { [152, 134, 120, 255] };
         spawn_hull_shard(pw, vc.center, vc.velocity, sc, col);
     }
