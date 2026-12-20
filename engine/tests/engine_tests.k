@@ -15,6 +15,7 @@ import engine.domain.audio_hdr;
 import engine.domain.terrain;
 import engine.domain.mesh_obj;
 import engine.domain.net_sync;
+import engine.domain.lifecycle;
 import vec;
 
 fn systems(key: i64, w: ecs::World&, r: ecs::World&) {
@@ -343,7 +344,22 @@ fn frost_domain() {
     assert(!net_sync::parse_event_line("1,2,3", bad));
     assert(!net_sync::parse_event_line("999999999999,1,1,1,0,0,0,0", bad));
 
-    print("ok destruction, particles, HDR audio, terrain, OBJ and net_sync domain");
+    // Lifecycle ledger: acquire/release symmetry, peak tracking, double-free detection.
+    var led = lifecycle::Ledger { .. };
+    lifecycle::acquire(led, lifecycle::KIND_GPU, 49);
+    lifecycle::acquire(led, lifecycle::KIND_PHYSICS, 4);
+    lifecycle::acquire(led, lifecycle::KIND_PROCESS, 1);
+    assert(lifecycle::total_live(led) == 54 && !lifecycle::is_clean(led));
+    assert(lifecycle::release(led, lifecycle::KIND_GPU, 49));
+    assert(lifecycle::release(led, lifecycle::KIND_PHYSICS, 4));
+    assert(lifecycle::release(led, lifecycle::KIND_PROCESS, 1));
+    assert(lifecycle::is_clean(led) && led.peak[lifecycle::KIND_GPU] == 49);
+    assert(!lifecycle::release(led, lifecycle::KIND_PROCESS, 1));
+    assert(led.underflows == 1 && !lifecycle::is_clean(led));
+    lifecycle::reset(led);
+    assert(lifecycle::is_clean(led));
+
+    print("ok destruction, particles, HDR audio, terrain, OBJ, net_sync and lifecycle domain");
 }
 
 fn main() {

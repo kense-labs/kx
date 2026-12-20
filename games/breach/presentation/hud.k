@@ -76,6 +76,7 @@ root struct State {
 }
 
 fn init(h: State&) {
+    if h.ctx.id != 0 { shutdown(h); }
     h.ctx = ui::create(15.0, gfx::display_scale());
 }
 
@@ -84,6 +85,10 @@ fn shutdown(h: State&) {
         ui::destroy(h.ctx);
         h.ctx = ui::Context { 0 };
     }
+}
+
+fn live_handles(h: const State&) -> i64 {
+    return if h.ctx.id != 0 { 1 } else { 0 };
 }
 
 fn wants_input(h: const State&) -> bool {

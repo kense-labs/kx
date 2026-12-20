@@ -174,6 +174,14 @@ fn close(m: Mixer&) {
     for i in MAX_SLOTS { m.slots[i] = ActiveVoice { .. }; }
 }
 
+fn live_handles(m: const Mixer&) -> i64 {
+    var n: i64 = if m.opened { 1 } else { 0 };
+    for i in SFX_COUNT {
+        if m.sounds[i].id != 0 { n += 1; }
+    }
+    return n;
+}
+
 fn trigger(m: Mixer&, kind: i64, pos: float3, loudness_db: f32, ref_dist: f32,
            pitch: f32 = 1.0, spatial: bool = true, occlusion_db: f32 = 0.0) {
     if !m.opened || kind < 0 || kind >= SFX_COUNT { return; }

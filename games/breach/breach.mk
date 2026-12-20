@@ -3,13 +3,17 @@ BREACH_FILES := $(wildcard $(BREACH)/*/*.k)
 BREACH_ENTRY := $(wildcard $(BREACH)/bin/*.k $(BREACH)/tests/*.k)
 BREACH_DEPS := $(ENGINE_MODULES) $(filter-out $(BREACH_ENTRY),$(BREACH_FILES)) Makefile $(BREACH)/breach.mk
 
-.PHONY: breach breach-server breach-test breach-bundle
+.PHONY: breach breach-server breach-test breach-bundle leak-test
 
 build/breach: $(BREACH)/bin/breach.k $(BREACH_DEPS)
 	mkdir -p build
 	$(K) build $< $(KFLAGS) -o $@
 
 build/breach_server: $(BREACH)/bin/breach_server.k $(BREACH_DEPS)
+	mkdir -p build
+	$(K) build $< $(KFLAGS) -o $@
+
+build/resource_leak_tests: $(BREACH)/tests/resource_leak_tests.k $(BREACH_DEPS)
 	mkdir -p build
 	$(K) build $< $(KFLAGS) -o $@
 
@@ -35,7 +39,10 @@ breach-bundle: build/breach build/breach_server $(OUT)/breach_kernel $(BREACH)/p
 	@if [ "$$(uname -s)" = "Darwin" ]; then codesign --force --deep --sign - build/KX-Breach.app; fi
 	@echo "built build/KX-Breach.app"
 
-breach-test: build/breach build/breach_server $(OUT)/breach_kernel
+leak-test: build/resource_leak_tests build/breach build/breach_server $(OUT)/breach_kernel
+	python3 tools/check_leaks.py "$(abspath build/resource_leak_tests)" "$(abspath build/breach)" "$(abspath build/breach_server)" "$(KRUN)" "$(abspath $(OUT)/breach_kernel)"
+
+breach-test: build/breach build/breach_server $(OUT)/breach_kernel leak-test
 	$(K) run $(BREACH)/tests/breach_tests.k $(KFLAGS)
 	$(K) run $(BREACH)/tests/sync_e2e_tests.k $(KFLAGS) -- "$(abspath build/breach_server)" "$(KRUN)" "$(abspath $(OUT)/breach_kernel)"
 	./build/breach --smoke --frames 100 --before build/breach_before.png --after build/breach_after.png

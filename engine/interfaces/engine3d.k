@@ -56,6 +56,11 @@ fn shutdown(phys: physics3d::World3D&, gfx3d: render3d::Renderer3D&, mix: audio_
     physics3d::shutdown(phys);
 }
 
+fn live_handles(phys: const physics3d::World3D&, gfx3d: const render3d::Renderer3D&,
+                mix: const audio_mix::Mixer&) -> i64 {
+    return physics3d::live_handles(phys) + render3d::live_handles(gfx3d) + audio_mix::live_handles(mix);
+}
+
 fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
         phys: physics3d::World3D&, vfx: particles::Pool&,
         gfx3d: render3d::Renderer3D&, mix: audio_mix::Mixer&,

@@ -5,6 +5,7 @@ import std;
 import os;
 import net;
 import engine.domain.net_sync;
+import engine.infrastructure.transport;
 import games.breach.interfaces.sync_client;
 
 fn http_get(port: i32, path: const u8[:], body: u8[>..]&) -> bool, bool {
@@ -44,13 +45,9 @@ fn main() {
 
     var cmd: u8[>..] = [];
     format(cmd, argv[1], "\0", argv[2], "\0", argv[3], "\0127.0.0.1\0", port, "\0");
-    let pid = proc_spawn_ex(cmd, "", "", true, "", true, false);
-    assert(pid >= 0);
-    defer {
-        let _ = proc_kill(pid, 15);
-        let _ = proc_wait(pid);
-        proc_close(pid);
-    }
+    var srv = transport::Child { .. };
+    assert(transport::start_child(srv, cmd, true));
+    defer transport::stop_child(srv, 500);
 
     var body: u8[>..] = [];
     var ready = false;

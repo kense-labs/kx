@@ -166,6 +166,22 @@ fn find_file(files: const u8[:][:], name: const u8[:]) -> i64 {
     return -1;
 }
 
+// Return true if code calls raw `proc_spawn*` outside engine.infrastructure.transport.
+// This statically guarantees every KX game uses managed, anti-zombie subprocess APIs.
+fn has_forbidden_spawn(s: const u8[:], name: const u8[:]) -> bool {
+    if name == "engine.infrastructure.transport" { return false; }
+    var i: i64 = 0;
+    while i < s.len {
+        let begin = token(s, i);
+        if begin < 0 { return true; }
+        let tok = s[begin..i];
+        if tok == "proc_spawn" || tok == "proc_spawn_ex" || tok == "proc_spawn_ex_raw" {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn check_file(files: const u8[:][:], index: i64, edges: Edge[>..]&) -> bool {
     let path = files[index];
     let name = module_name(path);
@@ -175,6 +191,10 @@ fn check_file(files: const u8[:][:], index: i64, edges: Edge[>..]&) -> bool {
     }
     var s: u8[>..] = [];
     if !read_file(path, s) { print("cannot read ", path); return false; }
+    if has_forbidden_spawn(s, name) {
+        print("forbidden raw process spawn (use engine.infrastructure.transport): ", path);
+        return false;
+    }
     var target: u8[>..] = [];
     var i:      i64     = 0;
     while i < s.len {
@@ -239,6 +259,9 @@ fn self_test() {
     let edges: Edge[2] = [Edge { source: 0, target: 1 }, Edge { source: 1, target: 0 }];
     var state: i64[2] = [0, 0];
     assert(visit(0, edges, state) == 0);
+    assert(has_forbidden_spawn("fn main() { let p = proc_spawn_ex(a); }", "games.breach.bin.breach"));
+    assert(!has_forbidden_spawn("fn main() { let p = proc_spawn_ex(a); }", "engine.infrastructure.transport"));
+    assert(!has_forbidden_spawn("// proc_spawn_ex\n\"proc_spawn\"", "games.breach.bin.breach"));
 }
 
 fn main() {

@@ -30,7 +30,7 @@ fn http_get(host: const u8[:], port: i32, path: const u8[:], body: u8[>..]&) -> 
     format(req, "GET ", path, " HTTP/1.1\r\nHost: ", host, "\r\nConnection: close\r\n\r\n");
     if net::write(fd, req) <= 0 { return false, false; }
     var raw: u8[>..] = [];
-    while net::read(fd, raw, 4096) > 0 {}
+    while raw.len < 262144 && net::read(fd, raw, 4096) > 0 {}
     var split: i64 = -1;
     var i: i64 = 0;
     while i + 3 < raw.len {

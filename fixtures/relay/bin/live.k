@@ -1,6 +1,7 @@
 // Host transport for KRun implementations that buffer output until guest exit.
 // The guest is authoritative. Only accepted actions enter the replay log.
 import os;
+import engine.infrastructure.transport;
 import fixtures.relay.application.agent;
 
 fn snapshot(command: const u8[:], history: const u8[:], result: u8[>..]&) {
@@ -8,13 +9,9 @@ fn snapshot(command: const u8[:], history: const u8[:], result: u8[>..]&) {
     argv.append(command);
     argv.append(history);
     argv.push(0);
-    let pid = proc_spawn_ex(argv, "", "", true, "", true, false);
-    assert(pid >= 0);
-    // The guest emits just one bounded response (under 512 bytes).
-    let status = proc_wait(pid);
-    while proc_read_out(pid, result, 4096) > 0 {}
-    proc_close(pid);
-    assert(status == 0 && result.len > 0);
+    // Bounded KRun execution with pipe draining, timeout, and guaranteed reap.
+    let status, ok = transport::run_bounded(argv, result, 5000, 65536);
+    assert(ok && status == 0 && result.len > 0);
 }
 
 fn main() {

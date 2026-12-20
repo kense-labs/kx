@@ -30,8 +30,12 @@ tasks {
         run = "make breach-bundle"
     }
     test = {
-        desc = "Run full architecture, KRun, Box3D, LAN, and GPU smoke tests"
+        desc = "Run full architecture, KRun, Box3D, LAN, leak/anti-zombie, and GPU smoke tests"
         run = "make test"
+    }
+    leaks = {
+        desc = "Run GPU/Box3D/Audio/Subprocess zero-leak, RSS stability, and anti-zombie gate"
+        run = "make leak-test"
     }
     verify = {
         desc = "Reproduce TLA+/TLC and CBMC formal proofs"

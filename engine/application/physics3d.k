@@ -186,9 +186,23 @@ fn sync_terrain_collider(pw: World3D&, tf: const terrain::Field&) {
     pw.terrain_ver = tf.crater_count;
 }
 
+let MAX_BLOCKS:      i64 = 3800;
+let MAX_C4:          i64 = 64;
+let MAX_PROJECTILES: i64 = 64;
+
+fn live_handles(pw: const World3D&) -> i64 {
+    var n: i64 = 0;
+    if pw.world.id != 0 { n += 1; }
+    if pw.shard_hull.id != 0 { n += 1; }
+    if pw.terrain_hf.id != 0 { n += 1; }
+    if pw.terrain_shape.id != 0 { n += 1; }
+    return n;
+}
+
 fn spawn_block(pw: World3D&, ds: destruction::State&, pos: float3, half: float3,
                mat_kind: i64, dynamic: bool, load_bearing: bool = false,
                tint: u8[4] = [255, 255, 255, 255]) -> i64 {
+    if pw.world.id == 0 || pw.blocks.len >= MAX_BLOCKS { return -1; }
     let m = destruction::material(mat_kind);
     let id = destruction::register_block(ds, mat_kind, load_bearing);
     let b = physics::create_body(pw.world, physics::BodyDef {
@@ -415,11 +429,14 @@ fn weld_blocks(pw: World3D&, ds: destruction::State&, a: i64, b: i64,
 fn break_weld_internal(pw: World3D&, ds: destruction::State&, wid: i64) {
     if wid < 0 || wid >= pw.welds.len || !pw.welds[wid].alive { return; }
     let j = pw.welds[wid].joint;
-    let ba = physics::body_a(j);
-    let bb = physics::body_b(j);
-    let mid = (physics::position(ba) + physics::position(bb)) * float3 { 0.5, 0.5, 0.5 };
     pw.welds[wid].alive = false;
-    if physics::is_valid(j) { physics::destroy(j, true); }
+    var mid = float3 { 0.0, 0.0, 0.0 };
+    if physics::is_valid(j) {
+        let ba = physics::body_a(j);
+        let bb = physics::body_b(j);
+        mid = (physics::position(ba) + physics::position(bb)) * float3 { 0.5, 0.5, 0.5 };
+        physics::destroy(j, true);
+    }
     if destruction::mark_weld_broken(ds, wid) {
         pw.fractures.push(FractureEvent { point: mid });
     }
@@ -460,6 +477,10 @@ fn fire_rifle(pw: World3D&, ds: destruction::State&, origin: float3, dir: float3
 fn spawn_rpg(pw: World3D&, origin: float3, dir: float3, power: f32, speed: f32 = 42.0) {
     let n = length(dir);
     if n < 0.0001 { return; }
+    if pw.projectiles.len >= MAX_PROJECTILES {
+        for i in 1..pw.projectiles.len { pw.projectiles[i - 1] = pw.projectiles[i]; }
+        pw.projectiles.resize(pw.projectiles.len - 1, Projectile { .. });
+    }
     let nd = dir * float3 { 1.0 / n, 1.0 / n, 1.0 / n };
     pw.projectiles.push(Projectile {
         pos: origin + nd * float3 { 1.2, 1.2, 1.2 },
@@ -474,6 +495,10 @@ fn spawn_rpg(pw: World3D&, origin: float3, dir: float3, power: f32, speed: f32 =
 fn plant_c4(pw: World3D&, origin: float3, dir: float3) -> bool, float3 {
     let hit = raycast(pw, origin, dir, 40.0);
     if !hit.hit { return false, float3 { 0.0, 0.0, 0.0 }; }
+    if pw.c4s.len >= MAX_C4 {
+        for i in 1..pw.c4s.len { pw.c4s[i - 1] = pw.c4s[i]; }
+        pw.c4s.resize(pw.c4s.len - 1, C4Charge { .. });
+    }
     let b = physics::body(hit.shape);
     let tf = physics::transform(b);
     let rel = hit.point - tf.p;
@@ -484,6 +509,7 @@ fn plant_c4(pw: World3D&, origin: float3, dir: float3) -> bool, float3 {
 }
 
 fn c4_world_pos(c: const C4Charge&) -> float3 {
+    if !physics::is_valid(c.body) { return float3 { 0.0, 0.0, 0.0 }; }
     let tf = physics::transform(c.body);
     return tf.p + rotate_quat(tf.q, c.local) + c.normal * float3 { 0.08, 0.08, 0.08 };
 }

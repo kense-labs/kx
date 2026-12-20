@@ -46,6 +46,125 @@ fn reply(fd: i64, mime: const u8[:], body: const u8[:], cache: bool = false, fou
     if send(fd, header) { let _ = send(fd, body); }
 }
 
+// Anti-zombie managed subprocess handle. Every KX subprocess must go through
+// `Child` or `run_bounded` (statically enforced by `tools/architecture.k`).
+struct Child {
+    pid:       i64  = -1,
+    active:    bool = false,
+    exit_code: i32  = -1,
+}
+
+fn reap_child(c: Child&) {
+    if !c.active || c.pid < 0 {
+        c.active = false;
+        c.pid = -1;
+        return;
+    }
+    c.exit_code = proc_wait(c.pid);
+    proc_close(c.pid);
+    c.pid = -1;
+    c.active = false;
+}
+
+// Gracefully stop a managed child (SIGTERM -> bounded grace -> SIGKILL -> wait -> close).
+// Idempotent; guarantees the OS process is terminated AND reaped (zero zombies).
+fn stop_child(c: Child&, grace_ms: i64 = 500) {
+    if !c.active || c.pid < 0 {
+        c.active = false;
+        c.pid = -1;
+        return;
+    }
+    let _ = proc_kill(c.pid, 15);
+    let start = clock_ns();
+    let limit_ns = (if grace_ms < 0 { 0 } else { grace_ms }) * 1000000;
+    var exited = false;
+    while clock_ns() - start < limit_ns {
+        let state = proc_poll(c.pid, 10);
+        if state < 0 || (state & 4) != 0 {
+            exited = true;
+            break;
+        }
+    }
+    if !exited {
+        let _ = proc_kill(c.pid, 9);
+    }
+    reap_child(c);
+}
+
+// Start a managed child process without a shell. Automatically stops any prior
+// active child on the same handle so double-start cannot leak an orphan.
+fn start_child(c: Child&, argv: const u8[:], capture_out: bool = true) -> bool {
+    if c.active { stop_child(c, 100); }
+    let pid = proc_spawn_ex(argv, "", "", capture_out, "", true, false);
+    if pid < 0 {
+        c.pid = -1;
+        c.active = false;
+        c.exit_code = -1;
+        return false;
+    }
+    c.pid = pid;
+    c.active = true;
+    c.exit_code = -1;
+    return true;
+}
+
+// Non-blocking liveness probe that automatically reaps exited children so
+// finished processes can never linger as `<defunct>` zombies.
+fn child_alive(c: Child&) -> bool {
+    if !c.active || c.pid < 0 { return false; }
+    let state = proc_poll(c.pid, 0);
+    if state < 0 || (state & 4) != 0 {
+        reap_child(c);
+        return false;
+    }
+    return true;
+}
+
+fn drain_pipe(pid: i64, out: u8[>..]&, max_out: i64) {
+    var sink: u8[>..] = [];
+    while true {
+        if out.len < max_out {
+            let room = max_out - out.len;
+            let chunk = if room < 4096 { room } else { 4096 };
+            if proc_read_out(pid, out, chunk) <= 0 { break; }
+        } else {
+            sink.clear();
+            if proc_read_out(pid, sink, 4096) <= 0 { break; }
+        }
+    }
+}
+
+// Run a bounded subprocess: drains stdout while polling (prevents OS pipe-buffer
+// deadlock), enforces output cap & timeout, and guarantees reap on every exit path.
+fn run_bounded(argv: const u8[:], out: u8[>..]&, timeout_ms: i64 = 2000,
+               max_out: i64 = 1048576) -> i32, bool {
+    var ch = Child { .. };
+    if !start_child(ch, argv, true) { return -1, false; }
+    defer stop_child(ch, 50);
+
+    let start = clock_ns();
+    let limit_ns = (if timeout_ms < 10 { 10 } else { timeout_ms }) * 1000000;
+    var timed_out = false;
+    while true {
+        let state = proc_poll(ch.pid, 10);
+        if state > 0 && (state & 1) != 0 {
+            drain_pipe(ch.pid, out, max_out);
+        }
+        if state < 0 || (state & 4) != 0 { break; }
+        if clock_ns() - start > limit_ns {
+            timed_out = true;
+            break;
+        }
+    }
+    if timed_out {
+        stop_child(ch, 50);
+        return -1, false;
+    }
+    drain_pipe(ch.pid, out, max_out);
+    reap_child(ch);
+    return ch.exit_code, true;
+}
+
 // A stateless KRun kernel returns a small snapshot. Large assets and rendering
 // never enter this pipe. Pass arguments without a shell.
 fn kernel(command: const u8[:], payload: const u8[:], out: u8[>..]&) -> bool {
@@ -53,19 +172,6 @@ fn kernel(command: const u8[:], payload: const u8[:], out: u8[>..]&) -> bool {
     argv.append(command);
     argv.append(payload);
     argv.push(0);
-    let pid = proc_spawn_ex(argv, "", "", true, "", true, false);
-    if pid < 0 { return false; }
-    let start = clock_ns();
-    while true {
-        let state = proc_poll(pid, 10);
-        if state < 0 || (state & 4) != 0 { break; }
-        if clock_ns() - start > 2000000000 {
-            let _ = proc_kill(pid, 9);
-            break;
-        }
-    }
-    let status = proc_wait(pid);
-    while proc_read_out(pid, out, 4096) > 0 {}
-    proc_close(pid);
-    return status == 0 && out.len > 0;
+    let status, ok = run_bounded(argv, out, 2000, 1048576);
+    return ok && status == 0 && out.len > 0;
 }

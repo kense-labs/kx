@@ -1,0 +1,177 @@
+// Automated zero-leak & anti-zombie stress suite for KX games:
+//   1. GPU (49 handles across resizes & double-init) + Nuklear UI zero-leak proof
+//   2. Box3D world/crater/shard/C4/RPG/vehicle churn & hard capacity caps
+//   3. Offline HDR audio sound/voice saturation & clean release
+//   4. Managed subprocess timeout kill-escalation, double-start reap, & anti-zombie proof
+import std;
+import vec;
+import os;
+import net;
+import gfx;
+import engine.domain.destruction;
+import engine.domain.particles;
+import engine.domain.terrain;
+import engine.infrastructure.transport;
+import engine.application.physics3d;
+import engine.application.render3d;
+import engine.application.audio_mix;
+import engine.interfaces.engine3d;
+import games.breach.domain.scenarios;
+import games.breach.presentation.hud;
+
+fn test_gpu_and_ui_zero_leak() {
+    assert(gfx::open_headless(1280, 720, 0));
+    defer gfx::close();
+
+    var gfx3d = render3d::Renderer3D { .. };
+    var ui_state = hud::State { .. };
+    render3d::init(gfx3d);
+    hud::init(ui_state);
+    let baseline = render3d::live_handles(gfx3d);
+    assert(baseline == 49);
+    assert(hud::live_handles(ui_state) == 1);
+
+    // Repeated viewport resizes must release old RTs and keep live GPU handle count constant.
+    render3d::ensure_targets(gfx3d, 640, 360);
+    assert(render3d::live_handles(gfx3d) == baseline);
+    render3d::ensure_targets(gfx3d, 1920, 1080);
+    assert(render3d::live_handles(gfx3d) == baseline);
+    render3d::ensure_targets(gfx3d, 800, 600);
+    assert(render3d::live_handles(gfx3d) == baseline);
+    render3d::ensure_targets(gfx3d, 1280, 720);
+    assert(render3d::live_handles(gfx3d) == baseline);
+
+    // Double-init must cleanly release prior GPU & UI handles before re-creating.
+    render3d::init(gfx3d);
+    hud::init(ui_state);
+    assert(render3d::live_handles(gfx3d) == baseline);
+    assert(hud::live_handles(ui_state) == 1);
+
+    // Shutdown + idempotent second shutdown must leave 0 live handles.
+    hud::shutdown(ui_state);
+    hud::shutdown(ui_state);
+    render3d::shutdown(gfx3d);
+    render3d::shutdown(gfx3d);
+    assert(render3d::live_handles(gfx3d) == 0);
+    assert(hud::live_handles(ui_state) == 0);
+    print("ok GPU (49->0 handles across 4 resizes + double-init) & UI zero-leak");
+}
+
+fn test_physics_and_audio_zero_leak() {
+    var dest = destruction::State { .. };
+    var tf = terrain::Field { .. };
+    var phys = physics3d::World3D { .. };
+    var vfx = particles::Pool { .. };
+    var mix = audio_mix::Mixer { .. };
+    var bp = scenarios::Blueprint { .. };
+    scenarios::build(bp, scenarios::WATCHTOWER);
+
+    // 10 full world resets + crater rebuilds + cap-exceeding shard/C4/RPG/vehicle churn.
+    for cycle in 10 {
+        engine3d::reset_world(dest, tf, phys, vfx, 2048, 4);
+        assert(physics3d::live_handles(phys) == 4);
+        for b in bp.blocks {
+            let _ = physics3d::spawn_block(phys, dest, b.pos, b.half, b.mat, b.dynamic, b.load_bearing, b.tint);
+        }
+        for w in bp.welds {
+            let _ = physics3d::weld_blocks(phys, dest, w.a, w.b, 1.0);
+        }
+        // Respawn vehicle twice in same world to verify old joints/wheels/chassis destruction.
+        physics3d::spawn_vehicle(phys, bp.vehicle_pos);
+        physics3d::spawn_vehicle(phys, bp.vehicle_pos + float3 { 2.0, 0.0, 0.0 });
+        // Repeatedly rebuild terrain heightfield collider on crater deformation.
+        for c in 4 {
+            let _ = terrain::deform_crater(tf, -4.0 + c * 2.5, 2.0, 3.2, 0.8);
+            physics3d::sync_terrain_collider(phys, tf);
+        }
+        // Exceed shard (96), C4 (64), and RPG (64) hard caps to verify bounded eviction.
+        if cycle == 0 {
+            for s in 120 {
+                physics3d::spawn_hull_shard(phys, float3 { 0.0, 4.0, 0.0 }, float3 { 1.0, 2.0, 0.0 }, 0.5, [140, 140, 140, 255]);
+            }
+            assert(phys.shards.len == 96);
+            for p in 80 {
+                physics3d::spawn_rpg(phys, float3 { 0.0, 3.0, 15.0 }, float3 { 0.0, 0.0, -1.0 }, 100.0);
+            }
+            assert(phys.projectiles.len == 64);
+            for k in 80 {
+                let _, _ = physics3d::plant_c4(phys, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 });
+            }
+            assert(phys.c4s.len <= 64);
+        }
+        physics3d::step(phys, dest, 1.0 / 60.0);
+        assert(physics3d::live_handles(phys) == 4);
+    }
+    physics3d::shutdown(phys);
+    physics3d::shutdown(phys);
+    assert(physics3d::live_handles(phys) == 0);
+    assert(phys.shards.len == 0 && phys.c4s.len == 0 && phys.projectiles.len == 0);
+
+    // Audio double-init/close & voice saturation test.
+    for round in 3 {
+        assert(audio_mix::init(mix, true));
+        assert(audio_mix::live_handles(mix) == 7);
+        for s in 60 {
+            audio_mix::trigger(mix, audio_mix::SFX_RIFLE, float3 { 0.0, 1.0, 0.0 }, 96.0, 2.0);
+        }
+        audio_mix::update(mix, 0.016, float3 { 0.0, 2.0, 5.0 }, float3 { 1.0, 0.0, 0.0 });
+        audio_mix::close(mix);
+        audio_mix::close(mix);
+        assert(audio_mix::live_handles(mix) == 0);
+    }
+    print("ok Box3D (10 resets, 4->0 handles, hard caps) & Audio (7->0 handles) zero-leak");
+}
+
+fn free_port() -> i32 {
+    let probe = net::listen_tcp("127.0.0.1", 0);
+    assert(probe >= 0);
+    let port = net::local_port(probe);
+    net::close(probe);
+    return port;
+}
+
+fn test_subprocess_anti_zombie(server_bin: const u8[:], krun_bin: const u8[:], kernel_bin: const u8[:]) {
+    // 1. Short-lived KRun kernel invocations via transport::run_bounded (5 cycles).
+    var kcmd: u8[>..] = [];
+    format(kcmd, krun_bin, "\0run\0--\0", kernel_bin, "\0");
+    var out: u8[>..] = [];
+    for i in 5 {
+        out.clear();
+        assert(transport::kernel(kcmd, "1;0;", out));
+        assert(out.len >= 3 && out[..3] == "ok,");
+    }
+
+    // 2. Deliberately hanging server via run_bounded(timeout=200ms) must kill+reap cleanly.
+    let p1 = free_port();
+    var hang_cmd: u8[>..] = [];
+    format(hang_cmd, server_bin, "\0", krun_bin, "\0", kernel_bin, "\0127.0.0.1\0", p1, "\0");
+    out.clear();
+    let _, ok_hang = transport::run_bounded(hang_cmd, out, 200, 4096);
+    assert(!ok_hang);
+
+    // 3. Long-lived Managed Child: double-start auto-reaps prior child, stop_child is idempotent.
+    let p2 = free_port();
+    let p3 = free_port();
+    var cmd2: u8[>..] = [];
+    var cmd3: u8[>..] = [];
+    format(cmd2, server_bin, "\0", krun_bin, "\0", kernel_bin, "\0127.0.0.1\0", p2, "\0");
+    format(cmd3, server_bin, "\0", krun_bin, "\0", kernel_bin, "\0127.0.0.1\0", p3, "\0");
+    var ch = transport::Child { .. };
+    assert(transport::start_child(ch, cmd2, true));
+    assert(transport::child_alive(ch));
+    // Re-starting on the same Child handle must reap the first server automatically.
+    assert(transport::start_child(ch, cmd3, true));
+    assert(transport::child_alive(ch));
+    transport::stop_child(ch, 500);
+    transport::stop_child(ch, 500); // idempotent
+    assert(!ch.active && ch.pid < 0 && !transport::child_alive(ch));
+    print("ok anti-zombie transport (5 KRun runs + timeout kill-reap + double-start reap)");
+}
+
+fn main() {
+    let argv = args();
+    assert(argv.len == 4); // server_bin, krun_bin, kernel_bin
+    test_gpu_and_ui_zero_leak();
+    test_physics_and_audio_zero_leak();
+    test_subprocess_anti_zombie(argv[1], argv[2], argv[3]);
+}

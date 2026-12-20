@@ -1317,6 +1317,7 @@ root struct Renderer3D {
     terrain_verts:   TerrainVertex[>..]   = [],
     alpha_parts:     PartInstance[>..]    = [],
     add_parts:       PartInstance[>..]    = [],
+    part_upload:     PartInstance[>..]    = [],
     gpu_cursor:      i64                  = 0,
     pending_burst:   bool                 = false,
     burst_origin:    float3               = float3 { 0.0, 0.0, 0.0 },
@@ -1459,12 +1460,12 @@ fn build_shard_mesh(verts: Vertex[>..]&, indices: u16[>..]&) {
 fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
     if w < 1 || h < 1 { return; }
     if r.rt_w == w && r.rt_h == h && r.hdr_color.id != 0 { return; }
-    if r.hdr_color.id != 0 { gfx::release(r.hdr_color); }
-    if r.hdr_depth.id != 0 { gfx::release(r.hdr_depth); }
-    if r.ssao_tex.id != 0  { gfx::release(r.ssao_tex); }
-    if r.ssao_tmp.id != 0  { gfx::release(r.ssao_tmp); }
-    if r.bloom_a.id != 0   { gfx::release(r.bloom_a); }
-    if r.bloom_b.id != 0   { gfx::release(r.bloom_b); }
+    release_tex(r.hdr_color);
+    release_tex(r.hdr_depth);
+    release_tex(r.ssao_tex);
+    release_tex(r.ssao_tmp);
+    release_tex(r.bloom_a);
+    release_tex(r.bloom_b);
     r.rt_w = w;
     r.rt_h = h;
     let bw = max(1, w / 2) as i32;
@@ -1627,9 +1628,42 @@ fn shutdown(r: Renderer3D&) {
     r.terrain_verts.clear();
     r.alpha_parts.clear();
     r.add_parts.clear();
+    r.part_upload.clear();
     r.rt_w = 0;
     r.rt_h = 0;
     r.ready = false;
+}
+
+fn live_handles(r: const Renderer3D&) -> i64 {
+    var n: i64 = 0;
+    if r.cube_vb.id != 0 { n += 1; }      if r.cube_ib.id != 0 { n += 1; }
+    if r.cyl_vb.id != 0 { n += 1; }       if r.cyl_ib.id != 0 { n += 1; }
+    if r.cone_vb.id != 0 { n += 1; }      if r.cone_ib.id != 0 { n += 1; }
+    if r.shard_vb.id != 0 { n += 1; }     if r.shard_ib.id != 0 { n += 1; }
+    if r.inst_vb.id != 0 { n += 1; }      if r.cyl_inst_vb.id != 0 { n += 1; }
+    if r.cone_inst_vb.id != 0 { n += 1; } if r.shard_inst_vb.id != 0 { n += 1; }
+    if r.terrain_vb.id != 0 { n += 1; }   if r.terrain_ib.id != 0 { n += 1; }
+    if r.outer_vb.id != 0 { n += 1; }     if r.outer_ib.id != 0 { n += 1; }
+    if r.part_vb.id != 0 { n += 1; }      if r.part_ib.id != 0 { n += 1; }
+    if r.part_inst_vb.id != 0 { n += 1; } if r.gpu_part_buf.id != 0 { n += 1; }
+    if r.sky_pipe.id != 0 { n += 1; }
+    if r.shadow_near_p.id != 0 { n += 1; }  if r.shadow_far_p.id != 0 { n += 1; }
+    if r.tshadow_near_p.id != 0 { n += 1; } if r.tshadow_far_p.id != 0 { n += 1; }
+    if r.pbr_pipe.id != 0 { n += 1; }       if r.wire_pipe.id != 0 { n += 1; }
+    if r.terrain_pipe.id != 0 { n += 1; }   if r.terrain_wire.id != 0 { n += 1; }
+    if r.part_alpha.id != 0 { n += 1; }     if r.part_add.id != 0 { n += 1; }
+    if r.gpu_part_pipe.id != 0 { n += 1; }  if r.gpu_part_comp.id != 0 { n += 1; }
+    if r.ssao_pipe.id != 0 { n += 1; }      if r.ssao_blur_pipe.id != 0 { n += 1; }
+    if r.extract_pipe.id != 0 { n += 1; }   if r.blur_pipe.id != 0 { n += 1; }
+    if r.tonemap_pipe.id != 0 { n += 1; }
+    if r.csm_near.id != 0 { n += 1; }       if r.csm_far.id != 0 { n += 1; }
+    if r.hdr_color.id != 0 { n += 1; }      if r.hdr_depth.id != 0 { n += 1; }
+    if r.ssao_tex.id != 0 { n += 1; }       if r.ssao_tmp.id != 0 { n += 1; }
+    if r.bloom_a.id != 0 { n += 1; }        if r.bloom_b.id != 0 { n += 1; }
+    if r.shadow_cmp.id != 0 { n += 1; }
+    if r.linear_clamp.id != 0 { n += 1; }
+    if r.nearest_clamp.id != 0 { n += 1; }
+    return n;
 }
 
 fn init(r: Renderer3D&) {
@@ -2012,11 +2046,11 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
                 if r.alpha_parts.len < MAX_PART_INST { r.alpha_parts.push(inst); }
             }
         }
-        var combined: PartInstance[>..] = [];
-        combined.append(r.alpha_parts);
-        combined.append(r.add_parts);
-        let cap = min(combined.len, MAX_PART_INST);
-        if cap > 0 { gfx::update_buffer(r.part_inst_vb, bytes_of(combined[..cap])); }
+        r.part_upload.clear();
+        r.part_upload.append(r.alpha_parts);
+        r.part_upload.append(r.add_parts);
+        let cap = min(r.part_upload.len, MAX_PART_INST);
+        if cap > 0 { gfx::update_buffer(r.part_inst_vb, bytes_of(r.part_upload[..cap])); }
 
         var pdesc = gfx::PassDesc { depth: r.hdr_depth, clear_color: false, clear_depth: false };
         pdesc.color[0] = r.hdr_color;
