@@ -8,6 +8,7 @@ import os;
 import gfx;
 import physics;
 import engine.domain.destruction;
+import engine.domain.net_sync;
 import engine.domain.particles;
 import engine.domain.terrain;
 import engine.application.physics3d;
@@ -15,6 +16,7 @@ import engine.application.render3d;
 import engine.application.audio_mix;
 import engine.interfaces.engine3d;
 import games.breach.domain.scenarios;
+import games.breach.interfaces.sync_client;
 import games.breach.presentation.hud;
 
 fn camera_basis(yaw: f32, pitch: f32) -> float3, float3 {
@@ -49,19 +51,58 @@ fn load_scenario(bp: scenarios::Blueprint&, id: i64, strength: f32,
     spawn_from_blueprint(bp, strength, dest, tf, phys, vfx, workers);
 }
 
+fn to_mm(v: f32) -> i64 {
+    return clamp(round(v * 1000.0) as i64, -net_sync::MAX_COORD_MM, net_sync::MAX_COORD_MM);
+}
+
+fn apply_remote_event(ev: net_sync::Event, dest: destruction::State&, tf: terrain::Field&,
+                      phys: physics3d::World3D&, vfx: particles::Pool&, mix: audio_mix::Mixer&) {
+    let pt = float3 { ev.x_mm / 1000.0, ev.y_mm / 1000.0, ev.z_mm / 1000.0 };
+    if ev.kind == net_sync::EVT_RIFLE {
+        particles::emit_chip(vfx, pt, float3 { 0.0, 1.0, 0.0 });
+        audio_mix::trigger(mix, audio_mix::SFX_RIFLE, pt, 90.0, 3.0, 1.0);
+    } else if ev.kind == net_sync::EVT_DETONATE {
+        let pwr = clamp(ev.param as f32, 40.0, 300.0);
+        physics3d::detonate(phys, dest, pt, pwr, clamp(4.8 + pwr * 0.024, 4.0, 13.0));
+    } else if ev.kind == net_sync::EVT_C4_PLANT {
+        let ok, _ = physics3d::plant_c4(phys, pt + float3 { 0.0, 0.6, 0.0 }, float3 { 0.0, -1.0, 0.0 });
+        if ok { audio_mix::trigger(mix, audio_mix::SFX_C4_PLANT, pt, 80.0, 3.0); }
+    } else if ev.kind == net_sync::EVT_C4_DETONATE {
+        let _ = physics3d::detonate_all_c4(phys, dest, clamp(ev.param as f32, 40.0, 300.0));
+    } else if ev.kind == net_sync::EVT_CRATER {
+        let _ = terrain::deform_crater(tf, pt.x, pt.z, 4.0, 0.9);
+        physics3d::sync_terrain_collider(phys, tf);
+    }
+}
+
 fn main() {
     var smoke = false;
     var smoke_frames: i64 = 100;
     var before_path: u8[>..] = [];
     var after_path:  u8[>..] = [];
+    var connect_host: u8[>..] = [];
+    var connect_port: i32 = 18766;
+    var client_id: i64 = (clock_ns() % 899999) + 100000;
     let argv = args();
     var a: i64 = 1;
     while a < argv.len {
         if argv[a] == "--smoke" { smoke = true; a += 1; continue; }
+        if a + 2 < argv.len && argv[a] == "--connect" {
+            connect_host.clear();
+            connect_host.append(argv[a + 1]);
+            let p, ok = parse_int(argv[a + 2]);
+            if ok && p > 0 && p <= 65535 { connect_port = p as i32; }
+            a += 3; continue;
+        }
         if a + 1 < argv.len {
             if argv[a] == "--frames" {
                 let n, ok = parse_int(argv[a + 1]);
                 if ok && n > 10 { smoke_frames = n; }
+                a += 2; continue;
+            }
+            if argv[a] == "--client-id" {
+                let id, ok = parse_int(argv[a + 1]);
+                if ok && id > 0 { client_id = id; }
                 a += 2; continue;
             }
             if argv[a] == "--before" { before_path.clear(); before_path.append(argv[a + 1]); a += 2; continue; }
@@ -94,12 +135,22 @@ fn main() {
     var boxes: render3d::BoxInstance[>..] = [];
     var bp = scenarios::Blueprint { .. };
     var ui_state = hud::State { .. };
+    var sync = sync_client::Client { .. };
+    var remote_evs: net_sync::Event[>..] = [];
+    var local_rpg_pending: i64 = 0;
 
     engine3d::init(dest, tf, phys, vfx, gfx3d, mix, true, !smoke, false, workers);
     defer engine3d::shutdown(phys, mix);
     if !smoke {
         hud::init(ui_state);
         defer hud::shutdown(ui_state);
+    }
+    if connect_host.len > 0 {
+        if sync_client::connect(sync, connect_host, connect_port, client_id) {
+            hud::toast(ui_state, str("LAN synced: seat ", sync.seat, " epoch ", sync.epoch));
+        } else {
+            hud::toast(ui_state, str("LAN connect failed: ", connect_host, ":", connect_port));
+        }
     }
 
     load_scenario(bp, scenarios::WATCHTOWER, ui_state.weld_strength, dest, tf, phys, vfx, workers);
@@ -151,11 +202,20 @@ fn main() {
                     ui_state.time_scale = if ui_state.time_scale > 0.5 { 0.2 } else { 1.0 };
                 }
                 if gfx::key_pressed("R") {
-                    load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
-                    cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
+                    if !sync.connected || sync.seat == 1 {
+                        if sync.connected { let _ = sync_client::request_reset(sync, ui_state.scenario); }
+                        load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                        cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
+                    } else {
+                        hud::toast(ui_state, "LAN reset is host-only (Seat 1)");
+                    }
                 }
                 if gfx::key_pressed("G") {
                     let _ = physics3d::detonate_all_c4(phys, dest, ui_state.blast_power);
+                    if sync.connected {
+                        let _ = sync_client::submit_event(sync, net_sync::EVT_C4_DETONATE, 0, 0, 0,
+                                                          round(ui_state.blast_power) as i64);
+                    }
                 }
             }
         }
@@ -240,23 +300,48 @@ fn main() {
             } else if ui_state.control_mode == hud::MODE_VEHICLE && phys.vehicle.active {
                 let muz, dir = physics3d::vehicle_muzzle(phys);
                 audio_mix::trigger(mix, audio_mix::SFX_EXPLOSION, muz, 108.0, 4.0, 1.25);
+                particles::add_flash(vfx, muz, float3 { 1.0, 0.72, 0.28 }, 42.0, 9.0, 0.14);
                 physics3d::spawn_rpg(phys, muz, dir, ui_state.blast_power * 1.2, 58.0);
+                if sync.connected { local_rpg_pending += 1; }
             } else if ui_state.weapon == scenarios::WEAPON_RIFLE {
                 audio_mix::trigger(mix, audio_mix::SFX_RIFLE, cam_pos, 96.0, 2.0,
                                    0.95 + particles::randf(vfx, 0.0, 0.1), false);
+                particles::add_flash(vfx, cam_pos + fwd * float3 { 1.0, 1.0, 1.0 },
+                                     float3 { 1.0, 0.82, 0.45 }, 16.0, 5.0, 0.07);
                 let hit, pt, nrm = physics3d::fire_rifle(phys, dest, cam_pos, fwd);
-                if hit { particles::emit_chip(vfx, pt, nrm); }
+                if hit {
+                    particles::emit_chip(vfx, pt, nrm);
+                    if sync.connected {
+                        let _ = sync_client::submit_event(sync, net_sync::EVT_RIFLE,
+                                                          to_mm(pt.x), to_mm(pt.y), to_mm(pt.z), 1);
+                    }
+                }
             } else if ui_state.weapon == scenarios::WEAPON_RPG {
                 audio_mix::trigger(mix, audio_mix::SFX_RIFLE, cam_pos, 98.0, 3.0, 0.65, false);
+                particles::add_flash(vfx, cam_pos + fwd * float3 { 1.2, 1.2, 1.2 },
+                                     float3 { 1.0, 0.58, 0.18 }, 32.0, 7.5, 0.12);
                 physics3d::spawn_rpg(phys, cam_pos, fwd, ui_state.blast_power);
+                if sync.connected { local_rpg_pending += 1; }
             } else if ui_state.weapon == scenarios::WEAPON_C4 {
                 let ok, pt = physics3d::plant_c4(phys, cam_pos, fwd);
-                if ok { audio_mix::trigger(mix, audio_mix::SFX_C4_PLANT, pt, 82.0, 3.0); }
+                if ok {
+                    audio_mix::trigger(mix, audio_mix::SFX_C4_PLANT, pt, 82.0, 3.0);
+                    if sync.connected {
+                        let _ = sync_client::submit_event(sync, net_sync::EVT_C4_PLANT,
+                                                          to_mm(pt.x), to_mm(pt.y), to_mm(pt.z), 1);
+                    }
+                }
             } else {
                 let hit = physics3d::raycast(phys, cam_pos, fwd, 120.0);
                 if hit.hit {
-                    physics3d::detonate(phys, dest, hit.point + hit.normal * float3 { 0.4, 0.4, 0.4 },
-                                        ui_state.blast_power * 1.15, 8.5);
+                    let bp_pt = hit.point + hit.normal * float3 { 0.4, 0.4, 0.4 };
+                    let pwr = ui_state.blast_power * 1.15;
+                    physics3d::detonate(phys, dest, bp_pt, pwr, 8.5);
+                    if sync.connected {
+                        let _ = sync_client::submit_event(sync, net_sync::EVT_DETONATE,
+                                                          to_mm(bp_pt.x), to_mm(bp_pt.y), to_mm(bp_pt.z),
+                                                          round(pwr) as i64);
+                    }
                 }
             }
         }
@@ -265,7 +350,38 @@ fn main() {
         cfg.sun_elev = ui_state.sun_elev;
         cfg.debug_mode = ui_state.debug_mode;
         mix.muted = ui_state.muted;
+        let prev_proj = phys.projectiles.len;
         engine3d::step(cfg, dest, tf, phys, vfx, gfx3d, mix, raw_dt, cam_pos, right);
+        if sync.connected && local_rpg_pending > 0 && phys.projectiles.len < prev_proj {
+            var sent: i64 = 0;
+            for bl in phys.blasts {
+                if sent >= local_rpg_pending { break; }
+                let _ = sync_client::submit_event(sync, net_sync::EVT_DETONATE,
+                                                  to_mm(bl.point.x), to_mm(bl.point.y), to_mm(bl.point.z),
+                                                  round(bl.power) as i64);
+                sent += 1;
+            }
+            local_rpg_pending = max(0, local_rpg_pending - sent);
+        }
+        if sync.connected {
+            sync.poll_accum += raw_dt;
+            if sync.poll_accum >= 0.15 {
+                sync.poll_accum = 0.0;
+                var ep_changed = false;
+                if sync_client::poll(sync, remote_evs, ep_changed) {
+                    if ep_changed {
+                        load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                        cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
+                        hud::toast(ui_state, str("LAN host reset -> Epoch ", sync.epoch));
+                    }
+                    for ev in remote_evs {
+                        if ev.client != sync.client_id {
+                            apply_remote_event(ev, dest, tf, phys, vfx, mix);
+                        }
+                    }
+                }
+            }
+        }
         let scaled_dt = clamp(raw_dt, 0.0, 0.05) * clamp(cfg.time_scale, 0.05, 2.0);
         engine3d::render(cfg, dest, tf, phys, vfx, gfx3d, boxes, cam_pos,
                          cam_pos + fwd * float3 { 20.0, 20.0, 20.0 }, scaled_dt);
@@ -300,19 +416,38 @@ fn main() {
                 aim_hit: aim_hit,
                 aim_dist: aim_dist,
                 aim_hp_pct: aim_hp,
+                net_connected: sync.connected,
+                net_seat: sync.seat,
+                net_epoch: sync.epoch,
+                net_seq: sync.last_seq,
+                net_digest: sync.digest,
             };
             let act = hud::draw(ui_state, tel, raw_dt);
             if act.switch_scenario >= 0 {
-                ui_state.scenario = act.switch_scenario;
-                load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
-                cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
+                if !sync.connected || sync.seat == 1 {
+                    ui_state.scenario = act.switch_scenario;
+                    if sync.connected { let _ = sync_client::request_reset(sync, ui_state.scenario); }
+                    load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                    cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
+                } else {
+                    hud::toast(ui_state, "LAN scenario switch is host-only (Seat 1)");
+                }
             }
             if act.reset_requested {
-                load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
-                cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
+                if !sync.connected || sync.seat == 1 {
+                    if sync.connected { let _ = sync_client::request_reset(sync, ui_state.scenario); }
+                    load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                    cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
+                } else {
+                    hud::toast(ui_state, "LAN reset is host-only (Seat 1)");
+                }
             }
             if act.detonate_c4 {
                 let _ = physics3d::detonate_all_c4(phys, dest, ui_state.blast_power);
+                if sync.connected {
+                    let _ = sync_client::submit_event(sync, net_sync::EVT_C4_DETONATE, 0, 0, 0,
+                                                      round(ui_state.blast_power) as i64);
+                }
             }
             if act.export_feedback {
                 hud::save_feedback(ui_state, tel);

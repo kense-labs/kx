@@ -5,6 +5,7 @@ import std;
 import os;
 import net;
 import engine.domain.net_sync;
+import games.breach.interfaces.sync_client;
 
 fn http_get(port: i32, path: const u8[:], body: u8[>..]&) -> bool, bool {
     body.clear();
@@ -32,26 +33,6 @@ fn http_get(port: i32, path: const u8[:], body: u8[>..]&) -> bool, bool {
     return true, ok200;
 }
 
-fn replay_poll_body(body: const u8[:], log: net_sync::Log&) -> i64 {
-    // Line 0 is header "ok,epoch,last_seq,digest", subsequent lines are CSV events.
-    var pos: i64 = 0;
-    while pos < body.len && body[pos] != '\n' { pos += 1; }
-    if pos < body.len { pos += 1; }
-    var applied: i64 = 0;
-    while pos < body.len {
-        var end = pos;
-        while end < body.len && body[end] != '\n' { end += 1; }
-        if end > pos {
-            var ev = net_sync::Event { .. };
-            assert(net_sync::parse_event_line(body[pos..end], ev));
-            assert(net_sync::commit(log, ev));
-            applied += 1;
-        }
-        pos = end + 1;
-    }
-    return applied;
-}
-
 fn main() {
     let argv = args();
     assert(argv.len == 4); // server_bin, krun_bin, kernel_bin
@@ -75,46 +56,44 @@ fn main() {
     }
     assert(ready);
 
-    // 1. Two clients join; 3rd client rejected (room full).
-    let c1, ok1 = http_get(port, "/join/101", body);
-    assert(c1 && ok1 && body.len > 4 && body[..5] == "ok,1,");
-    let c2, ok2 = http_get(port, "/join/202", body);
-    assert(c2 && ok2 && body.len > 4 && body[..5] == "ok,2,");
-    let c3, ok3 = http_get(port, "/join/303", body);
-    assert(c3 && !ok3);
+    // 1. Two clients join via sync_client; 3rd client rejected (room full).
+    var cli_a = sync_client::Client { .. };
+    var cli_b = sync_client::Client { .. };
+    var cli_c = sync_client::Client { .. };
+    assert(sync_client::connect(cli_a, "127.0.0.1", port, 101) && cli_a.seat == 1 && cli_a.epoch == 1);
+    assert(sync_client::connect(cli_b, "127.0.0.1", port, 202) && cli_b.seat == 2 && cli_b.epoch == 1);
+    assert(!sync_client::connect(cli_c, "127.0.0.1", port, 303));
 
     // 2. Interleaved destruction, C4 plant/detonate, and crater events certified by KRun.
-    let e1, o1 = http_get(port, "/event/101/1/2/3200/1500/3200/165", body);
-    assert(e1 && o1 && body.len > 6 && body[..7] == "ok,1,1,");
-    let e2, o2 = http_get(port, "/event/202/1/3/-3200/1200/3200/1", body);
-    assert(e2 && o2 && body.len > 6 && body[..7] == "ok,1,2,");
-    let e3, o3 = http_get(port, "/event/101/1/4/0/0/0/180", body);
-    assert(e3 && o3 && body.len > 6 && body[..7] == "ok,1,3,");
-    let e4, o4 = http_get(port, "/event/202/1/5/3200/0/3200/120", body);
-    assert(e4 && o4 && body.len > 6 && body[..7] == "ok,1,4,");
+    assert(sync_client::submit_event(cli_a, net_sync::EVT_DETONATE, 3200, 1500, 3200, 165));
+    assert(sync_client::submit_event(cli_b, net_sync::EVT_C4_PLANT, -3200, 1200, 3200, 1));
+    assert(sync_client::submit_event(cli_a, net_sync::EVT_C4_DETONATE, 0, 0, 0, 180));
+    assert(sync_client::submit_event(cli_b, net_sync::EVT_CRATER, 3200, 0, 3200, 120));
 
-    // 3. Both clients poll and replay locally -> must converge to exact KRun digest.
+    // 3. Both clients poll via sync_client and replay locally -> must converge to exact KRun digest.
     var log_a = net_sync::Log { .. };
     var log_b = net_sync::Log { .. };
     log_a.epoch = 0; net_sync::reset_epoch(log_a, 0);
     log_b.epoch = 0; net_sync::reset_epoch(log_b, 0);
 
-    var poll_a: u8[>..] = [];
-    var poll_b: u8[>..] = [];
-    let pa, oka = http_get(port, "/poll/101/0", poll_a);
-    let pb, okb = http_get(port, "/poll/202/0", poll_b);
-    assert(pa && oka && pb && okb);
-    assert(replay_poll_body(poll_a, log_a) == 4);
-    assert(replay_poll_body(poll_b, log_b) == 4);
-    assert(log_a.digest == log_b.digest && log_a.last_seq == 4 && log_a.detonations == 2 && log_a.craters == 1);
+    var evs_a: net_sync::Event[>..] = [];
+    var evs_b: net_sync::Event[>..] = [];
+    var ep_a = false;
+    var ep_b = false;
+    assert(sync_client::poll(cli_a, evs_a, ep_a) && !ep_a && evs_a.len == 4);
+    assert(sync_client::poll(cli_b, evs_b, ep_b) && !ep_b && evs_b.len == 4);
+    for ev in evs_a { assert(net_sync::commit(log_a, ev)); }
+    for ev in evs_b { assert(net_sync::commit(log_b, ev)); }
+    assert(log_a.digest == log_b.digest && log_a.digest == cli_a.digest && log_b.digest == cli_b.digest);
+    assert(log_a.last_seq == 4 && log_a.detonations == 2 && log_a.craters == 1);
 
-    // 4. Host resets to Scenario 1 (epoch 2); stale epoch-1 event must be rejected.
-    let rs, okr = http_get(port, "/reset/101/1", body);
-    assert(rs && okr && body.len > 6 && body[..7] == "ok,2,0,");
+    // 4. Host resets to Scenario 1 (epoch 2); stale epoch-1 event must be rejected; peer discovers epoch 2 on poll.
+    assert(sync_client::request_reset(cli_a, 1) && cli_a.epoch == 2);
     let stale, oks = http_get(port, "/event/202/1/2/0/0/0/100", body);
     assert(stale && !oks && body == "err,stale_epoch");
-    let fresh, okf = http_get(port, "/event/202/2/2/1000/500/0/130", body);
-    assert(fresh && okf && body.len > 6 && body[..7] == "ok,2,1,");
+    assert(sync_client::submit_event(cli_a, net_sync::EVT_DETONATE, 1000, 500, 0, 130));
+    assert(sync_client::poll(cli_b, evs_b, ep_b) && ep_b && cli_b.epoch == 2 && evs_b.len == 1);
+    assert(cli_b.digest == cli_a.digest);
 
     let _ = proc_kill(pid, 15);
     let _ = proc_wait(pid);

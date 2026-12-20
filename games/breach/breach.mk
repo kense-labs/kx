@@ -3,7 +3,7 @@ BREACH_FILES := $(wildcard $(BREACH)/*/*.k)
 BREACH_ENTRY := $(wildcard $(BREACH)/bin/*.k $(BREACH)/tests/*.k)
 BREACH_DEPS := $(ENGINE_MODULES) $(filter-out $(BREACH_ENTRY),$(BREACH_FILES)) Makefile $(BREACH)/breach.mk
 
-.PHONY: breach breach-server breach-test
+.PHONY: breach breach-server breach-test breach-bundle
 
 build/breach: $(BREACH)/bin/breach.k $(BREACH_DEPS)
 	mkdir -p build
@@ -21,6 +21,19 @@ breach: build/breach
 
 breach-server: build/breach_server $(OUT)/breach_kernel
 	./build/breach_server "$(KRUN)" "$(abspath $(OUT)/breach_kernel)" 0.0.0.0 18766
+
+breach-bundle: build/breach build/breach_server $(OUT)/breach_kernel $(BREACH)/packaging/Info.plist
+	rm -rf build/KX-Breach.app
+	mkdir -p build/KX-Breach.app/Contents/MacOS build/KX-Breach.app/Contents/Resources
+	cp $(BREACH)/packaging/Info.plist build/KX-Breach.app/Contents/Info.plist
+	cp build/breach build/KX-Breach.app/Contents/MacOS/KX-Breach
+	cp build/breach_server build/KX-Breach.app/Contents/MacOS/breach_server
+	cp $(OUT)/breach_kernel build/KX-Breach.app/Contents/Resources/breach_kernel
+	cp LICENSE build/KX-Breach.app/Contents/Resources/LICENSE
+	@if [ -x "$(KRUN)" ]; then cp "$(KRUN)" build/KX-Breach.app/Contents/Resources/krun; fi
+	@if [ -n "$(KRUN_KNIX_BIN)" ] && [ -x "$(KRUN_KNIX_BIN)" ]; then cp "$(KRUN_KNIX_BIN)" build/KX-Breach.app/Contents/Resources/knix; fi
+	@if [ "$$(uname -s)" = "Darwin" ]; then codesign --force --deep --sign - build/KX-Breach.app; fi
+	@echo "built build/KX-Breach.app"
 
 breach-test: build/breach build/breach_server $(OUT)/breach_kernel
 	$(K) run $(BREACH)/tests/breach_tests.k $(KFLAGS)

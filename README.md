@@ -2,23 +2,40 @@
 
 **English** · [简体中文](README.zh-CN.md) · [MIT](LICENSE)
 
-KX is a deterministic 2D game engine written in pure [K](https://github.com/kense-labs/klang). It runs fixed-step simulations in [KRun](https://github.com/kense-labs/krun) and provides an entity component system (ECS), input history, snapshots, sprite rendering and tabular Q-learning.
+KX is a deterministic 2D & Frostbite-aligned 3D game engine written in pure [K](https://github.com/kense-labs/klang). Its pure domain core runs fixed-step simulations in [KRun](https://github.com/kense-labs/krun), while its 3D runtime pairs Box3D multi-threaded rigid-body destruction, deformable crater heightfields, `JOINT_WHEEL` vehicles, a multi-pass SDL3 GPU renderer (CSM + PBR + SSAO + Bloom/ACES + 16k GPU compute particles), occluded HDR spatial audio, and the playable showcase **`KX Breach`** (`games/breach`).
 
-[Build the engine](#build-the-engine) · [First system](#first-system) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
+[Build & test](#build-the-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
 
 ## Build the engine
 
-Install the K compiler, Make and [Zig](https://ziglang.org/download/). To run tests, install [KRun](https://github.com/kense-labs/krun) and [knix](https://github.com/kense-labs/knix). The [Makefile](Makefile) looks for sibling builds in `../krun` and `../knix`. You can set `KRUN` and `KRUN_KNIX_BIN` to override the executable paths.
+Install the K compiler (`>= 0.8.5`), Make and [Zig](https://ziglang.org/download/). To run headless KRun suites and multiplayer kernel adjudication, install [KRun](https://github.com/kense-labs/krun) and [knix](https://github.com/kense-labs/knix). The [Makefile](Makefile) looks for sibling builds in `../krun` and `../knix`. You can set `KRUN` and `KRUN_KNIX_BIN` to override the executable paths.
 
 ```sh
 git clone https://github.com/kense-labs/kx.git
 cd kx
-make
-make engine-test
-make boundaries
+make                # Build headless KRun engine_tests
+make test           # Architecture + engine_tests + relay + breach E2E & GPU smoke
+make verify         # Reproduce TLA+/TLC + CBMC formal proofs
 ```
 
-`make` builds only `build/<arch>/engine_tests`. Run `make engine-test` to execute the headless suite in KRun. Look for `ok independent engine pipeline` to confirm the 2D pipeline passed. Run `make boundaries` to check module dependencies.
+## KX Breach (3D Showcase)
+
+`games/breach` is a playable Frostbite-aligned destruction sandbox built entirely in pure K:
+
+```sh
+make breach                              # Launch interactive 3D sandbox (1440x900)
+make breach-bundle                       # Package signed macOS build/KX-Breach.app
+make breach-server                       # Start LAN server with KRun kernel certification
+./build/breach --connect 127.0.0.1 18766 # Join live LAN room from 1-2 clients
+```
+
+- **Destruction & Terrain**: Box3D SI-calibrated weld fracture, convex hull OBJ debris shards, barrel chain-reaction fuses, and real-time 48×48 crater heightfield deformation.
+- **Vehicles & Controls**: Free-Cam, FPS capsule walk (`F`), and drivable 4-wheel `JOINT_WHEEL` armored vehicle (`V`), plus FrostEd-lite in-game scene editor (`F2`, `.kxscene` save/load) and one-click `F9` feedback snapshot (`feedback/report.jsonl` + PNG).
+- **Renderer & HDR Audio**: 2-cascade 2048² CSM shadows, `RGBA16F` Cook-Torrance PBR, 4 dynamic blast lights, volumetric height fog, half-res SSAO, half-res Bloom + ACES, 16,384 GPU compute particles, 6 render debug channels, and raycast-occluded Frostbite HDR dynamic loudness audio.
+
+## Formal verification
+
+Run `make verify` to reproduce all frozen [TLA+/TLC](specs/tla) protocol/destruction-chain proofs (including a 17.97M-state multi-client sync exploration) and [CBMC](bmc) bounded model checks on unmodified K-generated C (`terrain::cell_index`, `mesh_obj::parse_face_index`, `net_sync::parse_i64_field`, `net_sync::valid_event`), with targeted mutants and zero escape hatches. See [verification/README.md](verification/README.md).
 
 ## First system
 
@@ -55,10 +72,10 @@ KX uses domain-driven design (DDD) to separate responsibilities and an entity co
 
 | Engine layer | Responsibility |
 | --- | --- |
-| [Domain](engine/domain) | Entity identity, component storage, commands, messages, snapshots, spatial rules, animation, input history, sessions and learning |
-| [Application](engine/application) | Plugins, system scheduling, fixed updates, sprite extraction and rendering |
-| [Infrastructure](engine/infrastructure) | Network requests, replies and process execution |
-| [Public interface](engine/interfaces/engine.k) | Install the 2D pipeline and dispatch custom systems |
+| [Domain](engine/domain) | Pure KRun-safe rules: ECS, snapshots, spatial, animation, input, sessions, Q-learning, 3D destruction/welds, particles, HDR audio, crater terrain, `.obj` mesh parser, and multiplayer `net_sync` |
+| [Application](engine/application) | 2D plugins/scheduling/sprites plus 3D `physics3d` (Box3D), `render3d` (SDL3 GPU PBR/CSM/SSAO/Bloom/Compute), and `audio_mix` (48 kHz procedural HDR mixer) |
+| [Infrastructure](engine/infrastructure) | Network requests, replies and KRun subprocess execution |
+| [Public interfaces](engine/interfaces) | `engine.k` (2D pipeline) and `engine3d.k` (3D Frostbite composition root) |
 
 The `engine_pipeline` function in the [engine tests](engine/tests/engine_tests.k) shows the full loop. Call `engine::install_2d` to install spatial, animation and sprite systems. Register custom systems with `app::add`, then call `app::compile_schedule`. Each frame, `engine::update` advances the simulation and draws sprites. Systems run serially and deferred commands take effect at stage boundaries. See the [architecture guide](docs/architecture.md).
 

@@ -15,6 +15,7 @@ import math;
 import gfx;
 import engine.domain.particles;
 import engine.domain.terrain;
+import engine.domain.mesh_obj;
 
 let DEBUG_PBR:       i32 = 0;
 let DEBUG_ALBEDO:    i32 = 1;
@@ -606,10 +607,18 @@ let TONEMAP_FS = """
 // --- Renderer State ----------------------------------------------------------
 
 root struct Renderer3D {
-    cube_vb:        gfx::Buffer          = gfx::Buffer { 0 },
-    cube_ib:        gfx::Buffer          = gfx::Buffer { 0 },
-    cube_indices:   i64                  = 0,
-    inst_vb:        gfx::Buffer          = gfx::Buffer { 0 },
+    cube_vb:         gfx::Buffer          = gfx::Buffer { 0 },
+    cube_ib:         gfx::Buffer          = gfx::Buffer { 0 },
+    cube_indices:    i64                  = 0,
+    cyl_vb:          gfx::Buffer          = gfx::Buffer { 0 },
+    cyl_ib:          gfx::Buffer          = gfx::Buffer { 0 },
+    cyl_indices:     i64                  = 0,
+    shard_vb:        gfx::Buffer          = gfx::Buffer { 0 },
+    shard_ib:        gfx::Buffer          = gfx::Buffer { 0 },
+    shard_indices:   i64                  = 0,
+    inst_vb:         gfx::Buffer          = gfx::Buffer { 0 },
+    cyl_inst_vb:     gfx::Buffer          = gfx::Buffer { 0 },
+    shard_inst_vb:   gfx::Buffer          = gfx::Buffer { 0 },
     terrain_vb:     gfx::Buffer          = gfx::Buffer { 0 },
     terrain_ib:     gfx::Buffer          = gfx::Buffer { 0 },
     terrain_indices: i64                 = 0,
@@ -686,6 +695,82 @@ fn build_cube(verts: Vertex[>..]&, indices: u16[>..]&) {
     }
 }
 
+fn build_cylinder(verts: Vertex[>..]&, indices: u16[>..]&) {
+    let segs: i64 = 16;
+    let two_pi: f32 = 6.2831853;
+    // Side walls (unit cylinder along Y: y in [-1, 1], radius 1 in XZ)
+    for i in segs {
+        let a0 = i * two_pi / segs;
+        let a1 = (i + 1) * two_pi / segs;
+        let c0 = cos(a0); let s0 = sin(a0);
+        let c1 = cos(a1); let s1 = sin(a1);
+        let base = verts.len as u16;
+        verts.push(Vertex { pos: float3 { c0, -1.0, s0 }, normal: float3 { c0, 0.0, s0 } });
+        verts.push(Vertex { pos: float3 { c1, -1.0, s1 }, normal: float3 { c1, 0.0, s1 } });
+        verts.push(Vertex { pos: float3 { c1,  1.0, s1 }, normal: float3 { c1, 0.0, s1 } });
+        verts.push(Vertex { pos: float3 { c0,  1.0, s0 }, normal: float3 { c0, 0.0, s0 } });
+        indices.append([base, base + 2, base + 1, base, base + 3, base + 2]);
+    }
+    // Top cap (+Y)
+    let top_c = verts.len as u16;
+    verts.push(Vertex { pos: float3 { 0.0, 1.0, 0.0 }, normal: float3 { 0.0, 1.0, 0.0 } });
+    for i in segs {
+        let a = i * two_pi / segs;
+        verts.push(Vertex { pos: float3 { cos(a), 1.0, sin(a) }, normal: float3 { 0.0, 1.0, 0.0 } });
+    }
+    for i in segs {
+        let v1 = top_c + 1 + i as u16;
+        let v2 = top_c + 1 + ((i + 1) % segs) as u16;
+        indices.append([top_c, v2, v1]);
+    }
+    // Bottom cap (-Y)
+    let bot_c = verts.len as u16;
+    verts.push(Vertex { pos: float3 { 0.0, -1.0, 0.0 }, normal: float3 { 0.0, -1.0, 0.0 } });
+    for i in segs {
+        let a = i * two_pi / segs;
+        verts.push(Vertex { pos: float3 { cos(a), -1.0, sin(a) }, normal: float3 { 0.0, -1.0, 0.0 } });
+    }
+    for i in segs {
+        let v1 = bot_c + 1 + i as u16;
+        let v2 = bot_c + 1 + ((i + 1) % segs) as u16;
+        indices.append([bot_c, v1, v2]);
+    }
+}
+
+// Irregular fractured rock/concrete chunk parsed through CBMC-verified mesh_obj::parse_obj.
+let SHARD_OBJ = """
+v  0.00  1.05  0.05
+v  0.92  0.22  0.48
+v  0.28  0.30 -0.95
+v -0.88  0.18 -0.45
+v -0.52  0.25  0.86
+v  0.55 -0.85  0.35
+v -0.45 -0.92 -0.32
+v -0.10 -0.78  0.75
+f 1 3 2
+f 1 4 3
+f 1 5 4
+f 1 2 5
+f 2 3 6
+f 3 7 6
+f 3 4 7
+f 4 5 8
+f 4 8 7
+f 5 2 8
+f 2 6 8
+f 6 7 8
+""";
+
+fn build_shard_mesh(verts: Vertex[>..]&, indices: u16[>..]&) {
+    var md = mesh_obj::MeshData { .. };
+    let ok = mesh_obj::parse_obj(SHARD_OBJ, md);
+    assert(ok);
+    for i in md.positions.len {
+        verts.push(Vertex { pos: md.positions[i], normal: md.normals[i] });
+    }
+    for idx in md.indices { indices.push(idx as u16); }
+}
+
 fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
     if w < 1 || h < 1 { return; }
     if r.rt_w == w && r.rt_h == h && r.hdr_color.id != 0 { return; }
@@ -755,9 +840,26 @@ fn init(r: Renderer3D&) {
     r.cube_ib = gfx::index_buffer(bytes_of(indices));
     r.cube_indices = indices.len;
 
+    verts.clear();
+    indices.clear();
+    build_cylinder(verts, indices);
+    r.cyl_vb = gfx::vertex_buffer(bytes_of(verts));
+    r.cyl_ib = gfx::index_buffer(bytes_of(indices));
+    r.cyl_indices = indices.len;
+
+    verts.clear();
+    indices.clear();
+    build_shard_mesh(verts, indices);
+    r.shard_vb = gfx::vertex_buffer(bytes_of(verts));
+    r.shard_ib = gfx::index_buffer(bytes_of(indices));
+    r.shard_indices = indices.len;
+
     let one_box: BoxInstance[1] = [default<BoxInstance>()];
     let empty: u8[>..] = [];
-    r.inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, MAX_INSTANCES * bytes_of(one_box).len, empty);
+    let ibytes = bytes_of(one_box).len;
+    r.inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, MAX_INSTANCES * ibytes, empty);
+    r.cyl_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
+    r.shard_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
 
     // Terrain mesh buffers (48x48 vertices, 47x47x6 indices)
     let one_tv: TerrainVertex[1] = [default<TerrainVertex>()];
@@ -889,9 +991,11 @@ fn step_gpu_particles(r: Renderer3D&, dt: f32, time_sec: f32) {
     }
 }
 
-fn render(r: Renderer3D&, boxes: const BoxInstance[:], tf: terrain::Field&,
-          pool: const particles::Pool&, eye: float3, target: float3,
-          sun_elevation: f32, debug_mode: i32, time_sec: f32, dt: f32) {
+fn render(r: Renderer3D&, boxes: const BoxInstance[:],
+          cylinders: const BoxInstance[:], shards: const BoxInstance[:],
+          tf: terrain::Field&, pool: const particles::Pool&,
+          eye: float3, target: float3, sun_elevation: f32,
+          debug_mode: i32, time_sec: f32, dt: f32) {
     let sz = gfx::screen_size();
     if sz.x < 1 || sz.y < 1 { return; }
     ensure_targets(r, sz.x, sz.y);
@@ -900,6 +1004,10 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:], tf: terrain::Field&,
 
     let box_count = min(boxes.len, MAX_INSTANCES);
     if box_count > 0 { gfx::update_buffer(r.inst_vb, bytes_of(boxes[..box_count])); }
+    let cyl_count = min(cylinders.len, 1024);
+    if cyl_count > 0 { gfx::update_buffer(r.cyl_inst_vb, bytes_of(cylinders[..cyl_count])); }
+    let shard_count = min(shards.len, 1024);
+    if shard_count > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(shards[..shard_count])); }
 
     let aspect = sz.x as f32 / sz.y;
     let up = float3 { 0.0, 1.0, 0.0 };
@@ -919,12 +1027,24 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:], tf: terrain::Field&,
     // Pass 1a: CSM Near Shadow Cascade (2048x2048, +-20m high detail)
     gfx::begin_pass(gfx::PassDesc { depth: r.csm_near });
     gfx::uniforms(gfx::VERTEX, 0, scene);
+    gfx::bind(r.shadow_near_p);
     if box_count > 0 {
-        gfx::bind(r.shadow_near_p);
         gfx::bind_vertex_buffer(0, r.cube_vb, 0);
         gfx::bind_vertex_buffer(1, r.inst_vb, 0);
         gfx::bind_index_buffer(r.cube_ib, 2);
         gfx::draw_indexed_instanced(r.cube_indices, box_count);
+    }
+    if cyl_count > 0 {
+        gfx::bind_vertex_buffer(0, r.cyl_vb, 0);
+        gfx::bind_vertex_buffer(1, r.cyl_inst_vb, 0);
+        gfx::bind_index_buffer(r.cyl_ib, 2);
+        gfx::draw_indexed_instanced(r.cyl_indices, cyl_count);
+    }
+    if shard_count > 0 {
+        gfx::bind_vertex_buffer(0, r.shard_vb, 0);
+        gfx::bind_vertex_buffer(1, r.shard_inst_vb, 0);
+        gfx::bind_index_buffer(r.shard_ib, 2);
+        gfx::draw_indexed_instanced(r.shard_indices, shard_count);
     }
     gfx::bind(r.tshadow_near_p);
     gfx::bind_vertex_buffer(0, r.terrain_vb, 0);
@@ -935,12 +1055,24 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:], tf: terrain::Field&,
     // Pass 1b: CSM Far Shadow Cascade (2048x2048, +-56m wide battlefield)
     gfx::begin_pass(gfx::PassDesc { depth: r.csm_far });
     gfx::uniforms(gfx::VERTEX, 0, scene);
+    gfx::bind(r.shadow_far_p);
     if box_count > 0 {
-        gfx::bind(r.shadow_far_p);
         gfx::bind_vertex_buffer(0, r.cube_vb, 0);
         gfx::bind_vertex_buffer(1, r.inst_vb, 0);
         gfx::bind_index_buffer(r.cube_ib, 2);
         gfx::draw_indexed_instanced(r.cube_indices, box_count);
+    }
+    if cyl_count > 0 {
+        gfx::bind_vertex_buffer(0, r.cyl_vb, 0);
+        gfx::bind_vertex_buffer(1, r.cyl_inst_vb, 0);
+        gfx::bind_index_buffer(r.cyl_ib, 2);
+        gfx::draw_indexed_instanced(r.cyl_indices, cyl_count);
+    }
+    if shard_count > 0 {
+        gfx::bind_vertex_buffer(0, r.shard_vb, 0);
+        gfx::bind_vertex_buffer(1, r.shard_inst_vb, 0);
+        gfx::bind_index_buffer(r.shard_ib, 2);
+        gfx::draw_indexed_instanced(r.shard_indices, shard_count);
     }
     gfx::bind(r.tshadow_far_p);
     gfx::bind_vertex_buffer(0, r.terrain_vb, 0);
@@ -965,19 +1097,31 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:], tf: terrain::Field&,
         }
     }
 
-    // Pass 2: HDR PBR Scene Pass (Instanced Structures/Vehicles + Deformable Terrain)
+    // Pass 2: HDR PBR Scene Pass (Boxes + Cylindrical Wheels/Barrels + Jagged OBJ Shards + Terrain)
     let sky = float4 { 0.36, 0.48, 0.66, 1.0 };
     gfx::begin_pass(r.hdr_color, r.hdr_depth, sky);
     gfx::bind_texture(gfx::FRAGMENT, 0, r.csm_near, r.shadow_cmp);
     gfx::bind_texture(gfx::FRAGMENT, 1, r.csm_far,  r.shadow_cmp);
     gfx::uniforms(gfx::VERTEX, 0, scene);
     gfx::uniforms(gfx::FRAGMENT, 0, l_ubo);
+    gfx::bind(if debug_mode == DEBUG_WIREFRAME { r.wire_pipe } else { r.pbr_pipe });
     if box_count > 0 {
-        gfx::bind(if debug_mode == DEBUG_WIREFRAME { r.wire_pipe } else { r.pbr_pipe });
         gfx::bind_vertex_buffer(0, r.cube_vb, 0);
         gfx::bind_vertex_buffer(1, r.inst_vb, 0);
         gfx::bind_index_buffer(r.cube_ib, 2);
         gfx::draw_indexed_instanced(r.cube_indices, box_count);
+    }
+    if cyl_count > 0 {
+        gfx::bind_vertex_buffer(0, r.cyl_vb, 0);
+        gfx::bind_vertex_buffer(1, r.cyl_inst_vb, 0);
+        gfx::bind_index_buffer(r.cyl_ib, 2);
+        gfx::draw_indexed_instanced(r.cyl_indices, cyl_count);
+    }
+    if shard_count > 0 {
+        gfx::bind_vertex_buffer(0, r.shard_vb, 0);
+        gfx::bind_vertex_buffer(1, r.shard_inst_vb, 0);
+        gfx::bind_index_buffer(r.shard_ib, 2);
+        gfx::draw_indexed_instanced(r.shard_indices, shard_count);
     }
     gfx::bind(if debug_mode == DEBUG_WIREFRAME { r.terrain_wire } else { r.terrain_pipe });
     gfx::bind_vertex_buffer(0, r.terrain_vb, 0);

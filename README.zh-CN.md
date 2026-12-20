@@ -2,23 +2,40 @@
 
 [English](README.md) · **简体中文** · [MIT](LICENSE)
 
-KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 游戏引擎。引擎通过 [KRun](https://github.com/kense-labs/krun) 执行固定步长模拟，提供实体组件系统（ECS）、输入历史、世界快照、精灵渲染和表格 Q 学习。
+KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 与对标寒霜（Frostbite）的 3D 游戏引擎。纯领域层通过 [KRun](https://github.com/kense-labs/krun) 执行确定性固定步长模拟；3D 运行时集成了 Box3D 多线程刚体破坏、实时可形变弹坑地形、`JOINT_WHEEL` 装甲载具、多通道 SDL3 GPU 渲染器（CSM + PBR + SSAO + Bloom/ACES + 16k GPU 计算粒子）、射线遮挡 HDR 空间音频，以及可交互展示游戏 **`KX Breach`（破壁靶场）**（`games/breach`）。
 
-[构建引擎](#构建引擎) · [第一个系统](#第一个系统) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
+[构建与测试](#构建引擎) · [KX Breach 3D 展示](#kx-breach-3d-展示) · [形式化验证](#形式化验证) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
 
 ## 构建引擎
 
-构建需要 K 编译器、Make 和 [Zig](https://ziglang.org/download/)。运行测试还需要 [KRun](https://github.com/kense-labs/krun) 与 [knix](https://github.com/kense-labs/knix)。[Makefile](Makefile) 会查找同级目录 `../krun` 和 `../knix` 的构建产物。也可用 `KRUN` 和 `KRUN_KNIX_BIN` 指定可执行文件路径。
+构建需要 K 编译器（`>= 0.8.5`）、Make 和 [Zig](https://ziglang.org/download/)。运行无头 KRun 测试与联机内核裁决还需要 [KRun](https://github.com/kense-labs/krun) 与 [knix](https://github.com/kense-labs/knix)。[Makefile](Makefile) 会自动查找同级目录 `../krun` 和 `../knix` 的构建产物，也可用 `KRUN` 和 `KRUN_KNIX_BIN` 指定路径。
 
 ```sh
 git clone https://github.com/kense-labs/kx.git
 cd kx
-make
-make engine-test
-make boundaries
+make                # 构建无头 KRun engine_tests
+make test           # 模块边界 + KRun 引擎测试 + relay + breach 端到端与 GPU 冒烟测试
+make verify         # 一键复现 TLA+/TLC 与 CBMC 形式化证明
 ```
 
-`make` 只构建 `build/<arch>/engine_tests`。运行 `make engine-test` 时，KRun 会在无图形界面的环境中执行引擎测试。看到 `ok independent engine pipeline` 表示二维管线测试通过。`make boundaries` 检查模块之间的依赖方向。
+## KX Breach 3D 展示
+
+`games/breach` 是完全用纯 K 编写的寒霜风格 3D 破坏沙盒 MVP：
+
+```sh
+make breach                              # 启动交互式 3D 破坏靶场（1440x900）
+make breach-bundle                       # 打包已签名 macOS build/KX-Breach.app
+make breach-server                       # 启动由 KRun 内核裁决的局域网联机服务
+./build/breach --connect 127.0.0.1 18766 # 1-2 个客户端实时接入局域网房间
+```
+
+- **结构破坏与地形形变**：Box3D SI 标定焊接断裂、预破碎 OBJ 凸包碎片、油桶链式引爆与 48×48 实时弹坑高度场形变。
+- **载具与编辑器**：支持自由相机、FPS 胶囊体步行（`F`）与可驾驶四轮 `JOINT_WHEEL` 装甲战车（`V`），内置 FrostEd-lite 场景编辑器（`F2`，支持 `.kxscene` 存取）与 `F9` 一键反馈快照导出（`feedback/report.jsonl` + PNG）。
+- **渲染与 HDR 音频**：2 级 2048² CSM 级联阴影、`RGBA16F` Cook-Torrance PBR、4 盏动态爆炸点光源、体积高度雾、半分辨率 SSAO、半分辨率 Bloom + ACES、16,384 GPU Compute 粒子、6 种调试视图与寒霜 HDR 响度窗口动态压缩音频。
+
+## 形式化验证
+
+运行 `make verify` 可零修改复现全部冻结的 [TLA+/TLC](specs/tla) 协议/破坏链证明（含 1,797 万状态的双端联机状态空间探索）与针对未修改 K 生成 C 代码的 [CBMC](bmc) 有界模型检测（`terrain::cell_index`、`mesh_obj::parse_face_index`、`net_sync::parse_i64_field`、`net_sync::valid_event`），附带定向变异体拦截与零逃生舱门检查。详见 [verification/README.md](verification/README.md)。
 
 ## 第一个系统
 
@@ -55,10 +72,10 @@ KX 用领域驱动设计（DDD）划分模块职责，用实体组件系统（EC
 
 | 引擎分层 | 职责 |
 | --- | --- |
-| [领域层](engine/domain) | 实体身份、组件存储、命令、消息、快照、空间规则、动画、输入历史、会话与学习算法 |
-| [应用层](engine/application) | 插件、系统调度、固定更新、精灵数据提取与渲染 |
-| [基础设施层](engine/infrastructure) | 网络请求、响应与进程调用 |
-| [公开接口](engine/interfaces/engine.k) | 安装二维管线，分发自定义系统 |
+| [领域层](engine/domain) | 纯 KRun 可确定执行的领域规则：ECS、快照、空间、动画、输入、会话、Q 学习、3D 破坏与焊接、粒子、HDR 音频、弹坑地形、`.obj` 解析与联机 `net_sync` |
+| [应用层](engine/application) | 2D 插件/调度/精灵，以及 3D `physics3d`（Box3D）、`render3d`（SDL3 GPU PBR/CSM/SSAO/Bloom/Compute）与 `audio_mix`（48 kHz 过程式 HDR 混音） |
+| [基础设施层](engine/infrastructure) | 网络请求、响应与 KRun 子进程调用 |
+| [公开接口](engine/interfaces) | `engine.k`（二维管线）与 `engine3d.k`（寒霜风格三维组合根） |
 
 [二维管线测试](engine/tests/engine_tests.k)中的 `engine_pipeline` 展示了完整流程。先调用 `engine::install_2d` 安装空间、动画和精灵系统，再用 `app::add` 注册自定义系统，调用 `app::compile_schedule` 编译调度表。每帧调用 `engine::update` 推进模拟并绘制精灵。系统串行执行，延迟命令在阶段边界生效。详见[架构说明](docs/architecture.md)。
 

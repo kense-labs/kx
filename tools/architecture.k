@@ -48,7 +48,9 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
         return false;
     }
     if target == "net" || target == "os" {
-        return a == INFRASTRUCTURE || a == ENTRY || source == "games.breach.presentation.hud";
+        return a == INFRASTRUCTURE || a == ENTRY
+            || source == "games.breach.presentation.hud"
+            || source == "games.breach.interfaces.sync_client";
     }
     let b = layer(target);
     if b == 0 || b == ENTRY { return false; }
@@ -219,6 +221,8 @@ fn self_test() {
     assert(allowed("engine.application.physics3d", "physics"));
     assert(allowed("engine.application.audio_mix", "gfx.audio"));
     assert(allowed("games.breach.presentation.hud", "gfx.ui"));
+    assert(allowed("games.breach.interfaces.sync_client", "net"));
+    assert(allowed("games.breach.interfaces.sync_client", "engine.domain.net_sync"));
     assert(!allowed("fixtures.relay.application.relay", "fixtures.relay.bin.relay"));
     assert(allowed("fixtures.relay.application.relay", "engine.application.app"));
     assert(allowed("fixtures.relay.interfaces.observation", "engine.infrastructure.transport"));

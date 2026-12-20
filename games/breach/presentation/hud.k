@@ -33,6 +33,11 @@ struct Telemetry {
     aim_hit:       bool = false,
     aim_dist:      f32  = 0.0,
     aim_hp_pct:    i64  = 100,
+    net_connected: bool = false,
+    net_seat:      i64  = 0,
+    net_epoch:     i64  = 0,
+    net_seq:       i64  = 0,
+    net_digest:    u64  = 0,
 }
 
 struct Actions {
@@ -165,9 +170,10 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
         var cur_int = t.integrity_pct;
         let _ = ui::progress(h.ctx, cur_int, 100, false);
         ui::layout_row_dynamic(h.ctx, 18.0, 1);
+        let lan_tag: u8[>..] = if t.net_connected { str(" [LAN S", t.net_seat, "]") } else { "" };
         ui::label(h.ctx, str("Integrity ", t.integrity_pct, "%  Welds ", t.intact_welds, "/",
                              t.total_welds, "  Craters ", t.craters, "  Mode: ", mode_label(h.control_mode),
-                             if h.time_scale < 0.5 { " [SLOW-MO]" } else { "" }), ui::TEXT_CENTERED);
+                             if h.time_scale < 0.5 { " [SLOW-MO]" } else { "" }, lan_tag), ui::TEXT_CENTERED);
     }
     ui::end(h.ctx);
 
@@ -216,6 +222,10 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
             ui::label(h.ctx, str("Box3D: ", round(t.phys_ms * 100.0) as i64, "x0.01ms (", t.workers, "T)  Craters: ", t.craters), ui::TEXT_LEFT);
             ui::label(h.ctx, str("Bodies: ", t.awake_bodies, " awake / ", t.total_bodies, " total"), ui::TEXT_LEFT);
             ui::label(h.ctx, str("VFX: ", t.particles, " CPU + 16k GPU  HDR: ", round(t.hdr_db) as i64, " dB"), ui::TEXT_LEFT);
+            if t.net_connected {
+                ui::label(h.ctx, str("LAN: Seat ", t.net_seat, " Ep ", t.net_epoch,
+                                     " Seq ", t.net_seq, " #", (t.net_digest % 1000000) as i64), ui::TEXT_LEFT);
+            }
 
             ui::layout_row_dynamic(h.ctx, 20.0, 1);
             ui::label(h.ctx, "--- Scenario ---", ui::TEXT_CENTERED);

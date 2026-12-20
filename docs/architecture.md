@@ -8,21 +8,22 @@
 
 ```text
 fixtures/relay ────→ engine
+games/breach   ────→ engine
 
-engine/interfaces → engine/application → engine/domain
+engine/interfaces → engine/application → engine/domain (pure K, KRun-safe)
 engine/infrastructure → os, net
 ```
 
-The [engine](../engine) owns reusable rules and services. The [regression fixture](../fixtures/relay) defines its own domain, application services and entry points and uses KX independently. Run `make engine-test` for engine-only tests and `make boundaries` to check imports across the repository with [tools/architecture.k](../tools/architecture.k).
+The [engine](../engine) owns reusable 2D and 3D rules and services. Both the [regression fixture](../fixtures/relay) and the [3D showcase game](../games/breach) define their own bounded contexts and depend only on `engine`. Run `make test` for the full suite, `make boundaries` to verify module imports with [tools/architecture.k](../tools/architecture.k), and `make verify` for TLA+/TLC + CBMC formal proofs.
 
-[引擎](../engine)提供可复用的规则与服务。[回归测试夹具](../fixtures/relay)维护自己的领域模型、应用服务和程序入口，独立依赖引擎。运行 `make engine-test` 独立测试引擎，用 `make boundaries` 调用 [tools/architecture.k](../tools/architecture.k) 检查各模块的导入关系。
+[引擎](../engine)提供可复用的 2D 与 3D 规则与服务。[回归测试夹具](../fixtures/relay)与 [3D 展示游戏](../games/breach)各自维护独立限界上下文并单向依赖 `engine`。运行 `make test` 执行全量测试，用 `make boundaries` 调用 [tools/architecture.k](../tools/architecture.k) 检查模块边界，用 `make verify` 复现 TLA+/TLC 与 CBMC 形式化证明。
 
 | Module / 模块 | Responsibility / 职责 |
 | --- | --- |
-| [engine/domain](../engine/domain) | ECS world, spatial rules, animation, snapshots, input, sessions and Q-learning / ECS 世界、空间规则、动画、快照、输入、会话与 Q 学习 |
-| [engine/application](../engine/application) | Plugins, scheduling, sprite extraction and software rendering / 插件、调度、精灵提取与软件渲染 |
-| [engine/interfaces](../engine/interfaces/engine.k) | Compose and update the 2D pipeline / 组装与更新二维管线 |
-| [engine/infrastructure](../engine/infrastructure/transport.k) | Network and subprocess I/O / 网络与子进程通信 |
+| [engine/domain](../engine/domain) | Pure KRun-safe domain: ECS, spatial, animation, snapshots, input, sessions, Q-learning, 3D `destruction`, `particles`, `audio_hdr`, `terrain`, `mesh_obj`, `net_sync` / 纯 KRun 领域层 |
+| [engine/application](../engine/application) | 2D plugins, scheduling, sprites + 3D `physics3d` (Box3D), `render3d` (SDL3 GPU PBR/CSM/SSAO/Bloom/Compute), `audio_mix` / 2D 调度渲染与 3D 物理/渲染/音频应用层 |
+| [engine/interfaces](../engine/interfaces) | `engine.k` (2D pipeline) and `engine3d.k` (3D Frostbite composition root) / 组装与更新二维/三维管线 |
+| [engine/infrastructure](../engine/infrastructure/transport.k) | Network and KRun subprocess I/O / 网络与 KRun 子进程通信 |
 
 ## ECS and scheduling · ECS 与调度
 

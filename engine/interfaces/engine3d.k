@@ -58,6 +58,25 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
     physics3d::step(phys, dest, dt);
     particles::step(vfx, dt);
 
+    // Emit glowing rocket exhaust smoke & embers along flying RPG trajectories.
+    for pr in phys.projectiles {
+        if !pr.active { continue; }
+        particles::spawn(vfx, particles::Particle {
+            pos: pr.pos,
+            vel: float3 { particles::randf(vfx, -0.6, 0.6), particles::randf(vfx, 0.2, 1.0), particles::randf(vfx, -0.6, 0.6) },
+            size: 0.26, grow: 0.9, age: 0.0, life: 0.45,
+            color: float4 { 0.72, 0.70, 0.68, 0.36 },
+            kind: particles::KIND_SMOKE,
+        });
+        particles::spawn(vfx, particles::Particle {
+            pos: pr.pos,
+            vel: pr.vel * float3 { -0.08, -0.08, -0.08 },
+            size: 0.22, grow: -0.2, age: 0.0, life: 0.12,
+            color: float4 { 4.2, 2.0, 0.45, 0.95 },
+            kind: particles::KIND_FIRE,
+        });
+    }
+
     // Bridge physics events -> crater deformation, GPU compute burst, VFX & occluded HDR audio.
     for bl in phys.blasts {
         particles::emit_explosion(vfx, bl.point, bl.power);
@@ -101,15 +120,27 @@ fn tint_channel(base: u8, tint: u8) -> u8 {
     return ((base as i64 * tint) / 255) as u8;
 }
 
+fn mul_quat(a: physics::Quat, b: physics::Quat) -> physics::Quat {
+    return physics::Quat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+    };
+}
+
 fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Field&,
           phys: const physics3d::World3D&, vfx: particles::Pool&,
           gfx3d: render3d::Renderer3D&, boxes: render3d::BoxInstance[>..]&,
           eye: float3, target: float3, dt: f32) {
     boxes.clear();
+    var cylinders: render3d::BoxInstance[>..] = [];
+    var shards: render3d::BoxInstance[>..] = [];
+
     let n = phys.blocks.len;
     for i in n {
         let bm = phys.blocks[i];
-        if bm.mat == destruction::MAT_GROUND { continue; } // rendered by deformable terrain mesh
+        if bm.mat == destruction::MAT_GROUND { continue; }
         let tfb = phys.transforms[i];
         let mat = destruction::material(bm.mat);
         let dmg = destruction::damage_ratio(dest, i);
@@ -119,19 +150,24 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
             tint_channel(mat.albedo[2], bm.color_tint[2]),
             255,
         ];
-        boxes.push(render3d::BoxInstance {
+        let inst = render3d::BoxInstance {
             position: tfb.p,
             half: bm.half,
             rotation: float4 { tfb.q.x, tfb.q.y, tfb.q.z, tfb.q.w },
             color: col,
             material: float4 { mat.roughness, mat.metallic, dmg, 0.0 },
-        });
+        };
+        if bm.mat == destruction::MAT_EXPLOSIVE {
+            cylinders.push(inst); // Render explosive fuel barrels as smooth 3D cylinders!
+        } else {
+            boxes.push(inst);
+        }
     }
 
-    // Render pre-fractured convex hull debris shards.
+    // Render pre-fractured convex hull debris using the CBMC-verified OBJ shard mesh.
     for sh in phys.shards {
         let stf = physics::transform(sh.body);
-        boxes.push(render3d::BoxInstance {
+        shards.push(render3d::BoxInstance {
             position: stf.p,
             half: sh.scale,
             rotation: float4 { stf.q.x, stf.q.y, stf.q.z, stf.q.w },
@@ -140,7 +176,7 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         });
     }
 
-    // Render physics-driven armored vehicle (chassis + 4 wheels + rotating turret & barrel).
+    // Render physics-driven armored vehicle (chassis + 4 round cylindrical wheels + turret & round barrel).
     if phys.vehicle.active {
         let ctf = phys.vehicle.chassis_tf;
         boxes.push(render3d::BoxInstance {
@@ -150,12 +186,15 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
             color: [78, 92, 74, 255],
             material: float4 { 0.46, 0.65, 0.0, 0.0 },
         });
+        // Rotate unit Y-cylinder 90 deg around Z so wheel axle aligns with local X.
+        let wheel_align = physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, 1.5707963);
         for i in 4 {
             let wtf = phys.vehicle.wheel_tfs[i];
-            boxes.push(render3d::BoxInstance {
+            let wq = mul_quat(wtf.q, wheel_align);
+            cylinders.push(render3d::BoxInstance {
                 position: wtf.p,
-                half: float3 { 0.36, 0.54, 0.54 },
-                rotation: float4 { wtf.q.x, wtf.q.y, wtf.q.z, wtf.q.w },
+                half: float3 { 0.56, 0.34, 0.56 },
+                rotation: float4 { wq.x, wq.y, wq.z, wq.w },
                 color: [34, 36, 38, 255],
                 material: float4 { 0.90, 0.08, 0.0, 0.0 },
             });
@@ -170,10 +209,11 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
             material: float4 { 0.42, 0.72, 0.0, 0.0 },
         });
         let fwd = normalize(float3 { cos(phys.vehicle.turret_yaw), 0.04, sin(phys.vehicle.turret_yaw) });
-        boxes.push(render3d::BoxInstance {
+        let barrel_q = mul_quat(tur_q, physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 1.5707963));
+        cylinders.push(render3d::BoxInstance {
             position: tur_p + fwd * float3 { 1.65, 1.65, 1.65 },
-            half: float3 { 0.14, 0.14, 1.35 },
-            rotation: float4 { tur_q.x, tur_q.y, tur_q.z, tur_q.w },
+            half: float3 { 0.14, 1.35, 0.14 },
+            rotation: float4 { barrel_q.x, barrel_q.y, barrel_q.z, barrel_q.w },
             color: [54, 60, 58, 255],
             material: float4 { 0.32, 0.85, 0.0, 0.0 },
         });
@@ -203,6 +243,7 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
     }
 
     let shake = particles::shake_offset(vfx, cfg.time_sec);
-    render3d::render(gfx3d, boxes, tf, vfx, eye + shake, target + shake * float3 { 0.4, 0.4, 0.4 },
+    render3d::render(gfx3d, boxes, cylinders, shards, tf, vfx,
+                     eye + shake, target + shake * float3 { 0.4, 0.4, 0.4 },
                      cfg.sun_elev, cfg.debug_mode, cfg.time_sec, dt);
 }
