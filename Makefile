@@ -4,7 +4,7 @@ ifneq ($(wildcard /opt/homebrew/bin),)
 export PATH := /opt/homebrew/bin:$(PATH)
 endif
 K ?= k
-ZIG ?= zig
+ZIG ?= $(if $(wildcard /opt/homebrew/bin/zig),/opt/homebrew/bin/zig,zig)
 KRUN ?= $(if $(wildcard ../krun/build/krun),../krun/build/krun,krun)
 ifneq ($(wildcard ../knix/build/knix),)
 export KRUN_KNIX_BIN ?= $(abspath ../knix/build/knix)

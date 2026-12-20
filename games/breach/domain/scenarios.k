@@ -199,12 +199,16 @@ fn build_watchtower(bp: Blueprint&) {
             add_weld(bp, prev_slab, par);
         }
     }
-    let mast = add_block(bp, float3 { cx, roof_y + 2.4, cz }, float3 { 0.16, 2.4, 0.16 },
-                         destruction::MAT_STEEL, true, false, [220, 228, 238, 255]);
+    // Rooftop tactical comms mast + dual-wing radar array + armored HVAC/generator box
+    let mast = add_block(bp, float3 { cx, roof_y + 2.5, cz }, float3 { 0.16, 2.5, 0.16 },
+                         destruction::MAT_STEEL, true, false, [205, 212, 220, 255]);
     add_weld(bp, prev_slab, mast);
-    let radar = add_block(bp, float3 { cx + 0.55, roof_y + 3.6, cz }, float3 { 0.85, 0.42, 0.14 },
-                          destruction::MAT_STEEL, true, false, [205, 214, 224, 255]);
+    let radar = add_block(bp, float3 { cx + 0.55, roof_y + 3.9, cz }, float3 { 1.15, 0.36, 0.12 },
+                          destruction::MAT_STEEL, true, false, [188, 198, 208, 255]);
     add_weld(bp, mast, radar);
+    let hvac = add_block(bp, float3 { cx - 1.5, roof_y + 0.58, cz - 1.3 }, float3 { 0.85, 0.58, 0.72 },
+                         destruction::MAT_STEEL, true, false, [152, 162, 158, 255]);
+    add_weld(bp, prev_slab, hvac);
 
     // Explosive red fuel barrels at key base pillars + foreground concrete cover walls
     let _ = add_block(bp, float3 { cx + span + 1.15, 0.72, cz + span + 0.2 }, float3 { 0.44, 0.72, 0.44 },
@@ -214,11 +218,14 @@ fn build_watchtower(bp: Blueprint&) {
     let _ = add_block(bp, float3 { cx + 0.0, 0.72, cz + span - 1.2 }, float3 { 0.44, 0.72, 0.44 },
                       destruction::MAT_EXPLOSIVE, true, false);
 
-    // Foreground tactical cover jersey barriers & wooden crates
+    // Foreground stepped concrete Jersey barriers (wide heavy base + tapered upper wall) & wooden crates
     for i in 4 {
         let bx = -7.5 + i * 5.0;
-        let _ = add_block(bp, float3 { bx, 0.65, 9.5 }, float3 { 1.4, 0.65, 0.45 },
-                          destruction::MAT_CONCRETE, true, false, [196, 198, 195, 255]);
+        let jb_lo = add_block(bp, float3 { bx, 0.24, 9.5 }, float3 { 1.45, 0.24, 0.56 },
+                              destruction::MAT_CONCRETE, true, false, [186, 188, 184, 255]);
+        let jb_hi = add_block(bp, float3 { bx, 0.72, 9.5 }, float3 { 1.42, 0.28, 0.26 },
+                              destruction::MAT_CONCRETE, true, false, [202, 204, 200, 255]);
+        add_weld(bp, jb_lo, jb_hi);
     }
     for i in 3 {
         let _ = add_block(bp, float3 { -8.0, 0.55 + i * 1.12, 3.0 }, float3 { 0.55, 0.55, 0.55 },

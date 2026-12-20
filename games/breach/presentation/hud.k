@@ -33,6 +33,8 @@ struct Telemetry {
     aim_hit:       bool = false,
     aim_dist:      f32  = 0.0,
     aim_hp_pct:    i64  = 100,
+    cam_yaw:       f32  = 0.0,
+    recoil:        f32  = 0.0,
     net_connected: bool = false,
     net_seat:      i64  = 0,
     net_epoch:     i64  = 0,
@@ -62,10 +64,15 @@ root struct State {
     blast_power:    f32         = 120.0,
     weld_strength:  f32         = 1.0,
     time_scale:     f32         = 1.0,
-    sun_elev:       f32         = 0.44,
+    sun_elev:       f32         = 0.42,
+    weather:        i32         = 0,
     debug_mode:     i32         = 0,
     muted:          bool        = false,
     mouse_locked:   bool        = false,
+    hit_timer:      f32         = 0.0,
+    score_total:    i64         = 0,
+    score_msg:      u8[>..]     = [],
+    score_timer:    f32         = 0.0,
     rate_visuals:   i64         = 5,
     rate_destruct:  i64         = 5,
     rate_audio:     i64         = 5,
@@ -100,6 +107,30 @@ fn toast(h: State&, msg: const u8[:]) {
     h.feedback_msg.clear();
     h.feedback_msg.append(msg);
     h.feedback_timer = 4.0;
+}
+
+fn push_score(h: State&, pts: i64, label: const u8[:]) {
+    h.score_total += pts;
+    h.score_msg.clear();
+    format(h.score_msg, "+", pts, "  ", label);
+    h.score_timer = 2.6;
+    h.hit_timer = 0.24;
+}
+
+fn compass_label(yaw: f32) -> u8[>..] {
+    var deg = round(yaw * 57.29578) as i64 + 90;
+    deg = ((deg % 360) + 360) % 360;
+    let dirs: const u8[:][8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    let idx = ((deg + 22) / 45) % 8;
+    return str(dirs[idx], " ", deg, " deg");
+}
+
+fn weather_label(w: i32) -> const u8[:] {
+    match w {
+        1 => "Storm",
+        2 => "Dusk",
+        _ => "Golden",
+    }
 }
 
 fn json_escape(out: u8[>..]&, text: const u8[:]) {
@@ -154,6 +185,8 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
     var act = Actions { .. };
     if h.ctx.id == 0 { return act; }
     if h.feedback_timer > 0.0 { h.feedback_timer = max(0.0, h.feedback_timer - dt); }
+    if h.hit_timer > 0.0 { h.hit_timer = max(0.0, h.hit_timer - dt); }
+    if h.score_timer > 0.0 { h.score_timer = max(0.0, h.score_timer - dt); }
 
     let scale = gfx::display_scale();
     let _ = ui::set_scale(h.ctx, scale);
@@ -163,13 +196,13 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
     let win_w = sz.x / max(1.0, scale);
     let win_h = sz.y / max(1.0, scale);
 
-    // 1. Top center status HUD
-    let top_w: f32 = 540.0;
+    // 1. Top center status HUD + Tactical Compass Ribbon
+    let top_w: f32 = 580.0;
     let top_flags = ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_NO_INPUT | ui::WINDOW_BORDER;
-    if ui::begin(h.ctx, "KX_TopHUD", ui::rect((win_w - top_w) * 0.5, 10.0, top_w, 72.0), top_flags) {
+    if ui::begin(h.ctx, "KX_TopHUD", ui::rect((win_w - top_w) * 0.5, 10.0, top_w, 76.0), top_flags) {
         ui::layout_row_dynamic(h.ctx, 20.0, 1);
-        ui::label(h.ctx, str("KX BREACH  |  ", scenarios::name(h.scenario),
-                             "  |  ", if h.editor_mode { "FrostEd-lite Editor" } else { scenarios::weapon_name(h.weapon) }),
+        ui::label(h.ctx, str("KX BREACH  |  ", compass_label(t.cam_yaw), "  |  ",
+                             scenarios::name(h.scenario), "  [", weather_label(h.weather), "]"),
                   ui::TEXT_CENTERED);
         ui::layout_row_dynamic(h.ctx, 18.0, 1);
         var cur_int = t.integrity_pct;
@@ -177,40 +210,54 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
         ui::layout_row_dynamic(h.ctx, 18.0, 1);
         let lan_tag: u8[>..] = if t.net_connected { str(" [LAN S", t.net_seat, "]") } else { "" };
         ui::label(h.ctx, str("Integrity ", t.integrity_pct, "%  Welds ", t.intact_welds, "/",
-                             t.total_welds, "  Craters ", t.craters, "  Mode: ", mode_label(h.control_mode),
+                             t.total_welds, "  Craters ", t.craters, "  Score ", h.score_total,
+                             "  ", mode_label(h.control_mode),
                              if h.time_scale < 0.5 { " [SLOW-MO]" } else { "" }, lan_tag), ui::TEXT_CENTERED);
     }
     ui::end(h.ctx);
 
-    // 2. Center tactical crosshair
+    // 2. Center dynamic tactical crosshair + Battlefield X hitmarker + destruction score feed
     let cx = win_w * 0.5;
     let cy = win_h * 0.5;
     let xh_flags = ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_NO_INPUT;
-    if ui::begin(h.ctx, "KX_Crosshair", ui::rect(cx - 50.0, cy - 34.0, 100.0, 68.0), xh_flags) {
+    if ui::begin(h.ctx, "KX_Crosshair", ui::rect(cx - 110.0, cy - 42.0, 220.0, 108.0), xh_flags) {
+        let gap: f32 = 4.0 + t.recoil * 12.0;
+        let arm: f32 = gap + 8.0;
         let col = if h.editor_mode { ui::rgba(80, 220, 255, 235) }
-                  else if t.aim_hit { ui::rgba(255, 72, 54, 235) }
-                  else { ui::rgba(230, 242, 255, 195) };
-        ui::stroke_line(h.ctx, cx - 10.0, cy, cx - 3.0, cy, 2.0, col);
-        ui::stroke_line(h.ctx, cx + 3.0, cy, cx + 10.0, cy, 2.0, col);
-        ui::stroke_line(h.ctx, cx, cy - 10.0, cx, cy - 3.0, 2.0, col);
-        ui::stroke_line(h.ctx, cx, cy + 3.0, cx, cy + 10.0, 2.0, col);
+                  else if t.aim_hit { ui::rgba(255, 86, 58, 240) }
+                  else { ui::rgba(232, 245, 255, 205) };
+        ui::stroke_line(h.ctx, cx - arm, cy, cx - gap, cy, 2.0, col);
+        ui::stroke_line(h.ctx, cx + gap, cy, cx + arm, cy, 2.0, col);
+        ui::stroke_line(h.ctx, cx, cy - arm, cx, cy - gap, 2.0, col);
+        ui::stroke_line(h.ctx, cx, cy + gap, cx, cy + arm, 2.0, col);
+        if h.hit_timer > 0.0 {
+            let hc = ui::rgba(255, 220, 72, 245);
+            ui::stroke_line(h.ctx, cx - 9.0, cy - 9.0, cx - 3.5, cy - 3.5, 2.2, hc);
+            ui::stroke_line(h.ctx, cx + 3.5, cy - 3.5, cx + 9.0, cy - 9.0, 2.2, hc);
+            ui::stroke_line(h.ctx, cx - 9.0, cy + 9.0, cx - 3.5, cy + 3.5, 2.2, hc);
+            ui::stroke_line(h.ctx, cx + 3.5, cy + 3.5, cx + 9.0, cy + 9.0, 2.2, hc);
+        }
+        ui::layout_row_dynamic(h.ctx, 42.0, 1);
+        ui::spacing(h.ctx, 1);
         if t.aim_hit {
-            ui::layout_row_dynamic(h.ctx, 18.0, 1);
-            ui::spacing(h.ctx, 1);
             ui::layout_row_dynamic(h.ctx, 16.0, 1);
             ui::label(h.ctx, str(round(t.aim_dist) as i64, "m  HP ", t.aim_hp_pct, "%"), ui::TEXT_CENTERED);
+        }
+        if h.score_timer > 0.0 && h.score_msg.len > 0 {
+            ui::layout_row_dynamic(h.ctx, 18.0, 1);
+            ui::label(h.ctx, h.score_msg, ui::TEXT_CENTERED);
         }
     }
     ui::end(h.ctx);
 
     // 3. Bottom controls hint / toast
-    let bot_w: f32 = 760.0;
+    let bot_w: f32 = 820.0;
     if ui::begin(h.ctx, "KX_Hint", ui::rect((win_w - bot_w) * 0.5, win_h - 38.0, bot_w, 30.0), top_flags) {
         ui::layout_row_dynamic(h.ctx, 18.0, 1);
         if h.feedback_timer > 0.0 && h.feedback_msg.len > 0 {
             ui::label(h.ctx, h.feedback_msg, ui::TEXT_CENTERED);
         } else {
-            ui::label(h.ctx, "WASD Move | V Vehicle | F FPS Walk | F2 Editor | LMB Fire/Place | 1-4 Weapon | G C4 | T Slow-Mo | R Reset | F9 Feedback",
+            ui::label(h.ctx, "WASD Move | V Tank | F Walk | L Weather | F2 Editor | LMB Fire | 1-4 Weapon | G C4 | T Slow-Mo | R Reset | F9 Feedback",
                       ui::TEXT_CENTERED);
         }
     }
@@ -284,9 +331,9 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
             ui::label(h.ctx, str("Sun Elevation: ", round(h.sun_elev * 57.3) as i64, " deg"), ui::TEXT_LEFT);
             let _ = ui::slider_float(h.ctx, 0.18, h.sun_elev, 1.4, 0.02);
             ui::layout_row_dynamic(h.ctx, 20.0, 3);
-            if ui::button_label(h.ctx, "Golden") { h.sun_elev = 0.36; }
-            if ui::button_label(h.ctx, "Tactical") { h.sun_elev = 0.58; }
-            if ui::button_label(h.ctx, "Noon") { h.sun_elev = 1.08; }
+            if ui::button_label(h.ctx, "Golden") { h.weather = render3d::WEATHER_GOLDEN; h.sun_elev = 0.42; }
+            if ui::button_label(h.ctx, "Storm")  { h.weather = render3d::WEATHER_STORM;  h.sun_elev = 0.55; }
+            if ui::button_label(h.ctx, "Dusk")   { h.weather = render3d::WEATHER_DUSK;   h.sun_elev = 0.16; }
 
             ui::layout_row_dynamic(h.ctx, 20.0, 1);
             ui::label(h.ctx, "--- Render Channel ---", ui::TEXT_CENTERED);

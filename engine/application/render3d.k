@@ -27,15 +27,23 @@ let DEBUG_WIREFRAME: i32 = 4;
 let DEBUG_SSAO:      i32 = 5;
 
 // Encoded into BoxInstance.color[3] (mat_id * 16) for zero-overhead procedural PBR dispatch.
-let MAT_TAG_CONCRETE:  u8 = 0;
-let MAT_TAG_BRICK:     u8 = 16;
-let MAT_TAG_STEEL:     u8 = 32;
-let MAT_TAG_WOOD:      u8 = 48;
-let MAT_TAG_EXPLOSIVE: u8 = 64;
-let MAT_TAG_ARMOR:     u8 = 80;
-let MAT_TAG_TIRE:      u8 = 96;
-let MAT_TAG_GLASS:     u8 = 112;
-let MAT_TAG_FABRIC:    u8 = 128;
+let MAT_TAG_CONCRETE:   u8 = 0;
+let MAT_TAG_BRICK:      u8 = 16;
+let MAT_TAG_STEEL:      u8 = 32;
+let MAT_TAG_WOOD:       u8 = 48;
+let MAT_TAG_EXPLOSIVE:  u8 = 64;
+let MAT_TAG_ARMOR:      u8 = 80;
+let MAT_TAG_TIRE:       u8 = 96;
+let MAT_TAG_GLASS:      u8 = 112;
+let MAT_TAG_FABRIC:     u8 = 128;
+let MAT_TAG_FOLIAGE:    u8 = 144;
+let MAT_TAG_GUNWOOD:    u8 = 160;
+let MAT_TAG_CORRUGATED: u8 = 176;
+let MAT_TAG_ROCK:       u8 = 192;
+
+let WEATHER_GOLDEN: i32 = 0;
+let WEATHER_STORM:  i32 = 1;
+let WEATHER_DUSK:   i32 = 2;
 
 let SHADOW_SIZE:   i64 = 2048;
 let MAX_INSTANCES: i64 = 8192;
@@ -83,6 +91,7 @@ struct SceneUBO {
     view_proj:     gfx::mat4,
     light_near_vp: gfx::mat4,
     light_far_vp:  gfx::mat4,
+    env_time:      float4, // x: time_sec, y: wind_strength, z: weather, w: unused
 }
 
 struct SkyUBO {
@@ -90,15 +99,16 @@ struct SkyUBO {
     cam_right: float4, // xyz: right, w: aspect
     cam_up:    float4, // xyz: up, w: time_sec
     sun_dir:   float4, // xyz: toward sun, w: debug_mode
-    eye_pos:   float4, // xyz: eye, w: unused
+    eye_pos:   float4, // xyz: eye, w: weather (0=golden, 1=storm, 2=dusk)
 }
 
 struct LightUBO {
-    sun_dir:     float4,       // xyz: toward sun, w: debug_mode
-    eye_pos:     float4,       // xyz: eye, w: time_sec
-    haze:        float4,       // rgb: fog color, w: density
-    flash_pos:   float4[4],    // xyz: pos, w: radius
-    flash_color: float4[4],    // rgb: HDR radiance, w: active
+    sun_dir:      float4,       // xyz: toward sun, w: debug_mode
+    eye_pos:      float4,       // xyz: eye, w: time_sec
+    haze:         float4,       // rgb: fog color, w: density
+    weather_info: float4,       // x: weather, y: wetness (0..1), z: lightning, w: unused
+    flash_pos:    float4[4],    // xyz: pos, w: radius
+    flash_color:  float4[4],    // rgb: HDR radiance, w: active
 }
 
 struct PartUBO {
@@ -118,7 +128,9 @@ struct SsaoUBO {
 }
 
 struct PostUBO {
-    params: float4, // x: exposure, y: bloom_strength, z: flash_boost, w: debug_mode
+    params:      float4, // x: exposure, y: bloom_strength, z: flash_boost, w: debug_mode
+    screen_info: float4, // x: 1/w, y: 1/h, z: weather, w: time_sec
+    sun_screen:  float4, // x: sun_u, y: sun_v, z: sun_front (0..1), w: shaft_strength
 }
 
 struct BlurUBO {
@@ -169,15 +181,14 @@ let GPU_PART_CS = """
                     hash11(seed + 2.3) * 1.25 + 0.12,
                     hash11(seed + 3.7) * 2.0 - 1.0
                 ));
-                float spd = (0.32 + hash11(seed + 5.9) * 1.25) * burst_info.z;
+                float spd = (0.35 + hash11(seed + 5.9) * 1.15) * burst_info.z;
                 float hot = hash11(seed + 7.3);
-                items[idx].pos_life = vec4(burst_pos.xyz + dir * 0.35, 0.45 + hash11(seed + 9.1) * 1.45);
+                items[idx].pos_life = vec4(burst_pos.xyz + dir * 0.45, 0.22 + hash11(seed + 9.1) * 0.58);
                 items[idx].vel_age  = vec4(dir * spd, 0.0);
-                // Mix white-hot welding sparks, deep orange embers, and dark glowing cinders.
-                vec3 col = (hot > 0.72) ? vec3(7.5, 4.4, 1.4)
-                         : (hot > 0.28) ? vec3(5.2, 1.8, 0.32)
-                                        : vec3(1.6, 0.45, 0.12);
-                float rad = (hot > 0.72) ? 0.055 : (hot > 0.28 ? 0.07 : 0.095);
+                vec3 col = (hot > 0.72) ? vec3(6.5, 3.8, 1.2)
+                         : (hot > 0.28) ? vec3(4.5, 1.6, 0.28)
+                                        : vec3(1.4, 0.42, 0.10);
+                float rad = (hot > 0.72) ? 0.042 : (hot > 0.28 ? 0.052 : 0.068);
                 items[idx].color = vec4(col, rad);
                 return;
             }
@@ -190,8 +201,8 @@ let GPU_PART_CS = """
 
         age += dt;
         vec3 vel = pt.vel_age.xyz;
-        vel.y -= 15.0 * dt;
-        vel *= max(0.2, 1.0 - dt * 0.55);
+        vel.y -= 24.0 * dt;
+        vel *= max(0.2, 1.0 - dt * 1.45);
         vec3 pos = pt.pos_life.xyz + vel * dt;
         if (pos.y < 0.04) {
             pos.y = 0.04;
@@ -248,9 +259,9 @@ let GPU_PART_VS = """
         vec3 axis_w = (spd > 0.4)
             ? normalize(cam_right.xyz * (-pv.y) + cam_up.xyz * pv.x)
             : cam_right.xyz;
-        float streak = clamp(rad + spd * 0.024, rad, rad * 8.5);
+        float streak = clamp(rad + spd * 0.010, rad, rad * 3.4);
         vec3 world = pt.pos_life.xyz
-                   + axis_w * (a_corner.x * rad * 0.72)
+                   + axis_w * (a_corner.x * rad * 0.65)
                    + axis_l * (a_corner.y * streak);
         v_uv = a_corner;
         // Cool orange-red as embers lose energy over lifetime.
@@ -324,72 +335,92 @@ let SKY_FS = """
                           + cam_up.xyz    * (ndc.y * cam_fwd.w));
         vec3 L = normalize(sun_dir.xyz);
         float t = cam_up.w;
+        int weather = int(eye_pos.w + 0.5);
 
-        // Golden-hour / battlefield Rayleigh + Mie sky scattering (deep cobalt zenith + vibrant amber horizon)
+        // Multi-preset Frostbite Rayleigh + Mie sky scattering (Golden Hour / Storm / Dusk)
         float elev = clamp(rd.y, 0.0, 1.0);
-        float sun_y = clamp(L.y, 0.15, 1.0);
+        float sun_y = clamp(L.y, 0.10, 1.0);
         float golden = clamp(1.0 - (sun_y - 0.20) * 1.35, 0.0, 1.0);
 
-        vec3 zenith  = mix(vec3(0.06, 0.20, 0.56), vec3(0.05, 0.14, 0.40), golden);
-        vec3 mid_sky = mix(vec3(0.24, 0.46, 0.78), vec3(0.22, 0.36, 0.58), golden);
-        vec3 horizon = mix(vec3(0.64, 0.74, 0.84), vec3(1.05, 0.64, 0.36), golden * 0.88);
+        vec3 zenith  = mix(vec3(0.05, 0.18, 0.54), vec3(0.04, 0.12, 0.36), golden);
+        vec3 mid_sky = mix(vec3(0.22, 0.44, 0.76), vec3(0.20, 0.34, 0.56), golden);
+        vec3 horizon = mix(vec3(0.62, 0.72, 0.82), vec3(1.12, 0.62, 0.32), golden * 0.90);
+        if (weather == 1) {
+            zenith  = vec3(0.07, 0.10, 0.14);
+            mid_sky = vec3(0.16, 0.21, 0.26);
+            horizon = vec3(0.28, 0.34, 0.39);
+        } else if (weather == 2) {
+            zenith  = vec3(0.025, 0.045, 0.13);
+            mid_sky = vec3(0.11, 0.11, 0.24);
+            horizon = vec3(0.95, 0.34, 0.14);
+        }
 
-        vec3 sky = mix(horizon, mid_sky, pow(elev, 0.38));
+        vec3 sky = mix(horizon, mid_sky, pow(elev, 0.36));
         sky = mix(sky, zenith, smoothstep(0.10, 0.72, elev));
 
-        // Solar Mie glow + crisp HDR sun disk
+        // Solar Mie glow + crisp HDR sun disk (muted behind storm overcast)
         float mu = max(dot(rd, L), 0.0);
-        vec3 sun_tint = mix(vec3(1.0, 0.92, 0.78), vec3(1.35, 0.72, 0.32), golden);
-        sky += sun_tint * pow(mu, 5.5) * (0.34 + 0.48 * golden);
-        sky += sun_tint * pow(mu, 56.0) * 1.45;
-        float sun_disk = smoothstep(0.9992, 0.99975, mu);
-        sky += vec3(28.0, 21.0, 12.0) * sun_disk;
+        float sun_vis = (weather == 1) ? 0.18 : 1.0;
+        vec3 sun_tint = (weather == 2) ? vec3(1.55, 0.48, 0.16)
+                      : mix(vec3(1.0, 0.92, 0.78), vec3(1.42, 0.72, 0.30), golden);
+        sky += sun_tint * pow(mu, 5.5) * (0.34 + 0.52 * golden) * sun_vis;
+        sky += sun_tint * pow(mu, 56.0) * 1.55 * sun_vis;
+        float sun_disk = smoothstep(0.9992, 0.99975, mu) * ((weather == 1) ? 0.08 : 1.0);
+        sky += vec3(32.0, 22.0, 12.0) * sun_disk;
 
-        // Multi-layer animated FBM volumetric cumulus clouds with strong sunlit sculpting
-        if (rd.y > 0.012) {
-            vec2 cloud_uv = rd.xz / (rd.y + 0.13) * 1.45 + vec2(t * 0.012, t * 0.005);
+        // Multi-layer animated FBM volumetric cumulus / storm clouds with silver-lining rim
+        if (rd.y > 0.010) {
+            float wind_s = (weather == 1) ? 0.032 : 0.012;
+            vec2 cloud_uv = rd.xz / (rd.y + 0.13) * 1.45 + vec2(t * wind_s, t * wind_s * 0.42);
             float c1 = fbm2(cloud_uv);
-            float c2 = fbm2(cloud_uv * 2.25 + vec2(4.2, -2.8) + t * 0.006);
-            float density = smoothstep(0.45, 0.80, c1 * 0.70 + c2 * 0.38);
-            float horizon_fade = smoothstep(0.012, 0.16, rd.y);
-            density *= horizon_fade;
+            float c2 = fbm2(cloud_uv * 2.35 + vec2(4.2, -2.8) + t * wind_s * 0.5);
+            float lo = (weather == 1) ? 0.26 : 0.44;
+            float hi = (weather == 1) ? 0.68 : 0.79;
+            float density = smoothstep(lo, hi, c1 * 0.68 + c2 * 0.40);
+            density *= smoothstep(0.010, 0.15, rd.y);
             if (density > 0.001) {
-                vec2 sun_step = L.xz / (max(L.y, 0.2) + 0.2) * 0.18;
+                vec2 sun_step = L.xz / (max(L.y, 0.18) + 0.18) * 0.20;
                 float c_lit = fbm2(cloud_uv + sun_step);
-                float light_t = clamp((c1 - c_lit) * 3.4 + 0.52, 0.0, 1.0);
-                vec3 cloud_dark = mix(vec3(0.17, 0.23, 0.34), vec3(0.24, 0.21, 0.28), golden);
-                vec3 cloud_lit  = mix(vec3(1.25, 1.20, 1.12), vec3(1.75, 1.05, 0.62), golden);
+                float light_t = clamp((c1 - c_lit) * 3.6 + 0.52, 0.0, 1.0);
+                vec3 cloud_dark = (weather == 1) ? vec3(0.08, 0.10, 0.13)
+                                : (weather == 2) ? vec3(0.07, 0.06, 0.12)
+                                : mix(vec3(0.16, 0.22, 0.34), vec3(0.24, 0.20, 0.28), golden);
+                vec3 cloud_lit  = (weather == 1) ? vec3(0.32, 0.37, 0.43)
+                                : (weather == 2) ? vec3(1.15, 0.42, 0.20)
+                                : mix(vec3(1.30, 1.24, 1.14), vec3(1.85, 1.05, 0.58), golden);
                 vec3 cloud_col  = mix(cloud_dark, cloud_lit, light_t);
-                cloud_col += sun_tint * pow(mu, 8.0) * (1.0 - density * 0.45) * 1.25;
-                sky = mix(sky, cloud_col, density * 0.90);
+                cloud_col += sun_tint * pow(mu, 7.0) * (1.0 - density * 0.42) * 1.35 * sun_vis;
+                sky = mix(sky, cloud_col, density * ((weather == 1) ? 0.96 : 0.90));
             }
         }
 
-        // Distant battlefield alpine mountain ranges with sunlit rock/snow peaks
+        // Distant battlefield alpine mountain ranges with ridged rocky peaks & snow caps
         float az = atan(rd.z, rd.x);
-        float far_peak  = 0.048 + fbm2(vec2(az * 2.8 + 1.3, 0.5)) * 0.105;
-        float near_hill = 0.024 + fbm2(vec2(az * 5.6 - 3.7, 2.4)) * 0.055;
+        float ridge_f = 1.0 - abs(fbm2(vec2(az * 3.2 + 1.1, 0.7)) * 2.0 - 1.0);
+        float far_peak  = 0.044 + ridge_f * 0.088 + fbm2(vec2(az * 6.5, 1.8)) * 0.032;
+        float near_hill = 0.022 + fbm2(vec2(az * 5.8 - 3.7, 2.4)) * 0.052;
         if (rd.y < far_peak) {
-            float ridge = fbm2(vec2(az * 16.0, rd.y * 48.0));
-            float snow = smoothstep(0.095, 0.135, rd.y + (ridge - 0.5) * 0.025);
-            vec3 rock_col = mix(vec3(0.14, 0.19, 0.29), vec3(0.26, 0.28, 0.34), ridge);
-            vec3 peak_col = mix(rock_col, vec3(0.88, 0.80, 0.72), snow * 0.55);
-            peak_col = mix(peak_col, horizon * 0.68, 0.52);
-            float aa = smoothstep(far_peak, far_peak - 0.0025, rd.y);
+            float ridge = fbm2(vec2(az * 18.0, rd.y * 52.0));
+            float snow = smoothstep(0.092, 0.132, rd.y + (ridge - 0.5) * 0.024);
+            vec3 rock_col = mix(vec3(0.11, 0.15, 0.24), vec3(0.24, 0.26, 0.32), ridge);
+            vec3 peak_col = mix(rock_col, vec3(0.90, 0.84, 0.78), snow * 0.62);
+            if (weather == 2) peak_col *= vec3(0.55, 0.48, 0.65);
+            peak_col = mix(peak_col, horizon * 0.62, 0.48);
+            float aa = smoothstep(far_peak, far_peak - 0.0022, rd.y);
             sky = mix(sky, peak_col, aa);
         }
         if (rd.y < near_hill) {
-            float tree_tex = fbm2(vec2(az * 30.0, rd.y * 72.0));
-            vec3 near_col = mix(vec3(0.08, 0.12, 0.11), vec3(0.18, 0.18, 0.14), tree_tex);
+            float tree_tex = fbm2(vec2(az * 32.0, rd.y * 74.0));
+            vec3 near_col = mix(vec3(0.06, 0.10, 0.09), vec3(0.15, 0.16, 0.12), tree_tex);
             vec3 flank_n = normalize(vec3(-cos(az), 0.42, -sin(az)));
-            float flit = max(dot(flank_n, L), 0.0);
-            near_col += vec3(0.20, 0.13, 0.07) * flit * (0.4 + 0.6 * golden);
-            near_col = mix(near_col, horizon * 0.54, 0.36);
+            float flit = max(dot(flank_n, L), 0.0) * sun_vis;
+            near_col += sun_tint * 0.16 * flit;
+            near_col = mix(near_col, horizon * 0.50, 0.34);
             float aa = smoothstep(near_hill, near_hill - 0.002, rd.y);
             sky = mix(sky, near_col, aa);
         }
         if (rd.y < 0.0) {
-            sky = mix(sky, vec3(0.12, 0.13, 0.10), smoothstep(0.0, -0.04, rd.y));
+            sky = mix(sky, vec3(0.10, 0.11, 0.09), smoothstep(0.0, -0.04, rd.y));
         }
 
         out_hdr = vec4(sky, 1.0);
@@ -410,6 +441,7 @@ let BOX_INPUT_VS = """
         mat4 view_proj;
         mat4 light_near_vp;
         mat4 light_far_vp;
+        vec4 env_time;
     };
 
     vec3 rotate_q(vec4 q, vec3 v) {
@@ -418,7 +450,17 @@ let BOX_INPUT_VS = """
     }
 
     vec3 world_corner() {
-        return i_position + rotate_q(i_rotation, a_pos * i_half);
+        vec3 w = i_position + rotate_q(i_rotation, a_pos * i_half);
+        int mat_id = int(floor(i_color.a * 255.0 / 16.0 + 0.5));
+        if (mat_id == 9) {
+            // Subtle wind-driven sway on conifer crowns and 3D tactical grass tufts
+            float h_w = clamp((a_pos.y + 0.95) * 0.5, 0.0, 1.0);
+            float ph = env_time.x * (1.8 + env_time.y * 1.4) + i_position.x * 0.31 + i_position.z * 0.27;
+            float sway = (sin(ph) + 0.4 * sin(ph * 2.3)) * h_w * h_w * env_time.y * 0.22;
+            w.x += sway;
+            w.z += sway * 0.55;
+        }
+        return w;
     }
 """;
 
@@ -461,6 +503,7 @@ let TERRAIN_INPUT_VS = """
         mat4 view_proj;
         mat4 light_near_vp;
         mat4 light_far_vp;
+        vec4 env_time;
     };
 """;
 
@@ -512,6 +555,7 @@ let PBR_FS = """
         vec4 sun_dir;
         vec4 eye_pos;
         vec4 haze;
+        vec4 weather_info; // x: weather (0=golden, 1=storm, 2=dusk), y: wetness, z: lightning, w: unused
         vec4 flash_pos[4];
         vec4 flash_color[4];
     };
@@ -615,19 +659,44 @@ let PBR_FS = """
             return smoothstep(0.35, 0.65, lug) * 0.85;
         }
         if (mat_id == 8) {
-            // Sandbag burlap weave + pillowed seams
-            float weave = sin(p.x * 42.0) * sin(p.z * 42.0) * 0.12;
-            float pillows = smoothstep(0.0, 0.18, fract(p.x * 1.4)) * smoothstep(1.0, 0.82, fract(p.x * 1.4));
-            return pillows * 0.6 + weave + noise3(p * 10.0) * 0.2;
+            // Rounded burlap sandbags: staggered sack pillows + woven jute cloth
+            float row = floor(p.y * 3.8);
+            float sx = fract(p.x * 1.15 + mod(row, 2.0) * 0.5);
+            float sy = fract(p.y * 3.8);
+            float sack = sin(sx * 3.14159) * sin(sy * 3.14159);
+            float weave = sin(p.x * 46.0) * sin(p.z * 46.0) * 0.08;
+            return sack * 0.72 + weave + noise3(p * 12.0) * 0.16;
+        }
+        if (mat_id == 9) {
+            // Conifer pine needles / layered foliage bough roughness
+            return noise3(p * 14.0) * 0.45 + noise3(p * 34.0) * 0.35;
+        }
+        if (mat_id == 10) {
+            // Smooth longitudinal oiled Russian walnut gunstock grain (cylinder Y is barrel axis)
+            float ang = atan(loc.z, loc.x);
+            float streak = sin(ang * 14.0 + fbm2(vec2(loc.y * 2.4, ang * 1.8)) * 2.1) * 0.5 + 0.5;
+            return streak * 0.18 + noise2(vec2(loc.y * 18.0, ang * 6.0)) * 0.06;
+        }
+        if (mat_id == 11) {
+            // Deep corrugated ISO shipping container trapezoidal steel ribs
+            vec2 uv = (abs(v_normal.x) > 0.65) ? p.zy : (abs(v_normal.y) > 0.65 ? p.xz : p.xy);
+            float rib = smoothstep(-0.32, 0.32, sin(uv.x * 16.0));
+            return rib * 1.15 + noise3(p * 12.0) * 0.06;
+        }
+        if (mat_id == 12) {
+            // Stratified alpine granite rock facets
+            float strata = sin(p.y * 7.5 + fbm2(p.xz * 1.2) * 3.5) * 0.25;
+            return strata + noise3(p * 4.5) * 0.55 + noise3(p * 16.0) * 0.24;
         }
         if (mat_id == 14) {
-            // Battlefield terrain: coarse gravel + crater subsoil chunks + concrete slab joints
+            // Battlefield terrain: coarse gravel + crater subsoil chunks + concrete slab joints + cracks
             float d_pad = max(abs(p.x), abs(p.z));
-            float h = fbm2(p.xz * 1.8) * 0.45 + noise2(p.xz * 11.0) * 0.22;
+            float h = fbm2(p.xz * 1.8) * 0.48 + noise2(p.xz * 11.0) * 0.24;
             if (d_pad < 11.5) {
                 vec2 j = abs(fract(p.xz * 0.38) - 0.5);
                 float joint = smoothstep(0.475, 0.498, max(j.x, j.y));
-                h = mix(h * 0.35 - joint * 0.55, h, smoothstep(9.0, 11.5, d_pad));
+                float crack = smoothstep(0.46, 0.50, abs(fbm2(p.xz * 0.95) - 0.5));
+                h = mix(h * 0.32 - joint * 0.60 - (1.0 - crack) * 0.14, h, smoothstep(9.0, 11.5, d_pad));
             }
             return h;
         }
@@ -652,6 +721,11 @@ let PBR_FS = """
         return normalize(N - grad * strength);
     }
 
+    // Interleaved Gradient Noise (IGN): clean blue-noise-like dither without salt-and-pepper stipple.
+    float ign(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+    }
+
     // 9-tap rotated Vogel-disk PCF shadow filtering for smooth Frostbite penumbras.
     float pcf9(sampler2DShadow smap, vec2 uv, float z, float spread) {
         const vec2 taps[9] = vec2[9](
@@ -660,7 +734,7 @@ let PBR_FS = """
             vec2( 0.680,  0.494), vec2(-0.260,  0.800), vec2(-0.840,  0.000),
             vec2(-0.260, -0.800), vec2( 0.680, -0.494)
         );
-        float ang = hash21(floor(gl_FragCoord.xy)) * 6.283185;
+        float ang = ign(gl_FragCoord.xy) * 6.283185;
         float ca = cos(ang), sa = sin(ang);
         mat2 rot = mat2(ca, -sa, sa, ca);
         float texel = spread / 2048.0;
@@ -718,31 +792,51 @@ let PBR_FS = """
         return (kD * albedo / PI + spec) * radiance * NdotL;
     }
 
-    // Procedural split-tone sky/horizon/sun environment IBL reflection.
-    vec3 eval_ibl(vec3 N, vec3 V, vec3 L, vec3 albedo, float rough, float metal, float golden) {
+    // Procedural sky/cloud/sun environment IBL reflection shared by puddles, glass & metals.
+    vec3 eval_ibl(vec3 N, vec3 V, vec3 L, vec3 albedo, float rough, float metal, float golden, int weather, float time_sec) {
         float NdotV = max(dot(N, V), 0.001);
         vec3 R = reflect(-V, N);
         vec3 F0 = mix(vec3(0.04), albedo, metal);
         vec3 F = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NdotV, 5.0);
 
-        // Diffuse irradiance: cool zenith sky + warm dusty horizon + dark earth bounce
-        vec3 sky_up  = mix(vec3(0.28, 0.44, 0.72), vec3(0.22, 0.34, 0.56), golden);
-        vec3 sky_hor = mix(vec3(0.55, 0.58, 0.62), vec3(0.82, 0.54, 0.34), golden);
-        vec3 gnd_col = vec3(0.16, 0.14, 0.11);
-        vec3 irr = (N.y >= 0.0) ? mix(sky_hor, sky_up, pow(N.y, 0.6))
+        vec3 sky_up  = mix(vec3(0.26, 0.44, 0.74), vec3(0.20, 0.32, 0.56), golden);
+        vec3 sky_hor = mix(vec3(0.56, 0.60, 0.66), vec3(0.88, 0.54, 0.32), golden);
+        vec3 gnd_col = vec3(0.14, 0.13, 0.10);
+        if (weather == 1) {
+            sky_up  = vec3(0.16, 0.21, 0.27);
+            sky_hor = vec3(0.32, 0.38, 0.44);
+            gnd_col = vec3(0.09, 0.10, 0.11);
+        } else if (weather == 2) {
+            sky_up  = vec3(0.07, 0.09, 0.20);
+            sky_hor = vec3(0.75, 0.30, 0.15);
+            gnd_col = vec3(0.06, 0.05, 0.06);
+        }
+        vec3 irr = (N.y >= 0.0) ? mix(sky_hor, sky_up, pow(N.y, 0.58))
                                 : mix(sky_hor * 0.65, gnd_col, pow(-N.y, 0.55));
-        vec3 diff_ibl = irr * albedo * (1.0 - F) * (1.0 - metal) * 0.58;
+        float ibl_diff_scale = (weather == 2) ? 0.36 : ((weather == 1) ? 0.54 : 0.52);
+        vec3 diff_ibl = irr * albedo * (1.0 - F) * (1.0 - metal) * ibl_diff_scale;
 
-        // Specular environment reflection (sky dome + horizon band + glossy sun highlight)
+        // Specular environment reflection with analytical clouds & sun disk for puddles/armor/glass
         float ry = clamp(R.y, -1.0, 1.0);
-        vec3 env = (ry >= 0.0) ? mix(sky_hor * 1.15, sky_up * 1.35, pow(ry, 0.5))
-                               : mix(sky_hor * 0.45, gnd_col * 0.7, pow(-ry, 0.45));
+        vec3 env = (ry >= 0.0) ? mix(sky_hor * 1.25, sky_up * 1.48, pow(ry, 0.45))
+                               : mix(sky_hor * 0.42, gnd_col * 0.65, pow(-ry, 0.45));
+        if (ry > 0.02 && rough < 0.48) {
+            vec2 cuv = R.xz / (ry + 0.16) * 1.35 + vec2(time_sec * 0.012, time_sec * 0.005);
+            float cld = smoothstep(0.38, 0.76, fbm2(cuv));
+            vec3 cld_col = (weather == 1) ? vec3(0.45, 0.52, 0.60)
+                         : (weather == 2) ? vec3(1.10, 0.44, 0.20)
+                         : mix(vec3(1.20, 1.15, 1.08), vec3(1.65, 1.02, 0.58), golden);
+            env = mix(env, cld_col, cld * (1.0 - rough * 1.9) * 0.78);
+        }
         float r_sun = max(dot(R, L), 0.0);
-        float spec_exp = mix(96.0, 6.0, rough * rough);
-        env += mix(vec3(1.4, 1.25, 1.0), vec3(1.9, 1.1, 0.55), golden) * pow(r_sun, spec_exp) * (1.0 - rough * 0.75);
-        // Blur reflection toward average ambient at high roughness
-        env = mix(env, irr * 0.9, rough * rough * 0.65);
-        vec3 spec_ibl = env * F * (1.0 - rough * 0.45) * 0.85;
+        float spec_exp = mix(128.0, 6.0, rough * rough);
+        float sun_vis = (weather == 1) ? 0.32 : 1.0;
+        vec3 sun_s = (weather == 2) ? vec3(2.4, 0.76, 0.24)
+                   : mix(vec3(1.5, 1.3, 1.0), vec3(2.3, 1.20, 0.55), golden);
+        env += sun_s * pow(r_sun, spec_exp) * (1.0 - rough * 0.70) * sun_vis;
+        env = mix(env, irr * 0.88, rough * rough * 0.60);
+        float spec_boost = (weather == 1) ? 1.55 : 1.02;
+        vec3 spec_ibl = env * F * (1.0 - rough * 0.40) * spec_boost;
 
         return diff_ibl + spec_ibl;
     }
@@ -752,10 +846,14 @@ let PBR_FS = """
         vec3 V = normalize(eye_pos.xyz - v_world);
         vec3 L = normalize(sun_dir.xyz);
         int dbg = int(sun_dir.w + 0.5);
+        int weather = int(weather_info.x + 0.5);
+        float global_wet = clamp(weather_info.y, 0.0, 1.0);
+        float lightning = weather_info.z;
+        float time_sec = eye_pos.w;
         int mat_id = int(floor(v_color.a * 255.0 / 16.0 + 0.5));
         if (mat_id >= 15) mat_id = 0;
 
-        float golden = clamp(1.0 - (clamp(L.y, 0.15, 1.0) - 0.20) * 1.4, 0.0, 1.0);
+        float golden = clamp(1.0 - (clamp(L.y, 0.12, 1.0) - 0.20) * 1.4, 0.0, 1.0);
         float damage = clamp(v_mat.z, 0.0, 1.0);
         vec3 sample_p = (mat_id == 14) ? v_world : v_obj_pos;
 
@@ -764,117 +862,143 @@ let PBR_FS = """
         float metal = v_mat.y;
         float emissive = v_mat.w;
         float bump_str = 0.05;
+        float puddle_mask = 0.0;
         vec3 albedo = base;
 
         if (mat_id == 14) {
-            // Multi-layer AAA battlefield terrain: cracked concrete firing pad, dirt tracks, dry scrub grass, scorch craters!
+            // Multi-layer AAA battlefield terrain: cracked concrete pad, stenciled target ring, tire ruts,
+            // wind-rippled rain puddles, dry scrub steppe, rocky alpine ridges, and scorch craters!
             float n_macro = fbm2(v_world.xz * 0.085);
             float n_mid   = fbm2(v_world.xz * 0.45);
-            float n_fine  = noise2(v_world.xz * 3.8);
+            float n_fine  = noise2(v_world.xz * 4.2);
 
-            vec3 dry_grass = mix(vec3(0.16, 0.19, 0.11), vec3(0.24, 0.22, 0.13), n_macro);
-            vec3 dirt_soil = mix(vec3(0.22, 0.18, 0.13), vec3(0.30, 0.24, 0.18), n_mid);
-            vec3 gravel    = mix(vec3(0.26, 0.26, 0.24), vec3(0.36, 0.34, 0.30), n_fine);
-            vec3 ground    = mix(dry_grass, dirt_soil, smoothstep(0.36, 0.68, n_macro * 0.7 + n_mid * 0.45));
-            ground         = mix(ground, gravel, smoothstep(0.55, 0.85, n_fine) * 0.35);
+            vec3 dry_grass = mix(vec3(0.14, 0.17, 0.095), vec3(0.23, 0.21, 0.12), n_macro);
+            vec3 dirt_soil = mix(vec3(0.20, 0.16, 0.11), vec3(0.29, 0.23, 0.16), n_mid);
+            vec3 gravel    = mix(vec3(0.24, 0.24, 0.22), vec3(0.35, 0.33, 0.29), n_fine);
+            vec3 ground    = mix(dry_grass, dirt_soil, smoothstep(0.34, 0.68, n_macro * 0.7 + n_mid * 0.45));
+            ground         = mix(ground, gravel, smoothstep(0.55, 0.85, n_fine) * 0.38);
 
-            // Central reinforced concrete firing pad + tactical yellow caution border
+            // Central reinforced concrete firing pad + weathered hazard border + tactical stenciled target ring
             float d_pad = max(abs(v_world.x), abs(v_world.z));
-            float pad_mask = 1.0 - smoothstep(9.2, 11.4, d_pad + (n_mid - 0.5) * 1.2);
+            float pad_mask = 1.0 - smoothstep(9.2, 11.4, d_pad + (n_mid - 0.5) * 1.1);
             vec2 pj = abs(fract(v_world.xz * 0.38) - 0.5);
-            float joint = smoothstep(0.475, 0.498, max(pj.x, pj.y));
-            vec3 concrete_pad = mix(vec3(0.29, 0.29, 0.27), vec3(0.36, 0.35, 0.33), n_mid) * (1.0 - joint * 0.42);
-            // Yellow hazard stripe ring at d_pad ~ 8.4m
+            float joint = smoothstep(0.476, 0.498, max(pj.x, pj.y));
+            float grime = fbm2(v_world.xz * 0.22 + vec2(4.1, -2.9));
+            vec3 concrete_pad = mix(vec3(0.26, 0.26, 0.25), vec3(0.36, 0.35, 0.33), n_mid)
+                              * (0.86 + 0.24 * grime) * (1.0 - joint * 0.46);
+            // Yellow/black weathered hazard stripe ring at d_pad ~ 8.4m
             float stripe_band = smoothstep(8.15, 8.22, d_pad) * (1.0 - smoothstep(8.62, 8.70, d_pad));
             float diag = step(0.5, fract((v_world.x + v_world.z) * 0.85));
-            vec3 hazard = mix(vec3(0.10, 0.10, 0.09), vec3(0.68, 0.46, 0.05), diag);
-            concrete_pad = mix(concrete_pad, hazard, stripe_band * (0.78 - n_fine * 0.28));
+            vec3 hazard = mix(vec3(0.08, 0.08, 0.08), vec3(0.72, 0.48, 0.04), diag);
+            concrete_pad = mix(concrete_pad, hazard, stripe_band * (0.80 - n_fine * 0.32));
+            // Subtle white tactical staging stencil lines + oil stain near IFV staging (-11.5, 13.5)
+            float ring_r = length(v_world.xz);
+            float target_ring = smoothstep(5.45, 5.52, ring_r) * (1.0 - smoothstep(5.68, 5.75, ring_r));
+            concrete_pad = mix(concrete_pad, vec3(0.62, 0.60, 0.54), target_ring * 0.42 * (1.0 - n_fine * 0.4));
             albedo = mix(ground, concrete_pad, pad_mask);
 
-            // Tracked dirt road leading from armored vehicle staging area
-            float road_dist = abs(v_world.x + 11.5);
-            float road_mask = (1.0 - smoothstep(1.8, 3.2, road_dist)) * (1.0 - pad_mask);
-            albedo = mix(albedo, dirt_soil * 0.74, road_mask * 0.75);
+            // Tracked muddy dirt road + twin armored tire ruts along x ~ -11.5
+            float road_dist = abs(v_world.x + 11.5 + sin(v_world.z * 0.08) * 1.1);
+            float road_mask = (1.0 - smoothstep(2.0, 3.6, road_dist)) * (1.0 - pad_mask);
+            float rut_l = exp(-pow((road_dist - 1.05) * 3.8, 2.0));
+            vec3 road_col = mix(dirt_soil * 0.72, vec3(0.11, 0.09, 0.07), rut_l * 0.62);
+            albedo = mix(albedo, road_col, road_mask * 0.82);
+            float oil_d = length(v_world.xz - vec2(-11.5, 13.5));
+            float oil_m = (1.0 - smoothstep(0.8, 2.6, oil_d)) * (0.6 + 0.4 * n_mid);
+            albedo *= (1.0 - oil_m * 0.45);
 
-            // Outer rolling battlefield hills: rich olive steppe, sunlit rocky ridges & dark woodland patches
+            // Outer rolling alpine valley: olive woodland steppe, warm meadow grass & stratified cliff rock
             float slope = clamp(1.0 - N0.y, 0.0, 1.0);
-            vec3 cliff_rock = mix(vec3(0.18, 0.17, 0.16), vec3(0.30, 0.27, 0.23), n_mid);
-            vec3 pine_scrub = mix(vec3(0.05, 0.09, 0.045), vec3(0.10, 0.14, 0.06), n_fine);
-            vec3 ochre_grass = mix(vec3(0.14, 0.16, 0.08), vec3(0.24, 0.20, 0.11), n_macro);
-            float outer_m = smoothstep(34.0, 44.0, d_pad);
-            vec3 hill_col = mix(ochre_grass, pine_scrub, smoothstep(0.46, 0.72, fbm2(v_world.xz * 0.042)));
-            hill_col = mix(hill_col, cliff_rock, smoothstep(0.06, 0.24, slope) * 0.88);
+            vec3 cliff_rock  = mix(vec3(0.14, 0.14, 0.14), vec3(0.28, 0.25, 0.22), n_mid);
+            vec3 pine_floor  = mix(vec3(0.05, 0.08, 0.04), vec3(0.11, 0.14, 0.06), n_fine);
+            vec3 ochre_grass = mix(vec3(0.13, 0.15, 0.075), vec3(0.23, 0.19, 0.10), n_macro);
+            float outer_m = smoothstep(33.0, 43.0, d_pad);
+            vec3 hill_col = mix(ochre_grass, pine_floor, smoothstep(0.42, 0.70, fbm2(v_world.xz * 0.045)));
+            hill_col = mix(hill_col, cliff_rock, smoothstep(0.06, 0.22, slope) * 0.90);
             albedo = mix(albedo, hill_col, outer_m);
 
             // Deformed blast craters: displaced orange-brown subsoil rim + charred black carbon core
             float crater_d = clamp(-v_world.y * 1.1, 0.0, 1.0);
-            vec3 subsoil = mix(vec3(0.24, 0.15, 0.09), vec3(0.14, 0.10, 0.07), n_fine);
+            vec3 subsoil = mix(vec3(0.22, 0.14, 0.08), vec3(0.12, 0.09, 0.06), n_fine);
             albedo = mix(albedo, subsoil, clamp(crater_d * 1.2 + damage * 0.5, 0.0, 1.0));
             float char_mask = smoothstep(0.22, 0.88, damage * (0.82 + 0.35 * n_mid));
-            albedo = mix(albedo, vec3(0.025, 0.022, 0.020), char_mask * 0.92);
+            albedo = mix(albedo, vec3(0.020, 0.018, 0.016), char_mask * 0.94);
 
-            // Frostbite signature: rain-damp specular puddles on concrete firing pad reflecting golden sky!
-            float puddle = smoothstep(0.60, 0.72, fbm2(v_world.xz * 0.26 + vec2(2.3, -1.7)))
-                         * pad_mask * (1.0 - damage) * (1.0 - crater_d);
-            albedo *= (1.0 - puddle * 0.32);
-            rough = mix(mix(0.88, 0.96, char_mask) - pad_mask * 0.08 + (n_fine - 0.5) * 0.08, 0.07, puddle);
-            bump_str = mix(0.075, 0.008, puddle);
+            // Frostbite wet puddles: dark damp concrete halo + mirror-crisp sky/cloud/sun reflections!
+            float pn = fbm2(v_world.xz * 0.24 + vec2(2.3, -1.7));
+            float p_lo = mix(0.55, 0.26, global_wet);
+            float p_hi = mix(0.66, 0.40, global_wet);
+            float area_m = clamp(pad_mask + road_mask * 0.6 + global_wet * (1.0 - outer_m) * 0.75, 0.0, 1.0);
+            float puddle = smoothstep(p_lo, p_hi, pn) * area_m * (1.0 - damage * 0.7) * (1.0 - crater_d);
+            float damp_ring = smoothstep(p_lo - 0.09, p_lo, pn) * area_m * (1.0 - damage * 0.6);
+            puddle_mask = clamp(puddle, 0.0, 1.0);
+            albedo *= (1.0 - damp_ring * 0.28 - puddle_mask * 0.26);
+            rough = mix(mix(0.88, 0.96, char_mask) - pad_mask * 0.08 + (n_fine - 0.5) * 0.08 - oil_m * 0.35,
+                        0.03, puddle_mask);
+            bump_str = mix(0.082, 0.003, puddle_mask);
         } else if (mat_id == 1) {
-            // Running-bond brick masonry with mortar seams, brick hue variance, soot & cracks
+            // Running-bond brick masonry with deep mortar seams, weathered rain streaks & ground moss
             vec2 uv = (abs(N0.x) > 0.65) ? sample_p.zy : (abs(N0.y) > 0.65 ? sample_p.xz : sample_p.xy);
             vec2 br = brick_pattern(uv);
-            float b_var = 0.76 + br.y * 0.42;
-            vec3 brick_col = base * vec3(b_var, b_var * (0.92 + 0.14 * hash21(uv * 2.0)), b_var * 0.88);
-            vec3 mortar = vec3(0.32, 0.30, 0.27) * (0.85 + 0.3 * noise3(sample_p * 12.0));
+            float b_var = 0.72 + br.y * 0.48;
+            vec3 brick_col = base * vec3(b_var, b_var * (0.90 + 0.16 * hash21(uv * 2.0)), b_var * 0.85);
+            vec3 mortar = vec3(0.30, 0.28, 0.25) * (0.82 + 0.32 * noise3(sample_p * 12.0));
             albedo = mix(mortar, brick_col, br.x);
-            rough = mix(0.95, 0.78 + br.y * 0.12, br.x);
-            bump_str = 0.065;
+            float streak = fbm2(vec2(uv.x * 2.6, uv.y * 0.45));
+            albedo *= (0.86 + 0.20 * streak);
+            float damp = smoothstep(1.3, 0.0, v_world.y) * 0.30;
+            albedo *= (1.0 - damp);
+            rough = mix(0.96, 0.76 + br.y * 0.14, br.x) - damp * 0.18;
+            bump_str = 0.085;
         } else if (mat_id == 2) {
-            // Brushed structural steel with rivet lines & metallic sheen
-            float n = noise3(sample_p * 14.0);
-            albedo = base * (0.84 + 0.28 * n);
-            rough = clamp(rough + (n - 0.5) * 0.18, 0.18, 0.65);
-            metal = clamp(metal, 0.75, 0.96);
-            bump_str = 0.035;
+            // Brushed structural steel / weapon gunmetal with anisotropic wear & metallic sheen
+            float n = noise3(sample_p * 18.0);
+            float fine = noise3(sample_p * 52.0);
+            albedo = base * (0.82 + 0.26 * n + 0.08 * fine);
+            vec3 a = abs(v_local);
+            float edge_w = smoothstep(0.88, 0.98, max(max(min(a.x, a.y), min(a.y, a.z)), min(a.x, a.z)));
+            albedo = mix(albedo, vec3(0.58, 0.60, 0.63), edge_w * 0.38);
+            rough = clamp(rough + (n - 0.5) * 0.18 - edge_w * 0.14, 0.15, 0.62);
+            metal = clamp(metal, 0.78, 0.97);
+            bump_str = 0.038;
         } else if (mat_id == 3) {
-            // Military wooden crates with plank seams & dark corner reinforcement
+            // Military wooden crates with plank seams & dark steel corner brackets
             vec2 uv = (abs(N0.y) > 0.7) ? sample_p.xz : ((abs(N0.x) > 0.7) ? sample_p.zy : sample_p.xy);
             float grain = noise2(vec2(uv.x * 3.5, uv.y * 28.0));
             float plank = smoothstep(0.0, 0.07, fract(uv.y * 5.2)) * smoothstep(1.0, 0.93, fract(uv.y * 5.2));
-            albedo = base * (0.78 + 0.34 * grain) * mix(0.45, 1.0, plank);
+            albedo = base * (0.76 + 0.36 * grain) * mix(0.42, 1.0, plank);
             vec3 a = abs(v_local);
             float frame = smoothstep(0.84, 0.92, max(max(min(a.x, a.y), min(a.y, a.z)), min(a.x, a.z)));
-            albedo = mix(albedo, vec3(0.12, 0.13, 0.12), frame * 0.75);
-            rough = mix(0.86, 0.42, frame);
-            metal = mix(0.0, 0.65, frame);
-            bump_str = 0.055;
+            albedo = mix(albedo, vec3(0.11, 0.12, 0.11), frame * 0.78);
+            rough = mix(0.86, 0.40, frame);
+            metal = mix(0.0, 0.68, frame);
+            bump_str = 0.060;
         } else if (mat_id == 4) {
-            // Corrugated red explosive fuel barrel with yellow/black diagonal hazard belt
+            // Corrugated red explosive fuel barrel with yellow/black diagonal hazard belt & metallic chimes
             float band = smoothstep(0.24, 0.21, abs(v_local.y));
             float ang = atan(v_local.z, v_local.x);
             float stripe = step(0.5, fract((ang * 1.9 + v_local.y * 3.0)));
-            vec3 haz = mix(vec3(0.04, 0.04, 0.04), vec3(0.85, 0.60, 0.04), stripe);
+            vec3 haz = mix(vec3(0.04, 0.04, 0.04), vec3(0.88, 0.62, 0.04), stripe);
             float wear = noise3(sample_p * 12.0);
             albedo = mix(base * (0.86 + 0.24 * wear), haz, band);
-            // Metallic rim wear on top/bottom chimes
             float chime = smoothstep(0.88, 0.96, abs(v_local.y));
-            albedo = mix(albedo, vec3(0.52, 0.54, 0.56), chime * 0.55);
-            rough = clamp(0.32 + wear * 0.16 - chime * 0.12, 0.16, 0.65);
-            metal = mix(0.52, 0.85, chime);
-            bump_str = 0.065;
+            albedo = mix(albedo, vec3(0.55, 0.57, 0.60), chime * 0.58);
+            rough = clamp(0.30 + wear * 0.16 - chime * 0.12, 0.15, 0.65);
+            metal = mix(0.54, 0.88, chime);
+            bump_str = 0.068;
         } else if (mat_id == 5) {
-            // Military armored vehicle hull: NATO weathered olive, chipped gunmetal edges, ground mud splatter!
+            // Military armored vehicle hull: NATO weathered olive camo, chipped gunmetal edges, mud splatter
             float camo = fbm2(sample_p.xz * 1.1 + sample_p.y * 0.7);
-            vec3 dark_pat = base * vec3(0.68, 0.72, 0.62);
-            albedo = mix(base, dark_pat, smoothstep(0.45, 0.65, camo) * 0.42);
+            vec3 dark_pat = base * vec3(0.65, 0.70, 0.60);
+            albedo = mix(base, dark_pat, smoothstep(0.45, 0.65, camo) * 0.45);
             vec3 a = abs(v_local);
             float edge_w = smoothstep(0.86, 0.97, max(max(min(a.x, a.y), min(a.y, a.z)), min(a.x, a.z)));
-            albedo = mix(albedo, vec3(0.44, 0.46, 0.48), edge_w * 0.55);
+            albedo = mix(albedo, vec3(0.46, 0.48, 0.50), edge_w * 0.55);
             float mud = smoothstep(1.35, 0.35, v_world.y) * smoothstep(0.42, 0.78, noise3(v_world * 3.5));
-            albedo = mix(albedo, vec3(0.16, 0.13, 0.09), mud * 0.68);
-            rough = clamp(mix(rough, 0.28, edge_w * 0.5) + mud * 0.32, 0.20, 0.94);
+            albedo = mix(albedo, vec3(0.15, 0.12, 0.085), mud * 0.70);
+            rough = clamp(mix(rough, 0.26, edge_w * 0.5) + mud * 0.32, 0.18, 0.94);
             metal = clamp(mix(metal, 0.88, edge_w * 0.6) * (1.0 - mud * 0.8), 0.05, 0.92);
-            bump_str = 0.032;
+            bump_str = 0.036;
         } else if (mat_id == 6) {
             // Lugged armored tires + metallic recessed wheel hubs & lug bolts
             if (abs(v_local.y) > 0.92) {
@@ -882,46 +1006,95 @@ let PBR_FS = """
                 float is_rim = 1.0 - smoothstep(0.55, 0.60, r);
                 float bolts = smoothstep(0.30, 0.34, r) * (1.0 - smoothstep(0.40, 0.44, r))
                             * step(0.68, sin(atan(v_local.z, v_local.x) * 6.0));
-                vec3 rim_col = mix(vec3(0.24, 0.27, 0.22), vec3(0.55, 0.58, 0.56), bolts);
+                vec3 rim_col = mix(vec3(0.24, 0.27, 0.22), vec3(0.58, 0.60, 0.58), bolts);
                 albedo = mix(base, rim_col, is_rim);
-                rough = mix(0.88, 0.36, is_rim);
-                metal = mix(0.04, 0.82, is_rim);
+                rough = mix(0.88, 0.34, is_rim);
+                metal = mix(0.04, 0.84, is_rim);
             } else {
-                float dust = smoothstep(0.5, 0.9, noise3(sample_p * 8.0)) * 0.32;
-                albedo = mix(base, vec3(0.20, 0.17, 0.13), dust);
+                float dust = smoothstep(0.48, 0.88, noise3(sample_p * 8.0)) * 0.36;
+                albedo = mix(base, vec3(0.20, 0.17, 0.12), dust);
                 rough = 0.90;
                 metal = 0.02;
             }
-            bump_str = 0.06;
+            bump_str = 0.065;
         } else if (mat_id == 7) {
-            // Reflective armored glass / glowing optics
+            // Reflective armored optics / scope lens / glass
             albedo = base;
-            rough = 0.08;
-            metal = 0.12;
+            rough = 0.05;
+            metal = 0.15;
             bump_str = 0.0;
         } else if (mat_id == 8) {
-            // Burlap sandbags / tactical cloth
-            float n = noise3(sample_p * 16.0);
-            albedo = base * (0.84 + 0.28 * n);
-            rough = 0.94;
+            // Burlap tactical sandbags with stitched seam darkening & cloth fibers
+            float n = noise3(sample_p * 18.0);
+            float seam_d = smoothstep(0.12, 0.0, abs(fract(v_local.y * 1.5) - 0.5));
+            albedo = base * (0.80 + 0.32 * n) * (1.0 - seam_d * 0.22);
+            rough = 0.95;
             metal = 0.0;
-            bump_str = 0.055;
+            bump_str = 0.068;
+        } else if (mat_id == 9) {
+            // Organic conifer pine needles & battlefield grass tufts (internal canopy AO + rich needle hues)
+            float n1 = noise3(sample_p * 6.5);
+            float n2 = noise3(sample_p * 24.0);
+            float tip_ao = smoothstep(-0.95, 0.85, v_local.y) * 0.45 + 0.55;
+            vec3 deep_pine = base * vec3(0.52, 0.62, 0.54);
+            vec3 tip_pine  = base * vec3(1.18, 1.24, 0.96);
+            albedo = mix(deep_pine, tip_pine, clamp(n1 * 0.65 + n2 * 0.35, 0.0, 1.0)) * tip_ao;
+            rough = 0.86;
+            metal = 0.0;
+            bump_str = 0.11;
+        } else if (mat_id == 10) {
+            // Smooth oiled Russian walnut gunstock grain (longitudinal fibers along local Y, satin varnish)
+            float ang = atan(v_local.z, v_local.x);
+            float streak = sin(ang * 14.0 + fbm2(vec2(v_local.y * 2.4, ang * 1.8)) * 2.1) * 0.5 + 0.5;
+            float pores = noise2(vec2(v_local.y * 22.0, ang * 8.0));
+            albedo = mix(base * 0.62, base * 1.15, streak) * (0.92 + 0.14 * pores);
+            rough = clamp(0.46 + (1.0 - streak) * 0.14, 0.38, 0.64);
+            metal = 0.02;
+            bump_str = 0.012;
+        } else if (mat_id == 11) {
+            // Deep corrugated ISO shipping container steel with bold vertical ribs, stencil stripe & rust wear
+            vec2 uv = (abs(N0.x) > 0.65) ? sample_p.zy : (abs(N0.y) > 0.65 ? sample_p.xz : sample_p.xy);
+            float rib = smoothstep(-0.32, 0.32, sin(uv.x * 16.0));
+            float rust = smoothstep(0.62, 0.88, fbm2(sample_p.xz * 1.8 + sample_p.y * 1.4)) * smoothstep(1.6, 0.05, v_world.y);
+            albedo = base * (0.68 + 0.42 * rib);
+            // Crisp painted white tactical cargo stripe near top rail
+            float stripe = smoothstep(0.55, 0.62, v_local.y) * (1.0 - smoothstep(0.70, 0.76, v_local.y)) * (1.0 - abs(N0.y));
+            albedo = mix(albedo, vec3(0.76, 0.75, 0.70), stripe * 0.65);
+            albedo = mix(albedo, vec3(0.24, 0.10, 0.04), rust * 0.65);
+            rough = mix(0.42, 0.86, rust);
+            metal = mix(0.62, 0.18, rust);
+            bump_str = 0.105;
+        } else if (mat_id == 12) {
+            // Stratified alpine granite boulders with sunlit olive moss on upward faces
+            float st = fbm2(sample_p.xz * 0.8 + sample_p.y * 1.6);
+            float fine = noise3(sample_p * 12.0);
+            vec3 rock = mix(base * 0.65, base * 1.25, st) * (0.85 + 0.25 * fine);
+            float moss = smoothstep(0.52, 0.82, N0.y) * smoothstep(0.35, 0.72, fbm2(v_world.xz * 0.9));
+            albedo = mix(rock, vec3(0.11, 0.16, 0.07), moss * 0.65);
+            rough = 0.92;
+            metal = 0.02;
+            bump_str = 0.095;
         } else {
-            // Reinforced concrete: formwork panels, water staining, aggregate, rebar cracks
+            // Reinforced concrete: formwork panels, rainwater runoff streaks, tie-rod dimples, damp base
             vec2 uv = (abs(N0.y) > 0.7) ? sample_p.xz : ((abs(N0.x) > 0.7) ? sample_p.zy : sample_p.xy);
-            float stain = fbm2(vec2(uv.x * 1.4, uv.y * 0.35));
-            float grain = noise3(sample_p * 6.5) * 0.16 + noise3(sample_p * 18.0) * 0.08;
+            float stain = fbm2(vec2(uv.x * 1.6, uv.y * 0.30));
+            float grain = noise3(sample_p * 6.5) * 0.16 + noise3(sample_p * 18.0) * 0.09;
             vec2 form = abs(fract(uv * 0.65) - 0.5);
             float seam = smoothstep(0.47, 0.498, max(form.x, form.y));
-            // Subtle tie-rod dimples inside concrete formwork panels
             vec2 fcell = fract(uv * 0.65) - 0.5;
             float tie = 1.0 - smoothstep(0.03, 0.055, length(abs(fcell) - vec2(0.28)));
-            albedo = base * (0.86 + grain - stain * 0.14) * (1.0 - seam * 0.24 - tie * 0.35);
-            // Ground-contact damp grime near y=0
-            float damp = smoothstep(1.2, 0.0, v_world.y) * 0.28;
+            albedo = base * (0.84 + grain - stain * 0.18) * (1.0 - seam * 0.28 - tie * 0.38);
+            float damp = smoothstep(1.2, 0.0, v_world.y) * 0.30;
             albedo *= (1.0 - damp);
-            rough = clamp(rough + (grain - 0.12) * 0.25 - damp * 0.18, 0.48, 0.96);
-            bump_str = 0.052;
+            rough = clamp(rough + (grain - 0.12) * 0.25 - damp * 0.18, 0.45, 0.96);
+            bump_str = 0.062;
+        }
+
+        // Global weather wetness (Storm mode slicks exposed upward & vertical surfaces!)
+        if (global_wet > 0.01 && mat_id != 7 && mat_id != 9) {
+            float exp_wet = global_wet * (0.45 + 0.55 * clamp(N0.y * 0.5 + 0.5, 0.0, 1.0));
+            albedo *= mix(1.0, 0.70, exp_wet);
+            rough = mix(rough, max(0.08, rough * 0.28), exp_wet);
         }
 
         // Structural damage charring & fractured rebar/soot on non-terrain bodies
@@ -932,49 +1105,99 @@ let PBR_FS = """
             metal = clamp(metal * (1.0 - damage * 0.55), 0.0, 1.0);
         }
 
-        // Subtle beveled edge AO on block meshes (excluded for terrain, tires, glass)
-        if (mat_id != 14 && mat_id != 6 && mat_id != 7) {
+        // Subtle beveled edge AO on block meshes (excluded for terrain, tires, glass, foliage, gunwood, rock)
+        if (mat_id != 14 && mat_id != 6 && mat_id != 7 && mat_id != 9 && mat_id != 10 && mat_id != 12) {
             vec3 a = abs(v_local);
             float across = max(max(min(a.x, a.y), min(a.y, a.z)), min(a.x, a.z));
             float edge = 1.0 - 0.22 * smoothstep(0.88, 1.0, across);
             albedo *= edge;
         }
 
-        vec3 N = perturb_normal(N0, sample_p, v_local, mat_id, damage, bump_str);
+        // Distance-fade procedural bump so distant alpine hills stay silky smooth (zero stipple noise!)
+        float cam_dist = length(eye_pos.xyz - v_world);
+        float bump_fade = (mat_id == 14) ? (1.0 - smoothstep(26.0, 82.0, cam_dist))
+                                         : (1.0 - smoothstep(42.0, 110.0, cam_dist));
+        vec3 N = perturb_normal(N0, sample_p, v_local, mat_id, damage, bump_str * bump_fade);
+        // Subtle wind/rain ripples on concrete puddles
+        if (puddle_mask > 0.05) {
+            float rip = sin(v_world.x * 16.0 + time_sec * 4.5) * cos(v_world.z * 16.0 - time_sec * 3.8);
+            float r_amp = (weather == 1) ? 0.022 : 0.006;
+            N = normalize(mix(N, normalize(vec3(rip * r_amp, 1.0, -rip * r_amp)), puddle_mask));
+        }
+        // Kaplanyan/Frostbite Geometric Specular Anti-Aliasing: kills white wet pixel-sparkling fireflies!
+        vec3 dndu = dFdx(N);
+        vec3 dndv = dFdy(N);
+        float n_var = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 0.5);
+        float min_r = (mat_id == 7 || puddle_mask > 0.25) ? 0.04 : 0.22;
+        rough = clamp(sqrt(rough * rough + n_var * 0.55), min_r, 0.98);
         float shadow = sample_csm(v_shadow_near, v_shadow_far);
 
         if (dbg == 1) { out_hdr = vec4(albedo, 1.0); return; }
         if (dbg == 2) { out_hdr = vec4(N * 0.5 + 0.5, 1.0); return; }
         if (dbg == 3) { out_hdr = vec4(vec3(shadow), 1.0); return; }
 
-        // Split-tone Frostbite direct sun + sky/horizon IBL
-        vec3 sun_col = mix(vec3(4.1, 3.75, 3.25), vec3(4.8, 3.25, 1.95), golden);
-        vec3 color = eval_brdf(N, V, L, albedo, rough, metal, sun_col * shadow);
-        color += eval_ibl(N, V, L, albedo, rough, metal, golden);
+        // Weather-calibrated direct sun + lightning flash + sky/cloud/sun IBL
+        vec3 sun_col = mix(vec3(4.2, 3.8, 3.3), vec3(5.0, 3.25, 1.88), golden);
+        if (weather == 1) sun_col = vec3(1.15, 1.32, 1.52) + vec3(3.8, 4.4, 5.6) * lightning;
+        else if (weather == 2) sun_col = vec3(3.6, 1.35, 0.52);
 
-        // 4 transient dynamic HDR blast & muzzle flash point lights
+        vec3 color = eval_brdf(N, V, L, albedo, rough, metal, sun_col * shadow);
+        color += eval_ibl(N, V, L, albedo, rough, metal, golden, weather, time_sec);
+
+        // Backlit subsurface scattering translucency on alpine pine needles & scrub grass!
+        if (mat_id == 9) {
+            float back = pow(max(dot(-V, L), 0.0), 3.0);
+            float rim  = pow(1.0 - max(dot(N, V), 0.0), 2.2);
+            color += albedo * sun_col * (back * 0.45 + rim * 0.14) * (0.35 + 0.65 * shadow);
+        }
+
+        // 4 transient dynamic HDR blast & muzzle flash point lights (high energy orange bounce!)
         for (int i = 0; i < 4; i++) {
             if (flash_color[i].w <= 0.0) continue;
             vec3 to_l = flash_pos[i].xyz - v_world;
             float d = length(to_l);
             float r = max(flash_pos[i].w, 1.0);
             if (d < r) {
-                float att = pow(1.0 - d / r, 2.0) / (1.0 + d * d * 0.14);
+                float att = pow(1.0 - d / r, 1.7) / (1.0 + d * d * 0.055);
                 color += eval_brdf(N, V, to_l / max(d, 0.001), albedo, rough, metal,
                                    flash_color[i].rgb * att);
             }
         }
 
+        // Real corner floodlight tower halogen spotlights illuminating the compound in Dusk & Storm!
+        if (weather == 1 || weather == 2) {
+            float fl_power = (weather == 2) ? 46.0 : 18.0;
+            const vec3 fl_pos[4] = vec3[4](
+                vec3(-24.0, 15.2, -22.0), vec3( 24.0, 15.2, -22.0),
+                vec3(-24.0, 15.2,  22.0), vec3( 24.0, 15.2,  22.0)
+            );
+            for (int f = 0; f < 4; f++) {
+                vec3 to_f = fl_pos[f] - v_world;
+                float df = length(to_f);
+                if (df < 46.0) {
+                    vec3 lf = to_f / max(df, 0.001);
+                    vec3 aim = normalize(vec3(fl_pos[f].x * 0.42, 0.0, fl_pos[f].z * 0.42) - fl_pos[f]);
+                    float cone = smoothstep(0.45, 0.86, dot(-lf, aim));
+                    float att = pow(1.0 - df / 46.0, 1.45) / (1.0 + df * df * 0.0045);
+                    color += eval_brdf(N, V, lf, albedo, rough, metal,
+                                       vec3(1.0, 0.86, 0.62) * fl_power * cone * att);
+                }
+            }
+        }
+
         color += albedo * emissive * 6.0;
 
-        // Aerial perspective height fog matched to golden-hour sky horizon
+        // Aerial perspective height fog matched to active weather horizon
         vec3 ray = v_world - eye_pos.xyz;
         float dist = length(ray);
         float height_factor = exp(-max(0.0, v_world.y) * 0.075);
         float fog = 1.0 - exp(-dist * haze.w * (0.48 + 0.80 * height_factor));
         float sun_mie = pow(max(dot(ray / max(dist, 0.001), L), 0.0), 6.0);
-        vec3 hor_col = mix(vec3(0.60, 0.68, 0.78), vec3(0.88, 0.60, 0.40), golden * 0.85);
-        vec3 fog_col = hor_col + mix(vec3(0.45, 0.36, 0.24), vec3(0.75, 0.42, 0.18), golden) * sun_mie * 0.55;
+        vec3 hor_col = mix(vec3(0.58, 0.66, 0.76), vec3(0.90, 0.58, 0.36), golden * 0.85);
+        vec3 mie_col = mix(vec3(0.45, 0.36, 0.24), vec3(0.80, 0.42, 0.18), golden);
+        if (weather == 1) { hor_col = vec3(0.24, 0.29, 0.34); mie_col = vec3(0.14, 0.18, 0.22); }
+        else if (weather == 2) { hor_col = vec3(0.55, 0.24, 0.16); mie_col = vec3(0.95, 0.34, 0.14); }
+        vec3 fog_col = hor_col + mie_col * sun_mie * 0.55;
         color = mix(color, fog_col, clamp(fog, 0.0, 0.88));
         out_hdr = vec4(color, 1.0);
     }
@@ -999,7 +1222,7 @@ let PART_VS = """
     void main() {
         float kind = i_extra.x;
         vec3 world;
-        if (kind > 3.5) {
+        if (kind > 3.5 && kind < 4.5) {
             // Kind 4: horizontal expanding ground shockwave dust/pressure ring!
             world = i_pos_size.xyz + vec3(a_corner.x * i_pos_size.w, 0.0, a_corner.y * i_pos_size.w);
         } else {
@@ -1074,22 +1297,29 @@ let PART_FS = """
             return;
         }
         if (kind == 4) {
-            // Expanding ground shockwave ring
-            float ring = exp(-pow((r - 0.82) * 14.0, 2.0));
-            float dust = fbm2(v_uv * 4.5 + vec2(seed * 5.0));
-            out_hdr = vec4(v_color.rgb, v_color.a * ring * (0.55 + 0.45 * dust));
+            // Soft dusty FBM-eroded ground blast pressure wave (never a crisp white hula-hoop!)
+            float dust = fbm2(v_uv * 3.8 + vec2(seed * 7.1, age_n * 1.2));
+            float ring = exp(-pow((r - 0.68 + (dust - 0.5) * 0.22) * 4.8, 2.0));
+            float fade_out = smoothstep(1.0, 0.72, r);
+            out_hdr = vec4(v_color.rgb * (0.75 + 0.35 * dust), v_color.a * ring * fade_out * (0.45 + 0.55 * dust));
             return;
         }
-        // Kind 2 & 3: Billowing volumetric 3D-shaded smoke & concrete dust clouds
-        float n = fbm2(v_uv * 2.4 + vec2(seed * 13.7, seed * 5.1 - age_n * 1.4));
-        float shape = smoothstep(0.98, 0.22, r + (n - 0.5) * 0.58);
+        // Soft volumetric floodlight cone halo in Dusk/Storm (kind == 5)
+        if (kind == 5) {
+            float soft = pow(max(1.0 - r2, 0.0), 1.8);
+            out_hdr = vec4(v_color.rgb, v_color.a * soft);
+            return;
+        }
+        // Kind 2 & 3: Opaque billowing 3D-shaded volcanic soot smoke & concrete dust plumes
+        float n = fbm2(v_uv * 2.5 + vec2(seed * 13.7, seed * 5.1 - age_n * 1.1));
+        float shape = smoothstep(0.98, 0.20, r + (n - 0.5) * 0.62);
         if (shape < 0.01) discard;
-        // Directional top-right sun highlight + warm lower blast bounce for 3D puff volume
-        float sun_lit = clamp(0.48 + v_uv.y * 0.38 + v_uv.x * 0.22 + (n - 0.5) * 0.45, 0.15, 1.2);
+        // Directional top-sunlit highlight + deep self-shadowed soot belly + warm blast under-glow
+        float sun_lit = clamp(0.36 + v_uv.y * 0.44 - v_uv.x * 0.22 + (n - 0.5) * 0.50, 0.10, 1.25);
         vec3 col = v_color.rgb * sun_lit;
-        if (kind == 2 && age_n < 0.45) {
-            float glow = (1.0 - age_n / 0.45) * smoothstep(0.5, -0.6, v_uv.y);
-            col += vec3(1.6, 0.55, 0.12) * glow * 0.55;
+        if (kind == 2 && age_n < 0.42) {
+            float glow = (1.0 - age_n / 0.42) * smoothstep(0.45, -0.65, v_uv.y);
+            col += vec3(2.2, 0.68, 0.14) * glow * 0.65;
         }
         out_hdr = vec4(col, v_color.a * shape);
     }
@@ -1113,7 +1343,8 @@ let SSAO_FS = """
         float d0 = texture(depth_tex, v_uv).r;
         if (d0 >= 0.9999) { out_ao = vec4(1.0); return; }
         float z0 = linear_depth(d0);
-        float angle = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) * 6.283185;
+        // Interleaved Gradient Noise (IGN) eliminates salt-and-pepper SSAO stippling on hills!
+        float angle = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.283185;
         float ca = cos(angle), sa = sin(angle);
         mat2 rot = mat2(ca, -sa, sa, ca);
 
@@ -1124,17 +1355,19 @@ let SSAO_FS = """
             vec2( 0.96, -0.28), vec2(-0.96,  0.28), vec2(-0.28, -0.96), vec2( 0.28,  0.96)
         );
         float occ = 0.0;
-        float radius_px = clamp(24.0 / max(z0 * 0.10, 0.55), 4.0, 28.0);
+        float radius_px = clamp(28.0 / max(z0 * 0.09, 0.50), 4.5, 30.0);
         for (int i = 0; i < 16; i++) {
             vec2 suv = clamp(v_uv + (rot * taps[i]) * params.xy * radius_px, vec2(0.001), vec2(0.999));
             float zs = linear_depth(texture(depth_tex, suv).r);
             float diff = z0 - zs;
-            if (diff > 0.05 && diff < 2.6) {
-                occ += smoothstep(2.6, 0.05, diff);
+            if (diff > 0.025 && diff < 2.2) {
+                occ += smoothstep(2.2, 0.025, diff);
             }
         }
-        float ao = clamp(1.0 - (occ / 16.0) * 1.05, 0.22, 1.0);
-        out_ao = vec4(ao, d0, 0.0, 1.0); // store raw depth in .g for bilateral blur!
+        // Fade SSAO gracefully at distant hills (> 95m) so fogged mountains stay silky clean
+        float dist_fade = 1.0 - smoothstep(65.0, 125.0, z0);
+        float ao = clamp(1.0 - (occ / 16.0) * 1.48 * dist_fade, 0.16, 1.0);
+        out_ao = vec4(ao, d0, 0.0, 1.0);
     }
 """;
 
@@ -1146,13 +1379,13 @@ let SSAO_BLUR_FS = """
     void main() {
         vec2 c0 = texture(src_tex, v_uv).rg;
         float d0 = c0.g;
-        float sum = c0.r * 0.28;
-        float wsum = 0.28;
-        const float offs[4] = float[4](-2.0, -1.0, 1.0, 2.0);
-        const float wts[4]  = float[4](0.12, 0.24, 0.24, 0.12);
-        for (int i = 0; i < 4; i++) {
+        float sum = c0.r * 0.24;
+        float wsum = 0.24;
+        const float offs[6] = float[6](-3.0, -2.0, -1.0, 1.0, 2.0, 3.0);
+        const float wts[6]  = float[6](0.06, 0.12, 0.20, 0.20, 0.12, 0.06);
+        for (int i = 0; i < 6; i++) {
             vec2 s = texture(src_tex, clamp(v_uv + texel_dir.xy * offs[i], vec2(0.001), vec2(0.999))).rg;
-            float edge = exp(-abs(s.g - d0) * 450.0);
+            float edge = exp(-abs(s.g - d0) * 520.0);
             float w = wts[i] * edge;
             sum += s.r * w;
             wsum += w;
@@ -1198,55 +1431,166 @@ let TONEMAP_FS = """
     layout(set = 2, binding = 0) uniform sampler2D hdr_tex;
     layout(set = 2, binding = 1) uniform sampler2D bloom_tex;
     layout(set = 2, binding = 2) uniform sampler2D ssao_tex;
-    layout(set = 3, binding = 0) uniform Post { vec4 params; };
+    layout(set = 2, binding = 3) uniform sampler2D depth_tex;
+    layout(set = 3, binding = 0) uniform Post {
+        vec4 params;      // x: exposure, y: bloom_strength, z: flash_boost, w: debug_mode
+        vec4 screen_info; // x: 1/w, y: 1/h, z: weather, w: time_sec
+        vec4 sun_screen;  // x: sun_u, y: sun_v, z: sun_front, w: shaft_strength
+    };
+
+    float luma_of(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
     vec3 aces(vec3 x) {
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
 
+    float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
+
     void main() {
         int dbg = int(params.w + 0.5);
+        int weather = int(screen_info.z + 0.5);
         float ao = texture(ssao_tex, v_uv).r;
         if (dbg == 5) {
             out_ldr = vec4(vec3(ao), 1.0);
             return;
         }
-        // Subtle Frostbite edge chromatic dispersion on PBR view
+        vec2 px = screen_info.xy;
         vec2 centered = v_uv * 2.0 - 1.0;
         float r2 = dot(centered, centered);
-        vec3 hdr;
-        if (dbg == 0) {
-            vec2 ca = centered * r2 * 0.0012;
-            hdr.r = texture(hdr_tex, clamp(v_uv + ca, vec2(0.001), vec2(0.999))).r;
-            hdr.g = texture(hdr_tex, v_uv).g;
-            hdr.b = texture(hdr_tex, clamp(v_uv - ca, vec2(0.001), vec2(0.999))).b;
-        } else {
-            hdr = texture(hdr_tex, v_uv).rgb;
-        }
-        vec3 bloom = texture(bloom_tex, v_uv).rgb;
-        // Subtle horizontal anamorphic lens flare streak on high-energy blooms (Frostbite signature!)
-        vec3 streak = (texture(bloom_tex, clamp(v_uv + vec2(0.022, 0.0), vec2(0.001), vec2(0.999))).rgb
-                     + texture(bloom_tex, clamp(v_uv - vec2(0.022, 0.0), vec2(0.001), vec2(0.999))).rgb)
-                     * vec3(0.55, 0.72, 1.15) * 0.12;
 
-        float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
-        // Protect bright sky & fireballs from SSAO darkening
-        float ao_w = (dbg == 0) ? (1.0 - smoothstep(1.2, 3.0, luma)) * 0.85 : 0.0;
+        // 1. FXAA-lite edge anti-aliasing + AMD FidelityFX CAS contrast-adaptive sharpening
+        vec3 cM = texture(hdr_tex, v_uv).rgb;
+        vec3 hdr = cM;
+        if (dbg == 0) {
+            vec3 cN = texture(hdr_tex, v_uv + vec2( 0.0, -px.y)).rgb;
+            vec3 cS = texture(hdr_tex, v_uv + vec2( 0.0,  px.y)).rgb;
+            vec3 cW = texture(hdr_tex, v_uv + vec2(-px.x,  0.0)).rgb;
+            vec3 cE = texture(hdr_tex, v_uv + vec2( px.x,  0.0)).rgb;
+
+            // Log-compressed luma so HDR fireballs don't blow out edge detection
+            float lM = luma_of(cM / (1.0 + cM));
+            float lN = luma_of(cN / (1.0 + cN));
+            float lS = luma_of(cS / (1.0 + cS));
+            float lW = luma_of(cW / (1.0 + cW));
+            float lE = luma_of(cE / (1.0 + cE));
+            float lMin = min(lM, min(min(lN, lS), min(lW, lE)));
+            float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
+            float contrast = lMax - lMin;
+
+            // FXAA directional blur on sharp aliased silhouette edges
+            if (contrast > max(0.055, lMax * 0.14)) {
+                vec3 cNW = texture(hdr_tex, v_uv + vec2(-px.x, -px.y)).rgb;
+                vec3 cNE = texture(hdr_tex, v_uv + vec2( px.x, -px.y)).rgb;
+                vec3 cSW = texture(hdr_tex, v_uv + vec2(-px.x,  px.y)).rgb;
+                vec3 cSE = texture(hdr_tex, v_uv + vec2( px.x,  px.y)).rgb;
+                float lNW = luma_of(cNW / (1.0 + cNW));
+                float lNE = luma_of(cNE / (1.0 + cNE));
+                float lSW = luma_of(cSW / (1.0 + cSW));
+                float lSE = luma_of(cSE / (1.0 + cSE));
+                vec2 dir = vec2(
+                    -((lNW + lNE) - (lSW + lSE)),
+                     ((lNW + lSW) - (lNE + lSE))
+                );
+                float dir_red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+                float rcp_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + dir_red);
+                dir = clamp(dir * rcp_min, vec2(-4.0), vec2(4.0)) * px;
+                vec3 rgbA = 0.5 * (texture(hdr_tex, v_uv + dir * (1.0/3.0 - 0.5)).rgb
+                                 + texture(hdr_tex, v_uv + dir * (2.0/3.0 - 0.5)).rgb);
+                vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(hdr_tex, v_uv + dir * -0.5).rgb
+                                               + texture(hdr_tex, v_uv + dir *  0.5).rgb);
+                float lB = luma_of(rgbB / (1.0 + rgbB));
+                hdr = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+            } else {
+                // FidelityFX CAS sharpening gated away from low-contrast distant fog so hills stay silky smooth!
+                float cas_gate = smoothstep(0.018, 0.055, contrast);
+                vec3 mn = min(cM, min(min(cN, cS), min(cW, cE)));
+                vec3 mx = max(cM, max(max(cN, cS), max(cW, cE)));
+                vec3 amp = clamp(min(mn, 2.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
+                vec3 w = -sqrt(amp) * (0.12 * cas_gate);
+                hdr = max(vec3(0.0), (cM + (cN + cS + cW + cE) * w) / (1.0 + 4.0 * w));
+            }
+
+            // Ultra-subtle blast-only chromatic fringe (max ~1px, zero neon rainbow truss!)
+            if (params.z > 0.04) {
+                vec2 ca = centered * r2 * min(params.z, 0.5) * 0.0008;
+                hdr.r = texture(hdr_tex, clamp(v_uv + ca, vec2(0.001), vec2(0.999))).r;
+                hdr.b = texture(hdr_tex, clamp(v_uv - ca, vec2(0.001), vec2(0.999))).b;
+            }
+        }
+
+        // 2. Screen-space volumetric sun god-rays (16-tap IGN-jittered raymarch through hdr_depth)
+        vec3 god_rays = vec3(0.0);
+        if (dbg == 0 && sun_screen.z > 0.01 && sun_screen.w > 0.01) {
+            vec2 delta = (v_uv - sun_screen.xy) / 16.0 * 0.80;
+            float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+            vec2 suv = v_uv - delta * jit;
+            float decay = 1.0;
+            float occ = 0.0;
+            for (int i = 0; i < 16; i++) {
+                suv -= delta;
+                if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) {
+                    float sd = texture(depth_tex, suv).r;
+                    if (sd >= 0.9994) occ += decay;
+                }
+                decay *= 0.91;
+            }
+            float sun_rad = exp(-length(v_uv - sun_screen.xy) * 1.15);
+            vec3 ray_tint = (weather == 2) ? vec3(1.55, 0.52, 0.18) : vec3(1.45, 0.92, 0.44);
+            god_rays = ray_tint * (occ / 16.0) * sun_rad * sun_screen.z * sun_screen.w;
+        }
+
+        // Multi-layer parallax diagonal driving rain sheets in Overcast Storm weather!
+        vec3 rain_add = vec3(0.0);
+        if (dbg == 0 && weather == 1) {
+            float t = screen_info.w;
+            for (int layer = 0; layer < 2; layer++) {
+                float sc = (layer == 0) ? 1.0 : 1.75;
+                vec2 ruv = vec2(v_uv.x * 88.0 * sc + v_uv.y * 16.0 * sc, v_uv.y * 10.0 * sc - t * (14.0 + layer * 6.0));
+                vec2 cell = floor(ruv);
+                vec2 f = fract(ruv);
+                float h = hash12(cell + float(layer) * 37.0);
+                if (h > 0.82) {
+                    float x_d = abs(f.x - fract(h * 17.3));
+                    float streak = smoothstep(0.11, 0.0, x_d) * smoothstep(0.0, 0.25, f.y) * smoothstep(1.0, 0.55, f.y);
+                    rain_add += vec3(0.55, 0.66, 0.78) * streak * ((layer == 0) ? 0.38 : 0.22);
+                }
+            }
+        }
+
+        vec3 bloom = texture(bloom_tex, v_uv).rgb;
+        vec3 streak = (texture(bloom_tex, clamp(v_uv + vec2(0.016, 0.0), vec2(0.001), vec2(0.999))).rgb
+                     + texture(bloom_tex, clamp(v_uv - vec2(0.016, 0.0), vec2(0.001), vec2(0.999))).rgb)
+                     * vec3(0.55, 0.74, 1.15) * 0.06;
+
+        float luma = luma_of(hdr);
+        float ao_w = (dbg == 0) ? (1.0 - smoothstep(1.2, 3.0, luma)) * 0.88 : 0.0;
         float ao_apply = mix(1.0, ao, ao_w);
-        vec3 col = (hdr * ao_apply + (bloom + streak) * params.y) * (params.x + params.z * 0.45);
+        vec3 col = (hdr * ao_apply + (bloom + streak) * params.y + god_rays + rain_add) * (params.x + params.z * 0.35);
 
         col = aces(col);
-        // Subtle Frostbite cinematic color grade: crisp teal-steel shadows, warm sunlit highlights
+        // Frostbite filmic split-tone color grade tailored per weather preset
         float gl = dot(col, vec3(0.299, 0.587, 0.114));
-        vec3 shadow_tint = vec3(0.94, 0.98, 1.05);
-        vec3 high_tint   = vec3(1.04, 1.00, 0.94);
-        col *= mix(shadow_tint, high_tint, smoothstep(0.18, 0.78, gl));
-        // Mild S-curve contrast boost
-        col = clamp(mix(col, col * col * (3.0 - 2.0 * col), 0.14), 0.0, 1.0);
+        vec3 shadow_tint = (weather == 1) ? vec3(0.86, 0.95, 1.08)
+                         : (weather == 2) ? vec3(0.76, 0.80, 1.06)
+                         : vec3(0.94, 0.98, 1.05);
+        vec3 high_tint   = (weather == 1) ? vec3(0.96, 1.00, 1.04)
+                         : (weather == 2) ? vec3(1.10, 0.92, 0.84)
+                         : vec3(1.04, 1.00, 0.94);
+        col *= mix(shadow_tint, high_tint, smoothstep(0.16, 0.78, gl));
+        // Punchy filmic S-curve contrast (extra moody depth in Dusk)
+        float s_amt = (weather == 2) ? 0.26 : 0.16;
+        col = clamp(mix(col, col * col * (3.0 - 2.0 * col), s_amt), 0.0, 1.0);
 
-        float vig = 1.0 - r2 * 0.16;
-        col *= clamp(vig, 0.52, 1.0);
-        out_ldr = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+        // Subtle vignette + ultra-fine anti-banding grain
+        float vig = 1.0 - r2 * (0.14 + params.z * 0.14);
+        col *= clamp(vig, 0.48, 1.0);
+        float grain = (hash12(gl_FragCoord.xy + fract(screen_info.w) * 97.0) - 0.5) * 0.003;
+        col = clamp(pow(col, vec3(1.0 / 2.2)) + grain, 0.0, 1.0);
+        out_ldr = vec4(col, 1.0);
     }
 """;
 
@@ -1265,10 +1609,22 @@ root struct Renderer3D {
     shard_vb:        gfx::Buffer          = gfx::Buffer { 0 },
     shard_ib:        gfx::Buffer          = gfx::Buffer { 0 },
     shard_indices:   i64                  = 0,
+    pine_vb:         gfx::Buffer          = gfx::Buffer { 0 },
+    pine_ib:         gfx::Buffer          = gfx::Buffer { 0 },
+    pine_indices:    i64                  = 0,
+    grass_vb:        gfx::Buffer          = gfx::Buffer { 0 },
+    grass_ib:        gfx::Buffer          = gfx::Buffer { 0 },
+    grass_indices:   i64                  = 0,
+    rock_vb:         gfx::Buffer          = gfx::Buffer { 0 },
+    rock_ib:         gfx::Buffer          = gfx::Buffer { 0 },
+    rock_indices:    i64                  = 0,
     inst_vb:         gfx::Buffer          = gfx::Buffer { 0 },
     cyl_inst_vb:     gfx::Buffer          = gfx::Buffer { 0 },
     cone_inst_vb:    gfx::Buffer          = gfx::Buffer { 0 },
     shard_inst_vb:   gfx::Buffer          = gfx::Buffer { 0 },
+    pine_inst_vb:    gfx::Buffer          = gfx::Buffer { 0 },
+    grass_inst_vb:   gfx::Buffer          = gfx::Buffer { 0 },
+    rock_inst_vb:    gfx::Buffer          = gfx::Buffer { 0 },
     terrain_vb:      gfx::Buffer          = gfx::Buffer { 0 },
     terrain_ib:      gfx::Buffer          = gfx::Buffer { 0 },
     terrain_indices: i64                  = 0,
@@ -1457,6 +1813,146 @@ fn build_shard_mesh(verts: Vertex[>..]&, indices: u16[>..]&) {
     for idx in md.indices { indices.push(idx as u16); }
 }
 
+// Full-bodied 6-tier asymmetrical alpine spruce/pine crown (wide drooping boughs, zero spearhead cones!).
+fn build_pine_crown(verts: Vertex[>..]&, indices: u16[>..]&) {
+    let tiers: i64 = 6;
+    let lobes: i64 = 8;
+    let ring_pts: i64 = lobes * 2;
+    let two_pi: f32 = 6.2831853;
+    for t in tiers {
+        let t_f: f32 = t;
+        let tf: f32 = t_f / 5.0; // 0 (bottom) .. 1 (top)
+        let y_top: f32 = -0.18 + tf * 1.18;
+        let y_bot: f32 = -0.96 + tf * 1.48;
+        // Full wide base tapering organically with varied bough overhang
+        let r_out: f32 = (1.34 - tf * tf * 0.92) * (0.90 + 0.14 * sin(t_f * 2.3 + 0.5));
+        let r_in: f32  = r_out * 0.58;
+        let twist: f32 = t_f * 0.67;
+        let apex = float3 { 0.08 * sin(t_f * 1.9), y_top, 0.08 * cos(t_f * 1.4) };
+        let hub  = float3 { 0.0, y_bot + 0.18, 0.0 };
+
+        for i in ring_pts {
+            let i_next = (i + 1) % ring_pts;
+            let a0: f32 = twist + i * two_pi / ring_pts;
+            let a1: f32 = twist + i_next * two_pi / ring_pts;
+            let is_tip0 = (i % 2) == 0;
+            let is_tip1 = (i_next % 2) == 0;
+            let j0: f32 = 0.78 + 0.34 * sin(a0 * 2.0 + t_f * 2.1);
+            let j1: f32 = 0.78 + 0.34 * sin(a1 * 2.0 + t_f * 2.1);
+            let rad0: f32 = if is_tip0 { r_out * j0 } else { r_in * (0.85 + 0.2 * cos(a0 * 3.0)) };
+            let rad1: f32 = if is_tip1 { r_out * j1 } else { r_in * (0.85 + 0.2 * cos(a1 * 3.0)) };
+            let droop0: f32 = if is_tip0 { -0.24 * (1.0 - tf * 0.45) } else { 0.06 };
+            let droop1: f32 = if is_tip1 { -0.24 * (1.0 - tf * 0.45) } else { 0.06 };
+            let p0 = float3 { cos(a0) * rad0, y_bot + droop0, sin(a0) * rad0 };
+            let p1 = float3 { cos(a1) * rad1, y_bot + droop1, sin(a1) * rad1 };
+
+            let e1 = p1 - apex;
+            let e2 = p0 - apex;
+            let fn_top = normalize(cross(e1, e2));
+            let base = verts.len as u16;
+            verts.push(Vertex { pos: apex, normal: normalize(fn_top + float3 { 0.0, 0.42, 0.0 }) });
+            verts.push(Vertex { pos: p1, normal: normalize(fn_top + float3 { cos(a1) * 0.35, 0.20, sin(a1) * 0.35 }) });
+            verts.push(Vertex { pos: p0, normal: normalize(fn_top + float3 { cos(a0) * 0.35, 0.20, sin(a0) * 0.35 }) });
+            indices.append([base, base + 1, base + 2]);
+
+            let ub = verts.len as u16;
+            let fn_bot = float3 { 0.0, -1.0, 0.0 };
+            verts.push(Vertex { pos: hub, normal: fn_bot });
+            verts.push(Vertex { pos: p0,  normal: fn_bot });
+            verts.push(Vertex { pos: p1,  normal: fn_bot });
+            indices.append([ub, ub + 1, ub + 2]);
+        }
+    }
+}
+
+// Organic sculpted multi-lobe granite boulder mesh (latitude/longitude sphere with 3D rock displacement).
+fn boulder_pt(theta: f32, phi: f32) -> float3 {
+    let sp: f32 = sin(phi);
+    let cp: f32 = cos(phi);
+    let nx: f32 = sp * cos(theta);
+    let ny: f32 = cp;
+    let nz: f32 = sp * sin(theta);
+    // Multi-frequency organic granite weathering lobes + flattened base contact
+    let lobe: f32 = 0.86 + 0.16 * sin(nx * 3.1 + 0.7) * cos(nz * 2.9 - 0.4)
+                  + 0.10 * sin(ny * 4.5 + nx * 2.7)
+                  + 0.06 * cos(nz * 5.2 - ny * 3.8);
+    let y_flat: f32 = if ny < -0.25 { -0.25 + (ny + 0.25) * 0.45 } else { ny };
+    return float3 { nx * lobe, y_flat * lobe * 0.88, nz * lobe };
+}
+
+fn build_boulder(verts: Vertex[>..]&, indices: u16[>..]&) {
+    let slices: i64 = 12;
+    let stacks: i64 = 7;
+    let pi: f32 = 3.14159265;
+    let two_pi: f32 = 6.2831853;
+    for st in stacks {
+        let st_f: f32 = st;
+        let phi0: f32 = (st_f / stacks) * pi;
+        let phi1: f32 = ((st_f + 1.0) / stacks) * pi;
+        for sl in slices {
+            let sl_f: f32 = sl;
+            let th0: f32 = (sl_f / slices) * two_pi;
+            let th1: f32 = ((sl_f + 1.0) / slices) * two_pi;
+            let p00 = boulder_pt(th0, phi0);
+            let p10 = boulder_pt(th1, phi0);
+            let p01 = boulder_pt(th0, phi1);
+            let p11 = boulder_pt(th1, phi1);
+            if st > 0 {
+                let n = normalize(cross(p10 - p00, p01 - p00));
+                let b = verts.len as u16;
+                verts.push(Vertex { pos: p00, normal: n });
+                verts.push(Vertex { pos: p10, normal: n });
+                verts.push(Vertex { pos: p01, normal: n });
+                indices.append([b, b + 1, b + 2]);
+            }
+            if st < stacks - 1 {
+                let n = normalize(cross(p11 - p10, p01 - p10));
+                let b = verts.len as u16;
+                verts.push(Vertex { pos: p10, normal: n });
+                verts.push(Vertex { pos: p11, normal: n });
+                verts.push(Vertex { pos: p01, normal: n });
+                indices.append([b, b + 1, b + 2]);
+            }
+        }
+    }
+}
+
+// 3D crossed-arch dry scrub grass & tactical reed tuft (double-faced blades for clean CULL_BACK rendering).
+fn build_grass_tuft(verts: Vertex[>..]&, indices: u16[>..]&) {
+    let blades: i64 = 7;
+    let two_pi: f32 = 6.2831853;
+    for i in blades {
+        let fi: f32 = i;
+        let ang: f32 = fi * two_pi / blades + 0.23;
+        let ca: f32 = cos(ang);
+        let sa: f32 = sin(ang);
+        let lean: f32 = 0.45 + 0.35 * sin(fi * 2.3);
+        let h: f32 = 0.72 + 0.28 * cos(fi * 1.7);
+        let w: f32 = 0.14;
+        let rx: f32 = -sa * w;
+        let rz: f32 =  ca * w;
+        let ox: f32 = ca * 0.14;
+        let oz: f32 = sa * 0.14;
+        let b0 = float3 { ox - rx, -1.0, oz - rz };
+        let b1 = float3 { ox + rx, -1.0, oz + rz };
+        let m0 = float3 { ox + ca * lean * 0.38 - rx * 0.65, -1.0 + h * 1.05, oz + sa * lean * 0.38 - rz * 0.65 };
+        let m1 = float3 { ox + ca * lean * 0.38 + rx * 0.65, -1.0 + h * 1.05, oz + sa * lean * 0.38 + rz * 0.65 };
+        let tip = float3 { ox + ca * lean, -1.0 + h * 2.0, oz + sa * lean };
+        let n_up = normalize(float3 { ca * 0.25, 0.94, sa * 0.25 });
+
+        // Front side
+        let f = verts.len as u16;
+        verts.push(Vertex { pos: b0,  normal: n_up });
+        verts.push(Vertex { pos: b1,  normal: n_up });
+        verts.push(Vertex { pos: m1,  normal: n_up });
+        verts.push(Vertex { pos: m0,  normal: n_up });
+        verts.push(Vertex { pos: tip, normal: n_up });
+        indices.append([f, f + 1, f + 2, f, f + 2, f + 3, f + 3, f + 2, f + 4]);
+        // Back side (reversed winding, upward normal for soft translucent lighting)
+        indices.append([f, f + 2, f + 1, f, f + 3, f + 2, f + 3, f + 4, f + 2]);
+    }
+}
+
 fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
     if w < 1 || h < 1 { return; }
     if r.rt_w == w && r.rt_h == h && r.hdr_color.id != 0 { return; }
@@ -1519,21 +2015,23 @@ fn upload_terrain(r: Renderer3D&, tf: terrain::Field&) {
 fn outer_terrain_h(x: f32, z: f32) -> f32 {
     let d = max(0.0, max(abs(x), abs(z)) - terrain::HALF_SPAN);
     if d <= 0.01 { return 0.0; }
-    let t = clamp(d / 32.0, 0.0, 1.0);
+    let t = clamp(d / 30.0, 0.0, 1.0);
     let blend = t * t * (3.0 - 2.0 * t);
-    let rise = clamp((d - 18.0) / 170.0, 0.0, 1.0);
-    let hills = 5.5 * sin(x * 0.024 + 0.7) * cos(z * 0.021 - 0.5)
-              + 7.5 * sin((x * 0.015 - z * 0.013) + 1.2)
-              + 2.4 * sin(x * 0.062) * sin(z * 0.058);
-    return blend * (hills + rise * rise * 28.0 + 1.2);
+    let rise = clamp((d - 16.0) / 165.0, 0.0, 1.0);
+    // Layered alpine rolling hills + sharp ridged rocky escarpments
+    let hills = 5.8 * sin(x * 0.023 + 0.7) * cos(z * 0.021 - 0.5)
+              + 8.2 * sin((x * 0.014 - z * 0.012) + 1.2)
+              + 2.8 * sin(x * 0.058) * sin(z * 0.054);
+    let ridge = (1.0 - abs(sin(x * 0.018 + z * 0.014 + 0.4))) * 6.5 * clamp((d - 14.0) / 55.0, 0.0, 1.0);
+    return blend * (hills + ridge + rise * rise * 34.0 + 1.1);
 }
 
 fn build_outer_terrain(verts: TerrainVertex[>..]&, indices: u16[>..]&) {
-    // 10 concentric square rings from HALF_SPAN (37.6m) to 255m, 40 segs per side -> 160 verts/ring.
-    let rings: f32[10] = [37.6, 44.0, 54.0, 68.0, 88.0, 114.0, 145.0, 180.0, 218.0, 255.0];
-    let segs: i64 = 40;
+    // 12 concentric square rings from HALF_SPAN (37.6m) to 260m, 56 segs per side -> sculpted alpine valley.
+    let rings: f32[12] = [37.6, 43.0, 50.0, 60.0, 74.0, 92.0, 114.0, 138.0, 166.0, 196.0, 228.0, 260.0];
+    let segs: i64 = 56;
     let ring_verts: i64 = segs * 4;
-    for ri in 10 {
+    for ri in 12 {
         let rad = rings[ri];
         for side in 4 {
             for s in segs {
@@ -1545,14 +2043,14 @@ fn build_outer_terrain(verts: TerrainVertex[>..]&, indices: u16[>..]&) {
                 else if side == 2 { x = -u * rad; z = rad; }
                 else { x = -rad; z = -u * rad; }
                 let h = outer_terrain_h(x, z);
-                let hx = outer_terrain_h(x + 1.5, z) - outer_terrain_h(x - 1.5, z);
-                let hz = outer_terrain_h(x, z + 1.5) - outer_terrain_h(x, z - 1.5);
-                let n = normalize(float3 { -hx, 3.0, -hz });
+                let hx = outer_terrain_h(x + 1.2, z) - outer_terrain_h(x - 1.2, z);
+                let hz = outer_terrain_h(x, z + 1.2) - outer_terrain_h(x, z - 1.2);
+                let n = normalize(float3 { -hx, 2.4, -hz });
                 verts.push(TerrainVertex { pos: float3 { x, h, z }, normal: n, scorch: float2 { 0.0, 1.0 } });
             }
         }
     }
-    for ri in 9 {
+    for ri in 11 {
         let base0 = (ri * ring_verts) as u16;
         let base1 = ((ri + 1) * ring_verts) as u16;
         for k in ring_verts {
@@ -1569,8 +2067,8 @@ fn build_outer_terrain(verts: TerrainVertex[>..]&, indices: u16[>..]&) {
 fn queue_gpu_burst(r: Renderer3D&, origin: float3, power: f32) {
     r.pending_burst = true;
     r.burst_origin = origin;
-    r.burst_speed = clamp(power * 0.13, 8.5, 24.0);
-    r.burst_count = clamp((power * 8.5) as i64, 380, 1250);
+    r.burst_speed = clamp(power * 0.10, 6.5, 16.0);
+    r.burst_count = clamp((power * 1.7) as i64, 70, 210);
 }
 
 fn release_buf(b: gfx::Buffer&) {
@@ -1594,8 +2092,13 @@ fn shutdown(r: Renderer3D&) {
     release_buf(r.cyl_vb);        release_buf(r.cyl_ib);
     release_buf(r.cone_vb);       release_buf(r.cone_ib);
     release_buf(r.shard_vb);      release_buf(r.shard_ib);
+    release_buf(r.pine_vb);       release_buf(r.pine_ib);
+    release_buf(r.grass_vb);      release_buf(r.grass_ib);
+    release_buf(r.rock_vb);       release_buf(r.rock_ib);
     release_buf(r.inst_vb);       release_buf(r.cyl_inst_vb);
     release_buf(r.cone_inst_vb);  release_buf(r.shard_inst_vb);
+    release_buf(r.pine_inst_vb);  release_buf(r.grass_inst_vb);
+    release_buf(r.rock_inst_vb);
     release_buf(r.terrain_vb);    release_buf(r.terrain_ib);
     release_buf(r.outer_vb);      release_buf(r.outer_ib);
     release_buf(r.part_vb);       release_buf(r.part_ib);
@@ -1640,8 +2143,13 @@ fn live_handles(r: const Renderer3D&) -> i64 {
     if r.cyl_vb.id != 0 { n += 1; }       if r.cyl_ib.id != 0 { n += 1; }
     if r.cone_vb.id != 0 { n += 1; }      if r.cone_ib.id != 0 { n += 1; }
     if r.shard_vb.id != 0 { n += 1; }     if r.shard_ib.id != 0 { n += 1; }
+    if r.pine_vb.id != 0 { n += 1; }      if r.pine_ib.id != 0 { n += 1; }
+    if r.grass_vb.id != 0 { n += 1; }     if r.grass_ib.id != 0 { n += 1; }
+    if r.rock_vb.id != 0 { n += 1; }      if r.rock_ib.id != 0 { n += 1; }
     if r.inst_vb.id != 0 { n += 1; }      if r.cyl_inst_vb.id != 0 { n += 1; }
     if r.cone_inst_vb.id != 0 { n += 1; } if r.shard_inst_vb.id != 0 { n += 1; }
+    if r.pine_inst_vb.id != 0 { n += 1; } if r.grass_inst_vb.id != 0 { n += 1; }
+    if r.rock_inst_vb.id != 0 { n += 1; }
     if r.terrain_vb.id != 0 { n += 1; }   if r.terrain_ib.id != 0 { n += 1; }
     if r.outer_vb.id != 0 { n += 1; }     if r.outer_ib.id != 0 { n += 1; }
     if r.part_vb.id != 0 { n += 1; }      if r.part_ib.id != 0 { n += 1; }
@@ -1696,6 +2204,27 @@ fn init(r: Renderer3D&) {
     r.shard_ib = gfx::index_buffer(bytes_of(indices));
     r.shard_indices = indices.len;
 
+    verts.clear();
+    indices.clear();
+    build_pine_crown(verts, indices);
+    r.pine_vb = gfx::vertex_buffer(bytes_of(verts));
+    r.pine_ib = gfx::index_buffer(bytes_of(indices));
+    r.pine_indices = indices.len;
+
+    verts.clear();
+    indices.clear();
+    build_grass_tuft(verts, indices);
+    r.grass_vb = gfx::vertex_buffer(bytes_of(verts));
+    r.grass_ib = gfx::index_buffer(bytes_of(indices));
+    r.grass_indices = indices.len;
+
+    verts.clear();
+    indices.clear();
+    build_boulder(verts, indices);
+    r.rock_vb = gfx::vertex_buffer(bytes_of(verts));
+    r.rock_ib = gfx::index_buffer(bytes_of(indices));
+    r.rock_indices = indices.len;
+
     let one_box: BoxInstance[1] = [default<BoxInstance>()];
     let empty: u8[>..] = [];
     let ibytes = bytes_of(one_box).len;
@@ -1703,6 +2232,9 @@ fn init(r: Renderer3D&) {
     r.cyl_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
     r.cone_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
     r.shard_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
+    r.pine_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 512 * ibytes, empty);
+    r.grass_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
+    r.rock_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 256 * ibytes, empty);
 
     let one_tv: TerrainVertex[1] = [default<TerrainVertex>()];
     r.terrain_vb = gfx::buffer(gfx::BUFFER_VERTEX, terrain::CELLS * bytes_of(one_tv).len, empty);
@@ -1771,7 +2303,7 @@ fn init(r: Renderer3D&) {
 
     var sh_desc = gfx::PipelineDesc {
         cull: gfx::CULL_FRONT, depth_test: true, depth_write: true, instance_location: 2,
-        depth_bias: 1.25, depth_bias_slope: 1.9,
+        depth_bias: 0.45, depth_bias_slope: 1.05,
     };
     sh_desc.formats[5] = gfx::VERTEX_UBYTE4_NORM;
     let empty_fs = embed_shader("frag", "void main() { }");
@@ -1845,9 +2377,11 @@ fn step_gpu_particles(r: Renderer3D&, dt: f32, time_sec: f32) {
 
 fn render(r: Renderer3D&, boxes: const BoxInstance[:],
           cylinders: const BoxInstance[:], cones: const BoxInstance[:], shards: const BoxInstance[:],
+          pines: const BoxInstance[:], grass: const BoxInstance[:], rocks: const BoxInstance[:],
           tf: terrain::Field&, pool: const particles::Pool&,
           eye: float3, target: float3, sun_elevation: f32,
-          debug_mode: i32, time_sec: f32, dt: f32) {
+          debug_mode: i32, time_sec: f32, dt: f32,
+          weather: i32 = 0, lightning: f32 = 0.0) {
     let sz = gfx::screen_size();
     if sz.x < 1 || sz.y < 1 { return; }
     ensure_targets(r, sz.x, sz.y);
@@ -1862,6 +2396,12 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
     if cone_count > 0 { gfx::update_buffer(r.cone_inst_vb, bytes_of(cones[..cone_count])); }
     let shard_count = min(shards.len, 1024);
     if shard_count > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(shards[..shard_count])); }
+    let pine_count = min(pines.len, 512);
+    if pine_count > 0 { gfx::update_buffer(r.pine_inst_vb, bytes_of(pines[..pine_count])); }
+    let grass_count = min(grass.len, 1024);
+    if grass_count > 0 { gfx::update_buffer(r.grass_inst_vb, bytes_of(grass[..grass_count])); }
+    let rock_count = min(rocks.len, 256);
+    if rock_count > 0 { gfx::update_buffer(r.rock_inst_vb, bytes_of(rocks[..rock_count])); }
 
     let aspect = sz.x as f32 / sz.y;
     let up = float3 { 0.0, 1.0, 0.0 };
@@ -1870,14 +2410,22 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
     let proj = gfx::perspective(fov, aspect, 0.12, 280.0);
     let view_proj = gfx::mul(proj, view);
 
-    let elev = clamp(sun_elevation, 0.16, 1.42);
-    let azim: f32 = 0.78;
+    let eff_elev: f32 = if weather == WEATHER_DUSK { min(sun_elevation, 0.16) } else { sun_elevation };
+    let elev = clamp(eff_elev, 0.12, 1.42);
+    // Front-3/4 oblique Frostbite sun azimuth: creates dramatic side-rim sculpting, puddle glints & god-rays!
+    let azim: f32 = if weather == WEATHER_DUSK { -1.85 } else { -1.58 };
     let sun = normalize(float3 { cos(elev) * cos(azim), sin(elev), cos(elev) * sin(azim) });
     let sun_eye = sun * float3 { 68.0, 68.0, 68.0 };
     let light_view = gfx::look_at(sun_eye, float3 { 0.0, 2.0, 0.0 }, up);
     let near_vp = gfx::mul(gfx::ortho(-22.0, 22.0, -22.0, 22.0, 1.0, 145.0), light_view);
-    let far_vp  = gfx::mul(gfx::ortho(-62.0, 62.0, -62.0, 62.0, 1.0, 170.0), light_view);
-    let scene = SceneUBO { view_proj: view_proj, light_near_vp: near_vp, light_far_vp: far_vp };
+    let far_vp  = gfx::mul(gfx::ortho(-68.0, 68.0, -68.0, 68.0, 1.0, 175.0), light_view);
+    let wind_str: f32 = if weather == WEATHER_STORM { 1.45 } else { 0.35 };
+    let scene = SceneUBO {
+        view_proj: view_proj,
+        light_near_vp: near_vp,
+        light_far_vp: far_vp,
+        env_time: float4 { time_sec, wind_str, weather, 0.0 },
+    };
 
     // Pass 1a: CSM Near Shadow Cascade (2048x2048, +-22m high detail)
     gfx::begin_pass(gfx::PassDesc { depth: r.csm_near });
@@ -1906,6 +2454,18 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
         gfx::bind_vertex_buffer(1, r.shard_inst_vb, 0);
         gfx::bind_index_buffer(r.shard_ib, 2);
         gfx::draw_indexed_instanced(r.shard_indices, shard_count);
+    }
+    if pine_count > 0 {
+        gfx::bind_vertex_buffer(0, r.pine_vb, 0);
+        gfx::bind_vertex_buffer(1, r.pine_inst_vb, 0);
+        gfx::bind_index_buffer(r.pine_ib, 2);
+        gfx::draw_indexed_instanced(r.pine_indices, pine_count);
+    }
+    if rock_count > 0 {
+        gfx::bind_vertex_buffer(0, r.rock_vb, 0);
+        gfx::bind_vertex_buffer(1, r.rock_inst_vb, 0);
+        gfx::bind_index_buffer(r.rock_ib, 2);
+        gfx::draw_indexed_instanced(r.rock_indices, rock_count);
     }
     gfx::bind(r.tshadow_near_p);
     gfx::bind_vertex_buffer(0, r.terrain_vb, 0);
@@ -1941,17 +2501,32 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
         gfx::bind_index_buffer(r.shard_ib, 2);
         gfx::draw_indexed_instanced(r.shard_indices, shard_count);
     }
+    if pine_count > 0 {
+        gfx::bind_vertex_buffer(0, r.pine_vb, 0);
+        gfx::bind_vertex_buffer(1, r.pine_inst_vb, 0);
+        gfx::bind_index_buffer(r.pine_ib, 2);
+        gfx::draw_indexed_instanced(r.pine_indices, pine_count);
+    }
+    if rock_count > 0 {
+        gfx::bind_vertex_buffer(0, r.rock_vb, 0);
+        gfx::bind_vertex_buffer(1, r.rock_inst_vb, 0);
+        gfx::bind_index_buffer(r.rock_ib, 2);
+        gfx::draw_indexed_instanced(r.rock_indices, rock_count);
+    }
     gfx::bind(r.tshadow_far_p);
     gfx::bind_vertex_buffer(0, r.terrain_vb, 0);
     gfx::bind_index_buffer(r.terrain_ib, 2);
     gfx::draw_indexed(r.terrain_indices);
     gfx::end_pass();
 
-    // Dynamic blast & muzzle flash point lights
+    // Dynamic blast & muzzle flash point lights + weather wetness
+    let fog_dens: f32 = if weather == WEATHER_STORM { 0.0052 } else if weather == WEATHER_DUSK { 0.0036 } else { 0.0024 };
+    let wet_val: f32 = if weather == WEATHER_STORM { 0.85 } else if weather == WEATHER_DUSK { 0.25 } else { 0.12 };
     var l_ubo = LightUBO {
         sun_dir: float4 { sun.x, sun.y, sun.z, debug_mode },
         eye_pos: float4 { eye.x, eye.y, eye.z, time_sec },
-        haze: float4 { 0.44, 0.52, 0.64, 0.0024 },
+        haze: float4 { 0.44, 0.52, 0.64, fog_dens },
+        weather_info: float4 { weather, wet_val, lightning, 0.0 },
         flash_pos: [float4 { 0.0, 0.0, 0.0, 1.0 }; 4],
         flash_color: [float4 { 0.0, 0.0, 0.0, 0.0 }; 4],
     };
@@ -1967,16 +2542,17 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
     let fwd = normalize(target - eye);
     let cam_r = normalize(cross(fwd, up));
     let cam_u = cross(cam_r, fwd);
+    let tan_hf = tan(fov * 0.5);
 
     // Pass 2: Physical Sky Dome + Volumetric Clouds + Distant Mountains + HDR PBR Scene
     gfx::begin_pass(r.hdr_color, r.hdr_depth, float4 { 0.0, 0.0, 0.0, 1.0 });
     gfx::bind(r.sky_pipe);
     gfx::uniforms(gfx::FRAGMENT, 0, SkyUBO {
-        cam_fwd:   float4 { fwd.x, fwd.y, fwd.z, tan(fov * 0.5) },
+        cam_fwd:   float4 { fwd.x, fwd.y, fwd.z, tan_hf },
         cam_right: float4 { cam_r.x, cam_r.y, cam_r.z, aspect },
         cam_up:    float4 { cam_u.x, cam_u.y, cam_u.z, time_sec },
         sun_dir:   float4 { sun.x, sun.y, sun.z, debug_mode },
-        eye_pos:   float4 { eye.x, eye.y, eye.z, 0.0 },
+        eye_pos:   float4 { eye.x, eye.y, eye.z, weather },
     });
     gfx::draw(3);
 
@@ -2008,6 +2584,24 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
         gfx::bind_vertex_buffer(1, r.shard_inst_vb, 0);
         gfx::bind_index_buffer(r.shard_ib, 2);
         gfx::draw_indexed_instanced(r.shard_indices, shard_count);
+    }
+    if pine_count > 0 {
+        gfx::bind_vertex_buffer(0, r.pine_vb, 0);
+        gfx::bind_vertex_buffer(1, r.pine_inst_vb, 0);
+        gfx::bind_index_buffer(r.pine_ib, 2);
+        gfx::draw_indexed_instanced(r.pine_indices, pine_count);
+    }
+    if grass_count > 0 {
+        gfx::bind_vertex_buffer(0, r.grass_vb, 0);
+        gfx::bind_vertex_buffer(1, r.grass_inst_vb, 0);
+        gfx::bind_index_buffer(r.grass_ib, 2);
+        gfx::draw_indexed_instanced(r.grass_indices, grass_count);
+    }
+    if rock_count > 0 {
+        gfx::bind_vertex_buffer(0, r.rock_vb, 0);
+        gfx::bind_vertex_buffer(1, r.rock_inst_vb, 0);
+        gfx::bind_index_buffer(r.rock_ib, 2);
+        gfx::draw_indexed_instanced(r.rock_indices, rock_count);
     }
     gfx::bind(if debug_mode == DEBUG_WIREFRAME { r.terrain_wire } else { r.terrain_pipe });
     gfx::bind_vertex_buffer(0, r.terrain_vb, 0);
@@ -2044,6 +2638,29 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
                 if r.add_parts.len < MAX_PART_INST { r.add_parts.push(inst); }
             } else {
                 if r.alpha_parts.len < MAX_PART_INST { r.alpha_parts.push(inst); }
+            }
+        }
+        // Subtle additive volumetric light-cone haze descending from the 4 corner floodlights in Dusk & Storm!
+        if weather == WEATHER_DUSK || weather == WEATHER_STORM {
+            let f_towers: float2[4] = [
+                float2 { -24.0, -22.0 }, float2 {  24.0, -22.0 },
+                float2 { -24.0,  22.0 }, float2 {  24.0,  22.0 },
+            ];
+            let base_a: f32 = if weather == WEATHER_DUSK { 0.14 } else { 0.07 };
+            for ft in f_towers {
+                let aim = normalize(float3 { -ft.x * 0.58, -15.2, -ft.y * 0.58 });
+                for k in 5 {
+                    let fk: f32 = k + 1;
+                    let d = fk * 2.2;
+                    let bp = float3 { ft.x, 15.0, ft.y } + aim * float3 { d, d, d };
+                    if r.add_parts.len < MAX_PART_INST {
+                        r.add_parts.push(PartInstance {
+                            pos_size: float4 { bp.x, bp.y, bp.z, 1.3 + fk * 0.85 },
+                            color: float4 { 1.0, 0.86, 0.62, base_a * (1.0 - fk * 0.14) },
+                            extra: float4 { 5.0, 0.0, 0.0, time_sec },
+                        });
+                    }
+                }
             }
         }
         r.part_upload.clear();
@@ -2122,15 +2739,32 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
     gfx::draw(3);
     gfx::end_pass();
 
-    // Pass 5: Bilateral SSAO + Anamorphic Bloom + Frostbite Filmic ACES Grading -> Screen
+    // Pass 5: FXAA + CAS Sharpening + Volumetric Sun God-Rays + SSAO + ACES Grading -> Screen
+    let sun_dot = dot(sun, fwd);
+    var sun_u: f32 = 0.5;
+    var sun_v: f32 = 0.5;
+    var sun_front: f32 = 0.0;
+    if sun_dot > 0.08 {
+        let ndc_x = dot(sun, cam_r) / (sun_dot * aspect * tan_hf);
+        let ndc_y = dot(sun, cam_u) / (sun_dot * tan_hf);
+        sun_u = ndc_x * 0.5 + 0.5;
+        sun_v = 0.5 - ndc_y * 0.5;
+        sun_front = clamp((sun_dot - 0.08) * 1.4, 0.0, 1.0);
+    }
+    let shaft_str: f32 = if weather == WEATHER_STORM { 0.0 } else if weather == WEATHER_DUSK { 0.65 } else { 0.48 };
+    let exp_val: f32 = if weather == WEATHER_STORM { 1.18 } else if weather == WEATHER_DUSK { 0.92 } else { 1.06 };
+    let bloom_str: f32 = if debug_mode == DEBUG_PBR { 0.48 } else { 0.0 };
+
     gfx::begin_screen(float4 { 0.0, 0.0, 0.0, 1.0 });
     gfx::bind(r.tonemap_pipe);
     gfx::bind_texture(gfx::FRAGMENT, 0, r.hdr_color, r.linear_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 1, r.bloom_a, r.linear_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 2, r.ssao_tex, r.linear_clamp);
-    let bloom_str: f32 = if debug_mode == DEBUG_PBR { 0.58 } else { 0.0 };
+    gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth, r.nearest_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, PostUBO {
-        params: float4 { 1.08, bloom_str, pool.exposure_flash, debug_mode },
+        params:      float4 { exp_val, bloom_str, pool.exposure_flash + lightning * 0.55, debug_mode },
+        screen_info: float4 { 1.0 / sz.x, 1.0 / sz.y, weather, time_sec },
+        sun_screen:  float4 { sun_u, sun_v, sun_front, shaft_str },
     });
     gfx::draw(3);
     gfx::end_pass();

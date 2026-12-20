@@ -15,7 +15,8 @@ let SFX_SNAP:      i64 = 2;
 let SFX_RUBBLE:    i64 = 3;
 let SFX_C4_PLANT:  i64 = 4;
 let SFX_AMBIENCE:  i64 = 5;
-let SFX_COUNT:     i64 = 6;
+let SFX_RPG_FIRE:  i64 = 6;
+let SFX_COUNT:     i64 = 7;
 let MAX_SLOTS:     i64 = 32;
 
 struct ActiveVoice {
@@ -24,7 +25,7 @@ struct ActiveVoice {
 }
 
 struct Mixer {
-    sounds:     audio::Sound[6]   = [audio::Sound { 0 }; 6],
+    sounds:     audio::Sound[7]   = [audio::Sound { 0 }; 7],
     slots:      ActiveVoice[32]   = [ActiveVoice { .. }; 32],
     hdr:        audio_hdr::Engine = audio_hdr::Engine { .. },
     amb_slot:   i64               = -1,
@@ -136,6 +137,29 @@ fn synth_ambience(m: Mixer&) -> audio::Sound {
     return audio::create_sound(buf, RATE, 1);
 }
 
+fn synth_rpg_fire(m: Mixer&) -> audio::Sound {
+    let n = RATE * 52 / 100; // 0.52s RPG tube ignition thump + supersonic rocket motor whoosh
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    var lp: f32 = 0.0;
+    var bp: f32 = 0.0;
+    for i in n {
+        let t = i as f32 / RATE;
+        let pop = sin(6.2831853 * (140.0 * exp(-t * 14.0) + 42.0) * t) * exp(-t * 16.0) * 0.85;
+        let n_raw = white_noise(m);
+        lp = lp + (n_raw - lp) * (0.28 * exp(-t * 3.0) + 0.06);
+        bp = bp + (lp - bp) * 0.14;
+        let whoosh = (lp - bp * 0.5) * smoothstep_env(t, 0.015, 0.08) * exp(-t * 4.2) * 1.35;
+        buf[i] = clamp((pop + whoosh) * 0.82, -1.0, 1.0);
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
+fn smoothstep_env(t: f32, e0: f32, e1: f32) -> f32 {
+    let x = clamp((t - e0) / max(0.001, e1 - e0), 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
+}
+
 fn init(m: Mixer&, offline: bool = false) -> bool {
     if m.opened { return true; }
     let ok = if offline { audio::open_offline(RATE) } else { audio::open(RATE) };
@@ -148,6 +172,7 @@ fn init(m: Mixer&, offline: bool = false) -> bool {
     m.sounds[SFX_RUBBLE]    = synth_rubble(m);
     m.sounds[SFX_C4_PLANT]  = synth_c4_plant(m);
     m.sounds[SFX_AMBIENCE]  = synth_ambience(m);
+    m.sounds[SFX_RPG_FIRE]  = synth_rpg_fire(m);
 
     // Start low-level battlefield wind bed (56 dB) to demonstrate HDR ducking.
     let v = audio::play(m.sounds[SFX_AMBIENCE], 0.15, 0.0, 1.0, true);

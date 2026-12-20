@@ -549,20 +549,24 @@ fn detonate(pw: World3D&, ds: destruction::State&, center: float3, power: f32, r
             let _ = destruction::apply_damage(ds, i, dmg, 0.08 + dist * 0.02);
         }
     }
-    // Spawn 4 irregular pre-fractured convex-hull chunks radiating from blast core.
-    let dirs: float3[4] = [
-        float3 {  0.7, 0.9,  0.5 }, float3 { -0.7, 0.85,  0.6 },
-        float3 {  0.6, 0.95, -0.7 }, float3 { -0.6, 0.8, -0.6 },
+    // Spawn 6 irregular pre-fractured concrete rubble chunks that settle into a grounded collapse pile.
+    let dirs: float3[6] = [
+        float3 {  0.75, 0.85,  0.55 }, float3 { -0.75, 0.80,  0.60 },
+        float3 {  0.65, 0.90, -0.70 }, float3 { -0.65, 0.75, -0.60 },
+        float3 {  0.25, 0.65,  0.90 }, float3 { -0.35, 0.70, -0.85 },
     ];
-    for k in 4 {
-        spawn_hull_shard(pw, center + dirs[k] * float3 { 0.5, 0.5, 0.5 },
-                         dirs[k] * float3 { 11.0, 12.0, 11.0 }, 0.72, [132, 128, 122, 255]);
+    for k in 6 {
+        let sc: f32 = 0.52 + (k % 3) * 0.18;
+        spawn_hull_shard(pw, center + dirs[k] * float3 { 0.65, 0.55, 0.65 },
+                         dirs[k] * float3 { 5.8, 6.8, 5.8 }, sc, [132, 128, 122, 255]);
     }
+    // Realistic heavy-masonry blast impulse: shatters & collapses structure into a grounded rubble mound
+    // instead of flinging multi-ton floor slabs offscreen!
     physics::explode(pw.world, physics::ExplosionDef {
         position: center,
         radius: r,
         falloff: r * 0.55,
-        impulse_per_area: power * 0.34,
+        impulse_per_area: power * 0.115,
     });
     pw.blasts.push(BlastEvent { point: center, power: power });
 }

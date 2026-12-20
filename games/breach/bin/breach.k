@@ -78,8 +78,10 @@ fn apply_remote_event(ev: net_sync::Event, dest: destruction::State&, tf: terrai
 fn main() {
     var smoke = false;
     var force_viewmodel = false;
+    var init_weather: i32 = render3d::WEATHER_GOLDEN;
     var smoke_frames: i64 = 100;
     var before_path: u8[>..] = [];
+    var mid_path:    u8[>..] = [];
     var after_path:  u8[>..] = [];
     var connect_host: u8[>..] = [];
     var connect_port: i32 = 18766;
@@ -107,8 +109,15 @@ fn main() {
                 if ok && id > 0 { client_id = id; }
                 a += 2; continue;
             }
+            if argv[a] == "--weather" {
+                if argv[a + 1] == "storm" { init_weather = render3d::WEATHER_STORM; }
+                else if argv[a + 1] == "dusk" { init_weather = render3d::WEATHER_DUSK; }
+                else { init_weather = render3d::WEATHER_GOLDEN; }
+                a += 2; continue;
+            }
             if argv[a] == "--before" { before_path.clear(); before_path.append(argv[a + 1]); a += 2; continue; }
-            if argv[a] == "--after"  { after_path.clear(); after_path.append(argv[a + 1]); a += 2; continue; }
+            if argv[a] == "--mid"    { mid_path.clear();    mid_path.append(argv[a + 1]);    a += 2; continue; }
+            if argv[a] == "--after"  { after_path.clear();  after_path.append(argv[a + 1]);  a += 2; continue; }
         }
         a += 1;
     }
@@ -137,6 +146,8 @@ fn main() {
     var boxes: render3d::BoxInstance[>..] = [];
     var bp = scenarios::Blueprint { .. };
     var ui_state = hud::State { .. };
+    ui_state.weather = init_weather;
+    if init_weather == render3d::WEATHER_DUSK { ui_state.sun_elev = 0.16; }
     var sync = sync_client::Client { .. };
     var remote_evs: net_sync::Event[>..] = [];
     var local_rpg_pending: i64 = 0;
@@ -201,6 +212,13 @@ fn main() {
                 if gfx::key_pressed("T") {
                     ui_state.time_scale = if ui_state.time_scale > 0.5 { 0.2 } else { 1.0 };
                 }
+                if gfx::key_pressed("L") {
+                    ui_state.weather = (ui_state.weather + 1) % 3;
+                    ui_state.sun_elev = if ui_state.weather == render3d::WEATHER_DUSK { 0.16 }
+                                        else if ui_state.weather == render3d::WEATHER_STORM { 0.55 }
+                                        else { 0.42 };
+                    hud::toast(ui_state, str("Atmosphere: ", hud::weather_label(ui_state.weather)));
+                }
                 if gfx::key_pressed("R") {
                     if !sync.connected || sync.seat == 1 {
                         if sync.connected { let _ = sync_client::request_reset(sync, ui_state.scenario); }
@@ -229,6 +247,7 @@ fn main() {
                 cam_pitch = clamp(cam_pitch - d.y * 0.0032, -1.35, 1.35);
             }
             let fwd, right = camera_basis(cam_yaw, cam_pitch);
+            var wish_strafe: f32 = 0.0;
             if ui_state.control_mode == hud::MODE_VEHICLE && phys.vehicle.active {
                 var th: f32 = 0.0;
                 var st: f32 = 0.0;
@@ -247,8 +266,8 @@ fn main() {
                 var wish = float3 { 0.0, 0.0, 0.0 };
                 if gfx::key_down("W") { wish = wish + h_fwd * float3 { move_spd, move_spd, move_spd }; }
                 if gfx::key_down("S") { wish = wish - h_fwd * float3 { move_spd, move_spd, move_spd }; }
-                if gfx::key_down("D") { wish = wish + right * float3 { move_spd, move_spd, move_spd }; }
-                if gfx::key_down("A") { wish = wish - right * float3 { move_spd, move_spd, move_spd }; }
+                if gfx::key_down("D") { wish = wish + right * float3 { move_spd, move_spd, move_spd }; wish_strafe = -1.0; }
+                if gfx::key_down("A") { wish = wish - right * float3 { move_spd, move_spd, move_spd }; wish_strafe =  1.0; }
                 if length(wish) > 0.001 { cfg.walk_bob += raw_dt * 11.0; }
                 physics3d::step_character(phys, tf, cam_pos, wish, char_vel_y,
                                           gfx::key_pressed("Space") && !ui_busy, raw_dt);
@@ -258,27 +277,28 @@ fn main() {
                 var moved = false;
                 if gfx::key_down("W") { cam_pos = cam_pos + fwd * float3 { move_spd, move_spd, move_spd }; moved = true; }
                 if gfx::key_down("S") { cam_pos = cam_pos - fwd * float3 { move_spd, move_spd, move_spd }; moved = true; }
-                if gfx::key_down("D") { cam_pos = cam_pos + right * float3 { move_spd, move_spd, move_spd }; moved = true; }
-                if gfx::key_down("A") { cam_pos = cam_pos - right * float3 { move_spd, move_spd, move_spd }; moved = true; }
+                if gfx::key_down("D") { cam_pos = cam_pos + right * float3 { move_spd, move_spd, move_spd }; moved = true; wish_strafe = -1.0; }
+                if gfx::key_down("A") { cam_pos = cam_pos - right * float3 { move_spd, move_spd, move_spd }; moved = true; wish_strafe =  1.0; }
                 if gfx::key_down("E") { cam_pos.y += move_spd; }
                 if gfx::key_down("Q") { cam_pos.y = max(1.1, cam_pos.y - move_spd); }
                 if moved { cfg.walk_bob += raw_dt * 6.5; }
                 cam_pos.y = max(terrain::sample_height(tf, cam_pos.x, cam_pos.z) + 1.0, cam_pos.y);
             }
+            cfg.strafe_tilt = cfg.strafe_tilt + (wish_strafe - cfg.strafe_tilt) * clamp(raw_dt * 10.0, 0.0, 1.0);
         }
 
         let fwd, right = camera_basis(cam_yaw, cam_pitch);
 
-        // Smoke test script: drive vehicle briefly & fire 2 RPGs into watchtower base + ground
+        // Smoke test script: drive vehicle briefly & fire 2 calibrated RPGs so watchtower collapses into a smoking rubble pile
         if smoke {
             physics3d::drive_vehicle(phys, 0.85, 0.0, false);
             if frame_idx == 15 {
                 let aim = normalize(float3 { 3.2, 1.2, 3.2 } - cam_pos);
-                physics3d::spawn_rpg(phys, cam_pos, aim, 165.0);
+                physics3d::spawn_rpg(phys, cam_pos, aim, 120.0);
             }
             if frame_idx == 28 {
                 let aim = normalize(float3 { -3.2, 1.2, 3.2 } - cam_pos);
-                physics3d::spawn_rpg(phys, cam_pos, aim, 165.0);
+                physics3d::spawn_rpg(phys, cam_pos, aim, 120.0);
             }
         } else if !ui_busy && gfx::mouse_pressed(gfx::MOUSE_LEFT) {
             if ui_state.editor_mode {
@@ -315,6 +335,7 @@ fn main() {
                 let hit, pt, nrm = physics3d::fire_rifle(phys, dest, cam_pos, fwd);
                 if hit {
                     particles::emit_chip(vfx, pt, nrm);
+                    ui_state.hit_timer = 0.16;
                     if sync.connected {
                         let _ = sync_client::submit_event(sync, net_sync::EVT_RIFLE,
                                                           to_mm(pt.x), to_mm(pt.y), to_mm(pt.z), 1);
@@ -322,7 +343,7 @@ fn main() {
                 }
             } else if ui_state.weapon == scenarios::WEAPON_RPG {
                 cfg.recoil = 1.0;
-                audio_mix::trigger(mix, audio_mix::SFX_RIFLE, cam_pos, 98.0, 3.0, 0.65, false);
+                audio_mix::trigger(mix, audio_mix::SFX_RPG_FIRE, cam_pos, 102.0, 3.0, 0.96, false);
                 particles::add_flash(vfx, cam_pos + fwd * float3 { 1.2, 1.2, 1.2 },
                                      float3 { 1.0, 0.58, 0.18 }, 32.0, 7.5, 0.12);
                 physics3d::spawn_rpg(phys, cam_pos, fwd, ui_state.blast_power);
@@ -353,13 +374,27 @@ fn main() {
 
         cfg.time_scale = ui_state.time_scale;
         cfg.sun_elev = ui_state.sun_elev;
+        cfg.weather = ui_state.weather;
         cfg.debug_mode = ui_state.debug_mode;
         cfg.show_viewmodel = (force_viewmodel || !smoke) && !ui_state.editor_mode && ui_state.control_mode != hud::MODE_VEHICLE;
         cfg.weapon_id = ui_state.weapon;
         cfg.c4_armed = phys.c4s.len;
         mix.muted = ui_state.muted;
         let prev_proj = phys.projectiles.len;
+        let prev_broken = dest.broken_welds;
+        let prev_dets = dest.detonations;
         engine3d::step(cfg, dest, tf, phys, vfx, gfx3d, mix, raw_dt, cam_pos, right);
+        if !smoke {
+            let new_broken = dest.broken_welds - prev_broken;
+            let new_dets = dest.detonations - prev_dets;
+            if new_dets > 0 {
+                hud::push_score(ui_state, new_dets * 150, "CHAIN DETONATION");
+            } else if new_broken >= 12 {
+                hud::push_score(ui_state, new_broken * 10, "STRUCTURAL COLLAPSE");
+            } else if new_broken > 0 {
+                hud::push_score(ui_state, new_broken * 10, "STRUCTURAL BREACH");
+            }
+        }
         if sync.connected && local_rpg_pending > 0 && phys.projectiles.len < prev_proj {
             var sent: i64 = 0;
             for bl in phys.blasts {
@@ -424,6 +459,8 @@ fn main() {
                 aim_hit: aim_hit,
                 aim_dist: aim_dist,
                 aim_hp_pct: aim_hp,
+                cam_yaw: cam_yaw,
+                recoil: cfg.recoil,
                 net_connected: sync.connected,
                 net_seat: sync.seat,
                 net_epoch: sync.epoch,
@@ -482,6 +519,9 @@ fn main() {
         if smoke && frame_idx == 10 {
             if before_path.len > 0 { assert(gfx::screenshot(before_path)); }
             before_sample = gfx::read_pixels(gfx::screen());
+        }
+        if smoke && frame_idx == 58 && mid_path.len > 0 {
+            assert(gfx::screenshot(mid_path));
         }
         frame_idx += 1;
         if smoke && frame_idx >= smoke_frames {

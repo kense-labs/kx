@@ -99,69 +99,87 @@ fn add_trauma(p: Pool&, amount: f32) {
 
 fn emit_explosion(p: Pool&, origin: float3, power: f32) {
     let scale = clamp(power / 100.0, 0.4, 2.5);
-    add_flash(p, origin + float3 { 0.0, 0.6, 0.0 }, float3 { 1.0, 0.52, 0.16 },
-              18.0 * scale, 16.0 * scale, 0.42);
+    // Punchy warm-orange Frostbite dynamic point light illuminating surrounding walls & wet ground
+    add_flash(p, origin + float3 { 0.0, 1.4, 0.0 }, float3 { 1.0, 0.48, 0.14 },
+              38.0 * scale, 24.0 * scale, 0.68);
     add_trauma(p, 0.55 * scale);
-    p.exposure_flash = min(1.0, p.exposure_flash + 0.35 * scale);
+    p.exposure_flash = min(0.75, p.exposure_flash + 0.28 * scale);
 
-    // Core incandescent fireball (HDR > 1.0 triggers bloom + anamorphic glow)
-    for i in 22 {
+    // Multi-layered turbulent incandescent fireball core (shorter intense flash, organic clustered lobes)
+    for i in 24 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.85 + 0.15;
-        let spd = randf(p, 1.4, 7.2) * scale;
+        dir.y = abs(dir.y) * 0.78 + 0.14;
+        let spd = randf(p, 1.0, 5.4) * scale;
         spawn(p, Particle {
-            pos: origin + dir * float3 { 0.35, 0.35, 0.35 },
+            pos: origin + dir * float3 { 0.55, 0.45, 0.55 },
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.75, 1.65) * scale,
-            grow: 2.6 * scale,
+            size: randf(p, 1.05, 2.15) * scale,
+            grow: 2.1 * scale,
             age: 0.0,
-            life: randf(p, 0.24, 0.56),
-            color: float4 { 4.2, randf(p, 1.4, 2.5), 0.42, 0.96 },
+            life: randf(p, 0.22, 0.52),
+            color: float4 { 4.4, randf(p, 1.3, 2.3), 0.36, 0.94 },
             kind: KIND_FIRE,
         });
     }
-    // Expanding ground shockwave pressure & dust ring
+    // Soft dusty expanding ground-hug pressure wave (no crisp wireframe ring!)
     spawn(p, Particle {
-        pos: float3 { origin.x, max(0.18, min(origin.y, 1.2)), origin.z },
-        vel: float3 { 0.0, 0.2, 0.0 },
-        size: 1.0 * scale,
-        grow: 18.0 * scale,
+        pos: float3 { origin.x, max(0.16, min(origin.y, 0.85)), origin.z },
+        vel: float3 { 0.0, 0.18, 0.0 },
+        size: 1.4 * scale,
+        grow: 14.5 * scale,
         age: 0.0,
-        life: 0.42,
-        color: float4 { 0.72, 0.62, 0.50, 0.55 },
+        life: 0.55,
+        color: float4 { 0.42, 0.37, 0.31, 0.34 },
         kind: KIND_RING,
     });
-    // Hot flying sparks
-    for i in 36 {
+    // Sparse realistic hot embers (avoid confetti spam!)
+    for i in 12 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.9 + 0.15;
-        let spd = randf(p, 7.5, 20.0) * scale;
+        dir.y = abs(dir.y) * 0.85 + 0.15;
+        let spd = randf(p, 5.5, 14.0) * scale;
         spawn(p, Particle {
             pos: origin,
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.09, 0.19),
-            grow: -0.05,
+            size: randf(p, 0.06, 0.13),
+            grow: -0.04,
             age: 0.0,
-            life: randf(p, 0.38, 0.95),
-            color: float4 { 5.0, 2.6, 0.7, 1.0 },
+            life: randf(p, 0.28, 0.65),
+            color: float4 { 4.8, 2.1, 0.5, 0.95 },
             kind: KIND_SPARK,
         });
     }
-    // Billowing volumetric dark-charcoal & warm-underlit smoke column
-    for i in 26 {
+    // Dense opaque billowing dark-charcoal volcanic smoke column + underlit blast soot
+    for i in 38 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.85 + 0.32;
-        let spd = randf(p, 1.2, 4.8) * scale;
-        let shade = randf(p, 0.10, 0.22);
+        dir.y = abs(dir.y) * 0.95 + 0.25;
+        let spd = randf(p, 0.8, 3.8) * scale;
+        let shade = randf(p, 0.07, 0.18);
         spawn(p, Particle {
-            pos: origin + dir * float3 { 0.45, 0.55, 0.45 },
+            pos: origin + dir * float3 { 0.75, 0.65, 0.75 },
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.90, 1.65) * scale,
-            grow: randf(p, 1.15, 1.95) * scale,
+            size: randf(p, 1.25, 2.45) * scale,
+            grow: randf(p, 1.05, 1.85) * scale,
             age: 0.0,
-            life: randf(p, 1.3, 2.8),
-            color: float4 { shade, shade * 0.94, shade * 0.88, 0.68 },
+            life: randf(p, 2.0, 3.8),
+            color: float4 { shade, shade * 0.94, shade * 0.88, 0.88 },
             kind: KIND_SMOKE,
+        });
+    }
+    // Ground-hugging concrete dust cloud expanding across the rubble base
+    for i in 18 {
+        var dir = rand_dir(p);
+        dir.y = abs(dir.y) * 0.25 + 0.05;
+        let spd = randf(p, 2.2, 6.2) * scale;
+        let shade = randf(p, 0.34, 0.48);
+        spawn(p, Particle {
+            pos: float3 { origin.x + dir.x * 1.1, max(0.35, origin.y * 0.5), origin.z + dir.z * 1.1 },
+            vel: dir * float3 { spd, spd * 0.45, spd },
+            size: randf(p, 1.1, 2.0) * scale,
+            grow: randf(p, 1.2, 2.0) * scale,
+            age: 0.0,
+            life: randf(p, 1.4, 2.8),
+            color: float4 { shade, shade * 0.92, shade * 0.82, 0.62 },
+            kind: KIND_DUST,
         });
     }
 }

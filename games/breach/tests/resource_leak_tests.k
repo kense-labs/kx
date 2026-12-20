@@ -28,7 +28,7 @@ fn test_gpu_and_ui_zero_leak() {
     render3d::init(gfx3d);
     hud::init(ui_state);
     let baseline = render3d::live_handles(gfx3d);
-    assert(baseline == 49);
+    assert(baseline == 58);
     assert(hud::live_handles(ui_state) == 1);
 
     // Repeated viewport resizes must release old RTs and keep live GPU handle count constant.
@@ -54,7 +54,7 @@ fn test_gpu_and_ui_zero_leak() {
     render3d::shutdown(gfx3d);
     assert(render3d::live_handles(gfx3d) == 0);
     assert(hud::live_handles(ui_state) == 0);
-    print("ok GPU (49->0 handles across 4 resizes + double-init) & UI zero-leak");
+    print("ok GPU (", baseline, "->0 handles across 4 resizes + double-init) & UI zero-leak");
 }
 
 fn test_physics_and_audio_zero_leak() {
@@ -108,9 +108,10 @@ fn test_physics_and_audio_zero_leak() {
     assert(phys.shards.len == 0 && phys.c4s.len == 0 && phys.projectiles.len == 0);
 
     // Audio double-init/close & voice saturation test.
+    let expected_audio = audio_mix::SFX_COUNT + 1;
     for round in 3 {
         assert(audio_mix::init(mix, true));
-        assert(audio_mix::live_handles(mix) == 7);
+        assert(audio_mix::live_handles(mix) == expected_audio);
         for s in 60 {
             audio_mix::trigger(mix, audio_mix::SFX_RIFLE, float3 { 0.0, 1.0, 0.0 }, 96.0, 2.0);
         }
@@ -119,7 +120,7 @@ fn test_physics_and_audio_zero_leak() {
         audio_mix::close(mix);
         assert(audio_mix::live_handles(mix) == 0);
     }
-    print("ok Box3D (10 resets, 4->0 handles, hard caps) & Audio (7->0 handles) zero-leak");
+    print("ok Box3D (10 resets, 4->0 handles, hard caps) & Audio (", expected_audio, "->0 handles) zero-leak");
 }
 
 fn free_port() -> i32 {

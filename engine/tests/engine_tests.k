@@ -271,7 +271,7 @@ fn frost_domain() {
     particles::emit_explosion(pp, float3 { 0.0, 2.0, 0.0 }, 100.0);
     assert(pp.items.len > 50 && pp.trauma > 0.4);
     assert(particles::light_intensity(pp.lights[0]) > 10.0);
-    particles::step(pp, 0.5);
+    particles::step(pp, 0.8);
     assert(particles::light_intensity(pp.lights[0]) == 0.0);
 
     // HDR Audio: close blast raises ceiling and ducks quiet ambience, then recovers.
