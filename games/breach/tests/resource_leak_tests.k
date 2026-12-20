@@ -12,6 +12,7 @@ import engine.domain.destruction;
 import engine.domain.particles;
 import engine.domain.terrain;
 import engine.infrastructure.transport;
+import engine.infrastructure.udp_transport;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.application.audio_mix;
@@ -28,7 +29,7 @@ fn test_gpu_and_ui_zero_leak() {
     render3d::init(gfx3d);
     hud::init(ui_state);
     let baseline = render3d::live_handles(gfx3d);
-    assert(baseline == 58);
+    assert(baseline == 69);
     assert(hud::live_handles(ui_state) == 1);
 
     // Repeated viewport resizes must release old RTs and keep live GPU handle count constant.
@@ -166,7 +167,15 @@ fn test_subprocess_anti_zombie(server_bin: const u8[:], krun_bin: const u8[:], k
     transport::stop_child(ch, 500);
     transport::stop_child(ch, 500); // idempotent
     assert(!ch.active && ch.pid < 0 && !transport::child_alive(ch));
-    print("ok anti-zombie transport (5 KRun runs + timeout kill-reap + double-start reap)");
+    // Non-blocking UDP socket lifecycle zero-leak check.
+    var sock = udp_transport::Socket { .. };
+    assert(udp_transport::open(sock, "127.0.0.1", 0));
+    assert(udp_transport::live_handles(sock) == 1 && sock.port > 0);
+    udp_transport::close(sock);
+    udp_transport::close(sock);
+    assert(udp_transport::live_handles(sock) == 0);
+
+    print("ok anti-zombie transport (5 KRun runs + timeout kill-reap + double-start reap + UDP 1->0)");
 }
 
 fn main() {

@@ -44,5 +44,6 @@ leak-test: build/resource_leak_tests build/breach build/breach_server $(OUT)/bre
 
 breach-test: build/breach build/breach_server $(OUT)/breach_kernel leak-test
 	$(K) run $(BREACH)/tests/breach_tests.k $(KFLAGS)
+	$(K) run $(BREACH)/tests/udp_sync_e2e_tests.k $(KFLAGS)
 	$(K) run $(BREACH)/tests/sync_e2e_tests.k $(KFLAGS) -- "$(abspath build/breach_server)" "$(KRUN)" "$(abspath $(OUT)/breach_kernel)"
 	./build/breach --smoke --frames 100 --before build/breach_before.png --after build/breach_after.png

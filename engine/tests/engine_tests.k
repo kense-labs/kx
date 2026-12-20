@@ -16,6 +16,13 @@ import engine.domain.terrain;
 import engine.domain.mesh_obj;
 import engine.domain.net_sync;
 import engine.domain.lifecycle;
+import engine.domain.gltf;
+import engine.domain.skeleton;
+import engine.domain.materials;
+import engine.domain.fracture;
+import engine.domain.net_udp;
+import engine.domain.world_stream;
+import engine.domain.profiler;
 import vec;
 
 fn systems(key: i64, w: ecs::World&, r: ecs::World&) {
@@ -359,7 +366,93 @@ fn frost_domain() {
     lifecycle::reset(led);
     assert(lifecycle::is_clean(led));
 
-    print("ok destruction, particles, HDR audio, terrain, OBJ, net_sync and lifecycle domain");
+    // glTF 2.0 bounds-checked parser + embedded base64 buffer unpacking.
+    var gp: i64 = 0;
+    let gv, gok = gltf::parse_u32_token("  429", gp, 1000);
+    assert(gok && gv == 429 && gp == 5);
+    var gp_bad: i64 = 0;
+    let _, gbad = gltf::parse_u32_token("999999999999", gp_bad, 100000);
+    assert(!gbad);
+    let sample_gltf = "{\"asset\":{\"version\":\"2.0\"},\"meshes\":[{}],\"accessors\":[{},{}],\"skins\":[{}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.4,0.2,1.0],\"roughnessFactor\":0.5,\"metallicFactor\":0.25}}],\"nodes\":[{\"translation\":[1.0,2.0,3.0]},{\"translation\":[0.0,1.0,0.0]}],\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,AAAAAAAA6AMAAAAAAADoAwAAAAABAAIA\"}],\"kxVertexCount\":3,\"kxIndexCount\":3}";
+    var asset = gltf::Asset { .. };
+    assert(gltf::parse_gltf(sample_gltf, asset));
+    assert(asset.valid && asset.version_major == 2 && asset.mesh_count == 1 && asset.skin_count == 1);
+    assert(asset.materials.len == 1 && asset.materials[0].roughness > 0.49 && asset.materials[0].roughness < 0.51);
+    assert(asset.nodes.len == 2 && asset.positions.len == 3 && asset.indices.len == 3);
+
+    // Skeletal hierarchy FK + 2-bone analytical IK solver.
+    var rig = skeleton::Rig { .. };
+    let b0 = skeleton::add_bone(rig, -1, float3 { 0.0, 0.0, 0.0 });
+    let b1 = skeleton::add_bone(rig, b0, float3 { 0.0, 0.0, 0.3 });
+    let b2 = skeleton::add_bone(rig, b1, float3 { 0.0, 0.0, 0.3 });
+    assert(b0 == 0 && b1 == 1 && b2 == 2);
+    skeleton::eval_pose(rig, skeleton::mat4_identity());
+    assert(abs(rig.world_mats[2].c3.z - 0.6) < 0.01);
+    let elb, wri = skeleton::solve_two_bone_ik(
+        float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.45 }, float3 { 0.0, -1.0, 0.2 }, 0.30, 0.30);
+    assert(abs(length(elb) - 0.30) < 0.01 && abs(length(wri - elb) - 0.30) < 0.01);
+    assert(abs(wri.z - 0.45) < 0.01 && elb.y < -0.05);
+
+    // Data-driven PBR material registry + hot-reload `.kmat` roundtrip.
+    var mlib = materials::Library { .. };
+    materials::init_defaults(mlib);
+    var kmat_txt: u8[>..] = [];
+    materials::serialize_kmat(mlib, kmat_txt);
+    assert(kmat_txt.len > 64);
+    assert(materials::parse_kmat("M 1 0.9 0.8 0.7 0.42 0.10 0.09 0.0\n", mlib) == 1);
+    assert(mlib.version == 2 && abs(mlib.entries[1].albedo_rough.w - 0.42) < 0.01);
+
+    // Deterministic 3D Voronoi structural fracture with strict mass conservation.
+    var vshards: fracture::CellShard[>..] = [];
+    fracture::subdivide_block(float3 { 0.0, 2.0, 0.0 }, float3 { 0.85, 0.68, 0.40 },
+                              float3 { 0.0, 0.5, 2.0 }, 8.0, 1337, vshards);
+    assert(vshards.len == 8);
+    var msum: f32 = 0.0;
+    for vs in vshards { msum += vs.mass_frac; }
+    assert(abs(msum - 1.0) < 0.001);
+
+    // Binary UDP packet codec + Client-Side Prediction & Server Reconciliation.
+    var pred = net_udp::Predictor { .. };
+    var srv_st = net_udp::EntityState { .. };
+    let c1 = net_udp::predict_input(pred, 4000, 0, 1);
+    let c2 = net_udp::predict_input(pred, 4000, 2000, 0);
+    let c3 = net_udp::predict_input(pred, 0, 2000, 0);
+    assert(pred.pending.len == 3 && c3.seq == 3);
+    var pkt: u8[>..] = [];
+    net_udp::encode_input(1, 0, 0, c1, pkt);
+    var dh = net_udp::Header { .. };
+    var dcmd = net_udp::InputCmd { .. };
+    assert(net_udp::decode_input(pkt, dh, dcmd) && dcmd.seq == 1 && dcmd.move_x == 4000);
+    let _, bad_hdr = net_udp::decode_header("short");
+    assert(!bad_hdr);
+    // Server processes c1 and c2, sends authoritative snapshot with ack_seq=2; client reconciles c3!
+    net_udp::step_entity(srv_st, c1);
+    net_udp::step_entity(srv_st, c2);
+    srv_st.ack_seq = 2;
+    assert(net_udp::reconcile(pred, srv_st));
+    assert(pred.pending.len == 1 && pred.pending[0].seq == 3);
+    net_udp::step_entity(srv_st, c3);
+    srv_st.ack_seq = 3;
+    assert(pred.state.pos_x_mm == srv_st.pos_x_mm && pred.state.pos_z_mm == srv_st.pos_z_mm);
+    assert(pred.state.digest == srv_st.digest);
+
+    // World Partition cell streamer (hysteresis + floating-origin rebasing).
+    var ws = world_stream::Streamer { .. };
+    world_stream::update(ws, world_stream::WorldPos64 { x: 10.0, y: 0.0, z: 10.0 });
+    assert(ws.resident.len == 25 && ws.rebases == 0);
+    world_stream::update(ws, world_stream::WorldPos64 { x: 1200.0, y: 0.0, z: -800.0 });
+    assert(ws.rebases == 1 && ws.resident.len == 25 && ws.to_unload.len == 25);
+    let local_p = world_stream::to_local_f32(ws, world_stream::WorldPos64 { x: 1205.0, y: 2.0, z: -796.0 });
+    assert(abs(local_p.x) < 64.0 && abs(local_p.z) < 64.0);
+
+    // Rolling pass profiler.
+    var prof = profiler::Tracker { .. };
+    profiler::record(prof, profiler::FrameSample { total_ms: 8.0, phys_ms: 1.5, render_ms: 4.5, draw_calls: 12, lights: 8, decals: 16, .. });
+    profiler::record(prof, profiler::FrameSample { total_ms: 12.0, phys_ms: 2.5, render_ms: 6.5, draw_calls: 14, lights: 10, decals: 18, .. });
+    let ps = profiler::summarize(prof);
+    assert(abs(ps.avg_ms - 10.0) < 0.01 && abs(ps.max_ms - 12.0) < 0.01 && ps.lights == 10);
+
+    print("ok destruction, particles, HDR audio, terrain, OBJ, glTF, skeleton/IK, materials, Voronoi, net_udp, world_stream, profiler & lifecycle");
 }
 
 fn main() {

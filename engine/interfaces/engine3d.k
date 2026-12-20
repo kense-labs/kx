@@ -12,23 +12,29 @@ import physics;
 import engine.domain.destruction;
 import engine.domain.particles;
 import engine.domain.terrain;
+import engine.domain.skeleton;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.application.audio_mix;
 
 struct Config {
-    time_sec:       f32  = 0.0,
-    time_scale:     f32  = 1.0,
-    sun_elev:       f32  = 0.42, // Dramatic golden-hour Frostbite sunlight
-    weather:        i32  = 0,    // 0=Golden Hour, 1=Overcast Storm, 2=Dusk Combat
-    lightning:      f32  = 0.0,
-    debug_mode:     i32  = 0,
-    show_viewmodel: bool = false,
-    weapon_id:      i64  = 1,
-    recoil:         f32  = 0.0,
-    walk_bob:       f32  = 0.0,
-    strafe_tilt:    f32  = 0.0,
-    c4_armed:       i64  = 0,
+    time_sec:              f32    = 0.0,
+    time_scale:            f32    = 1.0,
+    sun_elev:              f32    = 0.42, // Dramatic golden-hour Frostbite sunlight
+    weather:               i32    = 0,    // 0=Golden Hour, 1=Overcast Storm, 2=Dusk Combat
+    lightning:             f32    = 0.0,
+    debug_mode:            i32    = 0,
+    taa_enabled:           bool   = true,
+    quality_tier:          i32    = 3,    // 0=Low, 1=Med, 2=High, 3=Ultra
+    show_viewmodel:        bool   = false,
+    weapon_id:             i64    = 1,
+    recoil:                f32    = 0.0,
+    walk_bob:              f32    = 0.0,
+    strafe_tilt:           f32    = 0.0,
+    c4_armed:              i64    = 0,
+    editor_preview_active: bool   = false,
+    editor_preview_pos:    float3 = float3 { 0.0, 0.0, 0.0 },
+    editor_preview_half:   float3 = float3 { 0.75, 0.75, 0.75 },
 }
 
 fn init(dest: destruction::State&, tf: terrain::Field&, phys: physics3d::World3D&,
@@ -99,10 +105,16 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
         });
     }
 
-    // Bridge physics events -> crater deformation, GPU compute burst, VFX & occluded HDR audio.
+    // Bridge physics events -> crater deformation, GPU compute burst, persistent blast decals, VFX & occluded HDR audio.
     for bl in phys.blasts {
         particles::emit_explosion(vfx, bl.point, bl.power);
         render3d::queue_gpu_burst(gfx3d, bl.point, bl.power);
+        // Project persistent charred blast scorch decals directly onto terrain pad & adjacent walls
+        let sc_rad = clamp(3.4 + bl.power * 0.022, 2.8, 6.2);
+        let gy = terrain::sample_height(tf, bl.point.x, bl.point.z);
+        render3d::add_decal(gfx3d, float3 { bl.point.x, gy + 0.08, bl.point.z }, float3 { 0.0, 1.0, 0.0 }, sc_rad, 1);
+        render3d::add_decal(gfx3d, bl.point, float3 { 0.0, 0.0, 1.0 }, sc_rad * 0.80, 1);
+        render3d::add_decal(gfx3d, bl.point, float3 { 1.0, 0.0, 0.0 }, sc_rad * 0.80, 1);
         if bl.point.y < 4.2 {
             let r = clamp(2.8 + bl.power * 0.018, 2.5, 6.5);
             let d = clamp(bl.power * 0.0085, 0.45, 1.55);
@@ -199,11 +211,11 @@ fn emit_armored_vehicle(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxI
     let armor_mat = float4 { 0.44, 0.58, 0.0, 0.0 };
     let steel_mat = float4 { 0.30, 0.86, 0.0, 0.0 };
 
-    // Main armored lower hull + sloped upper deck + sloped front glacis plate
+    // Main armored lower hull + sloped upper deck + sloped front glacis plate (front = -Z!)
     push_rel_box(boxes, cp, cq, float3 { 0.0, 0.04, 0.0 }, float3 { 1.24, 0.44, 2.28 }, id_q, armor_col, armor_mat);
-    push_rel_box(boxes, cp, cq, float3 { 0.0, 0.48, -0.20 }, float3 { 1.08, 0.14, 1.85 }, id_q, armor_dk, armor_mat);
-    let glacis_q = physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 0.48);
-    push_rel_box(boxes, cp, cq, float3 { 0.0, 0.24, 2.15 }, float3 { 1.20, 0.18, 0.62 }, glacis_q, armor_col, armor_mat);
+    push_rel_box(boxes, cp, cq, float3 { 0.0, 0.48,  0.20 }, float3 { 1.08, 0.14, 1.85 }, id_q, armor_dk, armor_mat);
+    let glacis_q = physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, -0.48);
+    push_rel_box(boxes, cp, cq, float3 { 0.0, 0.24, -2.15 }, float3 { 1.20, 0.18, 0.62 }, glacis_q, armor_col, armor_mat);
 
     // Armored side skirts + ERA reactive armor blocks along both flanks
     for side in 2 {
@@ -215,20 +227,20 @@ fn emit_armored_vehicle(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxI
         }
     }
 
-    // Rear engine louver grilles + front steel tow shackles
-    push_rel_box(boxes, cp, cq, float3 { 0.0, 0.58, -1.55 }, float3 { 0.82, 0.06, 0.48 }, id_q, steel_col, steel_mat);
-    push_rel_box(boxes, cp, cq, float3 { -0.78, -0.05, 2.48 }, float3 { 0.12, 0.12, 0.16 }, id_q, steel_col, steel_mat);
-    push_rel_box(boxes, cp, cq, float3 {  0.78, -0.05, 2.48 }, float3 { 0.12, 0.12, 0.16 }, id_q, steel_col, steel_mat);
+    // Rear engine louver grilles (+Z) + front steel tow shackles (-Z)
+    push_rel_box(boxes, cp, cq, float3 { 0.0, 0.58,  1.55 }, float3 { 0.82, 0.06, 0.48 }, id_q, steel_col, steel_mat);
+    push_rel_box(boxes, cp, cq, float3 { -0.78, -0.05, -2.48 }, float3 { 0.12, 0.12, 0.16 }, id_q, steel_col, steel_mat);
+    push_rel_box(boxes, cp, cq, float3 {  0.78, -0.05, -2.48 }, float3 { 0.12, 0.12, 0.16 }, id_q, steel_col, steel_mat);
 
-    // Crisp recessed tactical LED headlights (front +Z) & red tail lights (rear -Z)
-    let hl_col: u8[4] = [255, 240, 200, render3d::MAT_TAG_GLASS];
+    // Bright recessed tactical LED headlights (front -Z) & red tail lights (rear +Z)
+    let hl_col: u8[4] = [255, 244, 212, render3d::MAT_TAG_GLASS];
     let tl_col: u8[4] = [255, 42, 28, render3d::MAT_TAG_GLASS];
-    push_rel_box(boxes, cp, cq, float3 { -0.92, 0.26, 2.40 }, float3 { 0.20, 0.12, 0.06 }, id_q, steel_col, steel_mat);
-    push_rel_box(boxes, cp, cq, float3 {  0.92, 0.26, 2.40 }, float3 { 0.20, 0.12, 0.06 }, id_q, steel_col, steel_mat);
-    push_rel_box(boxes, cp, cq, float3 { -0.92, 0.26, 2.45 }, float3 { 0.13, 0.07, 0.04 }, id_q, hl_col, float4 { 0.1, 0.1, 0.0, 1.35 });
-    push_rel_box(boxes, cp, cq, float3 {  0.92, 0.26, 2.45 }, float3 { 0.13, 0.07, 0.04 }, id_q, hl_col, float4 { 0.1, 0.1, 0.0, 1.35 });
-    push_rel_box(boxes, cp, cq, float3 { -0.96, 0.22, -2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.4 });
-    push_rel_box(boxes, cp, cq, float3 {  0.96, 0.22, -2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.4 });
+    push_rel_box(boxes, cp, cq, float3 { -0.92, 0.26, -2.40 }, float3 { 0.20, 0.12, 0.06 }, id_q, steel_col, steel_mat);
+    push_rel_box(boxes, cp, cq, float3 {  0.92, 0.26, -2.40 }, float3 { 0.20, 0.12, 0.06 }, id_q, steel_col, steel_mat);
+    push_rel_box(boxes, cp, cq, float3 { -0.92, 0.26, -2.45 }, float3 { 0.15, 0.08, 0.05 }, id_q, hl_col, float4 { 0.1, 0.1, 0.0, 3.8 });
+    push_rel_box(boxes, cp, cq, float3 {  0.92, 0.26, -2.45 }, float3 { 0.15, 0.08, 0.05 }, id_q, hl_col, float4 { 0.1, 0.1, 0.0, 3.8 });
+    push_rel_box(boxes, cp, cq, float3 { -0.96, 0.22,  2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.8 });
+    push_rel_box(boxes, cp, cq, float3 {  0.96, 0.22,  2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.8 });
 
     // 4 lugged rubber armored wheels with procedural recessed metallic hubs (MAT_TAG_TIRE)
     let wheel_align = physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, 1.5707963);
@@ -609,9 +621,10 @@ fn emit_battlefield_props(boxes: render3d::BoxInstance[>..]&, cyls: render3d::Bo
     }
 }
 
-// Render tactile First-Person 3D Weapon Viewmodel (exact trig basis: local +Z == fwd, +Y == up).
+// Render tactile First-Person 3D Weapon Viewmodel + GPU-Skinned 2-Bone IK Operator Arms!
 fn emit_viewmodel(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstance[>..]&,
-                  cones: render3d::BoxInstance[>..]&, cfg: const Config&, eye: float3, target: float3) {
+                  cones: render3d::BoxInstance[>..]&, gfx3d: render3d::Renderer3D&,
+                  cfg: const Config&, eye: float3, target: float3) {
     let fwd = normalize(target - eye);
     let right = normalize(cross(fwd, float3 { 0.0, 1.0, 0.0 }));
     let up = cross(right, fwd);
@@ -628,13 +641,13 @@ fn emit_viewmodel(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstanc
     let bob_x = sin(cfg.walk_bob) * 0.011 + breath_x;
     let bob_y = abs(cos(cfg.walk_bob)) * -0.013 + breath_y;
     let kick_z = -cfg.recoil * 0.095;
-    let cant_q = mul_quat(physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, 0.05),
-                          physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, clamp(cfg.strafe_tilt * 0.06, -0.07, 0.07)));
+    let cant_q = mul_quat(physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, 0.14),
+                          physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, clamp(0.06 + cfg.strafe_tilt * 0.06, -0.07, 0.12)));
     let kick_q = physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, -cfg.recoil * 0.17);
     let wq = mul_quat(mul_quat(base_q, cant_q), kick_q);
-    let wp = eye + right * float3 { 0.24 + bob_x, 0.24 + bob_x, 0.24 + bob_x }
-                 + up    * float3 { -0.21 + bob_y, -0.21 + bob_y, -0.21 + bob_y }
-                 + fwd   * float3 { 0.55 + kick_z, 0.55 + kick_z, 0.55 + kick_z };
+    let wp = eye + right * float3 { 0.12 + bob_x, 0.12 + bob_x, 0.12 + bob_x }
+                 + up    * float3 { -0.135 + bob_y, -0.135 + bob_y, -0.135 + bob_y }
+                 + fwd   * float3 { 0.68 + kick_z, 0.68 + kick_z, 0.68 + kick_z };
 
     let gun_col:  u8[4] = [46, 50, 56, render3d::MAT_TAG_STEEL];
     let dark_col: u8[4] = [26, 28, 32, render3d::MAT_TAG_ARMOR];
@@ -693,23 +706,30 @@ fn emit_viewmodel(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstanc
         push_rel_box(boxes, wp, wq, float3 { 0.0, -0.062, -0.06 }, float3 { 0.015, 0.046, 0.020 }, id_q, dark_col, gun_mat);
         push_rel_box(boxes, wp, wq, float3 { 0.0, 0.046, 0.32 }, float3 { 0.006, 0.024, 0.006 }, id_q, gun_col, gun_mat);
         push_rel_box(boxes, wp, wq, float3 { 0.0, 0.066, 0.32 }, float3 { 0.016, 0.005, 0.006 }, id_q, gun_col, gun_mat);
-        // Gloved operator hands clearly visible in 16:9 viewport:
-        // Left gloved hand cradling the walnut heat-shield + thumb wrapping over top-left,
-        // plus right gloved hand gripping the forward pistol grip with tactical sleeve cuff!
-        let hand_col: u8[4] = [44, 48, 46, render3d::MAT_TAG_FABRIC];
-        // Left support palm cradling underside/left of walnut heat-shield + fingers wrapping over side
-        push_rel_box(boxes, wp, wq, float3 { 0.022, -0.044, 0.12 }, float3 { 0.036, 0.028, 0.048 },
-                     physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, -0.35), hand_col, float4 { 0.84, 0.04, 0.0, 0.0 });
-        push_rel_box(boxes, wp, wq, float3 { 0.046, -0.008, 0.12 }, float3 { 0.015, 0.024, 0.044 },
-                     physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, 0.25), hand_col, float4 { 0.84, 0.04, 0.0, 0.0 });
-        push_rel_cyl(cyls, wp, wq, float3 { 0.095, -0.105, 0.06 }, float3 { 0.036, 0.095, 0.036 },
-                     mul_quat(physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, 0.55),
-                              physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 1.05)), sleeve_col, float4 { 0.90, 0.0, 0.0, 0.0 });
-        // Right trigger hand raised onto front pistol grip & wrist cuff
-        push_rel_box(boxes, wp, wq, float3 { -0.016, -0.056, 0.15 }, float3 { 0.030, 0.034, 0.038 }, id_q, hand_col, float4 { 0.84, 0.04, 0.0, 0.0 });
-        push_rel_cyl(cyls, wp, wq, float3 { -0.068, -0.118, 0.05 }, float3 { 0.036, 0.105, 0.036 },
-                     mul_quat(physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, -0.42),
-                              physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 1.02)), sleeve_col, float4 { 0.90, 0.0, 0.0, 0.0 });
+        // Solve 2-bone analytical IK for BOTH articulated GPU-skinned operator arms & 5-digit gloved hands!
+        // Note: in weapon-local space (wq), +X points screen-LEFT and -X points screen-RIGHT.
+        // Left gloved hand wraps the front pistol grip (+Z=0.14); right gloved hand wraps the rear pistol grip (-Z=0.06) cleanly in front of exhaust!
+        let l_sh = eye - right * float3 { 0.20, 0.20, 0.20 } - up * float3 { 0.26, 0.26, 0.26 } + fwd * float3 { 0.20, 0.20, 0.20 };
+        let l_pole = eye - right * float3 { 0.28, 0.28, 0.28 } - up * float3 { 0.30, 0.30, 0.30 } + fwd * float3 { 0.46, 0.46, 0.46 };
+        let l_target = wp + physics3d::rotate_quat(wq, float3 { 0.068, -0.072, 0.09 });
+        let l_elb, l_wri = skeleton::solve_two_bone_ik(l_sh, l_target, l_pole, 0.28, 0.30);
+        let l_tip = wp + physics3d::rotate_quat(wq, float3 { 0.002, -0.062, 0.165 });
+
+        let r_sh = eye + right * float3 { 0.32, 0.32, 0.32 } - up * float3 { 0.27, 0.27, 0.27 } + fwd * float3 { 0.34, 0.34, 0.34 };
+        let r_pole = eye + right * float3 { 0.36, 0.36, 0.36 } - up * float3 { 0.29, 0.29, 0.29 } + fwd * float3 { 0.50, 0.50, 0.50 };
+        let r_target = wp + physics3d::rotate_quat(wq, float3 { -0.068, -0.088, -0.095 });
+        let r_elb, r_wri = skeleton::solve_two_bone_ik(r_sh, r_target, r_pole, 0.20, 0.22);
+        let r_tip = wp + physics3d::rotate_quat(wq, float3 { -0.004, -0.062, -0.035 });
+
+        let arm_bones: skeleton::Mat4[6] = [
+            skeleton::build_limb_bone(l_sh,  l_elb, up),
+            skeleton::build_limb_bone(l_elb, l_wri, up),
+            skeleton::build_limb_bone(l_wri, l_tip, up),
+            skeleton::build_limb_bone(r_sh,  r_elb, up),
+            skeleton::build_limb_bone(r_elb, r_wri, up),
+            skeleton::build_limb_bone(r_wri, r_tip, up),
+        ];
+        render3d::upload_bones(gfx3d, arm_bones[..]);
     } else if cfg.weapon_id == 2 {
         // Tactical C4 Clacker Detonator with safety guard, antenna & armed status LED
         push_rel_box(boxes, wp, wq, float3 { 0.0, -0.02, -0.02 }, float3 { 0.044, 0.068, 0.026 }, id_q, olive, float4 { 0.52, 0.38, 0.0, 0.0 });
@@ -784,7 +804,43 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
     emit_battlefield_props(boxes, cylinders, rocks, pines, grass, cfg.time_sec, cfg.weather);
 
     if cfg.show_viewmodel {
-        emit_viewmodel(boxes, cylinders, cones, cfg, eye, target);
+        if cfg.weapon_id != 1 { gfx3d.skin_draw_ready = false; }
+        emit_viewmodel(boxes, cylinders, cones, gfx3d, cfg, eye, target);
+    } else {
+        gfx3d.skin_draw_ready = false;
+    }
+
+    // FrostEd v2 3D cyan placement preview gizmo box
+    if cfg.editor_preview_active {
+        boxes.push(render3d::BoxInstance {
+            position: cfg.editor_preview_pos,
+            half: cfg.editor_preview_half,
+            rotation: float4 { 0.0, 0.0, 0.0, 1.0 },
+            color: [56, 224, 255, render3d::MAT_TAG_GLASS],
+            material: float4 { 0.1, 0.1, 0.0, 1.2 },
+        });
+    }
+
+    // Build dynamic Many-Light SSBO extras: IFV dual headlight spotlights (pointing forward -Z!) + flying RPG glow lights!
+    var extra_lights: render3d::GpuLight[>..] = [];
+    if phys.vehicle.active {
+        let cp = phys.vehicle.chassis_tf.p;
+        let cq = phys.vehicle.chassis_tf.q;
+        let vfwd = normalize(physics3d::rotate_quat(cq, float3 { 0.0, -0.15, -1.0 }));
+        let hl_pwr: f32 = if cfg.weather == render3d::WEATHER_DUSK { 78.0 }
+                          else if cfg.weather == render3d::WEATHER_STORM { 54.0 } else { 12.0 };
+        let hl_l = cp + physics3d::rotate_quat(cq, float3 { -0.92, 0.36, -2.60 });
+        let hl_r = cp + physics3d::rotate_quat(cq, float3 {  0.92, 0.36, -2.60 });
+        extra_lights.push(render3d::GpuLight {
+            pos_rad: float4 { hl_l.x, hl_l.y, hl_l.z, 38.0 },
+            color_kind: float4 { 1.0 * hl_pwr, 0.94 * hl_pwr, 0.78 * hl_pwr, 2.0 },
+            dir_cone: float4 { vfwd.x, vfwd.y, vfwd.z, 0.70 },
+        });
+        extra_lights.push(render3d::GpuLight {
+            pos_rad: float4 { hl_r.x, hl_r.y, hl_r.z, 38.0 },
+            color_kind: float4 { 1.0 * hl_pwr, 0.94 * hl_pwr, 0.78 * hl_pwr, 2.0 },
+            dir_cone: float4 { vfwd.x, vfwd.y, vfwd.z, 0.70 },
+        });
     }
 
     let blink: f32 = if sin(cfg.time_sec * 16.0) > 0.0 { 2.6 } else { 0.15 };
@@ -815,11 +871,17 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
             color: [255, 195, 70, render3d::MAT_TAG_GLASS],
             material: float4 { 0.2, 0.4, 0.0, 3.2 },
         });
+        extra_lights.push(render3d::GpuLight {
+            pos_rad: float4 { pr.pos.x, pr.pos.y, pr.pos.z, 12.0 },
+            color_kind: float4 { 18.0, 8.5, 2.2, 1.0 },
+            dir_cone: float4 { 0.0, -1.0, 0.0, 0.0 },
+        });
     }
 
     let shake = particles::shake_offset(vfx, cfg.time_sec);
     render3d::render(gfx3d, boxes, cylinders, cones, shards, pines, grass, rocks, tf, vfx,
                      eye + shake, target + shake * float3 { 0.4, 0.4, 0.4 },
                      cfg.sun_elev, cfg.debug_mode, cfg.time_sec, dt,
-                     cfg.weather, cfg.lightning);
+                     cfg.weather, cfg.lightning, extra_lights[..],
+                     cfg.taa_enabled, cfg.quality_tier);
 }

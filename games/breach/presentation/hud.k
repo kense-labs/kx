@@ -40,15 +40,26 @@ struct Telemetry {
     net_epoch:     i64  = 0,
     net_seq:       i64  = 0,
     net_digest:    u64  = 0,
+    draw_calls:    i64  = 0,
+    active_lights: i64  = 0,
+    decals:        i64  = 0,
+    stream_cells:  i64  = 0,
+    render_ms:     f32  = 0.0,
+    frame_p95_ms:  f32  = 16.6,
+    undo_depth:    i64  = 0,
+    redo_depth:    i64  = 0,
 }
 
 struct Actions {
-    switch_scenario: i64  = -1,
-    reset_requested: bool = false,
-    detonate_c4:     bool = false,
-    export_feedback: bool = false,
-    save_scene:      bool = false,
-    load_scene:      bool = false,
+    switch_scenario:  i64  = -1,
+    reset_requested:  bool = false,
+    detonate_c4:      bool = false,
+    export_feedback:  bool = false,
+    save_scene:       bool = false,
+    load_scene:       bool = false,
+    undo_requested:   bool = false,
+    redo_requested:   bool = false,
+    reload_materials: bool = false,
 }
 
 root struct State {
@@ -67,6 +78,8 @@ root struct State {
     sun_elev:       f32         = 0.42,
     weather:        i32         = 0,
     debug_mode:     i32         = 0,
+    taa_enabled:    bool        = true,
+    quality_tier:   i32         = 3,
     muted:          bool        = false,
     mouse_locked:   bool        = false,
     hit_timer:      f32         = 0.0,
@@ -270,10 +283,10 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
         let pflags = ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE;
         if ui::begin(h.ctx, "KX Frostbite Inspector [Tab]", ui::rect(win_w - pw - 12.0, 12.0, pw, ph), pflags) {
             ui::layout_row_dynamic(h.ctx, 18.0, 1);
-            ui::label(h.ctx, str("FPS: ", round(t.fps) as i64, "  (", round(t.frame_ms * 10.0) as i64 / 10, " ms)"), ui::TEXT_LEFT);
-            ui::label(h.ctx, str("Box3D: ", round(t.phys_ms * 100.0) as i64, "x0.01ms (", t.workers, "T)  Craters: ", t.craters), ui::TEXT_LEFT);
-            ui::label(h.ctx, str("Bodies: ", t.awake_bodies, " awake / ", t.total_bodies, " total"), ui::TEXT_LEFT);
-            ui::label(h.ctx, str("VFX: ", t.particles, " CPU + 16k GPU  HDR: ", round(t.hdr_db) as i64, " dB"), ui::TEXT_LEFT);
+            ui::label(h.ctx, str("FPS: ", round(t.fps) as i64, "  p95: ", round(t.frame_p95_ms * 10.0) as i64 / 10, "ms  Rdr: ", round(t.render_ms * 10.0) as i64 / 10, "ms"), ui::TEXT_LEFT);
+            ui::label(h.ctx, str("Box3D: ", round(t.phys_ms * 100.0) as i64, "x0.01ms (", t.workers, "T)  Draws: ", t.draw_calls), ui::TEXT_LEFT);
+            ui::label(h.ctx, str("Bodies: ", t.awake_bodies, "/", t.total_bodies, "  Lights: ", t.active_lights, "  Decals: ", t.decals), ui::TEXT_LEFT);
+            ui::label(h.ctx, str("VFX: ", t.particles, "+16k GPU  Cells: ", t.stream_cells, "  HDR: ", round(t.hdr_db) as i64, "dB"), ui::TEXT_LEFT);
             if t.net_connected {
                 ui::label(h.ctx, str("LAN: Seat ", t.net_seat, " Ep ", t.net_epoch,
                                      " Seq ", t.net_seq, " #", (t.net_digest % 1000000) as i64), ui::TEXT_LEFT);
@@ -307,8 +320,13 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
                 ui::layout_row_dynamic(h.ctx, 20.0, 1);
                 let _ = ui::checkbox_label(h.ctx, "Auto-Weld to Adjacent", h.editor_weld);
                 ui::layout_row_dynamic(h.ctx, 24.0, 2);
+                if ui::button_label(h.ctx, str("Undo (", t.undo_depth, ")")) { act.undo_requested = true; }
+                if ui::button_label(h.ctx, str("Redo (", t.redo_depth, ")")) { act.redo_requested = true; }
+                ui::layout_row_dynamic(h.ctx, 24.0, 2);
                 if ui::button_label(h.ctx, "Save Scene") { act.save_scene = true; }
                 if ui::button_label(h.ctx, "Load Scene") { act.load_scene = true; }
+                ui::layout_row_dynamic(h.ctx, 24.0, 1);
+                if ui::button_label(h.ctx, "Hot-Reload .kmat Materials") { act.reload_materials = true; }
             } else {
                 ui::layout_row_dynamic(h.ctx, 20.0, 1);
                 ui::label(h.ctx, "--- Weapon [1-4] ---", ui::TEXT_CENTERED);
@@ -336,15 +354,24 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
             if ui::button_label(h.ctx, "Dusk")   { h.weather = render3d::WEATHER_DUSK;   h.sun_elev = 0.16; }
 
             ui::layout_row_dynamic(h.ctx, 20.0, 1);
-            ui::label(h.ctx, "--- Render Channel ---", ui::TEXT_CENTERED);
-            ui::layout_row_dynamic(h.ctx, 22.0, 3);
+            ui::label(h.ctx, "--- Quality & Render ---", ui::TEXT_CENTERED);
+            ui::layout_row_dynamic(h.ctx, 20.0, 4);
+            if ui::option_label(h.ctx, "Low",   h.quality_tier == 0) { h.quality_tier = 0; }
+            if ui::option_label(h.ctx, "Med",   h.quality_tier == 1) { h.quality_tier = 1; }
+            if ui::option_label(h.ctx, "High",  h.quality_tier == 2) { h.quality_tier = 2; }
+            if ui::option_label(h.ctx, "Ultra", h.quality_tier == 3) { h.quality_tier = 3; }
+            ui::layout_row_dynamic(h.ctx, 20.0, 1);
+            let _ = ui::checkbox_label(h.ctx, "TAA Temporal Anti-Aliasing", h.taa_enabled);
+            ui::layout_row_dynamic(h.ctx, 20.0, 4);
             if ui::option_label(h.ctx, "PBR", h.debug_mode == render3d::DEBUG_PBR) { h.debug_mode = render3d::DEBUG_PBR; }
-            if ui::option_label(h.ctx, "Albedo", h.debug_mode == render3d::DEBUG_ALBEDO) { h.debug_mode = render3d::DEBUG_ALBEDO; }
-            if ui::option_label(h.ctx, "Normal", h.debug_mode == render3d::DEBUG_NORMAL) { h.debug_mode = render3d::DEBUG_NORMAL; }
-            ui::layout_row_dynamic(h.ctx, 22.0, 3);
+            if ui::option_label(h.ctx, "Alb", h.debug_mode == render3d::DEBUG_ALBEDO) { h.debug_mode = render3d::DEBUG_ALBEDO; }
+            if ui::option_label(h.ctx, "Nrm", h.debug_mode == render3d::DEBUG_NORMAL) { h.debug_mode = render3d::DEBUG_NORMAL; }
             if ui::option_label(h.ctx, "CSM", h.debug_mode == render3d::DEBUG_SHADOW) { h.debug_mode = render3d::DEBUG_SHADOW; }
-            if ui::option_label(h.ctx, "Wire", h.debug_mode == render3d::DEBUG_WIREFRAME) { h.debug_mode = render3d::DEBUG_WIREFRAME; }
-            if ui::option_label(h.ctx, "SSAO", h.debug_mode == render3d::DEBUG_SSAO) { h.debug_mode = render3d::DEBUG_SSAO; }
+            ui::layout_row_dynamic(h.ctx, 20.0, 4);
+            if ui::option_label(h.ctx, "Wire",  h.debug_mode == render3d::DEBUG_WIREFRAME) { h.debug_mode = render3d::DEBUG_WIREFRAME; }
+            if ui::option_label(h.ctx, "SSAO",  h.debug_mode == render3d::DEBUG_SSAO) { h.debug_mode = render3d::DEBUG_SSAO; }
+            if ui::option_label(h.ctx, "GI",    h.debug_mode == render3d::DEBUG_GI) { h.debug_mode = render3d::DEBUG_GI; }
+            if ui::option_label(h.ctx, "Decal", h.debug_mode == render3d::DEBUG_DECALS) { h.debug_mode = render3d::DEBUG_DECALS; }
 
             ui::layout_row_dynamic(h.ctx, 22.0, 1);
             let _ = ui::checkbox_label(h.ctx, "Mute HDR Audio", h.muted);

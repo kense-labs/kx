@@ -9,6 +9,7 @@ import math;
 import physics;
 import engine.domain.destruction;
 import engine.domain.terrain;
+import engine.domain.fracture;
 
 struct BlockMeta {
     body:         physics::Body = physics::Body { 0 },
@@ -260,7 +261,7 @@ fn spawn_hull_shard(pw: World3D&, pos: float3, vel: float3, scale: f32, color: u
 }
 
 // Spawn a drivable 4-wheel armored vehicle built on Box3D JOINT_WHEEL suspension.
-fn spawn_vehicle(pw: World3D&, pos: float3) {
+fn spawn_vehicle(pw: World3D&, pos: float3, yaw: f32 = 0.0) {
     if pw.world.id == 0 { return; }
     if pw.vehicle.active {
         for i in 4 {
@@ -270,9 +271,11 @@ fn spawn_vehicle(pw: World3D&, pos: float3) {
         physics::destroy(pw.vehicle.chassis);
         pw.vehicle = Vehicle { .. };
     }
+    let yaw_q = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, yaw);
     let ch = physics::create_body(pw.world, physics::BodyDef {
         body_type: physics::DYNAMIC,
         position: pos + float3 { 0.0, 1.15, 0.0 },
+        rotation: yaw_q,
         linear_damping: 0.18,
         angular_damping: 0.35,
     });
@@ -286,15 +289,16 @@ fn spawn_vehicle(pw: World3D&, pos: float3) {
         float3 { -1.42, -0.58,  1.65 }, // Rear-Left
         float3 {  1.42, -0.58,  1.65 }, // Rear-Right
     ];
-    // Rotate joint frame so spin axle aligns with world +X (rolling along Z)
+    // Rotate joint frame so spin axle aligns with chassis +X (rolling along chassis -Z)
     // and suspension/steering axis aligns with world +Y.
-    let susp_q = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, 1.5707963);
-    var v = Vehicle { active: true, chassis: ch, turret_yaw: 0.0, .. };
+    let susp_q = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, yaw + 1.5707963);
+    var v = Vehicle { active: true, chassis: ch, turret_yaw: -1.15, .. };
     for i in 4 {
-        let wp = pos + float3 { 0.0, 1.15, 0.0 } + wheel_offsets[i];
+        let wp = pos + float3 { 0.0, 1.15, 0.0 } + rotate_quat(yaw_q, wheel_offsets[i]);
         let wb = physics::create_body(pw.world, physics::BodyDef {
             body_type: physics::DYNAMIC,
             position: wp,
+            rotation: yaw_q,
             linear_damping: 0.05,
             angular_damping: 0.12,
         });
@@ -549,16 +553,16 @@ fn detonate(pw: World3D&, ds: destruction::State&, center: float3, power: f32, r
             let _ = destruction::apply_damage(ds, i, dmg, 0.08 + dist * 0.02);
         }
     }
-    // Spawn 6 irregular pre-fractured concrete rubble chunks that settle into a grounded collapse pile.
-    let dirs: float3[6] = [
-        float3 {  0.75, 0.85,  0.55 }, float3 { -0.75, 0.80,  0.60 },
-        float3 {  0.65, 0.90, -0.70 }, float3 { -0.65, 0.75, -0.60 },
-        float3 {  0.25, 0.65,  0.90 }, float3 { -0.35, 0.70, -0.85 },
-    ];
-    for k in 6 {
-        let sc: f32 = 0.52 + (k % 3) * 0.18;
-        spawn_hull_shard(pw, center + dirs[k] * float3 { 0.65, 0.55, 0.65 },
-                         dirs[k] * float3 { 5.8, 6.8, 5.8 }, sc, [132, 128, 122, 255]);
+    // Spawn deterministic interlocking 3D Voronoi polyhedral debris shards around the blast core.
+    var vcells: fracture::CellShard[>..] = [];
+    fracture::subdivide_block(center, float3 { 1.05, 0.88, 1.05 }, center - float3 { 0.0, 0.4, 0.0 },
+                              7.2, (pw.blasts.len * 131 + ds.broken_welds * 17 + 7) as u32, vcells);
+    let n_v = min(vcells.len, 12);
+    for k in n_v {
+        let vc = vcells[k];
+        let sc = clamp((vc.half.x + vc.half.y + vc.half.z) * 0.78, 0.46, 0.92);
+        let col: u8[4] = if vc.interior { [108, 102, 96, 255] } else { [152, 134, 120, 255] };
+        spawn_hull_shard(pw, vc.center, vc.velocity, sc, col);
     }
     // Realistic heavy-masonry blast impulse: shatters & collapses structure into a grounded rubble mound
     // instead of flinging multi-ton floor slabs offscreen!

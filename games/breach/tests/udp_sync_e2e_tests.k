@@ -1,0 +1,139 @@
+// Real live-socket loopback UDP Client-Side Prediction & Server Reconciliation E2E test.
+// Binds two real UDP sockets on 127.0.0.1:0, streams 30 ticks of 60Hz binary input packets
+// with simulated packet loss, reordering & duplicate snapshots, and verifies zero-rubberband
+// bit-exact state convergence, epoch-reset cleanup, and zero socket handle leaks.
+import std;
+import engine.domain.net_udp;
+import engine.infrastructure.udp_transport;
+
+fn main() {
+    var srv_sock = udp_transport::Socket { .. };
+    var cli_sock = udp_transport::Socket { .. };
+    assert(udp_transport::open(srv_sock, "127.0.0.1", 0));
+    defer udp_transport::close(srv_sock);
+    assert(udp_transport::open(cli_sock, "127.0.0.1", 0));
+    defer udp_transport::close(cli_sock);
+    assert(srv_sock.port > 0 && cli_sock.port > 0);
+    assert(udp_transport::live_handles(srv_sock) == 1);
+    assert(udp_transport::live_handles(cli_sock) == 1);
+
+    var pred = net_udp::Predictor { .. };
+    var srv_state = net_udp::EntityState { epoch: 1, .. };
+    var pkt: u8[>..] = [];
+    var rx: u8[>..] = [];
+    var peer: u8[>..] = [];
+    var peer_port: i32 = 0;
+    var stale_snap: u8[>..] = [];
+    var srv_snap_seq: u32 = 1;
+    var dropped_inputs: i64 = 0;
+    var delivered_inputs: i64 = 0;
+
+    // 1. Run 30 ticks of 60Hz client prediction over live loopback UDP
+    //    Simulate 10% packet loss (ticks 6, 14, 22) + duplicate/reordered stale snapshot delivery!
+    for t in 1..31 {
+        let mx = (if t < 18 { 8500 } else { -4200 }) as i32;
+        let mz = ((t % 5) * 1400 - 2800) as i32;
+        let btn = (if t % 7 == 0 { 1 } else { 0 }) as u32;
+        let cmd = net_udp::predict_input(pred, mx, mz, btn);
+
+        // Simulate dropped input packets on ticks 6, 14, 22 (client predicted them, server never got them)
+        if t == 6 || t == 14 || t == 22 {
+            dropped_inputs += 1;
+        } else {
+            net_udp::encode_input(pred.state.epoch, pred.last_ack, pred.ack_bits, cmd, pkt);
+            assert(udp_transport::send(cli_sock, pkt, "127.0.0.1", srv_sock.port));
+        }
+
+        // Server drains incoming UDP datagrams and steps authoritative entity
+        let srv_wait: i32 = if t == 6 || t == 14 || t == 22 { 0 } else { 20 };
+        var poll_ms = srv_wait;
+        while udp_transport::recv(srv_sock, rx, peer, peer_port, poll_ms) {
+            poll_ms = 0;
+            var h = net_udp::Header { .. };
+            var ic = net_udp::InputCmd { .. };
+            if net_udp::decode_input(rx, h, ic) && h.epoch == srv_state.epoch && ic.seq > srv_state.ack_seq {
+                net_udp::step_entity(srv_state, ic);
+                srv_state.ack_seq = ic.seq;
+                delivered_inputs += 1;
+            }
+        }
+
+        // Server broadcasts snapshot every 5 ticks (and saves an early snapshot to replay out-of-order!)
+        var sent_snap = false;
+        if t % 5 == 0 {
+            net_udp::encode_snapshot(srv_snap_seq, srv_state.ack_seq, 0, srv_state, pkt);
+            srv_snap_seq += 1;
+            if t == 10 { stale_snap.clear(); stale_snap.append(pkt); }
+            assert(udp_transport::send(srv_sock, pkt, "127.0.0.1", cli_sock.port));
+            sent_snap = true;
+        }
+
+        // Inject stale out-of-order snapshot at tick 21 (must be ignored by MonotonicAck!)
+        if t == 21 && stale_snap.len > 0 {
+            assert(udp_transport::send(srv_sock, stale_snap, "127.0.0.1", cli_sock.port));
+            sent_snap = true;
+        }
+
+        // Client receives snapshots & reconciles
+        var cli_wait: i32 = if sent_snap { 20 } else { 0 };
+        while udp_transport::recv(cli_sock, rx, peer, peer_port, cli_wait) {
+            cli_wait = 0;
+            var h = net_udp::Header { .. };
+            var auth = net_udp::EntityState { .. };
+            if net_udp::decode_snapshot(rx, h, auth) {
+                let prev_ack = pred.last_ack;
+                let _ = net_udp::reconcile(pred, auth);
+                assert(pred.last_ack >= prev_ack);
+                assert(pred.pending.len <= net_udp::MAX_PENDING);
+            }
+        }
+    }
+
+    // Drain any final in-flight snapshot with short bounded poll
+    if udp_transport::recv(cli_sock, rx, peer, peer_port, 50) {
+        var h = net_udp::Header { .. };
+        var auth = net_udp::EntityState { .. };
+        if net_udp::decode_snapshot(rx, h, auth) {
+            let _ = net_udp::reconcile(pred, auth);
+        }
+    }
+
+    // After tick 30 snapshot (seq 30 acked), all pending inputs are acked & client matches server bit-for-bit!
+    assert(dropped_inputs == 3);
+    assert(delivered_inputs == 27);
+    assert(pred.pending.len == 0);
+    assert(pred.state.pos_x_mm == srv_state.pos_x_mm);
+    assert(pred.state.pos_z_mm == srv_state.pos_z_mm);
+    assert(pred.state.vel_x_mm == srv_state.vel_x_mm);
+    assert(pred.state.vel_z_mm == srv_state.vel_z_mm);
+    assert(pred.state.digest == srv_state.digest && srv_state.digest != 0);
+    assert(pred.reconciles >= 5);
+    let ep1_digest = srv_state.digest;
+
+    // 2. Test unacked prediction + authoritative divergence + Epoch Reset clearing stale pending inputs!
+    let _ = net_udp::predict_input(pred, 9000, 0, 1);
+    let _ = net_udp::predict_input(pred, 9000, 0, 0);
+    assert(pred.pending.len == 2);
+
+    // Server advances to Epoch 2 (scenario reset) and sends fresh authoritative snapshot over UDP
+    srv_state = net_udp::EntityState { epoch: 2, tick: 0, ack_seq: 0, .. };
+    net_udp::encode_snapshot(srv_snap_seq, 0, 0, srv_state, pkt);
+    assert(udp_transport::send(srv_sock, pkt, "127.0.0.1", cli_sock.port));
+    assert(udp_transport::recv(cli_sock, rx, peer, peer_port, 100));
+    var rh = net_udp::Header { .. };
+    var rst = net_udp::EntityState { .. };
+    assert(net_udp::decode_snapshot(rx, rh, rst));
+    assert(net_udp::reconcile(pred, rst));
+    assert(pred.state.epoch == 2);
+    assert(pred.pending.len == 0);
+    assert(pred.state.pos_x_mm == 0 && pred.state.pos_z_mm == 0);
+
+    // Explicit close check (defer is idempotent)
+    udp_transport::close(cli_sock);
+    udp_transport::close(srv_sock);
+    assert(udp_transport::live_handles(cli_sock) == 0);
+    assert(udp_transport::live_handles(srv_sock) == 0);
+
+    print("ok udp_sync_e2e: 30 ticks (3 dropped, stale rejected) converged digest=",
+          ep1_digest, " reconciles=", pred.reconciles, " epoch2 reset clean, 0 socket leaks");
+}

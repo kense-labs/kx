@@ -11,6 +11,9 @@ import engine.domain.destruction;
 import engine.domain.net_sync;
 import engine.domain.particles;
 import engine.domain.terrain;
+import engine.domain.materials;
+import engine.domain.world_stream;
+import engine.domain.profiler;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.application.audio_mix;
@@ -37,7 +40,7 @@ fn spawn_from_blueprint(bp: const scenarios::Blueprint&, strength: f32,
     for w in bp.welds {
         let _ = physics3d::weld_blocks(phys, dest, w.a, w.b, strength);
     }
-    physics3d::spawn_vehicle(phys, bp.vehicle_pos);
+    physics3d::spawn_vehicle(phys, bp.vehicle_pos, -0.62);
     if phys.bodies.len > 0 {
         phys.transforms.resize(phys.bodies.len, physics::transform_identity);
         physics::transforms(phys.bodies, phys.transforms);
@@ -75,10 +78,39 @@ fn apply_remote_event(ev: net_sync::Event, dest: destruction::State&, tf: terrai
     }
 }
 
+fn push_snap(buf: u8[>..]&, lens: i64[>..]&, snap: const u8[:]) {
+    if lens.len >= 32 {
+        let drop = lens[0];
+        if drop > 0 && drop <= buf.len {
+            let rem = buf.len - drop;
+            for i in rem { buf[i] = buf[i + drop]; }
+            buf.resize(rem, 0);
+        }
+        for i in lens.len - 1 { lens[i] = lens[i + 1]; }
+        lens.pop();
+    }
+    buf.append(snap);
+    lens.push(snap.len);
+}
+
+fn pop_snap(buf: u8[>..]&, lens: i64[>..]&, out: u8[>..]&) -> bool {
+    if lens.len == 0 { return false; }
+    let n = lens[lens.len - 1];
+    lens.pop();
+    if n < 0 || n > buf.len { return false; }
+    out.clear();
+    let start = buf.len - n;
+    out.append(buf[start..]);
+    buf.resize(start, 0);
+    return true;
+}
+
 fn main() {
     var smoke = false;
     var force_viewmodel = false;
     var init_weather: i32 = render3d::WEATHER_GOLDEN;
+    var init_debug: i32 = render3d::DEBUG_PBR;
+    var init_taa: bool = true;
     var smoke_frames: i64 = 100;
     var before_path: u8[>..] = [];
     var mid_path:    u8[>..] = [];
@@ -91,6 +123,7 @@ fn main() {
     while a < argv.len {
         if argv[a] == "--smoke" { smoke = true; a += 1; continue; }
         if argv[a] == "--viewmodel" { force_viewmodel = true; a += 1; continue; }
+        if argv[a] == "--no-taa" { init_taa = false; a += 1; continue; }
         if a + 2 < argv.len && argv[a] == "--connect" {
             connect_host.clear();
             connect_host.append(argv[a + 1]);
@@ -113,6 +146,11 @@ fn main() {
                 if argv[a + 1] == "storm" { init_weather = render3d::WEATHER_STORM; }
                 else if argv[a + 1] == "dusk" { init_weather = render3d::WEATHER_DUSK; }
                 else { init_weather = render3d::WEATHER_GOLDEN; }
+                a += 2; continue;
+            }
+            if argv[a] == "--debug" {
+                let dm, ok = parse_int(argv[a + 1]);
+                if ok && dm >= 0 && dm <= 7 { init_debug = dm as i32; }
                 a += 2; continue;
             }
             if argv[a] == "--before" { before_path.clear(); before_path.append(argv[a + 1]); a += 2; continue; }
@@ -147,13 +185,24 @@ fn main() {
     var bp = scenarios::Blueprint { .. };
     var ui_state = hud::State { .. };
     ui_state.weather = init_weather;
+    ui_state.debug_mode = init_debug;
+    ui_state.taa_enabled = init_taa;
     if init_weather == render3d::WEATHER_DUSK { ui_state.sun_elev = 0.16; }
     var sync = sync_client::Client { .. };
     var remote_evs: net_sync::Event[>..] = [];
     var local_rpg_pending: i64 = 0;
+    var mat_lib = materials::Library { .. };
+    materials::init_defaults(mat_lib);
+    var wstream = world_stream::Streamer { .. };
+    var prof = profiler::Tracker { .. };
+    var undo_buf: u8[>..] = [];
+    var undo_lens: i64[>..] = [];
+    var redo_buf: u8[>..] = [];
+    var redo_lens: i64[>..] = [];
 
     engine3d::init(dest, tf, phys, vfx, gfx3d, mix, true, !smoke, false, workers);
     defer engine3d::shutdown(phys, gfx3d, mix);
+    render3d::upload_materials(gfx3d, mat_lib);
     if !smoke { hud::init(ui_state); }
     defer hud::shutdown(ui_state);
     if connect_host.len > 0 {
@@ -223,6 +272,9 @@ fn main() {
                     if !sync.connected || sync.seat == 1 {
                         if sync.connected { let _ = sync_client::request_reset(sync, ui_state.scenario); }
                         load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                        render3d::clear_decals(gfx3d);
+                        undo_buf.clear(); undo_lens.clear();
+                        redo_buf.clear(); redo_lens.clear();
                         cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
                     } else {
                         hud::toast(ui_state, "LAN reset is host-only (Seat 1)");
@@ -304,6 +356,10 @@ fn main() {
             if ui_state.editor_mode {
                 let hit = physics3d::raycast(phys, cam_pos, fwd, 90.0);
                 if hit.hit {
+                    var snap: u8[>..] = [];
+                    scenarios::serialize(bp, snap);
+                    push_snap(undo_buf, undo_lens, snap);
+                    redo_buf.clear(); redo_lens.clear();
                     let half = if ui_state.editor_mat == destruction::MAT_EXPLOSIVE { float3 { 0.44, 0.72, 0.44 } }
                                else { float3 { 0.75, 0.75, 0.75 } };
                     let place = hit.point + hit.normal * half;
@@ -335,6 +391,7 @@ fn main() {
                 let hit, pt, nrm = physics3d::fire_rifle(phys, dest, cam_pos, fwd);
                 if hit {
                     particles::emit_chip(vfx, pt, nrm);
+                    render3d::add_decal(gfx3d, pt, nrm, 0.36, 0);
                     ui_state.hit_timer = 0.16;
                     if sync.connected {
                         let _ = sync_client::submit_event(sync, net_sync::EVT_RIFLE,
@@ -376,9 +433,23 @@ fn main() {
         cfg.sun_elev = ui_state.sun_elev;
         cfg.weather = ui_state.weather;
         cfg.debug_mode = ui_state.debug_mode;
+        cfg.taa_enabled = ui_state.taa_enabled;
+        cfg.quality_tier = ui_state.quality_tier;
         cfg.show_viewmodel = (force_viewmodel || !smoke) && !ui_state.editor_mode && ui_state.control_mode != hud::MODE_VEHICLE;
         cfg.weapon_id = ui_state.weapon;
         cfg.c4_armed = phys.c4s.len;
+        cfg.editor_preview_active = false;
+        if !smoke && ui_state.editor_mode && !ui_busy {
+            let phit = physics3d::raycast(phys, cam_pos, fwd, 90.0);
+            if phit.hit {
+                let half = if ui_state.editor_mat == destruction::MAT_EXPLOSIVE { float3 { 0.44, 0.72, 0.44 } }
+                           else { float3 { 0.75, 0.75, 0.75 } };
+                cfg.editor_preview_active = true;
+                cfg.editor_preview_pos = phit.point + phit.normal * half;
+                cfg.editor_preview_half = half;
+            }
+        }
+        world_stream::update(wstream, world_stream::WorldPos64 { x: cam_pos.x, y: cam_pos.y, z: cam_pos.z });
         mix.muted = ui_state.muted;
         let prev_proj = phys.projectiles.len;
         let prev_broken = dest.broken_welds;
@@ -426,8 +497,19 @@ fn main() {
             }
         }
         let scaled_dt = clamp(raw_dt, 0.0, 0.05) * clamp(cfg.time_scale, 0.05, 2.0);
+        let t_rdr0 = clock_ns();
         engine3d::render(cfg, dest, tf, phys, vfx, gfx3d, boxes, cam_pos,
                          cam_pos + fwd * float3 { 20.0, 20.0, 20.0 }, scaled_dt);
+        let rdr_ms = ((clock_ns() - t_rdr0) as f32) / 1000000.0;
+        profiler::record(prof, profiler::FrameSample {
+            total_ms: raw_dt * 1000.0,
+            phys_ms: phys.last_step_ms,
+            render_ms: rdr_ms,
+            draw_calls: gfx3d.last_draw_calls,
+            lights: gfx3d.last_lights,
+            decals: min(gfx3d.decal_cursor, render3d::MAX_DECALS),
+        });
+        let ps = profiler::summarize(prof);
 
         if !smoke {
             let aim = physics3d::raycast(phys, cam_pos, fwd, 140.0);
@@ -466,6 +548,14 @@ fn main() {
                 net_epoch: sync.epoch,
                 net_seq: sync.last_seq,
                 net_digest: sync.digest,
+                draw_calls: gfx3d.last_draw_calls,
+                active_lights: gfx3d.last_lights,
+                decals: min(gfx3d.decal_cursor, render3d::MAX_DECALS),
+                stream_cells: wstream.resident.len,
+                render_ms: ps.render_ms,
+                frame_p95_ms: ps.max_ms,
+                undo_depth: undo_lens.len,
+                redo_depth: redo_lens.len,
             };
             let act = hud::draw(ui_state, tel, raw_dt);
             if act.switch_scenario >= 0 {
@@ -473,6 +563,9 @@ fn main() {
                     ui_state.scenario = act.switch_scenario;
                     if sync.connected { let _ = sync_client::request_reset(sync, ui_state.scenario); }
                     load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                    render3d::clear_decals(gfx3d);
+                    undo_buf.clear(); undo_lens.clear();
+                    redo_buf.clear(); redo_lens.clear();
                     cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
                 } else {
                     hud::toast(ui_state, "LAN scenario switch is host-only (Seat 1)");
@@ -482,6 +575,9 @@ fn main() {
                 if !sync.connected || sync.seat == 1 {
                     if sync.connected { let _ = sync_client::request_reset(sync, ui_state.scenario); }
                     load_scenario(bp, ui_state.scenario, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                    render3d::clear_decals(gfx3d);
+                    undo_buf.clear(); undo_lens.clear();
+                    redo_buf.clear(); redo_lens.clear();
                     cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
                 } else {
                     hud::toast(ui_state, "LAN reset is host-only (Seat 1)");
@@ -509,9 +605,44 @@ fn main() {
                 var text: u8[>..] = [];
                 if read_file("feedback/custom_scene.kxscene", text) && scenarios::deserialize(text, bp) {
                     spawn_from_blueprint(bp, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                    render3d::clear_decals(gfx3d);
                     hud::toast(ui_state, "Loaded feedback/custom_scene.kxscene");
                 } else {
                     hud::toast(ui_state, "No valid feedback/custom_scene.kxscene found");
+                }
+            }
+            if act.undo_requested && undo_lens.len > 0 {
+                var cur: u8[>..] = [];
+                scenarios::serialize(bp, cur);
+                push_snap(redo_buf, redo_lens, cur);
+                var prev: u8[>..] = [];
+                if pop_snap(undo_buf, undo_lens, prev) && scenarios::deserialize(prev, bp) {
+                    spawn_from_blueprint(bp, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                    hud::toast(ui_state, "FrostEd Undo");
+                }
+            }
+            if act.redo_requested && redo_lens.len > 0 {
+                var cur: u8[>..] = [];
+                scenarios::serialize(bp, cur);
+                push_snap(undo_buf, undo_lens, cur);
+                var nxt: u8[>..] = [];
+                if pop_snap(redo_buf, redo_lens, nxt) && scenarios::deserialize(nxt, bp) {
+                    spawn_from_blueprint(bp, ui_state.weld_strength, dest, tf, phys, vfx, workers);
+                    hud::toast(ui_state, "FrostEd Redo");
+                }
+            }
+            if act.reload_materials {
+                var mtext: u8[>..] = [];
+                if read_file("feedback/materials.kmat", mtext) {
+                    let applied = materials::parse_kmat(mtext, mat_lib);
+                    render3d::upload_materials(gfx3d, mat_lib);
+                    hud::toast(ui_state, str("Hot-reloaded ", applied, " materials from feedback/materials.kmat"));
+                } else {
+                    let _ = make_dir("feedback");
+                    var dump: u8[>..] = [];
+                    materials::serialize_kmat(mat_lib, dump);
+                    let _ = write_file("feedback/materials.kmat", dump);
+                    hud::toast(ui_state, "Wrote default feedback/materials.kmat (edit & click Reload)");
                 }
             }
         }
