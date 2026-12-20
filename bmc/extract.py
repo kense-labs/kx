@@ -31,6 +31,10 @@ fn_gltf = unique(r"^static k_i64 (gltf_parse_u32_token_\w+)\([^;\n]+\) \{\n(?:[^
 ty_udp_hdr = unique(r"^typedef struct (net_udp_Header_\w+) \1;\nstruct \1 \{\n(?:[^\n]*\n)*?^\};")
 fn_udp_read32 = unique(r"^static k_u32 (net_udp_read_u32_le_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 fn_udp_hdr = unique(r"^static net_udp_Header_\w+ (net_udp_decode_header_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+ty_glb_hdr = unique(r"^typedef struct (gltf_GlbHeader_\w+) \1;\nstruct \1 \{\n(?:[^\n]*\n)*?^\};")
+fn_glb_read32 = unique(r"^static k_u32 (gltf_read_u32_le_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_glb_hdr = unique(r"^static gltf_GlbHeader_\w+ (gltf_parse_glb_header_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_select_lod = unique(r"^static k_i64 (culling_select_lod_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 
 if fn_obj.group(0).count("K_IDX(") < 2:
     raise SystemExit("Expected checked slice reads in mesh_obj_parse_face_index")
@@ -40,6 +44,8 @@ if fn_gltf.group(0).count("K_IDX(") < 4:
     raise SystemExit("Expected checked slice reads in gltf_parse_u32_token")
 if fn_udp_read32.group(0).count("K_IDX(") < 4:
     raise SystemExit("Expected checked slice reads in net_udp_read_u32_le")
+if fn_glb_read32.group(0).count("K_IDX(") < 4:
+    raise SystemExit("Expected checked slice reads in gltf_read_u32_le")
 
 k_idx = unique(r"^#define K_IDX\(i, n, f, l\) \\\n.*\\\n.*").group(0)
 k_add = unique(r"^static int64_t k_add_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
@@ -58,6 +64,7 @@ parts = [
     "typedef k_i64 *r_i64;",
     "typedef struct { uint8_t *data; int64_t len; } sl_u8;",
     "typedef struct { const char *file; int line; } k_loc;",
+    "#ifndef K_RANGE\n#define K_RANGE(v, lo, hi, t, f, l) (v)\n#endif",
     k_idx,
     k_sub_u8,
     k_shl_u32,
@@ -76,6 +83,10 @@ parts = [
     ty_udp_hdr.group(0),
     fn_udp_read32.group(0),
     fn_udp_hdr.group(0),
+    ty_glb_hdr.group(0),
+    fn_glb_read32.group(0),
+    fn_glb_hdr.group(0),
+    fn_select_lod.group(0),
     "#define k_terrain_cell_index " + fn_terrain.group(1),
     "#define k_obj_parse_face_index " + fn_obj.group(1),
     "#define k_net_parse_i64_field " + fn_net.group(1),
@@ -84,7 +95,11 @@ parts = [
     "#define k_gltf_parse_u32_token " + fn_gltf.group(1),
     "#define k_udp_header_t " + ty_udp_hdr.group(1),
     "#define k_udp_decode_header " + fn_udp_hdr.group(1),
+    "#define k_glb_header_t " + ty_glb_hdr.group(1),
+    "#define k_gltf_parse_glb_header " + fn_glb_hdr.group(1),
+    "#define k_culling_select_lod " + fn_select_lod.group(1),
 ]
 (ROOT / "extracted.h").write_text("\n\n".join(parts) + "\n")
 print("extracted:", fn_terrain.group(1), fn_obj.group(1), fn_net.group(1),
-      fn_valid.group(1), fn_gltf.group(1), fn_udp_hdr.group(1))
+      fn_valid.group(1), fn_gltf.group(1), fn_udp_hdr.group(1),
+      fn_glb_hdr.group(1), fn_select_lod.group(1))

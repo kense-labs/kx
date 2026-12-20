@@ -1,4 +1,4 @@
-# Bounded Model Checking Rules (KX @ 1318312)
+# Bounded Model Checking Rules (KX @ 10ef572)
 
 Status: headless / not approved by a human (auto-frozen under `/goal`).
 
@@ -37,3 +37,15 @@ Status: headless / not approved by a human (auto-frozen under `/goal`).
 - **Source**: Module doc comment ("Strictly bounds- and domain-checked binary UDP header decoder") and fixed 24-byte LE header (`MAGIC=0x4B585533`, `PROTO_VER=1`, `kind in 1..4`, `epoch > 0`, `seq > 0`, `payload + 24 == buf.len <= 1200`).
 - **Rule**: For every byte buffer of length `0..44` plus oversized `1201` (covering `<24` short, exact `24`, `40`, arbitrary payload lengths, and `>1200` oversized datagrams; only bytes `0..23` are indexed after length gating), `decode_header` never triggers a K slice OOB or signed overflow trap and matches an independent reference oracle on `ok` and all 8 decoded header fields.
 - **Assertion**: `__CPROVER_assert(eq, "R6: net_udp decode_header binary wire oracle equivalence")` + built-in K slice/overflow traps.
+
+## R7: Binary glTF 2.0 (.glb) Container Header & Chunk Safety and Oracle Equivalence
+- **Target**: `engine/domain/gltf.k:367-412` (`gltf::parse_glb_header`)
+- **Source**: Module doc comment ("Strictly bounds- and alignment-checked binary glTF 2.0 (.glb) header & chunk validator") and glTF 2.0 GLB specification (`magic=0x46546C67`, `version=2`, 4-byte aligned total/JSON/BIN chunks, `<= 16 MiB`, zero 32-bit wraparound).
+- **Rule**: For every byte buffer of length `0..48` plus oversized `16777217` (covering `<20` short, exact JSON-only, JSON+BIN, misaligned lengths, malicious `0xFFFFFFFC` wraparound, and `>16 MiB` oversized inputs), `parse_glb_header` never triggers a K slice OOB, signed overflow, or narrowing cast trap, and matches an independent reference oracle on `ok` and all 6 header fields.
+- **Assertion**: `__CPROVER_assert(eq, "R7: gltf parse_glb_header container safety and oracle equivalence")` + built-in K slice/overflow/range traps.
+
+## R8: Hysteresis Multi-LOD Selector Safety, Monotonicity & Full 64-bit Oracle Equivalence
+- **Target**: `engine/domain/culling.k:84-111` (`culling::select_lod`)
+- **Source**: Module doc comment ("Deterministic integer hysteresis LOD selector") and tier thresholds `28m / 68m / 140m` with bounded hysteresis `<= 5m`.
+- **Rule**: For every triple of unconstrained 64-bit signed integers `(dist_mm, prev_lod, hys_mm)` (full `int64_t` range; no bounds, no assumptions), `select_lod` never triggers a K runtime overflow/unreachable trap, always returns a tier in `[0, 3]`, is monotone non-decreasing in `dist_mm`, and matches an independent reference oracle.
+- **Assertion**: `__CPROVER_assert(actual == expected, "R8: culling select_lod full 64-bit oracle equivalence")` + monotonicity + bounds + K runtime traps.

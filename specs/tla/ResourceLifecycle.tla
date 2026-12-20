@@ -1,16 +1,16 @@
 ---- MODULE ResourceLifecycle ----
-\* sync: 13183122e7576e7ee3a02f54c94d6caac678523f
+\* sync: 10ef572d2bd890c308e3a69b28357866c80bd528
 EXTENDS Naturals
 
 CONSTANTS Slots, MaxOps
 
 \* anchor phase: model-only — game process phase (running vs after defer shutdown)
-\* anchor gpuHandles: engine/application/render3d.k:2575-2681@1318312
-\* anchor physHandles: engine/application/physics3d.k:99-154@1318312
-\* anchor audioHandles: engine/application/audio_mix.k:163-201@1318312
-\* anchor procState: engine/infrastructure/transport.k:51-122@1318312
+\* anchor gpuHandles: engine/application/render3d.k:2819-2925@10ef572
+\* anchor physHandles: engine/application/physics3d.k:99-154@10ef572
+\* anchor audioHandles: engine/application/audio_mix.k:176-214@10ef572
+\* anchor procState: engine/infrastructure/transport.k:51-122@10ef572
 \* anchor ops: model-only — bounded churn operation counter
-\* anchor doubleRelease: engine/domain/lifecycle.k:37-46@1318312
+\* anchor doubleRelease: engine/domain/lifecycle.k:37-46@10ef572
 VARIABLES phase, gpuHandles, physHandles, audioHandles, procState, ops, doubleRelease
 vars == <<phase, gpuHandles, physHandles, audioHandles, procState, ops, doubleRelease>>
 
@@ -23,9 +23,9 @@ Init ==
     /\ ops = 0
     /\ doubleRelease = FALSE
 
-\* anchor InitSubsystems: engine/application/render3d.k:2681@1318312
-\* anchor InitSubsystems: engine/application/physics3d.k:99@1318312
-\* anchor InitSubsystems: engine/application/audio_mix.k:163@1318312
+\* anchor InitSubsystems: engine/application/render3d.k:2925@10ef572
+\* anchor InitSubsystems: engine/application/physics3d.k:99@10ef572
+\* anchor InitSubsystems: engine/application/audio_mix.k:176@10ef572
 InitSubsystems ==
     /\ phase = "running"
     /\ ops < MaxOps
@@ -36,8 +36,8 @@ InitSubsystems ==
     /\ ops' = ops + 1
     /\ UNCHANGED <<phase, procState, doubleRelease>>
 
-\* anchor ResizeOrReset: engine/application/render3d.k:2334@1318312
-\* anchor ResizeOrReset: engine/application/physics3d.k:157@1318312
+\* anchor ResizeOrReset: engine/application/render3d.k:2578@10ef572
+\* anchor ResizeOrReset: engine/application/physics3d.k:157@10ef572
 ResizeOrReset ==
     /\ phase = "running"
     /\ ops < MaxOps
@@ -48,7 +48,7 @@ ResizeOrReset ==
     /\ ops' = ops + 1
     /\ UNCHANGED <<phase, audioHandles, procState, doubleRelease>>
 
-\* anchor SpawnChild: engine/infrastructure/transport.k:96@1318312
+\* anchor SpawnChild: engine/infrastructure/transport.k:96@10ef572
 SpawnChild(s) ==
     /\ phase = "running"
     /\ ops < MaxOps
@@ -64,14 +64,14 @@ ChildSelfExit(s) ==
     /\ procState' = [procState EXCEPT ![s] = "exited_unreaped"]
     /\ UNCHANGED <<phase, gpuHandles, physHandles, audioHandles, ops, doubleRelease>>
 
-\* anchor PollReapChild: engine/infrastructure/transport.k:113@1318312
+\* anchor PollReapChild: engine/infrastructure/transport.k:113@10ef572
 PollReapChild(s) ==
     /\ phase = "running"
     /\ procState[s] = "exited_unreaped"
     /\ procState' = [procState EXCEPT ![s] = "reaped"]
     /\ UNCHANGED <<phase, gpuHandles, physHandles, audioHandles, ops, doubleRelease>>
 
-\* anchor StopChild: engine/infrastructure/transport.k:71@1318312
+\* anchor StopChild: engine/infrastructure/transport.k:71@10ef572
 StopChild(s) ==
     /\ phase = "running"
     /\ procState[s] \in {"running", "exited_unreaped", "reaped"}
@@ -81,10 +81,10 @@ StopChild(s) ==
        ELSE UNCHANGED <<procState, doubleRelease>>
     /\ UNCHANGED <<phase, gpuHandles, physHandles, audioHandles, ops>>
 
-\* anchor ShutdownGame: engine/infrastructure/transport.k:57@1318312
-\* anchor ShutdownGame: engine/application/render3d.k:2575@1318312
-\* anchor ShutdownGame: engine/application/physics3d.k:128@1318312
-\* anchor ShutdownGame: engine/application/audio_mix.k:187@1318312
+\* anchor ShutdownGame: engine/infrastructure/transport.k:57@10ef572
+\* anchor ShutdownGame: engine/application/render3d.k:2819@10ef572
+\* anchor ShutdownGame: engine/application/physics3d.k:128@10ef572
+\* anchor ShutdownGame: engine/application/audio_mix.k:200@10ef572
 ShutdownGame ==
     /\ phase = "running"
     /\ phase' = "stopped"

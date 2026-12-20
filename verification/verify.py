@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC = "13183122e7576e7ee3a02f54c94d6caac678523f"
+SYNC = "10ef572d2bd890c308e3a69b28357866c80bd528"
 DMOKA = Path(os.environ.get(
     "DMOKA_SKILLS",
     str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
@@ -37,6 +37,7 @@ def prepare():
         "engine/domain/materials.k",
         "engine/domain/fracture.k",
         "engine/domain/world_stream.k",
+        "engine/domain/culling.k",
         "engine/domain/lifecycle.k",
         "engine/infrastructure/transport.k",
         "engine/infrastructure/udp_transport.k",
@@ -138,6 +139,8 @@ def verify_bmc():
     net_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/net_parser.c", "--function", "harness_net_parser", "--unwind", "12"]
     gltf_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/gltf_parser.c", "--function", "harness_gltf_parser", "--unwind", "12"]
     udp_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/udp_header.c", "--function", "harness_udp_header", "--unwind", "46"]
+    glb_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/glb_header.c", "--function", "harness_glb_header", "--unwind", "50"]
+    lod_cmd = ["cbmc", "-I.bmc", "bmc/lod_select.c", "--function", "harness_lod_select"]
 
     harnesses = [
         ("terrain_index", "5/5", ["cbmc", "-I.bmc", "bmc/terrain_index.c", "--function", "harness_terrain_index"]),
@@ -146,6 +149,8 @@ def verify_bmc():
         ("event_valid", "6/6", ["cbmc", "-I.bmc", "bmc/event_valid.c", "--function", "harness_event_valid"]),
         ("gltf_parser", "6/6", gltf_cmd),
         ("udp_header", "6/6", udp_cmd),
+        ("glb_header", "6/6", glb_cmd),
+        ("lod_select", "6/6", lod_cmd),
     ]
     for name, cov, cmd in harnesses:
         out = run(check, f".bmc/{name}.log", *cmd, expect="VERIFIED")
@@ -182,6 +187,12 @@ def verify_bmc():
         (find_line("(k_u32)(kind_g)) > (k_u32)(4)"),
          "> (k_u32)(4)", "> (k_u32)(5)",
          "R6: net_udp decode_header binary wire oracle equivalence", udp_cmd),
+        (find_line("(k_u32)(ver_g)) == (k_u32)(2)"),
+         "== (k_u32)(2)", "== (k_u32)(3)",
+         "R7: gltf parse_glb_header container safety and oracle equivalence", glb_cmd),
+        (find_line("(k_i64)(hys_mm_g)) > (k_i64)(5000)"),
+         "> (k_i64)(5000)", "> (k_i64)(6000)",
+         "R8: culling select_lod full 64-bit oracle equivalence", lod_cmd),
     ]
     for idx, (ln, old, new, rule, cmd) in enumerate(mutants, 1):
         run(BMC / "plant-mutant.sh", header, str(ln), old, new, "--",

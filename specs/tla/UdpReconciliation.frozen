@@ -1,4 +1,4 @@
-# model-check-design freeze: spec=UdpReconciliation.tla config=UdpReconciliation.cfg at 2026-12-20T14:21Z
+# model-check-design freeze: spec=UdpReconciliation.tla config=UdpReconciliation.cfg at 2026-12-20T14:41Z
 # Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
 inv acffcb4a50f48e6d8120096681dd9ee3d4577ea37241b85af4a4e873d0298e75 BoundedPendingInputs
 inv fb20d2a157b6af0bffb79031d0aecf46fd9ed080f64b15d60b2cf7a5f86b7966 MonotonicAck

@@ -1,6 +1,6 @@
-# KX Formal Verification Report (@ 1318312)
+# KX Formal Verification Report (@ 10ef572)
 
-**All 15 TLA+ safety invariants (across `DestructionChain`, `DestructionSync`, `ResourceLifecycle`, and `UdpReconciliation`) passed exhaustively at both base and larger model sizes (up to 17.97M generated / 3.19M distinct states). All 6 CBMC bounded model checks passed on unmodified K-generated C code with 100% cover reachability (34/34) and 100% targeted mutant detection (21/21 total mutants caught). Zero escape hatches.**
+**All 15 TLA+ safety invariants (across `DestructionChain`, `DestructionSync`, `ResourceLifecycle`, and `UdpReconciliation`) passed exhaustively at both base and larger model sizes (up to 17.97M generated / 3.19M distinct states). All 8 CBMC bounded model checks passed on unmodified K-generated C code with 100% cover reachability (46/46) and 100% targeted mutant detection (23/23 total mutants caught). Zero escape hatches.**
 
 > Note: Rules and invariants were frozen under headless `/goal` execution (marked "not approved by a human").
 
@@ -17,7 +17,7 @@ Prerequisites: Python 3, Git, Java 11+ (tested on OpenJDK 27), `tla2tools-1.7.4.
 
 ## 1. TLA+ / TLC Model Checking (`specs/tla/`)
 
-All four specifications are anchored line-by-line to sync commit `13183122e7576e7ee3a02f54c94d6caac678523f`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh`, checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
+All four specifications are anchored line-by-line to sync commit `10ef572d2bd890c308e3a69b28357866c80bd528`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh`, checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
 
 | Model & Config | Parameters | Generated | Distinct | Queue Left | Depth | Verdict |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
@@ -27,7 +27,7 @@ All four specifications are anchored line-by-line to sync commit `13183122e7576e
 | `DestructionSyncLarger` | 3 clients, 2 epochs, 3 events | 17,972,821 | 3,186,834 | 0 | 33 | **PASS** |
 | `ResourceLifecycle` (base) | 2 child slots, 4 churn ops | 363 | 72 | 0 | 7 | **PASS** |
 | `ResourceLifecycleLarger` | 3 child slots, 5 churn ops | 1,997 | 276 | 0 | 9 | **PASS** |
-| `UdpReconciliation` (base) | MaxSeq 3, MaxPending 2, MaxEpoch 2 | 41,760+ | 7,000+ | 0 | 21 | **PASS** |
+| `UdpReconciliation` (base) | MaxSeq 3, MaxPending 2, MaxEpoch 2 | 107,162 | 19,701 | 0 | 21 | **PASS** |
 | `UdpReconciliationLarger` | MaxSeq 3, MaxPending 3, MaxEpoch 2 | 83,739 | 15,295 | 0 | 21 | **PASS** |
 
 ### Invariant & Targeted Mutant Summary (15/15 ABLE TO FAIL)
@@ -54,16 +54,18 @@ All four specifications are anchored line-by-line to sync commit `13183122e7576e
 
 ## 2. CBMC Bounded Model Checking on Unmodified K-Generated C (`bmc/`)
 
-[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts the **unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow/division runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`, `k_div_i64`), turning every K runtime trap into a CBMC assertion. Frozen rules SHA-256 (`verification/bmc-rules.md`): `7781ebe9716528facd71cb6dc9c7a7ae6ecc6a44bd332214f6c249ddb4f3e8cf`.
+[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts the **unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow/division/range runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`, `k_div_i64`, `K_RANGE`), turning every K runtime trap into a CBMC assertion. During R7 authoring, inspecting the extracted C caught and fixed a real `u32` chunk-length wraparound bug (`20 + 0xFFFFFFFCu == 16`) in `gltf::parse_glb_header` (fixed in `10ef572`). Frozen rules SHA-256 (`verification/bmc-rules.md`): `8def538e9c4d85143d64ad12fc3c7b336...`.
 
 | Harness | Target K Function | Bounds & Reason | Covers | Verdict & Time | Targeted Mutant |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `harness_terrain_index` | `engine/domain/terrain.k:22` (`terrain::cell_index`) | Full 64-bit signed `(gx, gz)` (no bound) | 5/5 | **VERIFIED** (0.1 s) | `, 48,` → `, 47,` (**CAUGHT** R1) |
-| `harness_obj_parser` | `engine/domain/mesh_obj.k:16` (`mesh_obj::parse_face_index`) | `len` 0..10 (`unwind 12`: covers empty, sign, slash, >`10^6` guard); `vcount` in `[-4, 16] U {1000001}` | 6/6 | **VERIFIED** (3.7 s) | `(val_g), 1,` → `(val_g), 0,` (**CAUGHT** R2) |
-| `harness_net_parser` | `engine/domain/net_sync.k:99` (`net_sync::parse_i64_field`) | `len` 0..10 (`unwind 12`: covers empty, sign, sep, CR/LF, >`10^8` guard); `start_pos` in `[0, len]`, `last` in `{0, 1}` | 5/5 | **VERIFIED** (18.5 s, kissat) | `k_neg_i64(...)` → `val_g` (**CAUGHT** R3) |
-| `harness_event_valid` | `engine/domain/net_sync.k:60` (`net_sync::valid_event`) | Full 64-bit signed 8-tuple (no bound, no assumptions) | 6/6 | **VERIFIED** (0.1 s) | `> (k_i64)(6)` → `> (k_i64)(7)` (**CAUGHT** R4) |
-| `harness_gltf_parser` | `engine/domain/gltf.k:49` (`gltf::parse_u32_token`) | `len` 0..10 (`unwind 12`: covers empty, whitespace, 9+ digits >`10^8`, negative/non-digit); `pos` in `[-1, len+1]`; full 64-bit `max_val` | 6/6 | **VERIFIED** (58.5 s, kissat) | `> max_val` → `>= max_val` (**CAUGHT** R5) |
-| `harness_udp_header` | `engine/domain/net_udp.k:100` (`net_udp::decode_header`) | `len` 0..44 + oversized `1201` (`unwind 46`: covers `<24`, exact `24`, `40`, arbitrary payloads, `>1200`) | 6/6 | **VERIFIED** (0.6 s, kissat) | `kind > 4` → `kind > 5` (**CAUGHT** R6) |
+| `harness_obj_parser` | `engine/domain/mesh_obj.k:16` (`mesh_obj::parse_face_index`) | `len` 0..10 (`unwind 12`: covers empty, sign, slash, >`10^6` guard); `vcount` in `[-4, 16] U {1000001}` | 6/6 | **VERIFIED** (12.7 s) | `(val_g), 1,` → `(val_g), 0,` (**CAUGHT** R2) |
+| `harness_net_parser` | `engine/domain/net_sync.k:99` (`net_sync::parse_i64_field`) | `len` 0..10 (`unwind 12`: covers empty, sign, sep, CR/LF, >`10^8` guard); `start_pos` in `[0, len]`, `last` in `{0, 1}` | 5/5 | **VERIFIED** (57.4 s, kissat) | `k_neg_i64(...)` → `val_g` (**CAUGHT** R3) |
+| `harness_event_valid` | `engine/domain/net_sync.k:60` (`net_sync::valid_event`) | Full 64-bit signed 8-tuple (no bound, no assumptions) | 6/6 | **VERIFIED** (0.2 s) | `> (k_i64)(6)` → `> (k_i64)(7)` (**CAUGHT** R4) |
+| `harness_gltf_parser` | `engine/domain/gltf.k:49` (`gltf::parse_u32_token`) | `len` 0..10 (`unwind 12`: covers empty, whitespace, 9+ digits >`10^8`, negative/non-digit); `pos` in `[-1, len+1]`; full 64-bit `max_val` | 6/6 | **VERIFIED** (kissat) | `> max_val` → `>= max_val` (**CAUGHT** R5) |
+| `harness_udp_header` | `engine/domain/net_udp.k:100` (`net_udp::decode_header`) | `len` 0..44 + oversized `1201` (`unwind 46`: covers `<24`, exact `24`, `40`, arbitrary payloads, `>1200`) | 6/6 | **VERIFIED** (kissat) | `kind > 4` → `kind > 5` (**CAUGHT** R6) |
+| `harness_glb_header` | `engine/domain/gltf.k:367` (`gltf::parse_glb_header`) | `len` 0..48 + oversized `16777217` (`unwind 50`: covers `<20`, JSON-only, JSON+BIN, misaligned, `0xFFFFFFFC` wraparound, `>16MiB`) | 6/6 | **VERIFIED** (kissat) | `ver == 2` → `ver == 3` (**CAUGHT** R7) |
+| `harness_lod_select` | `engine/domain/culling.k:84` (`culling::select_lod`) | Unconstrained full 64-bit signed `(dist_mm, prev_lod, hys_mm)` (no bounds, no assumptions; proves monotonicity + bounds + oracle) | 6/6 | **VERIFIED** (0.4 s) | `hys > 5000` → `hys > 6000` (**CAUGHT** R8) |
 
 ### Scope Limits (What Formal Verification Does Not Cover)
 - Inputs longer than 10 bytes for `parse_face_index` / `parse_i64_field` / `parse_u32_token` (longer digit strings terminate at the `10^6` / `10^8` overflow guards before iteration 10).

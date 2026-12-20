@@ -1,4 +1,4 @@
-# model-check-design freeze: spec=ResourceLifecycle.tla config=ResourceLifecycle.cfg at 2026-12-20T14:21Z
+# model-check-design freeze: spec=ResourceLifecycle.tla config=ResourceLifecycle.cfg at 2026-12-20T14:41Z
 # Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
 inv a496c097c470748688375192bd48522fd252e72ca56059f9aa2baa653e61e082 TypeOK
 inv 9d756310ff3c3059524339da5edac05f97074e8e176fe264b6e917f8893a0ff0 NoZombieAfterShutdown
