@@ -383,7 +383,8 @@ fn parse_glb_header(buf: const u8[:]) -> GlbHeader, bool {
     if jtype != GLB_CHUNK_JSON || jlen == 0 || (jlen & 3) != 0 {
         return h, false;
     }
-    let json_end: i64 = 20 + jlen;
+    let jlen_i: i64 = jlen;
+    let json_end: i64 = 20 + jlen_i;
     if json_end > buf.len {
         return h, false;
     }
@@ -398,7 +399,8 @@ fn parse_glb_header(buf: const u8[:]) -> GlbHeader, bool {
         if btype != GLB_CHUNK_BIN || (blen & 3) != 0 {
             return h, false;
         }
-        if json_end + 8 + blen != buf.len {
+        let blen_i: i64 = blen;
+        if json_end + 8 + blen_i != buf.len {
             return h, false;
         }
         bin_off = (json_end + 8) as u32;

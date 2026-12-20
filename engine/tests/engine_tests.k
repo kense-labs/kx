@@ -467,6 +467,12 @@ fn frost_domain() {
     assert(gltf::parse_glb(glb_bytes, glb_asset) && glb_asset.valid && glb_asset.mesh_count == 1);
     let _, gbad_glb = gltf::parse_glb_header("short");
     assert(!gbad_glb);
+    // Regression: malicious u32 wraparound jlen = 0xFFFFFFFC (20 + jlen wraps to 16 in u32) must be rejected!
+    var evil_glb: u8[>..] = [];
+    evil_glb.append([0x67, 0x6C, 0x54, 0x46,  2, 0, 0, 0,  24, 0, 0, 0]);
+    evil_glb.append([0xFC, 0xFF, 0xFF, 0xFF,  0x4A, 0x53, 0x4F, 0x4E,  0, 0, 0, 0]);
+    let _, gevil_ok = gltf::parse_glb_header(evil_glb);
+    assert(!gevil_ok);
 
     // Frustum culling & integer hysteresis LOD selector.
     let id_frust = culling::extract_frustum(
