@@ -23,10 +23,11 @@ make verify         # Reproduce TLA+/TLC + CBMC formal proofs
 `games/breach` is a playable Frostbite-aligned destruction sandbox built entirely in pure K:
 
 ```sh
-make breach                              # Launch interactive 3D sandbox (1440x900)
+k task dev                               # Build and launch KX Breach (1440x900)
+make breach                              # Equivalent Make target
 make breach-bundle                       # Package signed macOS build/KX-Breach.app
 make breach-server                       # Start LAN server with KRun kernel certification
-./build/breach --connect 127.0.0.1 18766 # Join live LAN room from 1-2 clients
+k task dev -- --connect 127.0.0.1 18766  # Join live LAN room from 1-2 clients
 ```
 
 - **Destruction & Terrain**: Box3D SI-calibrated weld fracture, convex hull OBJ debris shards, barrel chain-reaction fuses, and real-time 48×48 crater heightfield deformation.

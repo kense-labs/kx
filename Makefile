@@ -1,5 +1,8 @@
 # Each context owns its executables and checks. K resolves imports from
 # the workspace root, including for entry points under bin/ and tests/.
+ifneq ($(wildcard /opt/homebrew/bin),)
+export PATH := /opt/homebrew/bin:$(PATH)
+endif
 K ?= k
 ZIG ?= zig
 KRUN ?= $(if $(wildcard ../krun/build/krun),../krun/build/krun,krun)

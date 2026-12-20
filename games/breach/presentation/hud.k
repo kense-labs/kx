@@ -7,7 +7,7 @@ import vec;
 import math;
 import os;
 import gfx;
-import gfx.ui;
+import ui;
 import engine.domain.destruction;
 import engine.application.render3d;
 import games.breach.domain.scenarios;

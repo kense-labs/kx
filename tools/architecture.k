@@ -37,7 +37,7 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
     let a = layer(source);
     if a == 0 { return false; }
     if target == "std" || target == "math" || target == "vec" { return true; }
-    if target == "gfx" || target == "gfx.ui" || target == "gfx.audio" || target == "physics" {
+    if target == "gfx" || target == "ui" || target == "gfx.ui" || target == "gfx.audio" || target == "physics" {
         // Pure domain layers stay strictly native-free for KRun determinism.
         if a == DOMAIN { return false; }
         if a == PRESENTATION || a == ENTRY || a == INFRASTRUCTURE { return true; }
@@ -220,7 +220,7 @@ fn self_test() {
     assert(allowed("engine.application.render3d", "gfx"));
     assert(allowed("engine.application.physics3d", "physics"));
     assert(allowed("engine.application.audio_mix", "gfx.audio"));
-    assert(allowed("games.breach.presentation.hud", "gfx.ui"));
+    assert(allowed("games.breach.presentation.hud", "ui"));
     assert(allowed("games.breach.interfaces.sync_client", "net"));
     assert(allowed("games.breach.interfaces.sync_client", "engine.domain.net_sync"));
     assert(!allowed("fixtures.relay.application.relay", "fixtures.relay.bin.relay"));

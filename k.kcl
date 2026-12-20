@@ -1,0 +1,40 @@
+package {
+    name = "kx"
+    version = "0.2.0"
+    license = "MIT"
+    description = "Deterministic 2D and Frostbite-aligned 3D game engine in pure K"
+    edition = "2026"
+}
+toolchain { version = ">=0.8.5" }
+
+dependencies {
+    gfx     = { git = "kense-labs/k-gfx" ref = "main" }
+    ui      = { git = "kense-labs/k-ui" ref = "main" }
+    physics = { git = "kense-labs/k-physics" ref = "main" }
+}
+dev_dependencies {}
+
+build { entry = "games/breach/bin/breach.k" output = "build" }
+
+tasks {
+    dev = {
+        desc = "Build and launch KX Breach 3D destruction sandbox"
+        run = ["make build/breach", "./build/breach {{ARGS}}"]
+    }
+    server = {
+        desc = "Start KX Breach LAN multiplayer server (with KRun kernel)"
+        run = "make breach-server"
+    }
+    bundle = {
+        desc = "Package signed macOS build/KX-Breach.app"
+        run = "make breach-bundle"
+    }
+    test = {
+        desc = "Run full architecture, KRun, Box3D, LAN, and GPU smoke tests"
+        run = "make test"
+    }
+    verify = {
+        desc = "Reproduce TLA+/TLC and CBMC formal proofs"
+        run = "make verify"
+    }
+}

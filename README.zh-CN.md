@@ -23,10 +23,11 @@ make verify         # 一键复现 TLA+/TLC 与 CBMC 形式化证明
 `games/breach` 是完全用纯 K 编写的寒霜风格 3D 破坏沙盒 MVP：
 
 ```sh
-make breach                              # 启动交互式 3D 破坏靶场（1440x900）
+k task dev                               # 构建并启动交互式 3D 破坏靶场（1440x900）
+make breach                              # 等价 Make 命令
 make breach-bundle                       # 打包已签名 macOS build/KX-Breach.app
 make breach-server                       # 启动由 KRun 内核裁决的局域网联机服务
-./build/breach --connect 127.0.0.1 18766 # 1-2 个客户端实时接入局域网房间
+k task dev -- --connect 127.0.0.1 18766  # 1-2 个客户端实时接入局域网房间
 ```
 
 - **结构破坏与地形形变**：Box3D SI 标定焊接断裂、预破碎 OBJ 凸包碎片、油桶链式引爆与 48×48 实时弹坑高度场形变。
