@@ -142,11 +142,9 @@ fn main() {
     var local_rpg_pending: i64 = 0;
 
     engine3d::init(dest, tf, phys, vfx, gfx3d, mix, true, !smoke, false, workers);
-    defer engine3d::shutdown(phys, mix);
-    if !smoke {
-        hud::init(ui_state);
-        defer hud::shutdown(ui_state);
-    }
+    defer engine3d::shutdown(phys, gfx3d, mix);
+    if !smoke { hud::init(ui_state); }
+    defer hud::shutdown(ui_state);
     if connect_host.len > 0 {
         if sync_client::connect(sync, connect_host, connect_port, client_id) {
             hud::toast(ui_state, str("LAN synced: seat ", sync.seat, " epoch ", sync.epoch));

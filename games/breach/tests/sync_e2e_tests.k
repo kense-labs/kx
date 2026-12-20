@@ -46,6 +46,11 @@ fn main() {
     format(cmd, argv[1], "\0", argv[2], "\0", argv[3], "\0127.0.0.1\0", port, "\0");
     let pid = proc_spawn_ex(cmd, "", "", true, "", true, false);
     assert(pid >= 0);
+    defer {
+        let _ = proc_kill(pid, 15);
+        let _ = proc_wait(pid);
+        proc_close(pid);
+    }
 
     var body: u8[>..] = [];
     var ready = false;
@@ -94,9 +99,5 @@ fn main() {
     assert(sync_client::submit_event(cli_a, net_sync::EVT_DETONATE, 1000, 500, 0, 130));
     assert(sync_client::poll(cli_b, evs_b, ep_b) && ep_b && cli_b.epoch == 2 && evs_b.len == 1);
     assert(cli_b.digest == cli_a.digest);
-
-    let _ = proc_kill(pid, 15);
-    let _ = proc_wait(pid);
-    proc_close(pid);
     print("ok multi-client LAN breach_server + KRun kernel digest sync & epoch isolation (digest=", log_a.digest, ")");
 }

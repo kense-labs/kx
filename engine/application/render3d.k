@@ -1572,7 +1572,68 @@ fn queue_gpu_burst(r: Renderer3D&, origin: float3, power: f32) {
     r.burst_count = clamp((power * 8.5) as i64, 380, 1250);
 }
 
+fn release_buf(b: gfx::Buffer&) {
+    if b.id != 0 { gfx::release(b); b = gfx::Buffer { 0 }; }
+}
+
+fn release_tex(t: gfx::Texture&) {
+    if t.id != 0 { gfx::release(t); t = gfx::Texture { 0 }; }
+}
+
+fn release_samp(s: gfx::Sampler&) {
+    if s.id != 0 { gfx::release(s); s = gfx::Sampler { 0 }; }
+}
+
+fn release_pipe(p: gfx::Pipeline&) {
+    if p.id != 0 { gfx::release(p); p = gfx::Pipeline { 0 }; }
+}
+
+fn shutdown(r: Renderer3D&) {
+    release_buf(r.cube_vb);       release_buf(r.cube_ib);
+    release_buf(r.cyl_vb);        release_buf(r.cyl_ib);
+    release_buf(r.cone_vb);       release_buf(r.cone_ib);
+    release_buf(r.shard_vb);      release_buf(r.shard_ib);
+    release_buf(r.inst_vb);       release_buf(r.cyl_inst_vb);
+    release_buf(r.cone_inst_vb);  release_buf(r.shard_inst_vb);
+    release_buf(r.terrain_vb);    release_buf(r.terrain_ib);
+    release_buf(r.outer_vb);      release_buf(r.outer_ib);
+    release_buf(r.part_vb);       release_buf(r.part_ib);
+    release_buf(r.part_inst_vb);  release_buf(r.gpu_part_buf);
+
+    release_pipe(r.sky_pipe);
+    release_pipe(r.shadow_near_p);  release_pipe(r.shadow_far_p);
+    release_pipe(r.tshadow_near_p); release_pipe(r.tshadow_far_p);
+    release_pipe(r.pbr_pipe);       release_pipe(r.wire_pipe);
+    release_pipe(r.terrain_pipe);   release_pipe(r.terrain_wire);
+    release_pipe(r.part_alpha);     release_pipe(r.part_add);
+    release_pipe(r.gpu_part_pipe);
+    if r.gpu_part_comp.id != 0 {
+        gfx::release(r.gpu_part_comp);
+        r.gpu_part_comp = gfx::ComputePipeline { 0 };
+    }
+    release_pipe(r.ssao_pipe);      release_pipe(r.ssao_blur_pipe);
+    release_pipe(r.extract_pipe);   release_pipe(r.blur_pipe);
+    release_pipe(r.tonemap_pipe);
+
+    release_tex(r.csm_near);  release_tex(r.csm_far);
+    release_tex(r.hdr_color); release_tex(r.hdr_depth);
+    release_tex(r.ssao_tex);  release_tex(r.ssao_tmp);
+    release_tex(r.bloom_a);   release_tex(r.bloom_b);
+
+    release_samp(r.shadow_cmp);
+    release_samp(r.linear_clamp);
+    release_samp(r.nearest_clamp);
+
+    r.terrain_verts.clear();
+    r.alpha_parts.clear();
+    r.add_parts.clear();
+    r.rt_w = 0;
+    r.rt_h = 0;
+    r.ready = false;
+}
+
 fn init(r: Renderer3D&) {
+    if r.ready { shutdown(r); }
     var verts: Vertex[>..] = [];
     var indices: u16[>..] = [];
     build_cube(verts, indices);

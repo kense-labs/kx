@@ -50,8 +50,9 @@ fn reset_world(dest: destruction::State&, tf: terrain::Field&, phys: physics3d::
     particles::reset(vfx);
 }
 
-fn shutdown(phys: physics3d::World3D&, mix: audio_mix::Mixer&) {
+fn shutdown(phys: physics3d::World3D&, gfx3d: render3d::Renderer3D&, mix: audio_mix::Mixer&) {
     audio_mix::close(mix);
+    render3d::shutdown(gfx3d);
     physics3d::shutdown(phys);
 }
 

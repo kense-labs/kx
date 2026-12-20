@@ -161,6 +161,13 @@ fn init(m: Mixer&, offline: bool = false) -> bool {
 
 fn close(m: Mixer&) {
     if !m.opened { return; }
+    audio::stop_all();
+    for i in SFX_COUNT {
+        if m.sounds[i].id != 0 {
+            let _ = audio::release_sound(m.sounds[i]);
+            m.sounds[i] = audio::Sound { 0 };
+        }
+    }
     audio::close();
     m.opened = false;
     m.amb_slot = -1;
