@@ -9,6 +9,13 @@ import engine.application.app;
 import engine.domain.input;
 import engine.domain.animation;
 import engine.domain.spatial;
+import engine.domain.destruction;
+import engine.domain.particles;
+import engine.domain.audio_hdr;
+import engine.domain.terrain;
+import engine.domain.mesh_obj;
+import engine.domain.net_sync;
+import vec;
 
 fn systems(key: i64, w: ecs::World&, r: ecs::World&) {
     if key == spatial::INTEGRATE { spatial::integrate(w); }
@@ -236,12 +243,116 @@ fn engine_pipeline() {
     print("ok independent engine pipeline");
 }
 
+fn frost_domain() {
+    // Destruction: radial falloff, weld tracking, explosive chain detonation, integrity.
+    var ds = destruction::State { .. };
+    let col = destruction::register_block(ds, destruction::MAT_CONCRETE, true);
+    let wall = destruction::register_block(ds, destruction::MAT_BRICK, false);
+    let barrel = destruction::register_block(ds, destruction::MAT_EXPLOSIVE, false);
+    let w0 = destruction::register_weld(ds, col, wall);
+    assert(destruction::intact_welds(ds) == 1);
+    assert(destruction::integrity_ratio(ds) > 0.99);
+    assert(destruction::blast_damage(0.0, 10.0, 100.0) > 99.0);
+    assert(destruction::blast_damage(10.0, 10.0, 100.0) == 0.0);
+    assert(destruction::mark_weld_broken(ds, w0));
+    assert(!destruction::mark_weld_broken(ds, w0));
+    assert(destruction::intact_welds(ds) == 0 && ds.broken_welds == 1);
+    assert(destruction::apply_damage(ds, barrel, 15.0, 0.05));
+    var fired: i64[>..] = [];
+    destruction::step_fuses(ds, 0.02, fired);
+    assert(fired.len == 0);
+    destruction::step_fuses(ds, 0.05, fired);
+    assert(fired.len == 1 && fired[0] == barrel && ds.detonations == 1);
+    assert(destruction::integrity_ratio(ds) < 0.4);
+
+    // Particles & blast light flash lifecycle.
+    var pp = particles::Pool { .. };
+    particles::emit_explosion(pp, float3 { 0.0, 2.0, 0.0 }, 100.0);
+    assert(pp.items.len > 50 && pp.trauma > 0.4);
+    assert(particles::light_intensity(pp.lights[0]) > 10.0);
+    particles::step(pp, 0.5);
+    assert(particles::light_intensity(pp.lights[0]) == 0.0);
+
+    // HDR Audio: close blast raises ceiling and ducks quiet ambience, then recovers.
+    var hdr = audio_hdr::Engine { .. };
+    let ear = float3 { 0.0, 1.5, 0.0 };
+    let right = float3 { 1.0, 0.0, 0.0 };
+    var srcs: audio_hdr::Source[2] = [
+        audio_hdr::Source { pos: ear, loudness_db: 55.0, ref_dist: 1.0, spatial: false, active: true },
+        audio_hdr::Source { pos: float3 { 5.0, 1.5, 0.0 }, loudness_db: 115.0, ref_dist: 5.0, spatial: true, active: true },
+    ];
+    var mixed: audio_hdr::MixResult[2] = [audio_hdr::MixResult { .. }; 2];
+    audio_hdr::mix(hdr, 0.016, ear, right, srcs[..], mixed[..]);
+    assert(hdr.ceiling_db >= 114.9);
+    assert(mixed[1].gain > 0.99 && mixed[1].pan > 0.95);
+    assert(mixed[0].gain == 0.0); // 55 dB is 60 dB below 115 dB ceiling -> fully ducked
+    srcs[1].active = false;
+    for i in 180 { audio_hdr::mix(hdr, 0.02, ear, right, srcs[..], mixed[..]); }
+    assert(mixed[0].gain > 0.95); // recovered once blast ceiling decayed
+
+    // Occlusion attenuation check.
+    let clear_db = audio_hdr::effective_loudness(
+        audio_hdr::Source { pos: float3 { 5.0, 1.5, 0.0 }, loudness_db: 95.0, ref_dist: 5.0, occlusion_db: 0.0, spatial: true, active: true },
+        ear);
+    let occ_db = audio_hdr::effective_loudness(
+        audio_hdr::Source { pos: float3 { 5.0, 1.5, 0.0 }, loudness_db: 95.0, ref_dist: 5.0, occlusion_db: 12.0, spatial: true, active: true },
+        ear);
+    assert(clear_db - occ_db > 11.9 && clear_db - occ_db < 12.1);
+
+    // Terrain crater deformation & bounds safety.
+    var tf = terrain::Field { .. };
+    terrain::init(tf);
+    assert(terrain::cell_index(-1, 0) == -1 && terrain::cell_index(terrain::GRID, 0) == -1);
+    assert(terrain::sample_height(tf, 0.0, 0.0) == 0.0);
+    let mod = terrain::deform_crater(tf, 0.0, 0.0, 4.5, 1.4);
+    assert(mod > 10 && tf.crater_count == 1);
+    assert(terrain::sample_height(tf, 0.0, 0.0) < -1.0);
+    let nrm = terrain::sample_normal(tf, terrain::GRID / 2 + 2, terrain::GRID / 2);
+    assert(nrm.y > 0.5);
+
+    // OBJ mesh parser & face-index safety.
+    assert(mesh_obj::parse_face_index("1/2/3", 4) == 0);
+    assert(mesh_obj::parse_face_index("-1//1", 4) == 3);
+    assert(mesh_obj::parse_face_index("0", 4) == -1);
+    assert(mesh_obj::parse_face_index("5", 4) == -1);
+    assert(mesh_obj::parse_face_index("abc", 4) == -1);
+    var md = mesh_obj::MeshData { .. };
+    let quad_obj = "# quad\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
+    assert(mesh_obj::parse_obj(quad_obj, md));
+    assert(md.indices.len == 6 && md.positions.len == 6);
+
+    // Net sync: wire round-trip, monotonic sequence, epoch isolation, deterministic digest.
+    var log_a = net_sync::Log { .. };
+    var log_b = net_sync::Log { .. };
+    net_sync::reset_epoch(log_a, 0);
+    net_sync::reset_epoch(log_b, 0);
+    let ev1 = net_sync::Event { seq: 1, epoch: log_a.epoch, client: 101, kind: net_sync::EVT_DETONATE,
+                                x_mm: 3200, y_mm: 1500, z_mm: -2100, param: 140 };
+    var wire: u8[>..] = [];
+    net_sync::encode_event_line(ev1, wire);
+    var decoded = net_sync::Event { .. };
+    assert(net_sync::parse_event_line(wire, decoded));
+    assert(decoded.seq == 1 && decoded.x_mm == 3200 && decoded.z_mm == -2100);
+    assert(net_sync::commit(log_a, ev1));
+    assert(!net_sync::commit(log_a, ev1)); // duplicate seq rejected
+    assert(!net_sync::commit(log_a, net_sync::Event { seq: 2, epoch: log_a.epoch - 1, client: 101,
+                                                      kind: net_sync::EVT_RIFLE, x_mm: 0, y_mm: 0, z_mm: 0, param: 1 }));
+    assert(net_sync::commit(log_b, decoded));
+    assert(log_a.digest == log_b.digest);
+    var bad = net_sync::Event { .. };
+    assert(!net_sync::parse_event_line("1,2,3", bad));
+    assert(!net_sync::parse_event_line("999999999999,1,1,1,0,0,0,0", bad));
+
+    print("ok destruction, particles, HDR audio, terrain, OBJ and net_sync domain");
+}
+
 fn main() {
     let pause = timing::Hold { at: 105, duration: 35 };
     assert(timing::local(pause, 100) == 100 && timing::local(pause, 121) == 105);
     assert(timing::local(pause, 140) == 105 && timing::local(pause, 141) == 106);
     assert(timing::resume(40, 80, 400) == 0 && timing::resume(240, 80, 400) == 200);
     assert(timing::resume(400, 80, 400) == 400 && timing::ease(75, 150) == 50);
+    frost_domain();
     engine_pipeline();
     sessions();
     graphics();

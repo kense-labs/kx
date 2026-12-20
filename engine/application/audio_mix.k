@@ -1,0 +1,208 @@
+// Procedural PCM synthesizer + Frostbite-style HDR Audio spatial playback on `gfx.audio`.
+namespace audio_mix;
+
+import std;
+import vec;
+import math;
+import gfx.audio;
+import engine.domain.audio_hdr;
+
+let RATE: i64 = 48000;
+
+let SFX_EXPLOSION: i64 = 0;
+let SFX_RIFLE:     i64 = 1;
+let SFX_SNAP:      i64 = 2;
+let SFX_RUBBLE:    i64 = 3;
+let SFX_C4_PLANT:  i64 = 4;
+let SFX_AMBIENCE:  i64 = 5;
+let SFX_COUNT:     i64 = 6;
+let MAX_SLOTS:     i64 = 32;
+
+struct ActiveVoice {
+    voice:  audio::Voice      = audio::Voice { 0 },
+    source: audio_hdr::Source = audio_hdr::Source { .. },
+}
+
+struct Mixer {
+    sounds:     audio::Sound[6]   = [audio::Sound { 0 }; 6],
+    slots:      ActiveVoice[32]   = [ActiveVoice { .. }; 32],
+    hdr:        audio_hdr::Engine = audio_hdr::Engine { .. },
+    amb_slot:   i64               = -1,
+    opened:     bool              = false,
+    muted:      bool              = false,
+    rng_state:  u64               = 987654321,
+}
+
+fn white_noise(m: Mixer&) -> f32 {
+    var x = m.rng_state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    m.rng_state = x;
+    let u = ((x * 2685821657736338717) >> 40) as f32 / 16777215.0;
+    return u * 2.0 - 1.0;
+}
+
+fn synth_explosion(m: Mixer&) -> audio::Sound {
+    let n = RATE * 14 / 10; // 1.4s punchy sub-bass + crack + rolling rumble
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    var lp: f32 = 0.0;
+    var sub_phase: f32 = 0.0;
+    for i in n {
+        let t = i as f32 / RATE;
+        let freq = 115.0 * exp(-t * 4.5) + 28.0;
+        sub_phase += 6.2831853 * freq / RATE;
+        let sub = sin(sub_phase) * exp(-t * 2.8) * 0.85;
+        let crack = white_noise(m) * exp(-t * 24.0) * 0.9;
+        let n_raw = white_noise(m);
+        lp = lp + (n_raw - lp) * (0.04 + 0.14 * exp(-t * 3.5));
+        let rumble = lp * exp(-t * 1.9) * 1.65;
+        buf[i] = clamp((sub + crack + rumble) * 0.72, -1.0, 1.0);
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
+fn synth_rifle(m: Mixer&) -> audio::Sound {
+    let n = RATE * 22 / 100; // 0.22s sharp supersonic crack + body thump
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    var lp: f32 = 0.0;
+    for i in n {
+        let t = i as f32 / RATE;
+        let snap = white_noise(m) * exp(-t * 58.0);
+        let thump = sin(6.2831853 * (180.0 - 90.0 * t) * t) * exp(-t * 26.0) * 0.55;
+        lp = lp + (white_noise(m) - lp) * 0.22;
+        let tail = lp * exp(-t * 14.0) * 0.45;
+        buf[i] = clamp((snap * 0.85 + thump + tail) * 0.85, -1.0, 1.0);
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
+fn synth_snap(m: Mixer&) -> audio::Sound {
+    let n = RATE * 26 / 100; // concrete / rebar fracture crack
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    var lp: f32 = 0.0;
+    for i in n {
+        let t = i as f32 / RATE;
+        let n0 = white_noise(m);
+        lp = lp + (n0 - lp) * 0.35;
+        let burst = (n0 - lp * 0.5) * exp(-t * 32.0);
+        let ring = sin(6.2831853 * 420.0 * t) * exp(-t * 38.0) * 0.3;
+        buf[i] = clamp((burst * 0.9 + ring) * 0.8, -1.0, 1.0);
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
+fn synth_rubble(m: Mixer&) -> audio::Sound {
+    let n = RATE * 18 / 100;
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    var lp: f32 = 0.0;
+    for i in n {
+        let t = i as f32 / RATE;
+        lp = lp + (white_noise(m) - lp) * 0.16;
+        let thud = sin(6.2831853 * (135.0 * exp(-t * 9.0)) * t) * exp(-t * 22.0) * 0.55;
+        buf[i] = clamp((lp * exp(-t * 18.0) * 1.4 + thud) * 0.75, -1.0, 1.0);
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
+fn synth_c4_plant(m: Mixer&) -> audio::Sound {
+    let n = RATE * 16 / 100;
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    for i in n {
+        let t = i as f32 / RATE;
+        let beep = sin(6.2831853 * 1680.0 * t) * exp(-t * 18.0) * 0.45;
+        let click = white_noise(m) * exp(-t * 90.0) * 0.5;
+        buf[i] = clamp(beep + click, -1.0, 1.0);
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
+fn synth_ambience(m: Mixer&) -> audio::Sound {
+    let n = RATE * 2; // 2.0s soft wind loop to make HDR ducking audible
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    var lp: f32 = 0.0;
+    for i in n {
+        let t = i as f32 / RATE;
+        lp = lp + (white_noise(m) - lp) * 0.018;
+        let swell = 0.7 + 0.3 * sin(6.2831853 * 0.5 * t);
+        buf[i] = clamp(lp * swell * 1.8, -0.45, 0.45);
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
+fn init(m: Mixer&, offline: bool = false) -> bool {
+    if m.opened { return true; }
+    let ok = if offline { audio::open_offline(RATE) } else { audio::open(RATE) };
+    if !ok { return false; }
+    m.opened = true;
+    audio_hdr::reset(m.hdr);
+    m.sounds[SFX_EXPLOSION] = synth_explosion(m);
+    m.sounds[SFX_RIFLE]     = synth_rifle(m);
+    m.sounds[SFX_SNAP]      = synth_snap(m);
+    m.sounds[SFX_RUBBLE]    = synth_rubble(m);
+    m.sounds[SFX_C4_PLANT]  = synth_c4_plant(m);
+    m.sounds[SFX_AMBIENCE]  = synth_ambience(m);
+
+    // Start low-level battlefield wind bed (56 dB) to demonstrate HDR ducking.
+    let v = audio::play(m.sounds[SFX_AMBIENCE], 0.15, 0.0, 1.0, true);
+    m.slots[0] = ActiveVoice {
+        voice: v,
+        source: audio_hdr::Source { loudness_db: 56.0, ref_dist: 1.0, spatial: false, active: true, .. },
+    };
+    m.amb_slot = 0;
+    return true;
+}
+
+fn close(m: Mixer&) {
+    if !m.opened { return; }
+    audio::close();
+    m.opened = false;
+    m.amb_slot = -1;
+    for i in MAX_SLOTS { m.slots[i] = ActiveVoice { .. }; }
+}
+
+fn trigger(m: Mixer&, kind: i64, pos: float3, loudness_db: f32, ref_dist: f32,
+           pitch: f32 = 1.0, spatial: bool = true, occlusion_db: f32 = 0.0) {
+    if !m.opened || kind < 0 || kind >= SFX_COUNT { return; }
+    var free_idx: i64 = -1;
+    for i in 1..MAX_SLOTS {
+        if !m.slots[i].source.active || !audio::playing(m.slots[i].voice) {
+            free_idx = i;
+            break;
+        }
+    }
+    if free_idx < 0 { return; }
+    let v = audio::play(m.sounds[kind], if m.muted { 0.0 } else { 0.6 }, 0.0, clamp(pitch, 0.4, 2.2), false);
+    if v.id == 0 { return; }
+    m.slots[free_idx] = ActiveVoice {
+        voice: v,
+        source: audio_hdr::Source {
+            pos: pos, loudness_db: loudness_db, ref_dist: ref_dist,
+            occlusion_db: occlusion_db, spatial: spatial, active: true,
+        },
+    };
+}
+
+fn update(m: Mixer&, dt: f32, listener_pos: float3, listener_right: float3) {
+    if !m.opened { return; }
+    var srcs: audio_hdr::Source[32] = [audio_hdr::Source { .. }; 32];
+    var res:  audio_hdr::MixResult[32] = [audio_hdr::MixResult { .. }; 32];
+    for i in MAX_SLOTS {
+        if m.slots[i].source.active && !audio::playing(m.slots[i].voice) {
+            m.slots[i].source.active = false;
+        }
+        srcs[i] = m.slots[i].source;
+    }
+    audio_hdr::mix(m.hdr, dt, listener_pos, listener_right, srcs[..], res[..]);
+    for i in MAX_SLOTS {
+        if !m.slots[i].source.active { continue; }
+        let vol = if m.muted { 0.0 } else { res[i].gain * 0.85 };
+        let _ = audio::set_voice(m.slots[i].voice, vol, res[i].pan, 1.0);
+    }
+}

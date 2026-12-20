@@ -30,14 +30,14 @@ engine-test: $(OUT)/engine_tests
 	$(K) run tools/architecture.k -- $(CORE)
 	$(KRUN) run -- $(abspath $<)
 
-# An engine checkout does not need a game or a training fixture.
--include games/arena/arena.mk
+# An engine checkout does not need a training fixture or showcase game.
 -include fixtures/relay/relay.mk
+-include games/breach/breach.mk
 
 boundaries:
-	$(K) run tools/architecture.k -- $(CORE) $(GAME_FILES) $(RELAY_FILES)
+	$(K) run tools/architecture.k -- $(CORE) $(RELAY_FILES) $(BREACH_FILES)
 
 check: boundaries
-	@set -e; for file in engine/tests/*.k $(GAME_ENTRY) $(RELAY_ENTRY); do $(K) check "$$file" $(KFLAGS); done
+	@set -e; for file in engine/tests/*.k $(RELAY_ENTRY) $(BREACH_ENTRY); do $(K) check "$$file" $(KFLAGS); done
 
-test: check engine-test duel-test motion-test lan-test relay-test
+test: check engine-test relay-test breach-test

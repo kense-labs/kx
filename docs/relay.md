@@ -2,9 +2,9 @@
 
 [English README](../README.md) · [中文说明](../README.zh-CN.md) · [Architecture / 引擎架构](architecture.md)
 
-[Relay](../fixtures/relay) is the headless regression fixture for KX. The fixture owns the [grid map and mission rules](../fixtures/relay/domain), [agent, simulation and text rendering](../fixtures/relay/application), [observation format](../fixtures/relay/interfaces/observation.k) and [tests](../fixtures/relay/tests/tests.k). The commands below run from the repository root. Use `make arena` to open the desktop game.
+[Relay](../fixtures/relay) is the headless regression fixture for KX. The fixture owns the [grid map and mission rules](../fixtures/relay/domain), [agent, simulation and text rendering](../fixtures/relay/application), [observation format](../fixtures/relay/interfaces/observation.k) and [tests](../fixtures/relay/tests/tests.k). The commands below run from the repository root.
 
-[Relay](../fixtures/relay) 是 KX 的无图形回归测试夹具，包含专用的[地图和任务规则](../fixtures/relay/domain)、[智能体、模拟与字符渲染](../fixtures/relay/application)、[观察格式](../fixtures/relay/interfaces/observation.k)和[测试](../fixtures/relay/tests/tests.k)。以下兼容命令均在仓库根目录运行。启动桌面游戏请用 `make arena`。
+[Relay](../fixtures/relay) 是 KX 的无图形回归测试夹具，包含专用的[地图和任务规则](../fixtures/relay/domain)、[智能体、模拟与字符渲染](../fixtures/relay/application)、[观察格式](../fixtures/relay/interfaces/observation.k)和[测试](../fixtures/relay/tests/tests.k)。以下兼容命令均在仓库根目录运行。
 
 [Batch / 批处理](../fixtures/relay/bin/relay.k) · [Live / 交互](../fixtures/relay/bin/live.k) · [Actions / 输入](../fixtures/relay/actions.txt) · [Expected output / 基准输出](../fixtures/relay/trace.jsonl)
 

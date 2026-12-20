@@ -15,8 +15,8 @@ fn starts(s: const u8[:], prefix: const u8[:]) -> bool {
 
 fn context(name: const u8[:]) -> const u8[:] {
     if starts(name, "engine.") { return "engine."; }
-    if starts(name, "games.arena.") { return "games.arena."; }
     if starts(name, "fixtures.relay.") { return "fixtures.relay."; }
+    if starts(name, "games.breach.") { return "games.breach."; }
     return "";
 }
 
@@ -28,7 +28,7 @@ fn layer(name: const u8[:]) -> i64 {
     if starts(s, "application.") { return APPLICATION; }
     if starts(s, "infrastructure.") { return INFRASTRUCTURE; }
     if starts(s, "interfaces.") { return INTERFACES; }
-    if starts(name, "games.arena.presentation.") { return PRESENTATION; }
+    if starts(s, "presentation.") { return PRESENTATION; }
     if starts(s, "bin.") || starts(s, "tests.") { return ENTRY; }
     return 0;
 }
@@ -36,23 +36,27 @@ fn layer(name: const u8[:]) -> i64 {
 fn allowed(source: const u8[:], target: const u8[:]) -> bool {
     let a = layer(source);
     if a == 0 { return false; }
-    if target == "std" || target == "math" { return true; }
-    if target == "audio" || target == "ui" || target == "gfx" {
-        return a == PRESENTATION || a == ENTRY ||
-               (target == "gfx" && source == "games.arena.interfaces.controls");
+    if target == "std" || target == "math" || target == "vec" { return true; }
+    if target == "gfx" || target == "gfx.ui" || target == "gfx.audio" || target == "physics" {
+        // Pure domain layers stay strictly native-free for KRun determinism.
+        if a == DOMAIN { return false; }
+        if a == PRESENTATION || a == ENTRY || a == INFRASTRUCTURE { return true; }
+        if source == "engine.application.render3d" { return target == "gfx"; }
+        if source == "engine.application.physics3d" { return target == "physics"; }
+        if source == "engine.application.audio_mix" { return target == "gfx.audio"; }
+        if source == "engine.interfaces.engine3d" { return target == "gfx" || target == "physics"; }
+        return false;
     }
     if target == "net" || target == "os" {
-        if a == INFRASTRUCTURE || a == ENTRY || source == "games.arena.interfaces.desktop_link" { return true; }
-        // The room owns timers and the screen loads font data from disk.
-        return target == "os" && (source == "games.arena.interfaces.room" || source == "games.arena.presentation.screen");
+        return a == INFRASTRUCTURE || a == ENTRY || source == "games.breach.presentation.hud";
     }
     let b = layer(target);
     if b == 0 || b == ENTRY { return false; }
     if context(source) != context(target) && !starts(target, "engine.") { return false; }
     if a == ENTRY || b == DOMAIN || a == b { return true; }
-    if a == PRESENTATION { return target == "games.arena.application.snapshot"; }
+    if a == PRESENTATION { return b == APPLICATION || b == INTERFACES; }
     if a == INTERFACES { return b == APPLICATION || target == "engine.infrastructure.transport"; }
-    return starts(source, "games.arena.infrastructure.") && target == "games.arena.interfaces.wire";
+    return false;
 }
 
 fn letter(c: u8) -> bool {
@@ -199,32 +203,32 @@ recursive fn visit(index: i64, edges: const Edge[:], state: i64[:]) -> i64 {
 
 fn self_test() {
     assert(layer(module_name("./engine/tests/engine_tests.k")) == ENTRY);
-    assert(layer(module_name("games/arena/unknown/name.k")) == 0);
+    assert(layer(module_name("fixtures/relay/unknown/name.k")) == 0);
     assert(layer(module_name("engine/domain/../bin/a.k")) == 0);
-    assert(!allowed("games.arena.unknown.actor", "std"));
+    assert(!allowed("fixtures.relay.unknown.actor", "std"));
     assert(!allowed("engine.domain.ecs", "engine.unknown.helper"));
     assert(!allowed("engine.domain.ecs", "engine.application.app"));
-    assert(!allowed("engine.tests.t", "games.arena.domain.duel"));
-    assert(!allowed("games.arena.bin.desktop", "fixtures.relay.domain.grid"));
+    assert(!allowed("engine.tests.t", "fixtures.relay.domain.grid"));
     assert(!allowed("fixtures.relay.application.agent", "engine.infrastructure.transport"));
-    assert(!allowed("games.arena.presentation.screen", "net"));
-    assert(!allowed("games.arena.presentation.screen", "games.arena.interfaces.room"));
-    assert(!allowed("games.arena.presentation.screen", "engine.infrastructure.transport"));
-    assert(!allowed("games.arena.infrastructure.guest", "games.arena.interfaces.room"));
-    assert(!allowed("games.arena.interfaces.room", "gfx"));
-    assert(!allowed("games.arena.domain.duel", "audio"));
-    assert(!allowed("games.arena.application.combat", "games.arena.bin.desktop"));
-    assert(allowed("games.arena.application.combat", "engine.application.app"));
-    assert(allowed("games.arena.presentation.sound", "games.arena.application.snapshot"));
-    assert(allowed("games.arena.infrastructure.guest", "games.arena.interfaces.wire"));
-    assert(allowed("games.arena.interfaces.room", "engine.infrastructure.transport"));
-    assert(allowed("games.arena.interfaces.controls", "gfx"));
-    let text = "// import os;\n/* /* */ import ui; */\"import gfx;\" 'x' \"\"\"import net;\"\"\" import\nengine /*c*/ . domain. ecs; import .roster;";
+    assert(!allowed("fixtures.relay.domain.grid", "os"));
+    assert(!allowed("engine.domain.destruction", "physics"));
+    assert(!allowed("engine.domain.particles", "gfx"));
+    assert(!allowed("games.breach.domain.scenarios", "gfx"));
+    assert(!allowed("games.breach.bin.breach", "fixtures.relay.domain.grid"));
+    assert(allowed("engine.application.render3d", "gfx"));
+    assert(allowed("engine.application.physics3d", "physics"));
+    assert(allowed("engine.application.audio_mix", "gfx.audio"));
+    assert(allowed("games.breach.presentation.hud", "gfx.ui"));
+    assert(!allowed("fixtures.relay.application.relay", "fixtures.relay.bin.relay"));
+    assert(allowed("fixtures.relay.application.relay", "engine.application.app"));
+    assert(allowed("fixtures.relay.interfaces.observation", "engine.infrastructure.transport"));
+    assert(allowed("engine.infrastructure.transport", "net"));
+    let text = "// import os;\n/* /* */ import ui; */\"import gfx;\" 'x' \"\"\"import net;\"\"\" import\nengine /*c*/ . domain. ecs; import .grid;";
     var target: u8[>..] = [];
     var i:      i64     = 0;
-    let name = "games.arena.domain.duel";
+    let name = "fixtures.relay.domain.mission";
     assert(next_import(text, i, name, target) == 1 && target == "engine.domain.ecs");
-    assert(next_import(text, i, name, target) == 1 && target == "games.arena.domain.roster");
+    assert(next_import(text, i, name, target) == 1 && target == "fixtures.relay.domain.grid");
     assert(next_import(text, i, name, target) == 0);
     i = 0;
     assert(next_import("import x from \"y\";", i, name, target) == -1);
