@@ -1,0 +1,13 @@
+# Parameterized steel mounting bracket (override with --variant "w=3.2;bore=0.35")
+w = 3.6
+h = 0.36
+d = 2.0
+bore = 0.42
+bolt = 0.18
+
+plate = box(w, h, d)
+  | cut(cyl(bore, h + 0.4, segs=24))
+  | cut(cyl(bolt, h + 0.4, segs=16), at=[(1.25, 0, 0.55), (-1.25, 0, 0.55), (1.25, 0, -0.55), (-1.25, 0, -0.55)])
+  | mat("steel", color="#8da0b2", metallic=0.92, roughness=0.26)
+
+camera((3.4, 2.8, 3.6), (0, 0, 0), fov=36)

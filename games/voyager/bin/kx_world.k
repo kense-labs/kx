@@ -27,6 +27,11 @@ import engine.domain.input_map;
 import engine.domain.char_body;
 import engine.domain.undo_redo;
 import engine.domain.audio_bus;
+import engine.domain.geometry;
+import engine.domain.gltf;
+import engine.domain.mesh_obj;
+import engine.domain.solid_model;
+import engine.domain.model_pipe;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.infrastructure.asset_io;
@@ -89,7 +94,72 @@ fn extract_rpc_id(src: const u8[:], r0: i64, r1: i64, out_id: u8[>..]&) -> bool 
     return false;
 }
 
-let MCP_TOOLS_JSON = "[{\"name\":\"catalog\",\"description\":\"List all 45 built-in mesh kits, 9 typography/canvas texture presets, 5 animation kinds, 35 procedural OpenPBR materials, 6 environment presets, 12 diagnostic AOVs, and 16 Godot-aligned v7 subsystems\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"load_world\",\"description\":\"Load a declarative .kxworld JSON file into the persistent GPU session\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"physics\":{\"type\":\"number\",\"default\":0}},\"required\":[\"path\"]}},{\"name\":\"load_world_inline\",\"description\":\"Load an inline .kxworld JSON world object directly\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"world\":{\"type\":\"object\"},\"physics\":{\"type\":\"number\",\"default\":0}},\"required\":[\"world\"]}},{\"name\":\"patch_world\",\"description\":\"Apply incremental JSON patch (upsert environment/cameras/textures/materials/meshes/nodes/animations/tweens + cascading remove_nodes) in <25ms\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"patch\":{\"type\":\"object\"},\"physics\":{\"type\":\"number\",\"default\":0}},\"required\":[\"patch\"]}},{\"name\":\"create_texture\",\"description\":\"Generate a 512x512 anti-aliased vector/typography canvas decal texture live on GPU (presets: eu_plate, rally_door, rally_banner, rally_chevron, cafe_sign, shop_sign, street_plaque, container_stencil, custom)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"preset\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"subtitle\":{\"type\":\"string\"},\"bg_color\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"accent\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"text_color\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"weathering\":{\"type\":\"number\",\"default\":0.08},\"seed\":{\"type\":\"integer\",\"default\":1337}},\"required\":[\"name\",\"preset\"]}},{\"name\":\"add_node\",\"description\":\"Add or replace a named scene node (with optional Godot group, process_mode, area_radius, vis_begin, vis_end)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"parent\":{\"type\":\"string\"},\"mesh\":{\"type\":\"string\"},\"material\":{\"type\":\"string\"},\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"rot\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"scale\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"physics\":{\"type\":\"string\"},\"group\":{\"type\":\"string\"},\"process_mode\":{\"type\":\"string\"},\"area_radius\":{\"type\":\"number\"},\"vis_begin\":{\"type\":\"number\"},\"vis_end\":{\"type\":\"number\"},\"cast_shadow\":{\"type\":\"boolean\",\"default\":true}},\"required\":[\"id\",\"mesh\",\"material\"]}},{\"name\":\"update_node\",\"description\":\"Partially update transform, material, parent, group, process_mode, or physics of an existing named node (automatically recorded in UndoRedo history)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"parent\":{\"type\":\"string\"},\"mesh\":{\"type\":\"string\"},\"material\":{\"type\":\"string\"},\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"rot\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"scale\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"physics\":{\"type\":\"string\"},\"group\":{\"type\":\"string\"},\"process_mode\":{\"type\":\"string\"},\"area_radius\":{\"type\":\"number\"},\"vis_begin\":{\"type\":\"number\"},\"vis_end\":{\"type\":\"number\"},\"cast_shadow\":{\"type\":\"boolean\"}},\"required\":[\"id\"]}},{\"name\":\"delete_node\",\"description\":\"Cascadingly remove a named node and all of its parented children\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}},{\"name\":\"set_material\",\"description\":\"Create or partially update an OpenPBR material (albedo, roughness, metallic, clearcoat, sss, sheen, emissive, transmission, ior, procedural, albedo_tex)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"base_color\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"roughness\":{\"type\":\"number\"},\"metallic\":{\"type\":\"number\"},\"clearcoat\":{\"type\":\"number\"},\"sss\":{\"type\":\"number\"},\"sheen\":{\"type\":\"number\"},\"emissive\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"transmission\":{\"type\":\"number\"},\"ior\":{\"type\":\"number\"},\"procedural\":{\"type\":\"string\"},\"albedo_tex\":{\"type\":\"string\"}},\"required\":[\"name\"]}},{\"name\":\"set_environment\",\"description\":\"Update sky preset, sun angle, fog, wetness, wind, tonemapper, exposure, GI/SSR/bloom, or reflection probe position\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"preset\":{\"type\":\"string\"},\"sun_elevation\":{\"type\":\"number\"},\"sun_azimuth\":{\"type\":\"number\"},\"sun_intensity\":{\"type\":\"number\"},\"fog_density\":{\"type\":\"number\"},\"wetness\":{\"type\":\"number\"},\"wind\":{\"type\":\"number\"},\"exposure_ev\":{\"type\":\"number\"},\"tonemapper\":{\"type\":\"string\"},\"probe_pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"probe_exclude_r\":{\"type\":\"number\"}}}},{\"name\":\"set_animation\",\"description\":\"Attach or update a live procedural animation channel on a named node (spin, bob, sway, orbit, wave)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\",\"default\":\"spin\"},\"axis\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"amp\":{\"type\":\"number\",\"default\":1.0},\"speed\":{\"type\":\"number\",\"default\":1.0},\"phase\":{\"type\":\"number\",\"default\":0.0}},\"required\":[\"target\"]}},{\"name\":\"capture_probe\",\"description\":\"Re-capture the live 6-face 256x256 3D scene local reflection probe and PMREM cubemap\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"exclude_r\":{\"type\":\"number\"}}}},{\"name\":\"raycast\",\"description\":\"Cast a world-space ray against all named scene nodes to verify clearance, placement, and surface hits\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"origin\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"dir\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"max_dist\":{\"type\":\"number\",\"default\":200.0}},\"required\":[\"origin\",\"dir\"]}},{\"name\":\"check_overlaps\",\"description\":\"Detect unwanted 3D AABB overlaps between unrelated named root nodes for automatic anti-clipping QA\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"snap_to_ground\",\"description\":\"Snap a named root node (or all grounded root nodes) flush onto exact surface elevation\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}}}},{\"name\":\"frame_nodes\",\"description\":\"Auto-position a camera around a target node and its children with cinema framing\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"camera\":{\"type\":\"integer\",\"default\":0},\"azimuth\":{\"type\":\"number\",\"default\":35},\"elevation\":{\"type\":\"number\",\"default\":18},\"margin\":{\"type\":\"number\",\"default\":1.35}},\"required\":[\"id\"]}},{\"name\":\"step_physics\",\"description\":\"Advance Box3D rigid-body physics simulation\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"frames\":{\"type\":\"integer\",\"default\":10},\"dt\":{\"type\":\"number\",\"default\":0.01667}}}},{\"name\":\"physics_state\",\"description\":\"Read back exact live 3D positions and rotations of all dynamic Box3D rigid bodies\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"render_view\",\"description\":\"Render a camera viewpoint and AOV to a PNG file\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"camera\":{\"type\":\"integer\",\"default\":0},\"aov\":{\"type\":\"string\",\"default\":\"beauty\"},\"warmup\":{\"type\":\"integer\",\"default\":12},\"out\":{\"type\":\"string\"}},\"required\":[\"out\"]}},{\"name\":\"render_sequence\",\"description\":\"Advance animations, Godot Tweens, Nav3D RVO agents, and optional Box3D physics across N keyframes and save seq_0..N.png\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"camera\":{\"type\":\"integer\",\"default\":0},\"frames\":{\"type\":\"integer\",\"default\":4},\"step_dt\":{\"type\":\"number\",\"default\":0.25},\"physics\":{\"type\":\"boolean\",\"default\":false},\"out_dir\":{\"type\":\"string\"}},\"required\":[\"out_dir\"]}},{\"name\":\"inspect_camera\",\"description\":\"Project all named nodes to 2D camera screen bounds, flag near-camera occluders, and measure live exposure + frustum/CSM culling telemetry\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"camera\":{\"type\":\"integer\",\"default\":0}}}},{\"name\":\"render_turntable\",\"description\":\"Render an N-view 360-degree orbital turntable around a 3D target point\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"radius\":{\"type\":\"number\",\"default\":8},\"height\":{\"type\":\"number\",\"default\":2.6},\"views\":{\"type\":\"integer\",\"default\":6},\"out_dir\":{\"type\":\"string\"}},\"required\":[\"out_dir\"]}},{\"name\":\"export_world\",\"description\":\"Export the live patched world cleanly to a portable .kxworld JSON file\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"out\":{\"type\":\"string\"}},\"required\":[\"out\"]}},{\"name\":\"scene_tree\",\"description\":\"Inspect the live Godot-style SceneTree hierarchy (generational slots, parent links, depths, RIDs, group counts, ProcessMode status, global transforms)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"query_group\",\"description\":\"Query all live SceneTree nodes belonging to a named Godot group tag\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"group\":{\"type\":\"string\"}},\"required\":[\"group\"]}},{\"name\":\"set_pause\",\"description\":\"Toggle SceneTree.paused (respecting per-node ProcessMode: inherit, pausable, when_paused, always, disabled)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paused\":{\"type\":\"boolean\"}},\"required\":[\"paused\"]}},{\"name\":\"emit_signal\",\"description\":\"Optionally connect an observer target and emit a Godot Signal on a named SceneTree node\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"emitter\":{\"type\":\"string\"},\"signal\":{\"type\":\"string\"},\"connect_target\":{\"type\":\"string\"},\"handler\":{\"type\":\"integer\",\"default\":1},\"arg_i64\":{\"type\":\"integer\",\"default\":0},\"arg_f32\":{\"type\":\"number\",\"default\":0}},\"required\":[\"emitter\",\"signal\"]}},{\"name\":\"add_tween\",\"description\":\"Add a Godot Tweener with 12 TransitionTypes x 4 EaseTypes (bounce, back, elastic, spring, cubic, ...) targeting a node pos/rot/scale\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"prop\":{\"type\":\"string\",\"default\":\"pos\"},\"from\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"to\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"duration\":{\"type\":\"number\",\"default\":1.0},\"trans\":{\"type\":\"string\",\"default\":\"cubic\"},\"ease\":{\"type\":\"string\",\"default\":\"out\"},\"delay\":{\"type\":\"number\",\"default\":0.0},\"loops\":{\"type\":\"integer\",\"default\":1},\"ping_pong\":{\"type\":\"boolean\",\"default\":false},\"parallel\":{\"type\":\"boolean\",\"default\":true}},\"required\":[\"target\",\"to\"]}},{\"name\":\"bake_navmesh\",\"description\":\"Bake a multi-layer 3D walkable NavigationServer3D NavMap grid from all static scene obstacles\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"cell_size\":{\"type\":\"number\",\"default\":0.40},\"agent_radius\":{\"type\":\"number\",\"default\":0.35},\"half_extent\":{\"type\":\"number\",\"default\":22.0}}}},{\"name\":\"find_path\",\"description\":\"Compute a multi-layer funnel-smoothed A* navigation path around static & dynamic obstacles from start to goal\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"start\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"goal\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"nav_mask\":{\"type\":\"integer\",\"default\":4294967295}},\"required\":[\"start\",\"goal\"]}},{\"name\":\"spawn_agent\",\"description\":\"Spawn a NavigationAgent3D with RVO2 reciprocal crowd avoidance bound to a named scene node\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"start\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"goal\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"speed\":{\"type\":\"number\",\"default\":3.2},\"radius\":{\"type\":\"number\",\"default\":0.45}},\"required\":[\"target\",\"goal\"]}},{\"name\":\"step_agents\",\"description\":\"Advance all RVO2 NavigationAgent3D agents along their A* funnel paths and update live GPU transforms\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"integer\",\"default\":10},\"dt\":{\"type\":\"number\",\"default\":0.05}}}},{\"name\":\"instantiate_prefab\",\"description\":\"Instantiate a .kxworld PackedScene prefab into the live world under a unique prefix and offset transform\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"prefix\":{\"type\":\"string\"},\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"rot\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"scale\":{\"type\":\"number\",\"default\":1.0}},\"required\":[\"path\",\"prefix\"]}},{\"name\":\"undo\",\"description\":\"Revert the most recent recorded node transform mutation via Godot UndoRedo history\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"redo\",\"description\":\"Re-apply the most recently undone node transform mutation via Godot UndoRedo history\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"add_nav_link\",\"description\":\"Add a Godot NavigationLink3D off-mesh transition (and optional Layer-1 elevated walkable deck) between 3D coordinates\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"to\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"from_layer\":{\"type\":\"integer\",\"default\":-1},\"to_layer\":{\"type\":\"integer\",\"default\":-1},\"bidirectional\":{\"type\":\"boolean\",\"default\":true},\"cost_mul\":{\"type\":\"number\",\"default\":1.0},\"deck_min\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"deck_max\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"deck_y\":{\"type\":\"number\",\"default\":3.0}},\"required\":[\"from\",\"to\"]}},{\"name\":\"add_nav_obstacle\",\"description\":\"Dynamically carve or remove a live NavigationObstacle3D without rebaking the static NavMesh\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"center\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"radius\":{\"type\":\"number\",\"default\":1.0},\"layer\":{\"type\":\"integer\",\"default\":0},\"remove_idx\":{\"type\":\"integer\",\"default\":-1}}}},{\"name\":\"set_state_machine\",\"description\":\"Configure and cross-fade a Godot AnimationTree StateMachine clip on a named node and apply its blended pose live on GPU\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"from_pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"to_pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"duration\":{\"type\":\"number\",\"default\":1.0},\"blend_sec\":{\"type\":\"number\",\"default\":0.25},\"step_dt\":{\"type\":\"number\",\"default\":0.25}},\"required\":[\"target\",\"to_pos\"]}},{\"name\":\"query_overlap_sphere\",\"description\":\"Execute a PhysicsDirectSpaceState3D 3D sphere overlap query against all named scene nodes and Box3D bodies\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"center\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"radius\":{\"type\":\"number\",\"default\":2.0}},\"required\":[\"center\"]}},{\"name\":\"set_audio_bus\",\"description\":\"Configure Godot AudioServer bus dB gain, mute, solo, cycle-safe send routing, and live DSP (reverb_wet, lp_cutoff_hz)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"bus\":{\"type\":\"string\",\"default\":\"SFX\"},\"volume_db\":{\"type\":\"number\"},\"mute\":{\"type\":\"boolean\"},\"solo\":{\"type\":\"boolean\"},\"send_to\":{\"type\":\"string\"},\"reverb_wet\":{\"type\":\"number\"},\"lp_cutoff_hz\":{\"type\":\"number\"}}}}]";
+let MCP_TOOLS_JSON = "[{\"name\":\"catalog\",\"description\":\"List all 45 built-in mesh kits, 9 typography/canvas texture presets, 5 animation kinds, 35 procedural OpenPBR materials, 6 environment presets, 12 diagnostic AOVs, and 16 Godot-aligned v7 subsystems\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"load_world\",\"description\":\"Load a declarative .kxworld JSON file into the persistent GPU session\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"physics\":{\"type\":\"number\",\"default\":0}},\"required\":[\"path\"]}},{\"name\":\"load_world_inline\",\"description\":\"Load an inline .kxworld JSON world object directly\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"world\":{\"type\":\"object\"},\"physics\":{\"type\":\"number\",\"default\":0}},\"required\":[\"world\"]}},{\"name\":\"patch_world\",\"description\":\"Apply incremental JSON patch (upsert environment/cameras/textures/materials/meshes/nodes/animations/tweens + cascading remove_nodes) in <25ms\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"patch\":{\"type\":\"object\"},\"physics\":{\"type\":\"number\",\"default\":0}},\"required\":[\"patch\"]}},{\"name\":\"create_texture\",\"description\":\"Generate a 512x512 anti-aliased vector/typography canvas decal texture live on GPU (presets: eu_plate, rally_door, rally_banner, rally_chevron, cafe_sign, shop_sign, street_plaque, container_stencil, custom)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"preset\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"subtitle\":{\"type\":\"string\"},\"bg_color\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"accent\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"text_color\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"weathering\":{\"type\":\"number\",\"default\":0.08},\"seed\":{\"type\":\"integer\",\"default\":1337}},\"required\":[\"name\",\"preset\"]}},{\"name\":\"add_node\",\"description\":\"Add or replace a named scene node (with optional Godot group, process_mode, area_radius, vis_begin, vis_end)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"parent\":{\"type\":\"string\"},\"mesh\":{\"type\":\"string\"},\"material\":{\"type\":\"string\"},\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"rot\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"scale\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"physics\":{\"type\":\"string\"},\"group\":{\"type\":\"string\"},\"process_mode\":{\"type\":\"string\"},\"area_radius\":{\"type\":\"number\"},\"vis_begin\":{\"type\":\"number\"},\"vis_end\":{\"type\":\"number\"},\"cast_shadow\":{\"type\":\"boolean\",\"default\":true}},\"required\":[\"id\",\"mesh\",\"material\"]}},{\"name\":\"update_node\",\"description\":\"Partially update transform, material, parent, group, process_mode, or physics of an existing named node (automatically recorded in UndoRedo history)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"parent\":{\"type\":\"string\"},\"mesh\":{\"type\":\"string\"},\"material\":{\"type\":\"string\"},\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"rot\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"scale\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"physics\":{\"type\":\"string\"},\"group\":{\"type\":\"string\"},\"process_mode\":{\"type\":\"string\"},\"area_radius\":{\"type\":\"number\"},\"vis_begin\":{\"type\":\"number\"},\"vis_end\":{\"type\":\"number\"},\"cast_shadow\":{\"type\":\"boolean\"}},\"required\":[\"id\"]}},{\"name\":\"delete_node\",\"description\":\"Cascadingly remove a named node and all of its parented children\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}},{\"name\":\"set_material\",\"description\":\"Create or partially update an OpenPBR material (albedo, roughness, metallic, clearcoat, sss, sheen, emissive, transmission, ior, procedural, albedo_tex)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"base_color\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"roughness\":{\"type\":\"number\"},\"metallic\":{\"type\":\"number\"},\"clearcoat\":{\"type\":\"number\"},\"sss\":{\"type\":\"number\"},\"sheen\":{\"type\":\"number\"},\"emissive\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"transmission\":{\"type\":\"number\"},\"ior\":{\"type\":\"number\"},\"procedural\":{\"type\":\"string\"},\"albedo_tex\":{\"type\":\"string\"}},\"required\":[\"name\"]}},{\"name\":\"set_environment\",\"description\":\"Update sky preset, sun angle, fog, wetness, wind, tonemapper, exposure, GI/SSR/bloom, or reflection probe position\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"preset\":{\"type\":\"string\"},\"sun_elevation\":{\"type\":\"number\"},\"sun_azimuth\":{\"type\":\"number\"},\"sun_intensity\":{\"type\":\"number\"},\"fog_density\":{\"type\":\"number\"},\"wetness\":{\"type\":\"number\"},\"wind\":{\"type\":\"number\"},\"exposure_ev\":{\"type\":\"number\"},\"tonemapper\":{\"type\":\"string\"},\"probe_pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"probe_exclude_r\":{\"type\":\"number\"}}}},{\"name\":\"set_animation\",\"description\":\"Attach or update a live procedural animation channel on a named node (spin, bob, sway, orbit, wave)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\",\"default\":\"spin\"},\"axis\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"amp\":{\"type\":\"number\",\"default\":1.0},\"speed\":{\"type\":\"number\",\"default\":1.0},\"phase\":{\"type\":\"number\",\"default\":0.0}},\"required\":[\"target\"]}},{\"name\":\"capture_probe\",\"description\":\"Re-capture the live 6-face 256x256 3D scene local reflection probe and PMREM cubemap\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"exclude_r\":{\"type\":\"number\"}}}},{\"name\":\"raycast\",\"description\":\"Cast a world-space ray against all named scene nodes to verify clearance, placement, and surface hits\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"origin\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"dir\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"max_dist\":{\"type\":\"number\",\"default\":200.0}},\"required\":[\"origin\",\"dir\"]}},{\"name\":\"check_overlaps\",\"description\":\"Detect unwanted 3D AABB overlaps between unrelated named root nodes for automatic anti-clipping QA\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"snap_to_ground\",\"description\":\"Snap a named root node (or all grounded root nodes) flush onto exact surface elevation\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}}}},{\"name\":\"frame_nodes\",\"description\":\"Auto-position a camera around a target node and its children with cinema framing\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"camera\":{\"type\":\"integer\",\"default\":0},\"azimuth\":{\"type\":\"number\",\"default\":35},\"elevation\":{\"type\":\"number\",\"default\":18},\"margin\":{\"type\":\"number\",\"default\":1.35}},\"required\":[\"id\"]}},{\"name\":\"step_physics\",\"description\":\"Advance Box3D rigid-body physics simulation\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"frames\":{\"type\":\"integer\",\"default\":10},\"dt\":{\"type\":\"number\",\"default\":0.01667}}}},{\"name\":\"physics_state\",\"description\":\"Read back exact live 3D positions and rotations of all dynamic Box3D rigid bodies\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"render_view\",\"description\":\"Render a camera viewpoint and AOV to a PNG file\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"camera\":{\"type\":\"integer\",\"default\":0},\"aov\":{\"type\":\"string\",\"default\":\"beauty\"},\"warmup\":{\"type\":\"integer\",\"default\":12},\"out\":{\"type\":\"string\"}},\"required\":[\"out\"]}},{\"name\":\"render_sequence\",\"description\":\"Advance animations, Godot Tweens, Nav3D RVO agents, and optional Box3D physics across N keyframes and save seq_0..N.png\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"camera\":{\"type\":\"integer\",\"default\":0},\"frames\":{\"type\":\"integer\",\"default\":4},\"step_dt\":{\"type\":\"number\",\"default\":0.25},\"physics\":{\"type\":\"boolean\",\"default\":false},\"out_dir\":{\"type\":\"string\"}},\"required\":[\"out_dir\"]}},{\"name\":\"inspect_camera\",\"description\":\"Project all named nodes to 2D camera screen bounds, flag near-camera occluders, and measure live exposure + frustum/CSM culling telemetry\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"camera\":{\"type\":\"integer\",\"default\":0}}}},{\"name\":\"render_turntable\",\"description\":\"Render an N-view 360-degree orbital turntable around a 3D target point\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"radius\":{\"type\":\"number\",\"default\":8},\"height\":{\"type\":\"number\",\"default\":2.6},\"views\":{\"type\":\"integer\",\"default\":6},\"out_dir\":{\"type\":\"string\"}},\"required\":[\"out_dir\"]}},{\"name\":\"export_world\",\"description\":\"Export the live patched world cleanly to a portable .kxworld JSON file\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"out\":{\"type\":\"string\"}},\"required\":[\"out\"]}},{\"name\":\"scene_tree\",\"description\":\"Inspect the live Godot-style SceneTree hierarchy (generational slots, parent links, depths, RIDs, group counts, ProcessMode status, global transforms)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"query_group\",\"description\":\"Query all live SceneTree nodes belonging to a named Godot group tag\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"group\":{\"type\":\"string\"}},\"required\":[\"group\"]}},{\"name\":\"set_pause\",\"description\":\"Toggle SceneTree.paused (respecting per-node ProcessMode: inherit, pausable, when_paused, always, disabled)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paused\":{\"type\":\"boolean\"}},\"required\":[\"paused\"]}},{\"name\":\"emit_signal\",\"description\":\"Optionally connect an observer target and emit a Godot Signal on a named SceneTree node\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"emitter\":{\"type\":\"string\"},\"signal\":{\"type\":\"string\"},\"connect_target\":{\"type\":\"string\"},\"handler\":{\"type\":\"integer\",\"default\":1},\"arg_i64\":{\"type\":\"integer\",\"default\":0},\"arg_f32\":{\"type\":\"number\",\"default\":0}},\"required\":[\"emitter\",\"signal\"]}},{\"name\":\"add_tween\",\"description\":\"Add a Godot Tweener with 12 TransitionTypes x 4 EaseTypes (bounce, back, elastic, spring, cubic, ...) targeting a node pos/rot/scale\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"prop\":{\"type\":\"string\",\"default\":\"pos\"},\"from\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"to\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"duration\":{\"type\":\"number\",\"default\":1.0},\"trans\":{\"type\":\"string\",\"default\":\"cubic\"},\"ease\":{\"type\":\"string\",\"default\":\"out\"},\"delay\":{\"type\":\"number\",\"default\":0.0},\"loops\":{\"type\":\"integer\",\"default\":1},\"ping_pong\":{\"type\":\"boolean\",\"default\":false},\"parallel\":{\"type\":\"boolean\",\"default\":true}},\"required\":[\"target\",\"to\"]}},{\"name\":\"bake_navmesh\",\"description\":\"Bake a multi-layer 3D walkable NavigationServer3D NavMap grid from all static scene obstacles\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"cell_size\":{\"type\":\"number\",\"default\":0.40},\"agent_radius\":{\"type\":\"number\",\"default\":0.35},\"half_extent\":{\"type\":\"number\",\"default\":22.0}}}},{\"name\":\"find_path\",\"description\":\"Compute a multi-layer funnel-smoothed A* navigation path around static & dynamic obstacles from start to goal\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"start\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"goal\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"nav_mask\":{\"type\":\"integer\",\"default\":4294967295}},\"required\":[\"start\",\"goal\"]}},{\"name\":\"spawn_agent\",\"description\":\"Spawn a NavigationAgent3D with RVO2 reciprocal crowd avoidance bound to a named scene node\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"start\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"goal\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"speed\":{\"type\":\"number\",\"default\":3.2},\"radius\":{\"type\":\"number\",\"default\":0.45}},\"required\":[\"target\",\"goal\"]}},{\"name\":\"step_agents\",\"description\":\"Advance all RVO2 NavigationAgent3D agents along their A* funnel paths and update live GPU transforms\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"integer\",\"default\":10},\"dt\":{\"type\":\"number\",\"default\":0.05}}}},{\"name\":\"instantiate_prefab\",\"description\":\"Instantiate a .kxworld PackedScene prefab into the live world under a unique prefix and offset transform\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"prefix\":{\"type\":\"string\"},\"pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"rot\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"scale\":{\"type\":\"number\",\"default\":1.0}},\"required\":[\"path\",\"prefix\"]}},{\"name\":\"undo\",\"description\":\"Revert the most recent recorded node transform mutation via Godot UndoRedo history\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"redo\",\"description\":\"Re-apply the most recently undone node transform mutation via Godot UndoRedo history\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"add_nav_link\",\"description\":\"Add a Godot NavigationLink3D off-mesh transition (and optional Layer-1 elevated walkable deck) between 3D coordinates\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"to\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"from_layer\":{\"type\":\"integer\",\"default\":-1},\"to_layer\":{\"type\":\"integer\",\"default\":-1},\"bidirectional\":{\"type\":\"boolean\",\"default\":true},\"cost_mul\":{\"type\":\"number\",\"default\":1.0},\"deck_min\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"deck_max\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"deck_y\":{\"type\":\"number\",\"default\":3.0}},\"required\":[\"from\",\"to\"]}},{\"name\":\"add_nav_obstacle\",\"description\":\"Dynamically carve or remove a live NavigationObstacle3D without rebaking the static NavMesh\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"center\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"radius\":{\"type\":\"number\",\"default\":1.0},\"layer\":{\"type\":\"integer\",\"default\":0},\"remove_idx\":{\"type\":\"integer\",\"default\":-1}}}},{\"name\":\"set_state_machine\",\"description\":\"Configure and cross-fade a Godot AnimationTree StateMachine clip on a named node and apply its blended pose live on GPU\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"from_pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"to_pos\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"duration\":{\"type\":\"number\",\"default\":1.0},\"blend_sec\":{\"type\":\"number\",\"default\":0.25},\"step_dt\":{\"type\":\"number\",\"default\":0.25}},\"required\":[\"target\",\"to_pos\"]}},{\"name\":\"query_overlap_sphere\",\"description\":\"Execute a PhysicsDirectSpaceState3D 3D sphere overlap query against all named scene nodes and Box3D bodies\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"center\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"radius\":{\"type\":\"number\",\"default\":2.0}},\"required\":[\"center\"]}},{\"name\":\"set_audio_bus\",\"description\":\"Configure Godot AudioServer bus dB gain, mute, solo, cycle-safe send routing, and live DSP (reverb_wet, lp_cutoff_hz)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"bus\":{\"type\":\"string\",\"default\":\"SFX\"},\"volume_db\":{\"type\":\"number\"},\"mute\":{\"type\":\"boolean\"},\"solo\":{\"type\":\"boolean\"},\"send_to\":{\"type\":\"string\"},\"reverb_wet\":{\"type\":\"number\"},\"lp_cutoff_hz\":{\"type\":\"number\"}}}},{\"name\":\"pipe_spec\",\"description\":\"Return the concise Bob/Sculta-compatible .pipe procedural solid modeling language reference for AI agents\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"eval_pipe\",\"description\":\"Evaluate a .pipe solid modeling script (inline script or file path) with optional --variant overrides, returning millisecond watertight/manifold/genus/volume/gap diagnostics, optional GLB/STL/OBJ export, and optional Voyager OpenPBR PNG render\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"script\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"variant\":{\"type\":\"string\"},\"out\":{\"type\":\"string\"},\"scene\":{\"type\":\"boolean\",\"default\":false},\"strict_stl\":{\"type\":\"boolean\",\"default\":false},\"render_out\":{\"type\":\"string\"},\"warmup\":{\"type\":\"integer\",\"default\":10}}}},{\"name\":\"export_model\",\"description\":\"Compile a .pipe solid model (inline script or path) and export to binary .glb, .stl (with optional watertight gate), or .obj\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"script\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"variant\":{\"type\":\"string\"},\"out\":{\"type\":\"string\"},\"scene\":{\"type\":\"boolean\",\"default\":false},\"strict_stl\":{\"type\":\"boolean\",\"default\":false}},\"required\":[\"out\"]}},{\"name\":\"inspect_model\",\"description\":\"Inspect an existing .glb or .obj 3D model file for watertightness, boundary/non-manifold edges, connected shells, genus, volume, surface area, and bounding box\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]";
+
+fn ends_with_ci(s: const u8[:], suffix: const u8[:]) -> bool {
+    if s.len < suffix.len { return false; }
+    let off = s.len - suffix.len;
+    for i in suffix.len {
+        var a = s[off + i];
+        let b = suffix[i];
+        if a >= 'A' && a <= 'Z' { a += 32; }
+        if a != b { return false; }
+    }
+    return true;
+}
+
+fn export_pipe_by_ext(sc: const solid_model::PartScene&, out_path: const u8[:],
+                      export_scene: bool, strict_stl: bool) -> bool {
+    if out_path.len == 0 { return false; }
+    var bytes: u8[>..] = [];
+    let only_last = !export_scene;
+    var ok = false;
+    if ends_with_ci(out_path, ".glb") {
+        ok = solid_model::export_glb(sc, bytes, only_last);
+    } else if ends_with_ci(out_path, ".stl") {
+        ok = solid_model::export_stl_binary(sc, bytes, strict_stl, only_last);
+    } else if ends_with_ci(out_path, ".obj") {
+        ok = solid_model::export_obj(sc, bytes, only_last);
+    }
+    if !ok { return false; }
+    return asset_io::save_text(out_path, bytes);
+}
+
+fn inspect_mesh_file_json(path: const u8[:], out_js: u8[>..]&) -> bool {
+    out_js.clear();
+    var bytes: u8[>..] = [];
+    if !asset_io::load_bytes(path, bytes) {
+        out_js.append("{\"ok\":false,\"error\":\"cannot_read_model\"}");
+        return false;
+    }
+    var m = geometry::MeshData { .. };
+    var ok = false;
+    if bytes.len >= 4 && bytes[0] == 0x67 && bytes[1] == 0x6C && bytes[2] == 0x54 && bytes[3] == 0x46 {
+        var a = gltf::Asset { .. };
+        if gltf::parse_glb(bytes, a) { ok = gltf::to_mesh_data(a, m, false); }
+    } else if ends_with_ci(path, ".obj") {
+        var md = mesh_obj::MeshData { .. };
+        if mesh_obj::parse_obj(bytes, md) && md.positions.len > 0 {
+            for i in md.positions.len {
+                let p = md.positions[i];
+                m.verts.push(geometry::MeshVertex { pos: p, normal: md.normals[i], uv: float2 { p.x, p.z }, color: [255, 255, 255, 255], .. });
+            }
+            for idx in md.indices { m.indices.push(idx); }
+            ok = true;
+        }
+    } else {
+        var a = gltf::Asset { .. };
+        if gltf::parse_gltf(bytes, a) { ok = gltf::to_mesh_data(a, m, false); }
+    }
+    if !ok {
+        out_js.append("{\"ok\":false,\"error\":\"unsupported_or_invalid_model\"}");
+        return false;
+    }
+    var topo = solid_model::TopologyReport { .. };
+    let _ = solid_model::inspect_topology(m, topo);
+    model_pipe::format_topology_json(path, topo, out_js);
+    return true;
+}
 
 fn apply_node_transform_live(rt: world_runtime::Runtime&, world: world_ir::World&,
                              tree: scene_tree::Tree&, ni: i64) {
@@ -876,6 +946,77 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
         out_js.append(",\"lp_cutoff_hz\":");
         world_ir::fmt_f3(out_js, bus_rack.buses[bidx].lp_cutoff_hz);
         out_js.push('}');
+    } else if op_name == "pipe_spec" {
+        var spec_txt: u8[>..] = [];
+        model_pipe::pipe_spec_text(spec_txt);
+        out_js.append("{\"ok\":true,\"op\":\"pipe_spec\",\"spec\":\"");
+        append_json_escaped(out_js, spec_txt);
+        out_js.append("\"}");
+    } else if op_name == "eval_pipe" || op_name == "export_model" {
+        var psrc: u8[>..] = [];
+        var var_buf: u8[>..] = [];
+        var out_p: u8[>..] = [];
+        var ren_p: u8[>..] = [];
+        let sk = world_ir::find_prop(line, a0, a1, "script");
+        let pk = world_ir::find_prop(line, a0, a1, "path");
+        var loaded = false;
+        if sk >= 0 && world_ir::read_str_val(line, sk, a1, psrc) && psrc.len > 0 {
+            loaded = true;
+        } else if pk >= 0 && world_ir::read_str_val(line, pk, a1, s_buf) && s_buf.len > 0 {
+            loaded = asset_io::load_bytes(s_buf, psrc);
+        }
+        if !loaded {
+            out_js.append("{\"ok\":false,\"error\":\"missing_pipe_script_or_path\"}");
+            return true;
+        }
+        let vk = world_ir::find_prop(line, a0, a1, "variant");
+        if vk >= 0 { let _ = world_ir::read_str_val(line, vk, a1, var_buf); }
+        let okp = world_ir::find_prop(line, a0, a1, "out");
+        if okp >= 0 { let _ = world_ir::read_str_val(line, okp, a1, out_p); }
+        let rkp = world_ir::find_prop(line, a0, a1, "render_out");
+        if rkp >= 0 { let _ = world_ir::read_str_val(line, rkp, a1, ren_p); }
+        let exp_scene = world_ir::prop_bool(line, a0, a1, "scene", false);
+        let strict_stl = world_ir::prop_bool(line, a0, a1, "strict_stl", false);
+        let wu = clamp(round(world_ir::prop_f32(line, a0, a1, "warmup", 10.0)) as i64, 2, 60);
+
+        var psc = solid_model::PartScene { .. };
+        var pres = model_pipe::EvalResult { .. };
+        var eval_ok = false;
+        if ren_p.len > 0 {
+            eval_ok = world_runtime::load_pipe_scene(rt, world, mat_lib, psrc, var_buf,
+                                                     gfx3d, phys, dest, tf, vfx, psc, pres);
+            if eval_ok {
+                for fi in wu {
+                    world_runtime::render_camera(rt, world, gfx3d, tf, vfx, 0, fi * 0.016, 0.016, render3d::DEBUG_PBR);
+                }
+                let _ = gfx::screenshot(ren_p);
+            }
+        } else {
+            eval_ok = model_pipe::eval_script(psrc, var_buf, psc, pres);
+        }
+        var exp_ok = true;
+        if eval_ok && out_p.len > 0 {
+            exp_ok = export_pipe_by_ext(psc, out_p, exp_scene, strict_stl);
+        }
+        var rep_js: u8[>..] = [];
+        model_pipe::format_eval_json(psc, pres, rep_js);
+        if out_p.len > 0 && !exp_ok {
+            format(out_js, "{\"ok\":false,\"error\":\"export_failed_or_not_watertight\",\"eval\":", rep_js, "}");
+        } else if out_p.len > 0 || ren_p.len > 0 {
+            format(out_js, "{\"ok\":", if eval_ok { "true" } else { "false" },
+                   ",\"exported\":", if out_p.len > 0 && exp_ok { "true" } else { "false" },
+                   ",\"rendered\":", if ren_p.len > 0 && eval_ok { "true" } else { "false" },
+                   ",\"eval\":", rep_js, "}");
+        } else {
+            out_js.append(rep_js);
+        }
+    } else if op_name == "inspect_model" {
+        let pk = world_ir::find_prop(line, a0, a1, "path");
+        if pk >= 0 && world_ir::read_str_val(line, pk, a1, s_buf) {
+            let _ = inspect_mesh_file_json(s_buf, out_js);
+        } else {
+            out_js.append("{\"ok\":false,\"error\":\"missing_path\"}");
+        }
     } else {
         out_js.append("{\"ok\":false,\"error\":\"unknown_op\"}");
     }
@@ -893,6 +1034,15 @@ fn main() {
     var hud_snap_path: u8[>..] = [];
     var aovs_arg: u8[>..] = [];
     aovs_arg.append("beauty");
+    var pipe_path: u8[>..] = [];
+    var pipe_out_path: u8[>..] = [];
+    var pipe_render_path: u8[>..] = [];
+    var inspect_mesh_path: u8[>..] = [];
+    var pipe_variant: u8[>..] = [];
+    var pipe_spec_mode = false;
+    var pipe_json_mode = false;
+    var pipe_scene_flag = false;
+    var pipe_strict_stl = false;
     var headless = false;
     var session_mode = false;
     var mcp_mode = false;
@@ -908,7 +1058,20 @@ fn main() {
         if argv[a] == "--headless" || argv[a] == "--render-all" { headless = true; a += 1; continue; }
         if argv[a] == "--session" { session_mode = true; headless = true; a += 1; continue; }
         if argv[a] == "--mcp" { mcp_mode = true; headless = true; a += 1; continue; }
+        if argv[a] == "--pipe-spec" { pipe_spec_mode = true; a += 1; continue; }
+        if argv[a] == "--json" { pipe_json_mode = true; a += 1; continue; }
+        if argv[a] == "--scene" { pipe_scene_flag = true; a += 1; continue; }
+        if argv[a] == "--strict-stl" { pipe_strict_stl = true; a += 1; continue; }
         if a + 1 < argv.len {
+            if argv[a] == "--eval-pipe" { pipe_path.clear(); pipe_path.append(argv[a + 1]); a += 2; continue; }
+            if argv[a] == "--out" { pipe_out_path.clear(); pipe_out_path.append(argv[a + 1]); a += 2; continue; }
+            if argv[a] == "--render" { pipe_render_path.clear(); pipe_render_path.append(argv[a + 1]); headless = true; a += 2; continue; }
+            if argv[a] == "--variant" || argv[a] == "--set" {
+                if pipe_variant.len > 0 { pipe_variant.push(';'); }
+                pipe_variant.append(argv[a + 1]);
+                a += 2; continue;
+            }
+            if argv[a] == "--inspect-mesh" { inspect_mesh_path.clear(); inspect_mesh_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--world" { world_path.clear(); world_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--patch" { patch_path.clear(); patch_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--out-dir" { out_dir.clear(); out_dir.append(argv[a + 1]); a += 2; continue; }
@@ -943,6 +1106,43 @@ fn main() {
             }
         }
         a += 1;
+    }
+
+    // --- Fast Headless Solid-Modeler CLI Paths (zero GPU startup unless --render is requested!) ---
+    if pipe_spec_mode {
+        var spec_txt: u8[>..] = [];
+        model_pipe::pipe_spec_text(spec_txt);
+        print(spec_txt);
+        return;
+    }
+    if inspect_mesh_path.len > 0 {
+        var ijs: u8[>..] = [];
+        let ok = inspect_mesh_file_json(inspect_mesh_path, ijs);
+        print(ijs);
+        if !ok { exit(1); }
+        return;
+    }
+    if pipe_path.len > 0 && pipe_render_path.len == 0 {
+        var psrc: u8[>..] = [];
+        if !asset_io::load_bytes(pipe_path, psrc) {
+            write_stderr(str("kx_world error: cannot read pipe script ", pipe_path, "\n"));
+            exit(1);
+        }
+        var psc = solid_model::PartScene { .. };
+        var pres = model_pipe::EvalResult { .. };
+        let ok = model_pipe::eval_script(psrc, pipe_variant, psc, pres);
+        var rep: u8[>..] = [];
+        if pipe_json_mode { model_pipe::format_eval_json(psc, pres, rep); }
+        else { model_pipe::format_eval_text(psc, pres, rep); }
+        print(rep);
+        if !ok { exit(1); }
+        if pipe_out_path.len > 0 {
+            if !export_pipe_by_ext(psc, pipe_out_path, pipe_scene_flag, pipe_strict_stl) {
+                write_stderr(str("kx_world error: failed to export ", pipe_out_path, "\n"));
+                exit(1);
+            }
+        }
+        return;
     }
 
     if headless {
@@ -982,6 +1182,35 @@ fn main() {
     render3d::init(gfx3d);
     defer render3d::shutdown(gfx3d);
     defer physics3d::shutdown(phys);
+
+    // --- Headless `.pipe` Eval + Export + Voyager OpenPBR GPU Render ---
+    if pipe_path.len > 0 && pipe_render_path.len > 0 {
+        var psrc: u8[>..] = [];
+        if !asset_io::load_bytes(pipe_path, psrc) {
+            write_stderr(str("kx_world error: cannot read pipe script ", pipe_path, "\n"));
+            exit(1);
+        }
+        var psc = solid_model::PartScene { .. };
+        var pres = model_pipe::EvalResult { .. };
+        let ok = world_runtime::load_pipe_scene(rt, world, mat_lib, psrc, pipe_variant,
+                                                gfx3d, phys, dest, tf, vfx, psc, pres);
+        var rep: u8[>..] = [];
+        if pipe_json_mode { model_pipe::format_eval_json(psc, pres, rep); }
+        else { model_pipe::format_eval_text(psc, pres, rep); }
+        print(rep);
+        if !ok { exit(1); }
+        if pipe_out_path.len > 0 {
+            if !export_pipe_by_ext(psc, pipe_out_path, pipe_scene_flag, pipe_strict_stl) {
+                write_stderr(str("kx_world error: failed to export ", pipe_out_path, "\n"));
+                exit(1);
+            }
+        }
+        for f in warmup_frames {
+            world_runtime::render_camera(rt, world, gfx3d, tf, vfx, 0, f * 0.016, 0.016, render3d::DEBUG_PBR);
+        }
+        let _ = gfx::screenshot(pipe_render_path);
+        return;
+    }
 
     // --- Native Pure-K MCP JSON-RPC 2.0 Stdio Server Mode (zero external wrappers for any MCP LLM client!) ---
     if mcp_mode {
