@@ -1,14 +1,14 @@
 ---- MODULE PipeModelPipeline ----
-\* sync: ffcd2d4425d89de1b1fea9a03b870f256dbad3fd
+\* sync: 304c2492ba79571555bcf232505ca845514c1f16
 EXTENDS Naturals, Sequences
 
 CONSTANTS MaxSteps, MaxParts, MaxRuns, Variants
 
-\* anchor phase: engine/domain/model_pipe.k:1295-1306@ffcd2d4
-\* anchor steps: engine/domain/model_pipe.k:272-279@ffcd2d4
-\* anchor parts: engine/domain/model_pipe.k:1347-1357@ffcd2d4
-\* anchor activeVariant: engine/domain/model_pipe.k:1252-1291@ffcd2d4
-\* anchor exportedKind: engine/domain/solid_model.k:2172-2439@ffcd2d4
+\* anchor phase: engine/domain/model_pipe.k:1266-1277@304c249
+\* anchor steps: engine/domain/model_pipe.k:272-279@304c249
+\* anchor parts: engine/domain/model_pipe.k:1318-1328@304c249
+\* anchor activeVariant: engine/domain/model_pipe.k:1223-1262@304c249
+\* anchor exportedKind: engine/domain/solid_model.k:2240-2509@304c249
 \* anchor exportedFromOk: model-only — witness recording whether last export occurred after done_ok
 \* anchor exportedStrictWt: model-only — witness recording whether strict STL export passed watertight check
 \* anchor runs: model-only — bounded batch variant invocation counter
@@ -30,7 +30,7 @@ Init ==
     /\ runs = 0
 
 \* Start an isolated `.pipe` evaluation run with variant override, clearing all prior scene/part state.
-\* anchor StartEval: engine/domain/model_pipe.k:1295-1333@ffcd2d4
+\* anchor StartEval: engine/domain/model_pipe.k:1266-1304@304c249
 StartEval ==
     /\ runs < MaxRuns
     /\ phase \in {"idle", "done_ok", "done_err"}
@@ -45,7 +45,7 @@ StartEval ==
          /\ runs' = runs + 1
 
 \* Execute one bounded statement or pipe modifier step; exceeding MAX_EVAL_STEPS aborts into done_err.
-\* anchor EvalPipeStep: engine/domain/model_pipe.k:272-279@ffcd2d4
+\* anchor EvalPipeStep: engine/domain/model_pipe.k:272-279@304c249
 EvalPipeStep ==
     /\ phase = "running"
     /\ IF steps < MaxSteps
@@ -55,8 +55,8 @@ EvalPipeStep ==
             /\ UNCHANGED <<steps, parts, activeVariant, exportedKind, exportedFromOk, exportedStrictWt, runs>>
 
 \* Evaluate and commit a new solid part tagged with its watertight status; enforces MAX_STEPS and MAX_PARTS.
-\* anchor AddPart: engine/domain/model_pipe.k:1347-1357@ffcd2d4
-\* anchor AddPart: engine/domain/model_pipe.k:1523-1531@ffcd2d4
+\* anchor AddPart: engine/domain/model_pipe.k:1318-1328@304c249
+\* anchor AddPart: engine/domain/model_pipe.k:1495-1503@304c249
 AddPart ==
     /\ phase = "running"
     /\ \E isWt \in BOOLEAN :
@@ -68,7 +68,7 @@ AddPart ==
               /\ UNCHANGED <<steps, parts, activeVariant, exportedKind, exportedFromOk, exportedStrictWt, runs>>
 
 \* Complete evaluation cleanly when at least one part has been built.
-\* anchor FinishEvalOk: engine/domain/model_pipe.k:1565-1566@ffcd2d4
+\* anchor FinishEvalOk: engine/domain/model_pipe.k:1537-1538@304c249
 FinishEvalOk ==
     /\ phase = "running"
     /\ Len(parts) > 0
@@ -76,15 +76,15 @@ FinishEvalOk ==
     /\ UNCHANGED <<steps, parts, activeVariant, exportedKind, exportedFromOk, exportedStrictWt, runs>>
 
 \* Abort evaluation on lex/parse/math/unknown-op error.
-\* anchor FailEval: engine/domain/model_pipe.k:1535-1542@ffcd2d4
+\* anchor FailEval: engine/domain/model_pipe.k:1507-1514@304c249
 FailEval ==
     /\ phase = "running"
     /\ phase' = "done_err"
     /\ UNCHANGED <<steps, parts, activeVariant, exportedKind, exportedFromOk, exportedStrictWt, runs>>
 
 \* Export evaluated scene to GLB or OBJ (requires valid completed eval with >= 1 part).
-\* anchor ExportGlbOrObj: engine/domain/solid_model.k:2172-2185@ffcd2d4
-\* anchor ExportGlbOrObj: engine/domain/solid_model.k:2432-2443@ffcd2d4
+\* anchor ExportGlbOrObj: engine/domain/solid_model.k:2240-2253@304c249
+\* anchor ExportGlbOrObj: engine/domain/solid_model.k:2502-2513@304c249
 ExportGlbOrObj ==
     /\ phase = "done_ok"
     /\ Len(parts) > 0
@@ -95,7 +95,7 @@ ExportGlbOrObj ==
     /\ UNCHANGED <<phase, steps, parts, activeVariant, runs>>
 
 \* Export evaluated scene to strict 3D-print STL (gated on done_ok AND AllWatertight).
-\* anchor ExportStlStrict: engine/domain/solid_model.k:2386-2405@ffcd2d4
+\* anchor ExportStlStrict: engine/domain/solid_model.k:2456-2475@304c249
 ExportStlStrict ==
     /\ phase = "done_ok"
     /\ AllWatertight
