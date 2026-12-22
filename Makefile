@@ -11,7 +11,7 @@ export KRUN_KNIX_BIN ?= $(abspath ../knix/build/knix)
 endif
 ARCH ?= $(if $(filter arm64 aarch64,$(shell uname -m)),aarch64,x86_64)
 OUT := build/$(ARCH)
-KFLAGS := --stdlib $(CURDIR)
+KFLAGS := --offline --locked --stdlib $(CURDIR)
 CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
@@ -30,7 +30,7 @@ $(OUT)/engine_tests: engine/tests/engine_tests.k $(ENGINE_MODULES) Makefile
 	$(guest)
 
 engine-test: $(OUT)/engine_tests
-	$(K) run tools/architecture.k -- $(CORE)
+	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE)
 	$(KRUN) run -- $(abspath $<)
 
 # An engine checkout does not need a training fixture or showcase game.
@@ -39,9 +39,11 @@ engine-test: $(OUT)/engine_tests
 -include games/voyager/voyager.mk
 
 boundaries:
-	$(K) run tools/architecture.k -- $(CORE) $(RELAY_FILES) $(BREACH_FILES) $(VOYAGER_FILES)
+	$(K) audit
+	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE) $(RELAY_FILES) $(BREACH_FILES) $(VOYAGER_FILES)
 
 check: boundaries
+	$(K) check $(KFLAGS)
 	@set -e; for file in engine/tests/*.k $(RELAY_ENTRY) $(BREACH_ENTRY) $(VOYAGER_ENTRY); do $(K) check "$$file" $(KFLAGS); done
 
 test: check engine-test relay-test breach-test voyager-test
