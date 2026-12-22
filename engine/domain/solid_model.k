@@ -169,15 +169,17 @@ struct PartInfo {
 }
 
 root struct PartScene {
-    parts:   PartInfo[>..]             = [],
-    verts:   geometry::MeshVertex[>..] = [],
-    indices: u32[>..]                  = [],
+    parts:      PartInfo[>..]             = [],
+    verts:      geometry::MeshVertex[>..] = [],
+    indices:    u32[>..]                  = [],
+    unit_scale: f32                       = 1.0,
 }
 
 fn scene_clear(sc: PartScene&) {
     sc.parts.clear();
     sc.verts.clear();
     sc.indices.clear();
+    sc.unit_scale = 1.0;
 }
 
 fn scene_add_part(sc: PartScene&, name: const u8[:], mesh: const geometry::MeshData&,
@@ -779,27 +781,51 @@ fn prim_revolve(out: geometry::MeshData&, prof_r: const f32[:], prof_y: const f3
 
     var pr: f32[>..] = [];
     var py: f32[>..] = [];
-    if prof_r[0] > 0.0005 {
-        pr.push(0.0);
-        py.push(prof_y[0]);
-    }
-    for i in n0 {
-        pr.push(max(0.0, prof_r[i]));
-        py.push(prof_y[i]);
-    }
-    if pr[pr.len - 1] > 0.0005 {
-        pr.push(0.0);
-        py.push(py[py.len - 1]);
-    }
+    let closed_loop = n0 >= 4
+        && abs(prof_r[0] - prof_r[n0 - 1]) < 0.0005
+        && abs(prof_y[0] - prof_y[n0 - 1]) < 0.0005;
+    if closed_loop {
+        for i in n0 {
+            pr.push(max(0.0, prof_r[i]));
+            py.push(prof_y[i]);
+        }
+        // Normalize closed (r, y) loop to CCW (positive signed area) so normals always face outward
+        var area2: f32 = 0.0;
+        for i in pr.len - 1 {
+            area2 += pr[i] * py[i + 1] - pr[i + 1] * py[i];
+        }
+        if area2 < 0.0 {
+            var lo: i64 = 0;
+            var hi: i64 = pr.len - 1;
+            while lo < hi {
+                let tr = pr[lo]; pr[lo] = pr[hi]; pr[hi] = tr;
+                let ty = py[lo]; py[lo] = py[hi]; py[hi] = ty;
+                lo += 1; hi -= 1;
+            }
+        }
+    } else {
+        if prof_r[0] > 0.0005 {
+            pr.push(0.0);
+            py.push(prof_y[0]);
+        }
+        for i in n0 {
+            pr.push(max(0.0, prof_r[i]));
+            py.push(prof_y[i]);
+        }
+        if pr[pr.len - 1] > 0.0005 {
+            pr.push(0.0);
+            py.push(py[py.len - 1]);
+        }
 
-    // Ensure profile runs bottom-to-top so outward normals point away from the axis
-    if py[0] > py[py.len - 1] {
-        var lo: i64 = 0;
-        var hi: i64 = pr.len - 1;
-        while lo < hi {
-            let tr = pr[lo]; pr[lo] = pr[hi]; pr[hi] = tr;
-            let ty = py[lo]; py[lo] = py[hi]; py[hi] = ty;
-            lo += 1; hi -= 1;
+        // Ensure open profile runs bottom-to-top so outward normals point away from the axis
+        if py[0] > py[py.len - 1] {
+            var lo: i64 = 0;
+            var hi: i64 = pr.len - 1;
+            while lo < hi {
+                let tr = pr[lo]; pr[lo] = pr[hi]; pr[hi] = tr;
+                let ty = py[lo]; py[lo] = py[hi]; py[hi] = ty;
+                lo += 1; hi -= 1;
+            }
         }
     }
 
@@ -1585,6 +1611,38 @@ fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out
         }
         if boundary_cnt == 0 { break; }
 
+        // Sort boundary vertices by X coordinate (iterative heapsort) so edge lookup is O(log B + K)
+        let bn = bverts.len;
+        if bn >= 2 {
+            var hs = bn / 2 - 1;
+            while hs >= 0 {
+                var root = hs;
+                while root * 2 + 1 < bn {
+                    var ch = root * 2 + 1;
+                    if ch + 1 < bn && uniq_pos[bverts[ch]].x < uniq_pos[bverts[ch + 1]].x { ch += 1; }
+                    if uniq_pos[bverts[root]].x < uniq_pos[bverts[ch]].x {
+                        let tmp = bverts[root]; bverts[root] = bverts[ch]; bverts[ch] = tmp;
+                        root = ch;
+                    } else { break; }
+                }
+                hs -= 1;
+            }
+            var he = bn - 1;
+            while he > 0 {
+                let tmp = bverts[he]; bverts[he] = bverts[0]; bverts[0] = tmp;
+                var root: i64 = 0;
+                while root * 2 + 1 < he {
+                    var ch = root * 2 + 1;
+                    if ch + 1 < he && uniq_pos[bverts[ch]].x < uniq_pos[bverts[ch + 1]].x { ch += 1; }
+                    if uniq_pos[bverts[root]].x < uniq_pos[bverts[ch]].x {
+                        let t2 = bverts[root]; bverts[root] = bverts[ch]; bverts[ch] = t2;
+                        root = ch;
+                    } else { break; }
+                }
+                he -= 1;
+            }
+        }
+
         // 3. Split ONLY unmatched boundary edges at boundary vertices lying strictly on the segment
         let eps = cur_eps;
         let eps2 = eps * eps;
@@ -1613,11 +1671,21 @@ fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out
                 if ab2 <= end_eps2 * 2.0 { continue; }
                 let mn = float3 { min(pa.x, pb.x) - eps, min(pa.y, pb.y) - eps, min(pa.z, pb.z) - eps };
                 let mx = float3 { max(pa.x, pb.x) + eps, max(pa.y, pb.y) + eps, max(pa.z, pb.z) + eps };
-                for bi in bverts.len {
+                // Binary search first boundary vertex with x >= mn.x
+                var blo: i64 = 0;
+                var bhi: i64 = bn;
+                while blo < bhi {
+                    let bmid = blo + (bhi - blo) / 2;
+                    if uniq_pos[bverts[bmid]].x < mn.x { blo = bmid + 1; } else { bhi = bmid; }
+                }
+                var bi = blo;
+                while bi < bn {
                     let vi = bverts[bi];
-                    if vi == v0 || vi == v1 || vi == v2 { continue; }
                     let p = uniq_pos[vi];
-                    if p.x < mn.x || p.x > mx.x || p.y < mn.y || p.y > mx.y || p.z < mn.z || p.z > mx.z { continue; }
+                    if p.x > mx.x { break; }
+                    bi += 1;
+                    if vi == v0 || vi == v1 || vi == v2 { continue; }
+                    if p.y < mn.y || p.y > mx.y || p.z < mn.z || p.z > mx.z { continue; }
                     let ap = p - pa;
                     let proj = dot(ap, ab) / ab2;
                     if proj <= 0.0 || proj >= 1.0 { continue; }
@@ -2204,17 +2272,19 @@ fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> b
         let ni = di.len;
         let use_u16 = nv <= 65535;
 
-        // POSITION bufferView + accessor (VEC3 f32)
+        // POSITION bufferView + accessor (VEC3 f32, scaled by sc.unit_scale into glTF 2.0 meters)
+        let us = if sc.unit_scale > 0.0 { sc.unit_scale } else { 1.0 };
         while bin.len % 4 != 0 { bin.push(0); }
         let pos_off = bin.len;
-        var mn = dv[0].pos;
-        var mx = dv[0].pos;
+        var mn = dv[0].pos * float3 { us, us, us };
+        var mx = mn;
         for v in dv {
-            push_f32_le(bin, v.pos.x);
-            push_f32_le(bin, v.pos.y);
-            push_f32_le(bin, v.pos.z);
-            mn = float3 { min(mn.x, v.pos.x), min(mn.y, v.pos.y), min(mn.z, v.pos.z) };
-            mx = float3 { max(mx.x, v.pos.x), max(mx.y, v.pos.y), max(mx.z, v.pos.z) };
+            let vp = v.pos * float3 { us, us, us };
+            push_f32_le(bin, vp.x);
+            push_f32_le(bin, vp.y);
+            push_f32_le(bin, vp.z);
+            mn = float3 { min(mn.x, vp.x), min(mn.y, vp.y), min(mn.z, vp.z) };
+            mx = float3 { max(mx.x, vp.x), max(mx.y, vp.y), max(mx.z, vp.z) };
         }
         let pos_len = bin.len - pos_off;
         if bv_idx > 0 { bv_js.push(','); }

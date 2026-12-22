@@ -773,7 +773,287 @@ fn eval_shape_atom(src: const u8[:], ctx: EvalCtx&, sc: const solid_model::PartS
     return out_mesh.indices.len >= 3;
 }
 
-// Parse a shape atom plus optional chained transforms inside boolean args (e.g. cut(cyl(0.2, 2) | rot(90, 0, 0))).
+// Parse and apply one non-boolean pipe modifier (shared by both top-level pipe chains and nested tool expressions).
+// Expects `ctx.pos` positioned right after `op(`. Returns true if handled; sets `matched=false` if `op` is unknown.
+fn eval_modifier_op(op: const u8[:], src: const u8[:], ctx: EvalCtx&,
+                    out_mesh: geometry::MeshData&, out_mat: solid_model::PartMaterial&,
+                    matched: bool&) -> bool {
+    matched = true;
+    if op == "move" || op == "translate" {
+        var v = float3 { 0.0, 0.0, 0.0 };
+        if peek(ctx).kind == TOK_LPAREN {
+            let tv, ok = parse_vec3(src, ctx);
+            if !ok { return false; }
+            v = tv;
+        } else {
+            let x, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
+            var y: f32 = 0.0; var z: f32 = 0.0;
+            if peek(ctx).kind == TOK_COMMA {
+                ctx.pos += 1;
+                let yv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
+                y = yv;
+            }
+            if peek(ctx).kind == TOK_COMMA {
+                ctx.pos += 1;
+                let zv, ok3 = parse_expr_num(src, ctx, 0); if !ok3 { return false; }
+                z = zv;
+            }
+            v = float3 { x, y, z };
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after move()"); return false; }
+        ctx.pos += 1;
+        solid_model::transform_mesh(out_mesh, v, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+    } else if op == "rot" || op == "rotate" {
+        let rx, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
+        var ry: f32 = 0.0; var rz: f32 = 0.0;
+        var orig = float3 { 0.0, 0.0, 0.0 };
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            let ryv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
+            ry = ryv;
+        }
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            let rzv, ok3 = parse_expr_num(src, ctx, 0); if !ok3 { return false; }
+            rz = rzv;
+        }
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            if peek(ctx).kind == TOK_IDENT && tok_text(src, peek(ctx)) == "origin" && peek(ctx, 1).kind == TOK_EQ {
+                ctx.pos += 2;
+                let ov, ok4 = parse_vec3(src, ctx); if !ok4 { return false; }
+                orig = ov;
+            }
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after rot()"); return false; }
+        ctx.pos += 1;
+        solid_model::transform_mesh(out_mesh, float3 { 0.0, 0.0, 0.0 }, float3 { rx, ry, rz }, float3 { 1.0, 1.0, 1.0 }, orig);
+    } else if op == "scale" {
+        let sx, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
+        var sy = sx; var sz = sx;
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            let syv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
+            sy = syv;
+            if peek(ctx).kind == TOK_COMMA {
+                ctx.pos += 1;
+                let szv, ok3 = parse_expr_num(src, ctx, 0); if !ok3 { return false; }
+                sz = szv;
+            }
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after scale()"); return false; }
+        ctx.pos += 1;
+        solid_model::transform_mesh(out_mesh, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { sx, sy, sz });
+    } else if op == "mirror" {
+        let at = peek(ctx);
+        var ax: i32 = 0;
+        if at.kind == TOK_STR || at.kind == TOK_IDENT {
+            let s = tok_text(src, at);
+            if s == "y" || s == "Y" { ax = 1; }
+            else if s == "z" || s == "Z" { ax = 2; }
+            ctx.pos += 1;
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after mirror()"); return false; }
+        ctx.pos += 1;
+        solid_model::mirror_mesh(out_mesh, ax);
+    } else if op == "align_y0" {
+        let yv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after align_y0()"); return false; }
+        ctx.pos += 1;
+        solid_model::align_y0(out_mesh, yv);
+    } else if op == "align_z0" {
+        let zv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after align_z0()"); return false; }
+        ctx.pos += 1;
+        solid_model::align_z0(out_mesh, zv);
+    } else if op == "bevel" {
+        var rad: f32 = 0.05;
+        var segs: i64 = 2;
+        if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_COMMA {
+            ctx.pos += 2;
+        }
+        if peek(ctx).kind != TOK_RPAREN {
+            let rv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+            rad = rv;
+        }
+        while peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            if peek(ctx).kind == TOK_IDENT && tok_text(src, peek(ctx)) == "segs" && peek(ctx, 1).kind == TOK_EQ {
+                ctx.pos += 2;
+                let sv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+                segs = round(sv) as i64;
+            } else {
+                let sv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+                segs = round(sv) as i64;
+            }
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after bevel()"); return false; }
+        ctx.pos += 1;
+        solid_model::bevel_mesh(out_mesh, rad, segs);
+    } else if op == "inset" {
+        var sel: i32 = solid_model::SEL_TOP;
+        if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_COMMA {
+            sel = selector_from_name(tok_text(src, peek(ctx)));
+            ctx.pos += 2;
+        }
+        let width, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
+        var depth: f32 = 0.0;
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            if peek(ctx).kind == TOK_IDENT && tok_text(src, peek(ctx)) == "depth" && peek(ctx, 1).kind == TOK_EQ {
+                ctx.pos += 2;
+            }
+            let dv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
+            depth = dv;
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after inset()"); return false; }
+        ctx.pos += 1;
+        solid_model::inset_faces(out_mesh, sel, width, depth);
+    } else if op == "shell" {
+        let th, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
+        var open_top = true;
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_EQ { ctx.pos += 2; }
+            let ov, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
+            open_top = ov > 0.5;
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after shell()"); return false; }
+        ctx.pos += 1;
+        solid_model::shell_mesh(out_mesh, th, open_top);
+    } else if op == "subsurf" || op == "subd" {
+        let lv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after subsurf()"); return false; }
+        ctx.pos += 1;
+        subd::subdivide_loop(out_mesh, clamp(round(lv) as i64, 1, 2) as i32, 60.0);
+    } else if op == "smooth" {
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after smooth()"); return false; }
+        ctx.pos += 1;
+        solid_model::smooth_normals(out_mesh);
+    } else if op == "flat" {
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after flat()"); return false; }
+        ctx.pos += 1;
+        solid_model::flat_normals(out_mesh);
+    } else if op == "taper" {
+        let f, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after taper()"); return false; }
+        ctx.pos += 1;
+        solid_model::deform_taper(out_mesh, f);
+    } else if op == "twist" {
+        let d, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after twist()"); return false; }
+        ctx.pos += 1;
+        solid_model::deform_twist(out_mesh, d);
+    } else if op == "bend" {
+        let d, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after bend()"); return false; }
+        ctx.pos += 1;
+        solid_model::deform_bend(out_mesh, d);
+    } else if op == "array" {
+        let cn, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
+        if peek(ctx).kind != TOK_COMMA { set_error(ctx, peek(ctx), "expected ',' in array()"); return false; }
+        ctx.pos += 1;
+        var step = float3 { 1.0, 0.0, 0.0 };
+        if peek(ctx).kind == TOK_LPAREN {
+            let sv, ok2 = parse_vec3(src, ctx); if !ok2 { return false; }
+            step = sv;
+        } else {
+            let dx, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
+            var dy: f32 = 0.0; var dz: f32 = 0.0;
+            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } dy = v; }
+            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } dz = v; }
+            step = float3 { dx, dy, dz };
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after array()"); return false; }
+        ctx.pos += 1;
+        solid_model::array_mesh(out_mesh, round(cn) as i64, step);
+    } else if op == "radial" {
+        let cn, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
+        var rad: f32 = 0.0;
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_EQ { ctx.pos += 2; }
+            let rv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
+            rad = rv;
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after radial()"); return false; }
+        ctx.pos += 1;
+        solid_model::radial_mesh(out_mesh, round(cn) as i64, rad);
+    } else if op == "mat" {
+        while !ctx.has_err && peek(ctx).kind != TOK_RPAREN && peek(ctx).kind != TOK_EOF {
+            if peek(ctx).kind == TOK_STR {
+                let s = tok_text(src, peek(ctx));
+                let n = min(s.len, 32);
+                for i in n { out_mat.name[i] = s[i]; }
+                out_mat.name_len = n;
+                if s == "steel" || s == "metal" || s == "chrome" {
+                    out_mat.color = float3 { 0.72, 0.75, 0.78 };
+                    out_mat.metallic = 0.95; out_mat.roughness = 0.28;
+                } else if s == "gold" || s == "brass" {
+                    out_mat.color = float3 { 0.92, 0.72, 0.24 };
+                    out_mat.metallic = 0.95; out_mat.roughness = 0.22;
+                } else if s == "ceramic" || s == "porcelain" {
+                    out_mat.color = float3 { 0.94, 0.93, 0.90 };
+                    out_mat.metallic = 0.0; out_mat.roughness = 0.18; out_mat.clearcoat = 0.8;
+                } else if s == "wood" || s == "oak" || s == "walnut" {
+                    out_mat.color = float3 { 0.45, 0.28, 0.16 };
+                    out_mat.metallic = 0.0; out_mat.roughness = 0.65;
+                } else if s == "stone" || s == "concrete" {
+                    out_mat.color = float3 { 0.58, 0.56, 0.52 };
+                    out_mat.metallic = 0.0; out_mat.roughness = 0.88;
+                }
+                ctx.pos += 1;
+            } else if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_EQ {
+                let kt = peek(ctx);
+                let kn = tok_text(src, kt);
+                ctx.pos += 2;
+                if kn == "color" || kn == "colour" {
+                    if peek(ctx).kind == TOK_STR {
+                        let c, ok = parse_hex_color(tok_text(src, peek(ctx)));
+                        if !ok { set_error(ctx, peek(ctx), "invalid hex color (expected #rrggbb)"); return false; }
+                        out_mat.color = c;
+                        ctx.pos += 1;
+                    } else {
+                        let c, ok = parse_vec3(src, ctx); if !ok { return false; }
+                        out_mat.color = c;
+                    }
+                } else if kn == "metallic" || kn == "metal" {
+                    let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+                    out_mat.metallic = clamp(v, 0.0, 1.0);
+                } else if kn == "roughness" || kn == "rough" {
+                    let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+                    out_mat.roughness = clamp(v, 0.02, 1.0);
+                } else if kn == "clearcoat" {
+                    let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+                    out_mat.clearcoat = clamp(v, 0.0, 1.0);
+                } else if kn == "emission" || kn == "emissive" {
+                    if peek(ctx).kind == TOK_LPAREN {
+                        let ev, ok = parse_vec3(src, ctx); if !ok { return false; }
+                        out_mat.emissive = ev;
+                    } else {
+                        let ev, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
+                        out_mat.emissive = out_mat.color * float3 { ev, ev, ev };
+                    }
+                } else {
+                    set_error(ctx, kt, "unknown material parameter");
+                    return false;
+                }
+            } else {
+                set_error(ctx, peek(ctx), "invalid argument in mat()");
+                return false;
+            }
+            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; }
+            else { break; }
+        }
+        if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after mat()"); return false; }
+        ctx.pos += 1;
+    } else {
+        matched = false;
+    }
+    return !ctx.has_err;
+}
+
+// Parse a shape atom plus any chained non-boolean modifiers inside boolean args (e.g. cut(box(1) | bevel(all, 0.1) | rot(0, 45, 0))).
 fn eval_tool_shape(src: const u8[:], ctx: EvalCtx&, sc: const solid_model::PartScene&,
                    out_mesh: geometry::MeshData&, out_mat: solid_model::PartMaterial&) -> bool {
     if !eval_shape_atom(src, ctx, sc, out_mesh, out_mat) { return false; }
@@ -782,57 +1062,14 @@ fn eval_tool_shape(src: const u8[:], ctx: EvalCtx&, sc: const solid_model::PartS
         let op_tok = peek(ctx);
         if !consume_step(ctx, op_tok) { return false; }
         if op_tok.kind != TOK_IDENT || peek(ctx, 1).kind != TOK_LPAREN {
-            set_error(ctx, op_tok, "expected transform op after '|' inside tool expression");
+            set_error(ctx, op_tok, "expected modifier op after '|' inside tool expression");
             return false;
         }
         let op = tok_text(src, op_tok);
         ctx.pos += 2;
-        if op == "move" || op == "translate" {
-            let x, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var y: f32 = 0.0; var z: f32 = 0.0;
-            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } y = v; }
-            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } z = v; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')'"); return false; }
-            ctx.pos += 1;
-            solid_model::transform_mesh(out_mesh, float3 { x, y, z }, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
-        } else if op == "rot" || op == "rotate" {
-            let rx, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var ry: f32 = 0.0; var rz: f32 = 0.0;
-            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } ry = v; }
-            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } rz = v; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')'"); return false; }
-            ctx.pos += 1;
-            solid_model::transform_mesh(out_mesh, float3 { 0.0, 0.0, 0.0 }, float3 { rx, ry, rz }, float3 { 1.0, 1.0, 1.0 });
-        } else if op == "scale" {
-            let sx, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var sy = sx; var sz = sx;
-            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } sy = v; }
-            if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } sz = v; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')'"); return false; }
-            ctx.pos += 1;
-            solid_model::transform_mesh(out_mesh, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { sx, sy, sz });
-        } else if op == "align_y0" {
-            let yv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')'"); return false; }
-            ctx.pos += 1;
-            solid_model::align_y0(out_mesh, yv);
-        } else if op == "align_z0" {
-            let zv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')'"); return false; }
-            ctx.pos += 1;
-            solid_model::align_z0(out_mesh, zv);
-        } else if op == "mirror" {
-            var ax: i32 = 0;
-            let at = peek(ctx);
-            if at.kind == TOK_STR || at.kind == TOK_IDENT {
-                let s = tok_text(src, at);
-                if s == "y" || s == "Y" { ax = 1; } else if s == "z" || s == "Z" { ax = 2; }
-                ctx.pos += 1;
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')'"); return false; }
-            ctx.pos += 1;
-            solid_model::mirror_mesh(out_mesh, ax);
-        } else {
+        var matched = false;
+        if !eval_modifier_op(op, src, ctx, out_mesh, out_mat, matched) { return false; }
+        if !matched {
             set_error(ctx, op_tok, "unsupported nested op inside tool expression");
             return false;
         }
@@ -967,279 +1204,13 @@ fn eval_pipe_chain(src: const u8[:], ctx: EvalCtx&, sc: const solid_model::PartS
                     }
                 }
             }
-        } else if op == "move" || op == "translate" {
-            var v = float3 { 0.0, 0.0, 0.0 };
-            if peek(ctx).kind == TOK_LPAREN {
-                let tv, ok = parse_vec3(src, ctx);
-                if !ok { return false; }
-                v = tv;
-            } else {
-                let x, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-                var y: f32 = 0.0; var z: f32 = 0.0;
-                if peek(ctx).kind == TOK_COMMA {
-                    ctx.pos += 1;
-                    let yv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
-                    y = yv;
-                }
-                if peek(ctx).kind == TOK_COMMA {
-                    ctx.pos += 1;
-                    let zv, ok3 = parse_expr_num(src, ctx, 0); if !ok3 { return false; }
-                    z = zv;
-                }
-                v = float3 { x, y, z };
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after move()"); return false; }
-            ctx.pos += 1;
-            solid_model::transform_mesh(out_mesh, v, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
-        } else if op == "rot" || op == "rotate" {
-            let rx, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var ry: f32 = 0.0; var rz: f32 = 0.0;
-            var orig = float3 { 0.0, 0.0, 0.0 };
-            if peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                let ryv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
-                ry = ryv;
-            }
-            if peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                let rzv, ok3 = parse_expr_num(src, ctx, 0); if !ok3 { return false; }
-                rz = rzv;
-            }
-            if peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                if peek(ctx).kind == TOK_IDENT && tok_text(src, peek(ctx)) == "origin" && peek(ctx, 1).kind == TOK_EQ {
-                    ctx.pos += 2;
-                    let ov, ok4 = parse_vec3(src, ctx); if !ok4 { return false; }
-                    orig = ov;
-                }
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after rot()"); return false; }
-            ctx.pos += 1;
-            solid_model::transform_mesh(out_mesh, float3 { 0.0, 0.0, 0.0 }, float3 { rx, ry, rz }, float3 { 1.0, 1.0, 1.0 }, orig);
-        } else if op == "scale" {
-            let sx, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var sy = sx; var sz = sx;
-            if peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                let syv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
-                sy = syv;
-                if peek(ctx).kind == TOK_COMMA {
-                    ctx.pos += 1;
-                    let szv, ok3 = parse_expr_num(src, ctx, 0); if !ok3 { return false; }
-                    sz = szv;
-                }
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after scale()"); return false; }
-            ctx.pos += 1;
-            solid_model::transform_mesh(out_mesh, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { sx, sy, sz });
-        } else if op == "mirror" {
-            let at = peek(ctx);
-            var ax: i32 = 0;
-            if at.kind == TOK_STR || at.kind == TOK_IDENT {
-                let s = tok_text(src, at);
-                if s == "y" || s == "Y" { ax = 1; }
-                else if s == "z" || s == "Z" { ax = 2; }
-                ctx.pos += 1;
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after mirror()"); return false; }
-            ctx.pos += 1;
-            solid_model::mirror_mesh(out_mesh, ax);
-        } else if op == "align_y0" {
-            let yv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after align_y0()"); return false; }
-            ctx.pos += 1;
-            solid_model::align_y0(out_mesh, yv);
-        } else if op == "align_z0" {
-            let zv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after align_z0()"); return false; }
-            ctx.pos += 1;
-            solid_model::align_z0(out_mesh, zv);
-        } else if op == "bevel" {
-            var rad: f32 = 0.05;
-            var segs: i64 = 2;
-            // Optional leading selector (`all`, `vertical`, `top_rim`, ...)
-            if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_COMMA {
-                ctx.pos += 2;
-            }
-            if peek(ctx).kind != TOK_RPAREN {
-                let rv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-                rad = rv;
-            }
-            while peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                if peek(ctx).kind == TOK_IDENT && tok_text(src, peek(ctx)) == "segs" && peek(ctx, 1).kind == TOK_EQ {
-                    ctx.pos += 2;
-                    let sv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-                    segs = round(sv) as i64;
-                } else {
-                    let sv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-                    segs = round(sv) as i64;
-                }
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after bevel()"); return false; }
-            ctx.pos += 1;
-            solid_model::bevel_mesh(out_mesh, rad, segs);
-        } else if op == "inset" {
-            var sel: i32 = solid_model::SEL_TOP;
-            if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_COMMA {
-                sel = selector_from_name(tok_text(src, peek(ctx)));
-                ctx.pos += 2;
-            }
-            let width, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var depth: f32 = 0.0;
-            if peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                if peek(ctx).kind == TOK_IDENT && tok_text(src, peek(ctx)) == "depth" && peek(ctx, 1).kind == TOK_EQ {
-                    ctx.pos += 2;
-                }
-                let dv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
-                depth = dv;
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after inset()"); return false; }
-            ctx.pos += 1;
-            solid_model::inset_faces(out_mesh, sel, width, depth);
-        } else if op == "shell" {
-            let th, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var open_top = true;
-            if peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_EQ { ctx.pos += 2; }
-                let ov, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
-                open_top = ov > 0.5;
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after shell()"); return false; }
-            ctx.pos += 1;
-            solid_model::shell_mesh(out_mesh, th, open_top);
-        } else if op == "subsurf" || op == "subd" {
-            let lv, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after subsurf()"); return false; }
-            ctx.pos += 1;
-            subd::subdivide_loop(out_mesh, clamp(round(lv) as i64, 1, 2) as i32, 60.0);
-        } else if op == "smooth" {
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after smooth()"); return false; }
-            ctx.pos += 1;
-            solid_model::smooth_normals(out_mesh);
-        } else if op == "flat" {
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after flat()"); return false; }
-            ctx.pos += 1;
-            solid_model::flat_normals(out_mesh);
-        } else if op == "taper" {
-            let f, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after taper()"); return false; }
-            ctx.pos += 1;
-            solid_model::deform_taper(out_mesh, f);
-        } else if op == "twist" {
-            let d, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after twist()"); return false; }
-            ctx.pos += 1;
-            solid_model::deform_twist(out_mesh, d);
-        } else if op == "bend" {
-            let d, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after bend()"); return false; }
-            ctx.pos += 1;
-            solid_model::deform_bend(out_mesh, d);
-        } else if op == "array" {
-            let cn, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            if peek(ctx).kind != TOK_COMMA { set_error(ctx, peek(ctx), "expected ',' in array()"); return false; }
-            ctx.pos += 1;
-            var step = float3 { 1.0, 0.0, 0.0 };
-            if peek(ctx).kind == TOK_LPAREN {
-                let sv, ok2 = parse_vec3(src, ctx); if !ok2 { return false; }
-                step = sv;
-            } else {
-                let dx, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
-                var dy: f32 = 0.0; var dz: f32 = 0.0;
-                if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } dy = v; }
-                if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; } dz = v; }
-                step = float3 { dx, dy, dz };
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after array()"); return false; }
-            ctx.pos += 1;
-            solid_model::array_mesh(out_mesh, round(cn) as i64, step);
-        } else if op == "radial" {
-            let cn, ok1 = parse_expr_num(src, ctx, 0); if !ok1 { return false; }
-            var rad: f32 = 0.0;
-            if peek(ctx).kind == TOK_COMMA {
-                ctx.pos += 1;
-                if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_EQ { ctx.pos += 2; }
-                let rv, ok2 = parse_expr_num(src, ctx, 0); if !ok2 { return false; }
-                rad = rv;
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after radial()"); return false; }
-            ctx.pos += 1;
-            solid_model::radial_mesh(out_mesh, round(cn) as i64, rad);
-        } else if op == "mat" {
-            while !ctx.has_err && peek(ctx).kind != TOK_RPAREN && peek(ctx).kind != TOK_EOF {
-                if peek(ctx).kind == TOK_STR {
-                    let s = tok_text(src, peek(ctx));
-                    let n = min(s.len, 32);
-                    for i in n { out_mat.name[i] = s[i]; }
-                    out_mat.name_len = n;
-                    // Friendly material presets matching Bob names
-                    if s == "steel" || s == "metal" || s == "chrome" {
-                        out_mat.color = float3 { 0.72, 0.75, 0.78 };
-                        out_mat.metallic = 0.95; out_mat.roughness = 0.28;
-                    } else if s == "gold" || s == "brass" {
-                        out_mat.color = float3 { 0.92, 0.72, 0.24 };
-                        out_mat.metallic = 0.95; out_mat.roughness = 0.22;
-                    } else if s == "ceramic" || s == "porcelain" {
-                        out_mat.color = float3 { 0.94, 0.93, 0.90 };
-                        out_mat.metallic = 0.0; out_mat.roughness = 0.18; out_mat.clearcoat = 0.8;
-                    } else if s == "wood" || s == "oak" || s == "walnut" {
-                        out_mat.color = float3 { 0.45, 0.28, 0.16 };
-                        out_mat.metallic = 0.0; out_mat.roughness = 0.65;
-                    } else if s == "stone" || s == "concrete" {
-                        out_mat.color = float3 { 0.58, 0.56, 0.52 };
-                        out_mat.metallic = 0.0; out_mat.roughness = 0.88;
-                    }
-                    ctx.pos += 1;
-                } else if peek(ctx).kind == TOK_IDENT && peek(ctx, 1).kind == TOK_EQ {
-                    let kt = peek(ctx);
-                    let kn = tok_text(src, kt);
-                    ctx.pos += 2;
-                    if kn == "color" || kn == "colour" {
-                        if peek(ctx).kind == TOK_STR {
-                            let c, ok = parse_hex_color(tok_text(src, peek(ctx)));
-                            if !ok { set_error(ctx, peek(ctx), "invalid hex color (expected #rrggbb)"); return false; }
-                            out_mat.color = c;
-                            ctx.pos += 1;
-                        } else {
-                            let c, ok = parse_vec3(src, ctx); if !ok { return false; }
-                            out_mat.color = c;
-                        }
-                    } else if kn == "metallic" || kn == "metal" {
-                        let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-                        out_mat.metallic = clamp(v, 0.0, 1.0);
-                    } else if kn == "roughness" || kn == "rough" {
-                        let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-                        out_mat.roughness = clamp(v, 0.02, 1.0);
-                    } else if kn == "clearcoat" {
-                        let v, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-                        out_mat.clearcoat = clamp(v, 0.0, 1.0);
-                    } else if kn == "emission" || kn == "emissive" {
-                        if peek(ctx).kind == TOK_LPAREN {
-                            let ev, ok = parse_vec3(src, ctx); if !ok { return false; }
-                            out_mat.emissive = ev;
-                        } else {
-                            let ev, ok = parse_expr_num(src, ctx, 0); if !ok { return false; }
-                            out_mat.emissive = out_mat.color * float3 { ev, ev, ev };
-                        }
-                    } else {
-                        set_error(ctx, kt, "unknown material parameter");
-                        return false;
-                    }
-                } else {
-                    set_error(ctx, peek(ctx), "invalid argument in mat()");
-                    return false;
-                }
-                if peek(ctx).kind == TOK_COMMA { ctx.pos += 1; }
-                else { break; }
-            }
-            if peek(ctx).kind != TOK_RPAREN { set_error(ctx, peek(ctx), "expected ')' after mat()"); return false; }
-            ctx.pos += 1;
         } else {
-            set_error(ctx, op_tok, "unknown pipe operation");
-            return false;
+            var matched = false;
+            if !eval_modifier_op(op, src, ctx, out_mesh, out_mat, matched) { return false; }
+            if !matched {
+                set_error(ctx, op_tok, "unknown pipe operation");
+                return false;
+            }
         }
     }
     return !ctx.has_err;
@@ -1499,6 +1470,7 @@ fn eval_script(src: const u8[:], variant_src: const u8[:],
                     if u == "mm" { res.unit_scale = 0.001; }
                     else if u == "cm" { res.unit_scale = 0.01; }
                     else { res.unit_scale = 1.0; }
+                    sc.unit_scale = res.unit_scale;
                     ctx.pos += 1;
                 }
                 if peek(ctx).kind == TOK_RPAREN { ctx.pos += 1; }
@@ -1569,6 +1541,8 @@ fn eval_script(src: const u8[:], variant_src: const u8[:],
 // Extract the final non-hidden part (or union of all visible parts if merge_all == true) into MeshData.
 fn extract_result_mesh(sc: const solid_model::PartScene&, out: geometry::MeshData&, merge_all: bool = false) -> bool {
     geometry::clear(out);
+    let us = if sc.unit_scale > 0.0 { sc.unit_scale } else { 1.0 };
+    let sv = float3 { us, us, us };
     if merge_all {
         var added: i64 = 0;
         for i in sc.parts.len {
@@ -1582,7 +1556,7 @@ fn extract_result_mesh(sc: const solid_model::PartScene&, out: geometry::MeshDat
                     clamp(round(c.z * 255.0) as i64, 0, 255) as u8,
                     255,
                 ];
-                geometry::append_transformed(out, pm, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 }, tint);
+                geometry::append_transformed(out, pm, float3 { 0.0, 0.0, 0.0 }, sv, tint);
                 added += 1;
             }
         }
@@ -1594,7 +1568,11 @@ fn extract_result_mesh(sc: const solid_model::PartScene&, out: geometry::MeshDat
         if !sc.parts[i].hidden && sc.parts[i].i_count >= 3 { last = i; }
     }
     if last < 0 { return false; }
-    return solid_model::scene_extract_mesh(sc, last, out);
+    if !solid_model::scene_extract_mesh(sc, last, out) { return false; }
+    if abs(us - 1.0) > 0.00001 {
+        solid_model::transform_mesh(out, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, sv);
+    }
+    return true;
 }
 
 // ============================================================================

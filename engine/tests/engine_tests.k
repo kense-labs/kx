@@ -1331,6 +1331,25 @@ fn solid_model_pipe_domain() {
     assert(solid_model::export_glb(sc, glb_bytes, false));
     let _, gok_grp = gltf::parse_glb_header(glb_bytes);
     assert(gok_grp);
+
+    // Closed revolve washer (CW & CCW -> watertight g=1 positive volume), inline nested modifier tool, & units("mm") GLB meter scaling
+    let rev_src = "w_ccw = revolve([(0.5,0),(1.0,0),(1.0,1.0),(0.5,1.0),(0.5,0)], segs=24)\nw_cw = revolve([(0.5,0),(0.5,1.0),(1.0,1.0),(1.0,0),(0.5,0)], segs=24) | move(3, 0, 0)\nwheel = cyl(1.4, 0.3, segs=20) | cut(cyl(1.0, 0.8, segs=20)) | add(box(0.8, 0.2, 0.16) | radial(4, 0.7)) | move(-3, 0, 0)\n";
+    assert(model_pipe::eval_script(rev_src, "", sc, er));
+    assert(er.ok && sc.parts.len == 3);
+    assert(sc.parts[0].topo.watertight && sc.parts[0].topo.genus == 1 && sc.parts[0].topo.volume > 2.2);
+    assert(sc.parts[1].topo.watertight && sc.parts[1].topo.genus == 1 && sc.parts[1].topo.volume > 2.2);
+    assert(sc.parts[2].topo.watertight && sc.parts[2].topo.genus >= 1);
+
+    let mm_src = "units(\"mm\")\nbox(100, 50, 20)\n";
+    assert(model_pipe::eval_script(mm_src, "", sc, er));
+    assert(er.ok && abs(er.unit_scale - 0.001) < 0.00001 && abs(sc.unit_scale - 0.001) < 0.00001);
+    assert(solid_model::export_glb(sc, glb_bytes, true));
+    var ga_mm = gltf::Asset { .. };
+    assert(gltf::parse_glb(glb_bytes, ga_mm));
+    var gm_mm = geometry::MeshData { .. };
+    assert(gltf::to_mesh_data(ga_mm, gm_mm, false));
+    assert(abs(gm_mm.aabb_max.x - 0.05) < 0.002 && abs(gm_mm.aabb_max.y - 0.025) < 0.002);
+
     assert(model_pipe::eval_script(pipe_src, "", sc, er));
 
     // Export OBJ -> round-trip parse via mesh_obj::parse_obj!
