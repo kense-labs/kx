@@ -509,8 +509,32 @@ fn parse_vec3(src: const u8[:], ctx: EvalCtx&) -> float3, bool {
     return float3 { x, y, z }, true;
 }
 
-// Parse either a single `(x,y,z)` or a list `[(x,y,z), ...]`.
+// Parse either a single `(x,y,z)`, a list `[(x,y,z), ...]`, or `spline([...], steps)`.
 fn parse_vec3_list(src: const u8[:], ctx: EvalCtx&, out: float3[>..]&) -> bool {
+    out.clear();
+    if peek(ctx).kind == TOK_IDENT && tok_text(src, peek(ctx)) == "spline" && peek(ctx, 1).kind == TOK_LPAREN {
+        ctx.pos += 2;
+        var ctrl: float3[>..] = [];
+        if !parse_vec3_list_raw(src, ctx, ctrl) { return false; }
+        var steps: i64 = 6;
+        if peek(ctx).kind == TOK_COMMA {
+            ctx.pos += 1;
+            let sv, ok = parse_expr_num(src, ctx, 0);
+            if !ok { return false; }
+            steps = round(sv) as i64;
+        }
+        if peek(ctx).kind != TOK_RPAREN {
+            set_error(ctx, peek(ctx), "expected ')' after spline()");
+            return false;
+        }
+        ctx.pos += 1;
+        solid_model::resample_catmull_rom(ctrl[..], steps, out);
+        return true;
+    }
+    return parse_vec3_list_raw(src, ctx, out);
+}
+
+fn parse_vec3_list_raw(src: const u8[:], ctx: EvalCtx&, out: float3[>..]&) -> bool {
     out.clear();
     if peek(ctx).kind == TOK_LBRACK {
         ctx.pos += 1;
@@ -561,7 +585,8 @@ fn parse_num_list(src: const u8[:], ctx: EvalCtx&, out: f32[>..]&) -> bool {
 fn is_primitive_name(name: const u8[:]) -> bool {
     return name == "box" || name == "cyl" || name == "cylinder" || name == "cone"
         || name == "sphere" || name == "icosphere" || name == "torus"
-        || name == "revolve" || name == "extrude" || name == "tube";
+        || name == "revolve" || name == "extrude" || name == "tube"
+        || name == "capsule" || name == "gear";
 }
 
 // ============================================================================
@@ -730,6 +755,15 @@ fn eval_shape_atom(src: const u8[:], ctx: EvalCtx&, sc: const solid_model::PartS
         solid_model::prim_extrude(out_mesh, xs[..], zs[..], h);
     } else if name == "tube" {
         solid_model::prim_tube(out_mesh, pts_arg[..], rad_arg[..], segs_v);
+    } else if name == "capsule" {
+        let r: f32 = if pos_nums.len >= 1 { pos_nums[0] } else { 0.3 };
+        let h: f32 = if pos_nums.len >= 2 { pos_nums[1] } else { 1.2 };
+        solid_model::prim_capsule(out_mesh, r, h, segs_v);
+    } else if name == "gear" {
+        let teeth: i64 = if pos_nums.len >= 1 { round(pos_nums[0]) as i64 } else { 16 };
+        let modu: f32 = if pos_nums.len >= 2 { pos_nums[1] } else { 0.08 };
+        let gh: f32 = if pos_nums.len >= 3 { pos_nums[2] } else { 0.2 };
+        solid_model::prim_gear(out_mesh, teeth, modu, gh);
     } else {
         set_error(ctx, t, "unknown primitive name");
         return false;
@@ -865,28 +899,72 @@ fn eval_pipe_chain(src: const u8[:], ctx: EvalCtx&, sc: const solid_model::PartS
             ctx.pos += 1;
 
             if !has_at { at_pts.push(float3 { 0.0, 0.0, 0.0 }); }
-            for pt in at_pts {
-                var tool = geometry::MeshData { .. };
-                solid_model::copy_mesh(tool, rhs_mesh);
-                if has_at {
-                    solid_model::transform_mesh(tool, pt, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+
+            // Fast batch CSG for pairwise-disjoint multi-point patterns (e.g. bolt hole arrays):
+            // builds target BSP once instead of N sequential rebuilds while keeping overlapping cuts exact.
+            var all_disjoint = at_pts.len > 1 && (op == "cut" || op == "diff" || op == "add" || op == "union");
+            if all_disjoint {
+                geometry::compute_bounds(rhs_mesh);
+                let rmin = rhs_mesh.aabb_min;
+                let rmax = rhs_mesh.aabb_max;
+                for i in at_pts.len {
+                    if !all_disjoint { break; }
+                    let amin = rmin + at_pts[i];
+                    let amax = rmax + at_pts[i];
+                    var j = i + 1;
+                    while j < at_pts.len {
+                        let bmin = rmin + at_pts[j];
+                        let bmax = rmax + at_pts[j];
+                        if solid_model::aabb_gap(amin, amax, bmin, bmax) <= 0.002 {
+                            all_disjoint = false;
+                            break;
+                        }
+                        j += 1;
+                    }
                 }
+            }
+
+            if all_disjoint {
+                var batch_tool = geometry::MeshData { .. };
+                for pt in at_pts {
+                    geometry::append_transformed(batch_tool, rhs_mesh, pt);
+                }
+                geometry::compute_bounds(batch_tool);
                 var combined = geometry::MeshData { .. };
                 if op == "add" || op == "union" {
-                    solid_model::csg_union(out_mesh, tool, combined);
+                    solid_model::csg_union(out_mesh, batch_tool, combined);
                     solid_model::copy_mesh(out_mesh, combined);
-                } else if op == "cut" || op == "diff" {
-                    let hit = solid_model::csg_cut(out_mesh, tool, combined);
+                } else {
+                    let hit = solid_model::csg_cut(out_mesh, batch_tool, combined);
                     if !hit {
                         add_warning(res, "cut() tool missed target bounding box (no geometry removed)");
                     }
                     solid_model::copy_mesh(out_mesh, combined);
-                } else if op == "intersect" {
-                    solid_model::csg_intersect(out_mesh, tool, combined);
-                    solid_model::copy_mesh(out_mesh, combined);
-                } else {
-                    solid_model::join_meshes(out_mesh, tool, combined);
-                    solid_model::copy_mesh(out_mesh, combined);
+                }
+            } else {
+                for pt in at_pts {
+                    var tool = geometry::MeshData { .. };
+                    solid_model::copy_mesh(tool, rhs_mesh);
+                    if has_at {
+                        solid_model::transform_mesh(tool, pt, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+                    }
+                    var combined = geometry::MeshData { .. };
+                    if op == "add" || op == "union" {
+                        solid_model::csg_union(out_mesh, tool, combined);
+                        solid_model::copy_mesh(out_mesh, combined);
+                    } else if op == "cut" || op == "diff" {
+                        let hit = solid_model::csg_cut(out_mesh, tool, combined);
+                        if !hit {
+                            add_warning(res, "cut() tool missed target bounding box (no geometry removed)");
+                        }
+                        solid_model::copy_mesh(out_mesh, combined);
+                    } else if op == "intersect" {
+                        solid_model::csg_intersect(out_mesh, tool, combined);
+                        solid_model::copy_mesh(out_mesh, combined);
+                    } else {
+                        solid_model::join_meshes(out_mesh, tool, combined);
+                        solid_model::copy_mesh(out_mesh, combined);
+                    }
                 }
             }
         } else if op == "move" || op == "translate" {
@@ -1648,9 +1726,10 @@ fn pipe_spec_text(out: u8[>..]&) {
     out.append("  cone(r, h, segs=24) | cone(r_bot, r_top, h, segs=24)\n");
     out.append("  sphere(r, subdiv=2) | icosphere(r, subdiv=2)\n");
     out.append("  torus(major_r, minor_r, segs=24, rings=12)\n");
-    out.append("  revolve([(r,y), ...], segs=24)\n");
-    out.append("  extrude([(x,z), ...], h)\n");
-    out.append("  tube([(x,y,z), ...], r|[r0,r1,...], segs=14)\n\n");
+    out.append("  revolve([(r,y), ...] | spline([...], steps), segs=24)\n");
+    out.append("  extrude([(x,z), ...] | spline([...], steps), h)\n");
+    out.append("  tube([(x,y,z), ...] | spline([...], steps), r|[r0,r1,...], segs=14)\n");
+    out.append("  capsule(r, h, segs=24)   gear(teeth, module, h)\n\n");
     out.append("## Pipe Operations\n");
     out.append("  Booleans: add(s, at=...)  cut(s, at=...)  intersect(s, at=...)  join(s, at=...)\n");
     out.append("  Transforms: move(dx,dy,dz)  rot(rx,ry,rz, origin=(...))  scale(sx,sy,sz)  mirror(\"x\"|\"y\"|\"z\")  align_y0(y)  align_z0(z)\n");

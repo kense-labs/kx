@@ -679,6 +679,9 @@ fn prim_icosphere(out: geometry::MeshData&, radius_in: f32, subdiv_in: i64 = 2) 
         var edge_a: i64[>..] = [];
         var edge_b: i64[>..] = [];
         var edge_m: i64[>..] = [];
+        var edge_next: i64[>..] = [];
+        var edge_heads: i64[>..] = [];
+        edge_heads.resize(4096, -1);
         var ti: i64 = 0;
         while ti + 2 < tris.len {
             let a = tris[ti]; let b = tris[ti + 1]; let c = tris[ti + 2];
@@ -688,15 +691,21 @@ fn prim_icosphere(out: geometry::MeshData&, radius_in: f32, subdiv_in: i64 = 2) 
             for k in 3 {
                 let lo = min(pairs_u[k], pairs_v[k]);
                 let hi = max(pairs_u[k], pairs_v[k]);
+                let eh = ((lo * 73856093) ^ (hi * 19349663)) & 4095;
                 var found: i64 = -1;
-                for ei in edge_a.len {
-                    if edge_a[ei] == lo && edge_b[ei] == hi { found = edge_m[ei]; break; }
+                var cur_e = edge_heads[eh];
+                while cur_e >= 0 {
+                    if edge_a[cur_e] == lo && edge_b[cur_e] == hi { found = edge_m[cur_e]; break; }
+                    cur_e = edge_next[cur_e];
                 }
                 if found < 0 {
                     let mp = geometry::safe_norm((verts[lo] + verts[hi]) * float3 { 0.5, 0.5, 0.5 }, float3 { 0.0, 1.0, 0.0 }) * float3 { r, r, r };
                     found = verts.len;
                     verts.push(mp);
+                    let slot = edge_a.len;
                     edge_a.push(lo); edge_b.push(hi); edge_m.push(found);
+                    edge_next.push(edge_heads[eh]);
+                    edge_heads[eh] = slot;
                 }
                 mids[k] = found;
             }
@@ -978,6 +987,96 @@ fn prim_tube(out: geometry::MeshData&, path: const float3[:], radii: const f32[:
     geometry::compute_tangents(out);
 }
 
+// Watertight capsule solid along Y axis (total height = cyl_h + 2*r, centered at origin).
+fn prim_capsule(out: geometry::MeshData&, radius_in: f32, height_in: f32, segs_in: i64 = 24) {
+    let r = max(abs(radius_in), 0.005);
+    let cyl_h = max(0.0, abs(height_in) - r * 2.0);
+    let half_c = cyl_h * 0.5;
+    let rings: i64 = 6;
+    var pr: f32[>..] = [];
+    var py: f32[>..] = [];
+    // Bottom hemisphere (-PI/2 .. 0)
+    for k in rings + 1 {
+        let ang = -PI * 0.5 + (k as f32 / rings) * (PI * 0.5);
+        pr.push(max(0.0, cos(ang) * r));
+        py.push(-half_c + sin(ang) * r);
+    }
+    // Top hemisphere (0 .. +PI/2)
+    for k in rings + 1 {
+        let ang = (k as f32 / rings) * (PI * 0.5);
+        pr.push(max(0.0, cos(ang) * r));
+        py.push(half_c + sin(ang) * r);
+    }
+    prim_revolve(out, pr[..], py[..], clamp(segs_in, 8, 64));
+}
+
+// Watertight spur gear solid (star-convex radial cap fan around origin, pitch_r = module * teeth / 2).
+fn prim_gear(out: geometry::MeshData&, teeth_in: i64, mod_in: f32, height_in: f32) {
+    geometry::clear(out);
+    let z = clamp(teeth_in, 5, 72);
+    let m = max(abs(mod_in), 0.005);
+    let hy = max(abs(height_in) * 0.5, 0.0025);
+    let pitch_r = m * z * 0.5;
+    let add_r = pitch_r + m;
+    let ded_r = max(m * 0.5, pitch_r - 1.25 * m);
+    let step = TAU / z;
+
+    var xs: f32[>..] = [];
+    var zs: f32[>..] = [];
+    for i in z {
+        let base = i * step;
+        let a0 = base + step * 0.08;
+        let a1 = base + step * 0.22;
+        let a2 = base + step * 0.48;
+        let a3 = base + step * 0.62;
+        xs.push(cos(a0) * ded_r); zs.push(sin(a0) * ded_r);
+        xs.push(cos(a1) * add_r); zs.push(sin(a1) * add_r);
+        xs.push(cos(a2) * add_r); zs.push(sin(a2) * add_r);
+        xs.push(cos(a3) * ded_r); zs.push(sin(a3) * ded_r);
+    }
+    let n = xs.len;
+    let top_c = float3 { 0.0,  hy, 0.0 };
+    let bot_c = float3 { 0.0, -hy, 0.0 };
+    for i in n {
+        let ni = (i + 1) % n;
+        let b0 = float3 { xs[i],  -hy, zs[i]  };
+        let b1 = float3 { xs[ni], -hy, zs[ni] };
+        let t0 = float3 { xs[i],   hy, zs[i]  };
+        let t1 = float3 { xs[ni],  hy, zs[ni] };
+        push_quad_flat(out, b1, b0, t0, t1);
+        push_tri_flat(out, top_c, t1, t0);
+        push_tri_flat(out, bot_c, b0, b1);
+    }
+    geometry::compute_tangents(out);
+}
+
+// Catmull-Rom smooth spline resampling for 2D/3D point lists (used by spline(...) in `.pipe`).
+fn resample_catmull_rom(pts: const float3[:], steps_per_seg: i64, out: float3[>..]&) {
+    out.clear();
+    let n = pts.len;
+    if n < 2 {
+        for p in pts { out.push(p); }
+        return;
+    }
+    let st = clamp(steps_per_seg, 1, 32);
+    for i in n - 1 {
+        let p0 = pts[if i > 0 { i - 1 } else { 0 }];
+        let p1 = pts[i];
+        let p2 = pts[i + 1];
+        let p3 = pts[if i + 2 < n { i + 2 } else { n - 1 }];
+        for s in st {
+            let t = (s as f32) / st;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let x = 0.5 * ((2.0 * p1.x) + (-p0.x + p2.x) * t + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2 + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
+            let y = 0.5 * ((2.0 * p1.y) + (-p0.y + p2.y) * t + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2 + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
+            let z = 0.5 * ((2.0 * p1.z) + (-p0.z + p2.z) * t + (2.0 * p0.z - 5.0 * p1.z + 4.0 * p2.z - p3.z) * t2 + (-p0.z + 3.0 * p1.z - 3.0 * p2.z + p3.z) * t3);
+            out.push(float3 { x, y, z });
+        }
+    }
+    out.push(pts[n - 1]);
+}
+
 // ============================================================================
 // 5. High-Precision f64 BSP Solid Boolean CSG + T-Junction Watertight Repair
 // ============================================================================
@@ -1062,8 +1161,8 @@ let BSP_COPLANAR:  i32 = 0;
 let BSP_FRONT:     i32 = 1;
 let BSP_BACK:      i32 = 2;
 let BSP_SPANNING:  i32 = 3;
-let MAX_BSP_NODES: i64 = 128000;
-let MAX_BSP_DEPTH: i64 = 256;
+let MAX_BSP_NODES: i64 = 256000;
+let MAX_BSP_DEPTH: i64 = 1024;
 
 // Split polygon `pid` against `plane`, pushing results into the 4 output ID lists.
 fn split_polygon(st: PolyStore&, plane: Plane64, pid: i64,
@@ -1347,49 +1446,56 @@ fn mesh_to_polys(m: const geometry::MeshData&, st: PolyStore&,
 }
 
 // Resolve T-junctions strictly on unmatched boundary edges using boundary vertices only.
-// Already-manifold edges (those with an existing reverse half-edge) are never disturbed.
+// Uses O(T) hashed triangle dedup and progressive tolerance so deep/curved intersections stay WT=ok.
 fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out: i64[>..]&) {
     tris_out.clear();
     let nv = uniq_pos.len;
     var cur: i64[>..] = [];
     for x in tris_in { cur.push(x); }
-    let eps: f32 = 0.00012;
-    let eps2 = eps * eps;
-    let end_eps2: f32 = 0.00015 * 0.00015;
+    let end_eps2: f32 = 0.00014 * 0.00014;
+    var cur_eps: f32 = 0.00012;
 
-    for _pass in 8 {
-        // 1. Deduplicate identical triangles and cancel opposite-winding pairs before edge analysis
+    for _pass in 10 {
+        // 1. O(T) hashed triangle deduplication & opposite-winding cancellation
         let tc0 = cur.len / 3;
         var alive: u8[>..] = [];
         alive.resize(tc0, 1);
+        var h_heads: i64[>..] = [];
+        h_heads.resize(8192, -1);
+        var h_next: i64[>..] = [];
+        h_next.resize(tc0, -1);
+
         for t in tc0 {
             let a = cur[t * 3 + 0]; let b = cur[t * 3 + 1]; let c = cur[t * 3 + 2];
             if a == b || b == c || c == a { alive[t] = 0; continue; }
-        }
-        for i in tc0 {
-            if alive[i] == 0 { continue; }
-            let a0 = cur[i * 3 + 0]; let a1 = cur[i * 3 + 1]; let a2 = cur[i * 3 + 2];
-            let amin = min(a0, min(a1, a2));
-            let amax = max(a0, max(a1, a2));
-            let asum = a0 + a1 + a2;
-            var j = i + 1;
-            while j < tc0 {
-                if alive[j] != 0 {
-                    let b0 = cur[j * 3 + 0]; let b1 = cur[j * 3 + 1]; let b2 = cur[j * 3 + 2];
+            let amin = min(a, min(b, c));
+            let amax = max(a, max(b, c));
+            let asum = a + b + c;
+            let hv = ((amin * 73856093) ^ (amax * 19349663) ^ (asum * 83492791)) & 8191;
+            var prev_t = h_heads[hv];
+            var matched = false;
+            while prev_t >= 0 {
+                if alive[prev_t] != 0 {
+                    let b0 = cur[prev_t * 3 + 0]; let b1 = cur[prev_t * 3 + 1]; let b2 = cur[prev_t * 3 + 2];
                     if min(b0, min(b1, b2)) == amin && max(b0, max(b1, b2)) == amax && (b0 + b1 + b2) == asum {
-                        let same_dir = (a0 == b0 && a1 == b1 && a2 == b2)
-                                    || (a0 == b1 && a1 == b2 && a2 == b0)
-                                    || (a0 == b2 && a1 == b0 && a2 == b1);
+                        let same_dir = (a == b0 && b == b1 && c == b2)
+                                    || (a == b1 && b == b2 && c == b0)
+                                    || (a == b2 && b == b0 && c == b1);
                         if same_dir {
-                            alive[j] = 0;
+                            alive[t] = 0;
                         } else {
-                            alive[i] = 0;
-                            alive[j] = 0;
-                            break;
+                            alive[prev_t] = 0;
+                            alive[t] = 0;
                         }
+                        matched = true;
+                        break;
                     }
                 }
-                j += 1;
+                prev_t = h_next[prev_t];
+            }
+            if !matched {
+                h_next[t] = h_heads[hv];
+                h_heads[hv] = t;
             }
         }
         var dedup: i64[>..] = [];
@@ -1413,6 +1519,55 @@ fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out
         }
         sort_u64(all_edges[..]);
 
+        // 2a. Prune spurious overlapping sliver triangles whose 3 edges are all strictly excess (c > rev) with >=1 duplicate edge
+        var ue: u64[>..] = [];
+        var uc: i64[>..] = [];
+        for ei in all_edges.len {
+            let e = all_edges[ei];
+            if ue.len > 0 && ue[ue.len - 1] == e {
+                uc[uc.len - 1] += 1;
+            } else {
+                ue.push(e);
+                uc.push(1);
+            }
+        }
+        var has_dup_edge = false;
+        for ci in uc.len { if uc[ci] >= 2 { has_dup_edge = true; break; } }
+        if has_dup_edge {
+            var pruned: i64 = 0;
+            var kept: i64[>..] = [];
+            for t in tc {
+                let a = cur[t * 3 + 0]; let b = cur[t * 3 + 1]; let c = cur[t * 3 + 2];
+                let e0 = pack_directed_edge(a as u32, b as u32);
+                let e1 = pack_directed_edge(b as u32, c as u32);
+                let e2 = pack_directed_edge(c as u32, a as u32);
+                let i0 = bsearch_u64(ue[..], e0);
+                let i1 = bsearch_u64(ue[..], e1);
+                let i2 = bsearch_u64(ue[..], e2);
+                let r0 = bsearch_u64(ue[..], flip_directed_edge(e0));
+                let r1 = bsearch_u64(ue[..], flip_directed_edge(e1));
+                let r2 = bsearch_u64(ue[..], flip_directed_edge(e2));
+                let c0 = if i0 >= 0 { uc[i0] } else { 0 };
+                let c1 = if i1 >= 0 { uc[i1] } else { 0 };
+                let c2 = if i2 >= 0 { uc[i2] } else { 0 };
+                let cr0 = if r0 >= 0 { uc[r0] } else { 0 };
+                let cr1 = if r1 >= 0 { uc[r1] } else { 0 };
+                let cr2 = if r2 >= 0 { uc[r2] } else { 0 };
+                if c0 > cr0 && c1 > cr1 && c2 > cr2 && (c0 >= 2 || c1 >= 2 || c2 >= 2) {
+                    if i0 >= 0 { uc[i0] -= 1; }
+                    if i1 >= 0 { uc[i1] -= 1; }
+                    if i2 >= 0 { uc[i2] -= 1; }
+                    pruned += 1;
+                } else {
+                    kept.append([a, b, c]);
+                }
+            }
+            if pruned > 0 {
+                cur = copy(kept);
+                continue;
+            }
+        }
+
         var is_bvert: u8[>..] = [];
         is_bvert.resize(nv, 0);
         var bverts: i64[>..] = [];
@@ -1431,6 +1586,8 @@ fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out
         if boundary_cnt == 0 { break; }
 
         // 3. Split ONLY unmatched boundary edges at boundary vertices lying strictly on the segment
+        let eps = cur_eps;
+        let eps2 = eps * eps;
         var next: i64[>..] = [];
         var splits: i64 = 0;
         for t in tc {
@@ -1447,7 +1604,6 @@ fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out
                 let ea = vs[ei];
                 let eb = vs[(ei + 1) % 3];
                 let ec = vs[(ei + 2) % 3];
-                // Skip edges that are ALREADY matched by their reverse half-edge!
                 if bsearch_u64(all_edges[..], pack_directed_edge(eb as u32, ea as u32)) >= 0 { continue; }
                 let pa = uniq_pos[ea];
                 let pb = uniq_pos[eb];
@@ -1470,8 +1626,12 @@ fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out
                     if dot(diff, diff) <= eps2 {
                         let da = p - pa; let db = p - pb; let dc = p - pc;
                         if dot(da, da) > end_eps2 && dot(db, db) > end_eps2 && dot(dc, dc) > end_eps2 {
-                            hit_vs.push(vi);
-                            hit_ts.push(proj);
+                            // Guard against creating an existing duplicate directed edge
+                            if bsearch_u64(all_edges[..], pack_directed_edge(ea as u32, vi as u32)) < 0
+                               && bsearch_u64(all_edges[..], pack_directed_edge(vi as u32, eb as u32)) < 0 {
+                                hit_vs.push(vi);
+                                hit_ts.push(proj);
+                            }
                         }
                     }
                 }
@@ -1504,7 +1664,14 @@ fn resolve_tjunctions(uniq_pos: const float3[:], tris_in: const i64[:], tris_out
             }
         }
         cur = copy(next);
-        if splits == 0 { break; }
+        if splits == 0 {
+            if cur_eps < 0.00030 {
+                // Progressive fallback only if unmatched boundary edges persist
+                cur_eps = 0.00032;
+            } else {
+                break;
+            }
+        }
     }
 
     for x in cur { tris_out.push(x); }
@@ -1946,9 +2113,62 @@ fn append_json_str(out: u8[>..]&, s: const u8[:]) {
     out.push('"');
 }
 
+// Deduplicate vertices sharing (pos, normal) within tolerance so exported GLB files are compact
+// (matching Bob's compact GLB layout while preserving crisp hard-surface crease normals).
+fn dedup_part_vertices(sc: const PartScene&, p: PartInfo,
+                       out_v: geometry::MeshVertex[>..]&, out_idx: u32[>..]&) {
+    out_v.clear();
+    out_idx.clear();
+    var vmap: u32[>..] = [];
+    vmap.resize(p.v_count, 0);
+    var heads: i64[>..] = [];
+    heads.resize(8192, -1);
+    var next_v: i64[>..] = [];
+
+    for vi in p.v_count {
+        let v = sc.verts[p.v_start + vi];
+        let qx = floor(v.pos.x * 5000.0 + 0.5) as i64;
+        let qy = floor(v.pos.y * 5000.0 + 0.5) as i64;
+        let qz = floor(v.pos.z * 5000.0 + 0.5) as i64;
+        let nx = floor(v.normal.x * 200.0 + 0.5) as i64;
+        let ny = floor(v.normal.y * 200.0 + 0.5) as i64;
+        let nz = floor(v.normal.z * 200.0 + 0.5) as i64;
+        let hv = ((qx * 73856093) ^ (qy * 19349663) ^ (qz * 83492791) ^ (nx * 2654435) ^ (ny * 1597334) ^ (nz * 3812015)) & 8191;
+        var found: i64 = -1;
+        var cur = heads[hv];
+        while cur >= 0 {
+            let ov = out_v[cur];
+            let dp = ov.pos - v.pos;
+            if dot(dp, dp) <= 1e-8 && dot(ov.normal, v.normal) >= 0.9995 {
+                let du = ov.uv - v.uv;
+                if dot(du, du) <= 1e-4 {
+                    found = cur;
+                    break;
+                }
+            }
+            cur = next_v[cur];
+        }
+        if found >= 0 {
+            vmap[vi] = found as u32;
+        } else {
+            let uid = out_v.len;
+            out_v.push(v);
+            next_v.push(heads[hv]);
+            heads[hv] = uid;
+            vmap[vi] = uid as u32;
+        }
+    }
+    for ii in p.i_count {
+        let old_i = sc.indices[p.i_start + ii] as i64;
+        if old_i >= 0 && old_i < p.v_count {
+            out_idx.push(vmap[old_i]);
+        }
+    }
+}
+
 // Export one or more parts from PartScene to a strictly glTF 2.0 compliant binary `.glb` container.
-// When `only_last` is true, exports only the last non-hidden part (Bob default without --scene).
-// Uses CBMC-verified `validate_glb_layout` and round-trips through `gltf::parse_glb`.
+// Deduplicates shared (pos, normal, uv) vertices, uses 16-bit indices when <= 65535 verts,
+// preserves named group hierarchy nodes, and uses CBMC-verified `validate_glb_layout`.
 fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> bool {
     out.clear();
     var active: i64[>..] = [];
@@ -1971,23 +2191,25 @@ fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> b
     var mesh_js: u8[>..] = [];
     var node_js: u8[>..] = [];
     var scene_nodes: u8[>..] = [];
+    var dv: geometry::MeshVertex[>..] = [];
+    var di: u32[>..] = [];
 
     var bv_idx: i64 = 0;
     var acc_idx: i64 = 0;
 
     for pi in active.len {
         let p = sc.parts[active[pi]];
-        let nv = p.v_count;
-        let ni = p.i_count;
+        dedup_part_vertices(sc, p, dv, di);
+        let nv = dv.len;
+        let ni = di.len;
         let use_u16 = nv <= 65535;
 
         // POSITION bufferView + accessor (VEC3 f32)
         while bin.len % 4 != 0 { bin.push(0); }
         let pos_off = bin.len;
-        var mn = sc.verts[p.v_start].pos;
-        var mx = sc.verts[p.v_start].pos;
-        for vi in nv {
-            let v = sc.verts[p.v_start + vi];
+        var mn = dv[0].pos;
+        var mx = dv[0].pos;
+        for v in dv {
             push_f32_le(bin, v.pos.x);
             push_f32_le(bin, v.pos.y);
             push_f32_le(bin, v.pos.z);
@@ -2009,8 +2231,7 @@ fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> b
         // NORMAL bufferView + accessor (VEC3 f32)
         while bin.len % 4 != 0 { bin.push(0); }
         let nrm_off = bin.len;
-        for vi in nv {
-            let v = sc.verts[p.v_start + vi];
+        for v in dv {
             push_f32_le(bin, v.normal.x);
             push_f32_le(bin, v.normal.y);
             push_f32_le(bin, v.normal.z);
@@ -2026,8 +2247,7 @@ fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> b
         // TEXCOORD_0 bufferView + accessor (VEC2 f32)
         while bin.len % 4 != 0 { bin.push(0); }
         let uv_off = bin.len;
-        for vi in nv {
-            let v = sc.verts[p.v_start + vi];
+        for v in dv {
             push_f32_le(bin, v.uv.x);
             push_f32_le(bin, v.uv.y);
         }
@@ -2043,9 +2263,9 @@ fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> b
         while bin.len % 4 != 0 { bin.push(0); }
         let idx_off = bin.len;
         if use_u16 {
-            for ii in ni { push_u16_le(bin, sc.indices[p.i_start + ii]); }
+            for id in di { push_u16_le(bin, id); }
         } else {
-            for ii in ni { push_u32_le(bin, sc.indices[p.i_start + ii]); }
+            for id in di { push_u32_le(bin, id); }
         }
         let idx_len = bin.len - idx_off;
         bv_js.push(',');
@@ -2057,7 +2277,7 @@ fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> b
         bv_idx += 1; acc_idx += 1;
 
         // PBR Material
-        if pi > 0 { mat_js.push(','); mesh_js.push(','); node_js.push(','); scene_nodes.push(','); }
+        if pi > 0 { mat_js.push(','); mesh_js.push(','); node_js.push(','); }
         mat_js.append("{\"name\":");
         if p.mat.name_len > 0 { append_json_str(mat_js, p.mat.name[..p.mat.name_len]); }
         else { append_json_str(mat_js, "default"); }
@@ -2089,7 +2309,48 @@ fn export_glb(sc: const PartScene&, out: u8[>..]&, only_last: bool = false) -> b
         node_js.append("{\"name\":");
         append_json_str(node_js, p.name[..p.name_len]);
         format(node_js, ",\"mesh\":", pi, "}");
-        format(scene_nodes, pi);
+    }
+
+    // Group hierarchy: emit parent group nodes for grouped parts, and place ungrouped parts at root
+    var emitted_roots: i64 = 0;
+    var grp_seen: i64[>..] = []; // first active index representing each unique group
+    for pi in active.len {
+        let p = sc.parts[active[pi]];
+        if p.group_len == 0 {
+            if emitted_roots > 0 { scene_nodes.push(','); }
+            format(scene_nodes, pi);
+            emitted_roots += 1;
+        } else {
+            let gn = p.group[..p.group_len];
+            var found = false;
+            for gs in grp_seen {
+                let gp = sc.parts[active[gs]];
+                if gp.group_len == gn.len && gp.group[..gp.group_len] == gn { found = true; break; }
+            }
+            if !found { grp_seen.push(pi); }
+        }
+    }
+    for gi in grp_seen.len {
+        let rep_p = sc.parts[active[grp_seen[gi]]];
+        let gn = rep_p.group[..rep_p.group_len];
+        let gnode_id = active.len + gi;
+        node_js.push(',');
+        node_js.append("{\"name\":");
+        append_json_str(node_js, gn);
+        node_js.append(",\"children\":[");
+        var ch_cnt: i64 = 0;
+        for pi in active.len {
+            let p = sc.parts[active[pi]];
+            if p.group_len == gn.len && p.group[..p.group_len] == gn {
+                if ch_cnt > 0 { node_js.push(','); }
+                format(node_js, pi);
+                ch_cnt += 1;
+            }
+        }
+        node_js.append("]}");
+        if emitted_roots > 0 { scene_nodes.push(','); }
+        format(scene_nodes, gnode_id);
+        emitted_roots += 1;
     }
 
     while bin.len % 4 != 0 { bin.push(0); }

@@ -1248,8 +1248,12 @@ fn solid_model_pipe_domain() {
     let trad: f32[3] = [0.08, 0.06, 0.04];
     solid_model::prim_tube(m, tpath[..], trad[..], 10);
     assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.005);
+    solid_model::prim_capsule(m, 0.3, 1.4, 20);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.3);
+    solid_model::prim_gear(m, 16, 0.08, 0.24);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.25);
 
-    // 4. Local BSP Solid Boolean CSG (add, cut, intersect) + modifiers (inset, mirror, taper, twist)
+    // 4. Local BSP Solid Boolean CSG (add, cut, intersect, 320-plane convex intersect, 3-axis cross holes, overlapping & batch cuts) + modifiers
     var a = geometry::MeshData { .. };
     var b = geometry::MeshData { .. };
     var out = geometry::MeshData { .. };
@@ -1259,6 +1263,11 @@ fn solid_model_pipe_domain() {
     assert(solid_model::inspect_topology(out, t) && t.watertight && t.shells == 1 && t.genus == 0 && abs(t.volume - 3.0) < 0.02);
     solid_model::csg_intersect(a, b, out);
     assert(solid_model::inspect_topology(out, t) && t.watertight && t.shells == 1 && t.genus == 0 && abs(t.volume - 1.0) < 0.02);
+    // 320-face convex icosphere intersect exercises deep iterative BSP (>256 depth)!
+    solid_model::prim_box(a, float3 { 1.2, 1.2, 1.2 });
+    solid_model::prim_icosphere(b, 0.8, 2);
+    solid_model::csg_intersect(a, b, out);
+    assert(solid_model::inspect_topology(out, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 1.5 && t.volume < 1.65);
     solid_model::prim_box(a, float3 { 2.0, 0.4, 2.0 });
     solid_model::prim_cylinder(b, 0.35, 0.35, 1.0, 16);
     assert(solid_model::csg_cut(a, b, out));
@@ -1298,7 +1307,7 @@ fn solid_model_pipe_domain() {
     assert(!model_pipe::eval_script(bad_src, "", sc, er));
     assert(!er.ok && er.err_line == 2 && er.err_len > 0);
 
-    // Export GLB -> round-trip parse via CBMC-verified gltf::parse_glb_header + gltf::parse_glb!
+    // Export GLB -> compact vertex dedup + round-trip parse via CBMC-verified gltf::parse_glb_header + gltf::parse_glb!
     assert(model_pipe::eval_script(pipe_src, "", sc, er));
     var glb_bytes: u8[>..] = [];
     assert(solid_model::export_glb(sc, glb_bytes, true));
@@ -1306,9 +1315,23 @@ fn solid_model_pipe_domain() {
     assert(gok && ghdr.length == glb_bytes.len && ghdr.bin_len > 0);
     var ga = gltf::Asset { .. };
     assert(gltf::parse_glb(glb_bytes, ga));
+    // Compact GLB dedup shrinks vertex buffer well below unshared 3*tris
+    assert(ga.positions.len < sc.parts[0].topo.tris * 2);
     var gm = geometry::MeshData { .. };
     assert(gltf::to_mesh_data(ga, gm, false));
     assert(solid_model::inspect_topology(gm, t) && t.watertight && t.genus == 3);
+
+    // Spline revolve + bored spur gear + overlapping cuts + grouped scene GLB hierarchy
+    let adv_src = "v = revolve(spline([(0,0),(0.25,0),(0.4,0.2),(0.28,0.6),(0.22,0.9),(0,0.9)], 4), segs=20) | smooth()\ng = gear(12, 0.08, 0.2) | cut(cyl(0.18, 0.5, segs=16)) | move(1.5, 0, 0)\nov = box(2, 0.4, 1.2) | cut(cyl(0.3, 0.8, segs=14), at=[(-0.2,0,0),(0.2,0,0)]) | move(-1.5, 0, 0)\ngroup(\"kit/parts\", [\"v\", \"g\", \"ov\"])\n";
+    assert(model_pipe::eval_script(adv_src, "", sc, er));
+    assert(er.ok && sc.parts.len == 3);
+    assert(sc.parts[0].topo.watertight && sc.parts[0].topo.genus == 0);
+    assert(sc.parts[1].topo.watertight && sc.parts[1].topo.genus == 1);
+    assert(sc.parts[2].topo.watertight && sc.parts[2].topo.genus == 1);
+    assert(solid_model::export_glb(sc, glb_bytes, false));
+    let _, gok_grp = gltf::parse_glb_header(glb_bytes);
+    assert(gok_grp);
+    assert(model_pipe::eval_script(pipe_src, "", sc, er));
 
     // Export OBJ -> round-trip parse via mesh_obj::parse_obj!
     var obj_bytes: u8[>..] = [];

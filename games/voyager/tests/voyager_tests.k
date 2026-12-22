@@ -295,6 +295,22 @@ fn main() {
     var ga_mug = gltf::Asset { .. };
     assert(gltf::parse_glb(mug_glb, ga_mug));
 
+    // Direct load_pipe_scene on multi-part grouped gear_train.pipe -> 2 watertight g=1 gears -> OpenPBR render & grouped --scene GLB!
+    var gear_src: u8[>..] = [];
+    assert(asset_io::load_bytes("games/voyager/models/gear_train.pipe", gear_src));
+    assert(world_runtime::load_pipe_scene(rt, world, mat_lib, gear_src, "", gfx3d, phys, dest, tf, vfx, psc, pres));
+    assert(pres.ok && psc.parts.len == 2 && psc.parts[0].topo.watertight && psc.parts[1].topo.watertight && psc.parts[0].topo.genus == 1 && psc.parts[1].topo.genus == 1);
+    for f in 3 {
+        world_runtime::render_camera(rt, world, gfx3d, tf, vfx, 0, f * 0.016, 0.016, render3d::DEBUG_PBR);
+    }
+    let px_gear = gfx::read_pixels(gfx::screen());
+    assert(non_black_pixels(px_gear) > 80000);
+    var gear_glb: u8[>..] = [];
+    assert(solid_model::export_glb(psc, gear_glb, false));
+    assert(asset_io::save_text("build/voyager_out/gear_train_e2e.glb", gear_glb));
+    var ga_gear = gltf::Asset { .. };
+    assert(gltf::parse_glb(gear_glb, ga_gear));
+
     // 7. Zero-leak verification across repeated hot-reloads + clean shutdown!
     assert(world_runtime::load_world_text(rt, world, mat_lib, glb_world, gfx3d, phys, dest, tf, vfx, false));
     assert(render3d::live_handles(gfx3d) == base_handles + 2); // Exactly 1 custom mesh (VB+IB)!

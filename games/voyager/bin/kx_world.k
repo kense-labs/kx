@@ -1039,6 +1039,10 @@ fn main() {
     var pipe_render_path: u8[>..] = [];
     var inspect_mesh_path: u8[>..] = [];
     var pipe_variant: u8[>..] = [];
+    var batch_vars: u8[>..] = [];
+    var batch_var_starts: i64[>..] = [];
+    var batch_var_lens: i64[>..] = [];
+    var has_out_dir_arg = false;
     var pipe_spec_mode = false;
     var pipe_json_mode = false;
     var pipe_scene_flag = false;
@@ -1067,14 +1071,18 @@ fn main() {
             if argv[a] == "--out" { pipe_out_path.clear(); pipe_out_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--render" { pipe_render_path.clear(); pipe_render_path.append(argv[a + 1]); headless = true; a += 2; continue; }
             if argv[a] == "--variant" || argv[a] == "--set" {
+                let vs = argv[a + 1];
+                batch_var_starts.push(batch_vars.len);
+                batch_var_lens.push(vs.len);
+                batch_vars.append(vs);
                 if pipe_variant.len > 0 { pipe_variant.push(';'); }
-                pipe_variant.append(argv[a + 1]);
+                pipe_variant.append(vs);
                 a += 2; continue;
             }
             if argv[a] == "--inspect-mesh" { inspect_mesh_path.clear(); inspect_mesh_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--world" { world_path.clear(); world_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--patch" { patch_path.clear(); patch_path.append(argv[a + 1]); a += 2; continue; }
-            if argv[a] == "--out-dir" { out_dir.clear(); out_dir.append(argv[a + 1]); a += 2; continue; }
+            if argv[a] == "--out-dir" { out_dir.clear(); out_dir.append(argv[a + 1]); has_out_dir_arg = true; a += 2; continue; }
             if argv[a] == "--report" { report_path.clear(); report_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--inspect" { inspect_path.clear(); inspect_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--hud-snap" { hud_snap_path.clear(); hud_snap_path.append(argv[a + 1]); a += 2; continue; }
@@ -1127,6 +1135,30 @@ fn main() {
         if !asset_io::load_bytes(pipe_path, psrc) {
             write_stderr(str("kx_world error: cannot read pipe script ", pipe_path, "\n"));
             exit(1);
+        }
+        // Batch variant mode when --out-dir and >= 1 --variant flags are given (1 isolated JSON line + GLB per variant)
+        if has_out_dir_arg && batch_var_starts.len > 0 {
+            let _ = asset_io::ensure_dir(out_dir);
+            var any_fail = false;
+            for vi in batch_var_starts.len {
+                let s0 = batch_var_starts[vi];
+                let vslice = batch_vars[s0..s0 + batch_var_lens[vi]];
+                var psc = solid_model::PartScene { .. };
+                var pres = model_pipe::EvalResult { .. };
+                let ok = model_pipe::eval_script(psrc, vslice, psc, pres);
+                var rep: u8[>..] = [];
+                if pipe_json_mode { model_pipe::format_eval_json(psc, pres, rep); }
+                else { model_pipe::format_eval_text(psc, pres, rep); }
+                print(rep);
+                if !ok { any_fail = true; continue; }
+                var vpath: u8[>..] = [];
+                format(vpath, out_dir, "/variant_", vi, ".glb");
+                if !export_pipe_by_ext(psc, vpath, pipe_scene_flag, pipe_strict_stl) {
+                    any_fail = true;
+                }
+            }
+            if any_fail { exit(1); }
+            return;
         }
         var psc = solid_model::PartScene { .. };
         var pres = model_pipe::EvalResult { .. };
