@@ -1,0 +1,15 @@
+# model-check-design freeze: spec=UndoRedoTransaction.tla config=UndoRedoTransaction.cfg at 2026-12-22T00:53Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 3c4a2bbddd46b606ccde0c3ff7ea61af5822aea82a7eeaa18efc563a56418d6e TypeOK
+inv 366bb80b9252db6fc493e6bfb633174f02dce82b6c9f8194cd1c142bd63f5a96 CursorWithinBounds
+inv 366109268ed0bafd493138cd41d8b6f51d3049c3d1ad62cf090caf7f4b23775c CommitTruncatesRedo
+inv 2498a4c714475ce17eef32e36dafecb1583ccb16c62cb5d17acaac5311a758a1 UndoRedoRestoresExactState
+const Cap 3
+const MaxOps 5
+const Vals {1, 2}
+action CommitAction
+action CommitMergedAction
+action Done
+action RedoAction
+action UndoAction
+deadlock on

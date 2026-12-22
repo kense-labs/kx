@@ -1,8 +1,8 @@
-# KX Formal Verification Report (@ 10ef572)
+# KX Formal Verification Report (@ 4ec3233)
 
-**All 15 TLA+ safety invariants (across `DestructionChain`, `DestructionSync`, `ResourceLifecycle`, and `UdpReconciliation`) passed exhaustively at both base and larger model sizes (up to 17.97M generated / 3.19M distinct states). All 8 CBMC bounded model checks passed on unmodified K-generated C code with 100% cover reachability (46/46) and 100% targeted mutant detection (23/23 total mutants caught). Zero escape hatches.**
+**All 25 TLA+ safety invariants (across 7 specs and 14 exhaustive BFS configs: `DestructionChain`, `DestructionSync`, `ResourceLifecycle`, `UdpReconciliation`, `SceneTreeLifecycle`, `AudioBusRouting`, and `UndoRedoTransaction`, totaling 20.93M generated / 3.38M distinct states with 0 left on queue) passed at both base and larger model sizes. All 13 CBMC bounded model checks (`R1`–`R13`, covering 14 unmodified K-generated C functions) passed with 100% cover reachability (76/76) and 100% targeted mutant detection (38/38 total mutants caught). Zero escape hatches.**
 
-> Note: Rules and invariants were frozen under headless `/goal` execution (marked "not approved by a human").
+> Status: All 25 TLA+ invariants and CBMC rules `R1`–`R13` were approved by the user via `implementation_plan.md` and frozen against read-only sync commit `4ec32337b53c6755caacea02fd2c00c44c4ba063`.
 
 ## Reproduce
 
@@ -17,20 +17,26 @@ Prerequisites: Python 3, Git, Java 11+ (tested on OpenJDK 27), `tla2tools-1.7.4.
 
 ## 1. TLA+ / TLC Model Checking (`specs/tla/`)
 
-All four specifications are anchored line-by-line to sync commit `10ef572d2bd890c308e3a69b28357866c80bd528`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh`, checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
+All seven specifications are anchored line-by-line to sync commit `4ec32337b53c6755caacea02fd2c00c44c4ba063`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh` (`FROZEN OK`), checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
 
 | Model & Config | Parameters | Generated | Distinct | Queue Left | Depth | Verdict |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
 | `DestructionChain` (base) | 2 barrels, 3 welds | 250 | 56 | 0 | 7 | **PASS** |
 | `DestructionChainLarger` | 3 barrels, 4 welds | 1,490 | 240 | 0 | 9 | **PASS** |
-| `DestructionSync` (base) | 2 clients, 2 epochs, 2 events | 32,513 | 6,733 | 0 | 18 | **PASS** |
+| `DestructionSync` (base) | 2 clients, 2 epochs, 2 events | 32,513 | 6,733 | 0 | 20 | **PASS** |
 | `DestructionSyncLarger` | 3 clients, 2 epochs, 3 events | 17,972,821 | 3,186,834 | 0 | 33 | **PASS** |
-| `ResourceLifecycle` (base) | 2 child slots, 4 churn ops | 363 | 72 | 0 | 7 | **PASS** |
-| `ResourceLifecycleLarger` | 3 child slots, 5 churn ops | 1,997 | 276 | 0 | 9 | **PASS** |
+| `ResourceLifecycle` (base) | 2 child slots, 4 churn ops (`gpu/phys/audio/ui`) | 363 | 72 | 0 | 7 | **PASS** |
+| `ResourceLifecycleLarger` | 3 child slots, 5 churn ops (`gpu/phys/audio/ui`) | 1,997 | 276 | 0 | 9 | **PASS** |
 | `UdpReconciliation` (base) | MaxSeq 3, MaxPending 2, MaxEpoch 2 | 107,162 | 19,701 | 0 | 21 | **PASS** |
 | `UdpReconciliationLarger` | MaxSeq 3, MaxPending 3, MaxEpoch 2 | 83,739 | 15,295 | 0 | 21 | **PASS** |
+| `SceneTreeLifecycle` (base) | 3 slots `{0,1,2}`, MaxGen 2, MaxOps 4 | 40,012 | 3,224 | 0 | 8 | **PASS** |
+| `SceneTreeLifecycleLarger` | 4 slots `{0,1,2,3}`, MaxGen 3, MaxOps 5 | 2,512,229 | 121,961 | 0 | 9 | **PASS** |
+| `AudioBusRouting` (base) | 4 buses `{0..3}`, MaxOps 4 | 7,127 | 1,473 | 0 | 5 | **PASS** |
+| `AudioBusRoutingLarger` | 5 buses `{0..4}`, MaxOps 5 | 165,369 | 24,506 | 0 | 6 | **PASS** |
+| `UndoRedoTransaction` (base) | Cap 3, MaxOps 5, Vals `{1,2}` | 728 | 232 | 0 | 6 | **PASS** |
+| `UndoRedoTransactionLarger` | Cap 4, MaxOps 6, Vals `{1,2}` | 1,794 | 549 | 0 | 7 | **PASS** |
 
-### Invariant & Targeted Mutant Summary (15/15 ABLE TO FAIL)
+### Invariant & Targeted Mutant Summary (25/25 ABLE TO FAIL)
 
 | Spec | Invariant | Anchored Source | Targeted Mutant | Outcome |
 | :--- | :--- | :--- | :--- | :--- |
@@ -41,33 +47,48 @@ All four specifications are anchored line-by-line to sync commit `10ef572d2bd890
 | `DestructionChain` | `DetonateAtMostOnce` | `engine/domain/destruction.k:157-172` | `L37: THEN "detonated"` → `THEN "primed"` | **ABLE TO FAIL** |
 | `DestructionChain` | `WeldCountConsistent` | `engine/domain/destruction.k:119-128` | `L48: IF weldIntact[w]` → `IF TRUE` | **ABLE TO FAIL** |
 | `DestructionChain` | `BrokenWeldMonotone` | `engine/domain/destruction.k:119-128` | `L52: restore weldIntact[w]=TRUE & dec brokenCount` | **ABLE TO FAIL** |
-| `ResourceLifecycle` | `NoZombieAfterShutdown` | `engine/infrastructure/transport.k:51-122` | `L95: skip reaping active/exited child on shutdown` | **ABLE TO FAIL** |
-| `ResourceLifecycle` | `ZeroLeaksAfterShutdown` | `engine/application/render3d.k:2575-2681` | `L91: gpuHandles' = 0` → `gpuHandles` | **ABLE TO FAIL** |
-| `ResourceLifecycle` | `BoundedHandles` | `engine/application/render3d.k:2681` | `L33: gpuHandles' = 1` → `gpuHandles + 1` | **ABLE TO FAIL** |
-| `ResourceLifecycle` | `NoDoubleRelease` | `engine/domain/lifecycle.k:37-46` | `L81: flag doubleRelease on idempotent stop` | **ABLE TO FAIL** |
+| `ResourceLifecycle` | `NoZombieAfterShutdown` | `engine/infrastructure/transport.k:51-121` | `L103: skip reaping active/exited child on shutdown` | **ABLE TO FAIL** |
+| `ResourceLifecycle` | `ZeroLeaksAfterShutdown` | `games/voyager/presentation/studio_hud.k:41-55` | `L101: uiHandles' = 0` → `uiHandles` | **ABLE TO FAIL** |
+| `ResourceLifecycle` | `BoundedHandles` | `engine/application/render3d.k:1434` | `L37: gpuHandles' = 1` → `gpuHandles + 1` | **ABLE TO FAIL** |
+| `ResourceLifecycle` | `NoDoubleRelease` | `engine/domain/lifecycle.k:39-49` | `L86: flag doubleRelease on idempotent stop` | **ABLE TO FAIL** |
 | `UdpReconciliation` | `BoundedPendingInputs` | `engine/domain/net_udp.k:207-223` | `L50: skip ring-buffer eviction when full` | **ABLE TO FAIL** |
 | `UdpReconciliation` | `MonotonicAck` | `engine/domain/net_udp.k:227-256` | `L107: accept out-of-order older ack` | **ABLE TO FAIL** |
 | `UdpReconciliation` | `EpochResetClearsStale` | `engine/domain/net_udp.k:229-236` | `L104: retain stale pending inputs on epoch reset` | **ABLE TO FAIL** |
 | `UdpReconciliation` | `StateConvergenceAfterReconcile` | `engine/domain/net_udp.k:227-256` | `L112: skip adopting authoritative state on reconcile` | **ABLE TO FAIL** |
+| `SceneTreeLifecycle` | `NoStaleHandleDereference` | `engine/domain/scene_tree.k:176-186` | `L157: drop generation equality guard (ABA)` | **ABLE TO FAIL** |
+| `SceneTreeLifecycle` | `AcyclicHierarchy` | `engine/domain/scene_tree.k:311-322` | `L85: ~IsAncestor(ch, np)` → `TRUE` | **ABLE TO FAIL** |
+| `SceneTreeLifecycle` | `PausedRespectsProcessMode` | `engine/domain/scene_tree.k:361-377` | `L109: ELSE ~paused` → `ELSE TRUE` | **ABLE TO FAIL** |
+| `SceneTreeLifecycle` | `AreaEnterExitBalanced` | `engine/domain/scene_tree.k:605-636` | `L125: skip clearing areaInside on exit` | **ABLE TO FAIL** |
+| `AudioBusRouting` | `SendGraphAcyclic` | `engine/domain/audio_bus.k:136-157` | `L56: ~Reaches(target, idx)` → `TRUE` | **ABLE TO FAIL** |
+| `AudioBusRouting` | `MasterSinkOnly` | `engine/domain/audio_bus.k:100-157` | `L57: route non-Master bus to sink -1` | **ABLE TO FAIL** |
+| `AudioBusRouting` | `SoloExcludesNonSolo` | `engine/domain/audio_bus.k:188-205` | `L39: drop (~anyS \/ cSolo) gate in EvalAudible` | **ABLE TO FAIL** |
+| `UndoRedoTransaction` | `CursorWithinBounds` | `engine/domain/undo_redo.k:64-67` | `L32: IF cursor < Cap` → `IF TRUE` (overflow cap) | **ABLE TO FAIL** |
+| `UndoRedoTransaction` | `CommitTruncatesRedo` | `engine/domain/undo_redo.k:115-130` | `L33: keep stale redo tail after commit` | **ABLE TO FAIL** |
+| `UndoRedoTransaction` | `UndoRedoRestoresExactState` | `engine/domain/undo_redo.k:132-139` | `L60: hist[cursor].old` → `hist[cursor].new` | **ABLE TO FAIL** |
 
 ---
 
 ## 2. CBMC Bounded Model Checking on Unmodified K-Generated C (`bmc/`)
 
-[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts the **unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow/division/range runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`, `k_div_i64`, `K_RANGE`), turning every K runtime trap into a CBMC assertion. During R7 authoring, inspecting the extracted C caught and fixed a real `u32` chunk-length wraparound bug (`20 + 0xFFFFFFFCu == 16`) in `gltf::parse_glb_header` (fixed in `10ef572`). Frozen rules SHA-256 (`verification/bmc-rules.md`): `8def538e9c4d85143d64ad12fc3c7b336...`.
+[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts **14 unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow/division/range runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`, `k_div_i64`, `K_RANGE`), turning every K runtime trap into a CBMC assertion. Frozen rules SHA-256 (`verification/bmc-rules.md`): `62761345585c59418c6cefc03dc9d37e71e96fe485f14d8397f2fd9c20ab1a5c`.
 
 | Harness | Target K Function | Bounds & Reason | Covers | Verdict & Time | Targeted Mutant |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `harness_terrain_index` | `engine/domain/terrain.k:22` (`terrain::cell_index`) | Full 64-bit signed `(gx, gz)` (no bound) | 5/5 | **VERIFIED** (0.1 s) | `, 48,` → `, 47,` (**CAUGHT** R1) |
-| `harness_obj_parser` | `engine/domain/mesh_obj.k:16` (`mesh_obj::parse_face_index`) | `len` 0..10 (`unwind 12`: covers empty, sign, slash, >`10^6` guard); `vcount` in `[-4, 16] U {1000001}` | 6/6 | **VERIFIED** (12.7 s) | `(val_g), 1,` → `(val_g), 0,` (**CAUGHT** R2) |
-| `harness_net_parser` | `engine/domain/net_sync.k:99` (`net_sync::parse_i64_field`) | `len` 0..10 (`unwind 12`: covers empty, sign, sep, CR/LF, >`10^8` guard); `start_pos` in `[0, len]`, `last` in `{0, 1}` | 5/5 | **VERIFIED** (57.4 s, kissat) | `k_neg_i64(...)` → `val_g` (**CAUGHT** R3) |
-| `harness_event_valid` | `engine/domain/net_sync.k:60` (`net_sync::valid_event`) | Full 64-bit signed 8-tuple (no bound, no assumptions) | 6/6 | **VERIFIED** (0.2 s) | `> (k_i64)(6)` → `> (k_i64)(7)` (**CAUGHT** R4) |
-| `harness_gltf_parser` | `engine/domain/gltf.k:49` (`gltf::parse_u32_token`) | `len` 0..10 (`unwind 12`: covers empty, whitespace, 9+ digits >`10^8`, negative/non-digit); `pos` in `[-1, len+1]`; full 64-bit `max_val` | 6/6 | **VERIFIED** (kissat) | `> max_val` → `>= max_val` (**CAUGHT** R5) |
-| `harness_udp_header` | `engine/domain/net_udp.k:100` (`net_udp::decode_header`) | `len` 0..44 + oversized `1201` (`unwind 46`: covers `<24`, exact `24`, `40`, arbitrary payloads, `>1200`) | 6/6 | **VERIFIED** (kissat) | `kind > 4` → `kind > 5` (**CAUGHT** R6) |
-| `harness_glb_header` | `engine/domain/gltf.k:367` (`gltf::parse_glb_header`) | `len` 0..48 + oversized `16777217` (`unwind 50`: covers `<20`, JSON-only, JSON+BIN, misaligned, `0xFFFFFFFC` wraparound, `>16MiB`) | 6/6 | **VERIFIED** (kissat) | `ver == 2` → `ver == 3` (**CAUGHT** R7) |
-| `harness_lod_select` | `engine/domain/culling.k:84` (`culling::select_lod`) | Unconstrained full 64-bit signed `(dist_mm, prev_lod, hys_mm)` (no bounds, no assumptions; proves monotonicity + bounds + oracle) | 6/6 | **VERIFIED** (0.4 s) | `hys > 5000` → `hys > 6000` (**CAUGHT** R8) |
+| `harness_terrain_index` | `engine/domain/terrain.k:22` (`terrain::cell_index`) | Full 64-bit signed `(gx, gz)` (no bound) | 5/5 | **VERIFIED** (0.0 s) | `, 48,` → `, 47,` (**CAUGHT** R1) |
+| `harness_obj_parser` | `engine/domain/mesh_obj.k:16` (`mesh_obj::parse_face_index`) | `len` 0..10 (`unwind 12`: empty, sign, slash, >`10^6`); `vcount` in `[-4, 16] U {1000001}` | 6/6 | **VERIFIED** (3.4 s) | `(val_g), 1,` → `(val_g), 0,` (**CAUGHT** R2) |
+| `harness_net_parser` | `engine/domain/net_sync.k:99` (`net_sync::parse_i64_field`) | `len` 0..10 (`unwind 12`: empty, sign, sep, CR/LF, >`10^8`); `start_pos` in `[0, len]`, `last` in `{0, 1}` | 5/5 | **VERIFIED** (18.0 s, kissat) | `k_neg_i64(...)` → `val_g` (**CAUGHT** R3) |
+| `harness_event_valid` | `engine/domain/net_sync.k:60` (`net_sync::valid_event`) | Full 64-bit signed 8-tuple (no bound) | 6/6 | **VERIFIED** (0.1 s) | `> (k_i64)(6)` → `> (k_i64)(7)` (**CAUGHT** R4) |
+| `harness_gltf_parser` | `engine/domain/gltf.k:49` (`gltf::parse_u32_token`) | `len` 0..10 (`unwind 12`); `pos` in `[-1, len+1]`; full 64-bit `max_val` | 6/6 | **VERIFIED** (55.7 s, kissat) | `> max_val` → `>= max_val` (**CAUGHT** R5) |
+| `harness_udp_header` | `engine/domain/net_udp.k:100` (`net_udp::decode_header`) | `len` 0..44 + oversized `1201` (`unwind 46`) | 6/6 | **VERIFIED** (0.6 s, kissat) | `kind > 4` → `kind > 5` (**CAUGHT** R6) |
+| `harness_glb_header` | `engine/domain/gltf.k:367` (`gltf::parse_glb_header`) | `len` 0..48 + oversized `16777217` (`unwind 50`) | 6/6 | **VERIFIED** (2.7 s, kissat) | `ver == 2` → `ver == 3` (**CAUGHT** R7) |
+| `harness_lod_select` | `engine/domain/culling.k:84` (`culling::select_lod`) | Unconstrained full 64-bit signed `(dist_mm, prev_lod, hys_mm)` (monotonicity + bounds + oracle) | 6/6 | **VERIFIED** (0.2 s) | `hys > 5000` → `hys > 6000` (**CAUGHT** R8) |
+| `harness_scene_slot_valid` | `engine/domain/scene_tree.k:176` (`scene_tree::validate_slot_gen`) | Unconstrained full-width `(slot: i64, gen: u32, pool_len: i64, alive: bool, slot_gen: u32)` | 6/6 | **VERIFIED** (0.0 s) | `slot_gen == gen` → `>= gen` (**CAUGHT** R9) |
+| `harness_nav_cell_index` | `engine/domain/nav3d.k:85` (`nav3d::layer_cell_index`) | Unconstrained full 64-bit signed `(layer, cx, cz, grid_w, grid_h, num_layers)` (bounds + Euclidean bijection + oracle) | 6/6 | **VERIFIED** (10.8 s, kissat) | `num_layers > 2` → `> 3` (**CAUGHT** R10) |
+| `harness_audio_bus_send` | `engine/domain/audio_bus.k:136` (`audio_bus::can_route_bus`) | `len` 0..16 (`unwind 18`: `MAX_BUSES = 16`); unconstrained 64-bit table entries & `(count, idx, target)` | 6/6 | **VERIFIED** (28.0 s, kissat) | `idx <= 0` → `idx < 0` (**CAUGHT** R11) |
+| `harness_undo_cursor` | `engine/domain/undo_redo.k:52` (`undo_redo::step_cursor`) | Unconstrained full 64-bit signed `(cursor, count, cap, op)` (bounds + redo truncation + oracle) | 6/6 | **VERIFIED** (0.1 s) | `cursor + 1` → `count` (**CAUGHT** R12) |
+| `harness_nav_layer_mask` | `engine/domain/nav3d.k:96` & `world_ir.k:234` (`layer_mask_allows`, `parse_process_mode_code`) | Full 32-bit `(cell_mask, agent_mask)` + byte slice `len` 0..13 (`unwind 14`: all 5 modes + unknown) | 6/6 | **VERIFIED** (0.4 s, kissat) | `"when_paused" -> 2` → `3` (**CAUGHT** R13) |
 
 ### Scope Limits (What Formal Verification Does Not Cover)
-- Inputs longer than 10 bytes for `parse_face_index` / `parse_i64_field` / `parse_u32_token` (longer digit strings terminate at the `10^6` / `10^8` overflow guards before iteration 10).
-- Native C/C++ internals of SDL3 GPU, Box3D, Nuklear, and OS sockets (covered instead by end-to-end tests in `make test`).
-- Floating-point rounding behavior inside shaders and Box3D rigid-body impulse integration.
+- Inputs longer than 10 bytes for `parse_face_index` / `parse_i64_field` / `parse_u32_token` (longer digit strings terminate at the `10^6` / `10^8` overflow guards before iteration 10) and longer than 13 bytes for `parse_process_mode_code` (lengths other than 6/7/8/11 return `-1` immediately).
+- Native C/C++ internals of SDL3 GPU, Box3D, Nuklear, and OS sockets (covered instead by end-to-end tests and the 1,000-frame GPU/Box3D soak in `make test`).
+- Floating-point rounding behavior inside shaders, audio DSP filters, and Box3D rigid-body impulse integration.

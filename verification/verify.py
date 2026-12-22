@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC = "10ef572d2bd890c308e3a69b28357866c80bd528"
+SYNC = "4ec32337b53c6755caacea02fd2c00c44c4ba063"
 DMOKA = Path(os.environ.get(
     "DMOKA_SKILLS",
     str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
@@ -39,12 +39,19 @@ def prepare():
         "engine/domain/world_stream.k",
         "engine/domain/culling.k",
         "engine/domain/lifecycle.k",
+        "engine/domain/scene_tree.k",
+        "engine/domain/nav3d.k",
+        "engine/domain/audio_bus.k",
+        "engine/domain/undo_redo.k",
+        "engine/domain/world_ir.k",
         "engine/infrastructure/transport.k",
         "engine/infrastructure/udp_transport.k",
         "engine/application/render3d.k",
         "engine/application/physics3d.k",
         "engine/application/audio_mix.k",
         "games/breach/bin/breach_server.k",
+        "games/breach/presentation/hud.k",
+        "games/voyager/presentation/studio_hud.k",
     ]
     run("git", "diff", "--exit-code", SYNC, "--", *verified_sources)
     if Path("/opt/homebrew/opt/openjdk/bin/java").exists():
@@ -72,6 +79,12 @@ def verify_tla():
          ["specs/tla/ResourceLifecycle.cfg", "specs/tla/ResourceLifecycleLarger.cfg"]),
         ("specs/tla/UdpReconciliation.tla",
          ["specs/tla/UdpReconciliation.cfg", "specs/tla/UdpReconciliationLarger.cfg"]),
+        ("specs/tla/SceneTreeLifecycle.tla",
+         ["specs/tla/SceneTreeLifecycle.cfg", "specs/tla/SceneTreeLifecycleLarger.cfg"]),
+        ("specs/tla/AudioBusRouting.tla",
+         ["specs/tla/AudioBusRouting.cfg", "specs/tla/AudioBusRoutingLarger.cfg"]),
+        ("specs/tla/UndoRedoTransaction.tla",
+         ["specs/tla/UndoRedoTransaction.cfg", "specs/tla/UndoRedoTransactionLarger.cfg"]),
     ]
     for spec, cfgs in specs:
         run(TLA / "anchors.sh", spec, "--repo", ".", expect="ANCHORS OK")
@@ -97,17 +110,17 @@ def verify_tla():
          r"ELSE /\ weldIntact' = [weldIntact EXCEPT ![w] = TRUE] /\ brokenCount' = brokenCount - 1 /\ UNCHANGED everBroken",
          "BrokenWeldMonotone"),
         ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
-         95, 'IF procState[s] \\in {"running", "exited_unreaped"} THEN "reaped" ELSE procState[s]]',
+         103, 'IF procState[s] \\in {"running", "exited_unreaped"} THEN "reaped" ELSE procState[s]]',
          'procState[s]]',
          "NoZombieAfterShutdown"),
         ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
-         91, "gpuHandles' = 0", "gpuHandles' = gpuHandles",
+         101, "uiHandles' = 0", "uiHandles' = uiHandles",
          "ZeroLeaksAfterShutdown"),
         ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
-         33, "gpuHandles' = 1", "gpuHandles' = gpuHandles + 1",
+         37, "gpuHandles' = 1", "gpuHandles' = gpuHandles + 1",
          "BoundedHandles"),
         ("specs/tla/ResourceLifecycle.tla", "specs/tla/ResourceLifecycle.cfg",
-         81, "ELSE UNCHANGED <<procState, doubleRelease>>",
+         86, "ELSE UNCHANGED <<procState, doubleRelease>>",
          "ELSE /\\ UNCHANGED procState /\\ doubleRelease' = TRUE",
          "NoDoubleRelease"),
         ("specs/tla/UdpReconciliation.tla", "specs/tla/UdpReconciliation.cfg",
@@ -122,6 +135,38 @@ def verify_tla():
         ("specs/tla/UdpReconciliation.tla", "specs/tla/UdpReconciliation.cfg",
          112, "cliState' = s.st + SumSeq(kept)", "cliState' = cliState",
          "StateConvergenceAfterReconcile"),
+        ("specs/tla/SceneTreeLifecycle.tla", "specs/tla/SceneTreeLifecycle.cfg",
+         157, r"alive[s] /\ g # 0 /\ gen[s] = g", r"alive[s] /\ g # 0",
+         "NoStaleHandleDereference"),
+        ("specs/tla/SceneTreeLifecycle.tla", "specs/tla/SceneTreeLifecycle.cfg",
+         85, "~IsAncestor(ch, np)", "TRUE",
+         "AcyclicHierarchy"),
+        ("specs/tla/SceneTreeLifecycle.tla", "specs/tla/SceneTreeLifecycle.cfg",
+         109, "ELSE ~paused", "ELSE TRUE",
+         "PausedRespectsProcessMode"),
+        ("specs/tla/SceneTreeLifecycle.tla", "specs/tla/SceneTreeLifecycle.cfg",
+         125, "areaInside' = [areaInside EXCEPT ![s] = FALSE]", "areaInside' = areaInside",
+         "AreaEnterExitBalanced"),
+        ("specs/tla/AudioBusRouting.tla", "specs/tla/AudioBusRouting.cfg",
+         56, "~Reaches(target, idx)", "TRUE",
+         "SendGraphAcyclic"),
+        ("specs/tla/AudioBusRouting.tla", "specs/tla/AudioBusRouting.cfg",
+         57, "LET nextSend == [sendIdx EXCEPT ![idx] = target] IN",
+         "LET nextSend == [sendIdx EXCEPT ![idx] = -1] IN",
+         "MasterSinkOnly"),
+        ("specs/tla/AudioBusRouting.tla", "specs/tla/AudioBusRouting.cfg",
+         39, r"~cMute /\ (~anyS \/ cSolo)", "~cMute",
+         "SoloExcludesNonSolo"),
+        ("specs/tla/UndoRedoTransaction.tla", "specs/tla/UndoRedoTransaction.cfg",
+         32, "IF cursor < Cap", "IF TRUE",
+         "CursorWithinBounds"),
+        ("specs/tla/UndoRedoTransaction.tla", "specs/tla/UndoRedoTransaction.cfg",
+         33, "THEN Append(base, entry)",
+         r"THEN Append(base, entry) \o SubSeq(hist, cursor + 1, count)",
+         "CommitTruncatesRedo"),
+        ("specs/tla/UndoRedoTransaction.tla", "specs/tla/UndoRedoTransaction.cfg",
+         60, "curState' = hist[cursor].old", "curState' = hist[cursor].new",
+         "UndoRedoRestoresExactState"),
     ]
     for spec, cfg, line, old, new, inv in mutants:
         run(TLA / "able-to-fail.sh", spec, "--config", cfg,
@@ -141,6 +186,11 @@ def verify_bmc():
     udp_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/udp_header.c", "--function", "harness_udp_header", "--unwind", "46"]
     glb_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/glb_header.c", "--function", "harness_glb_header", "--unwind", "50"]
     lod_cmd = ["cbmc", "-I.bmc", "bmc/lod_select.c", "--function", "harness_lod_select"]
+    scene_slot_cmd = ["cbmc", "-I.bmc", "bmc/scene_slot_valid.c", "--function", "harness_scene_slot_valid"]
+    nav_cell_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/nav_cell_index.c", "--function", "harness_nav_cell_index"]
+    audio_send_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/audio_bus_send.c", "--function", "harness_audio_bus_send", "--unwind", "18"]
+    undo_cur_cmd = ["cbmc", "-I.bmc", "bmc/undo_cursor.c", "--function", "harness_undo_cursor"]
+    nav_mask_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/nav_layer_mask.c", "--function", "harness_nav_layer_mask", "--unwind", "14"]
 
     harnesses = [
         ("terrain_index", "5/5", ["cbmc", "-I.bmc", "bmc/terrain_index.c", "--function", "harness_terrain_index"]),
@@ -151,6 +201,11 @@ def verify_bmc():
         ("udp_header", "6/6", udp_cmd),
         ("glb_header", "6/6", glb_cmd),
         ("lod_select", "6/6", lod_cmd),
+        ("scene_slot_valid", "6/6", scene_slot_cmd),
+        ("nav_cell_index", "6/6", nav_cell_cmd),
+        ("audio_bus_send", "6/6", audio_send_cmd),
+        ("undo_cursor", "6/6", undo_cur_cmd),
+        ("nav_layer_mask", "6/6", nav_mask_cmd),
     ]
     for name, cov, cmd in harnesses:
         out = run(check, f".bmc/{name}.log", *cmd, expect="VERIFIED")
@@ -193,6 +248,21 @@ def verify_bmc():
         (find_line("(k_i64)(hys_mm_g)) > (k_i64)(5000)"),
          "> (k_i64)(5000)", "> (k_i64)(6000)",
          "R8: culling select_lod full 64-bit oracle equivalence", lod_cmd),
+        (find_line("(slot_gen_g)) == (k_u32)(gen_g)"),
+         "== (k_u32)(gen_g)", ">= (k_u32)(gen_g)",
+         "R9: scene_tree validate_slot_gen full-width ABA oracle equivalence", scene_slot_cmd),
+        (find_line("(num_layers_g)) > (k_i64)(2)"),
+         "> (k_i64)(2)", "> (k_i64)(3)",
+         "R10: nav3d layer_cell_index full 64-bit bounds and bijection", nav_cell_cmd),
+        (find_line("(idx_g)) <= (k_i64)(0)"),
+         "<= (k_i64)(0)", "< (k_i64)(0)",
+         "R11: audio_bus can_route_bus cycle-free DAG oracle equivalence", audio_send_cmd),
+        (find_line("t26 = k_add_i64((k_i64)(cursor_g), 1,"),
+         "k_add_i64((k_i64)(cursor_g), 1, k_at->file, k_at->line)", "count_g",
+         "R12: undo_redo step_cursor full 64-bit state-machine oracle equivalence", undo_cur_cmd),
+        (find_line("t31 = 2;"),
+         "t31 = 2;", "t31 = 3;",
+         "R13: nav3d layer_mask_allows and world_ir parse_process_mode_code oracle equivalence", nav_mask_cmd),
     ]
     for idx, (ln, old, new, rule, cmd) in enumerate(mutants, 1):
         run(BMC / "plant-mutant.sh", header, str(ln), old, new, "--",

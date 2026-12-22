@@ -1,6 +1,6 @@
-# Bounded Model Checking Rules (KX @ 10ef572)
+# Bounded Model Checking Rules (KX @ 4ec3233)
 
-Status: headless / not approved by a human (auto-frozen under `/goal`).
+Status: approved by user via `implementation_plan.md` (human-approved formal proof obligations R1–R13).
 
 ## R1: Terrain Grid Cell Index Safety and Bijection
 - **Target**: `engine/domain/terrain.k:22-25` (`terrain::cell_index`)
@@ -47,5 +47,35 @@ Status: headless / not approved by a human (auto-frozen under `/goal`).
 ## R8: Hysteresis Multi-LOD Selector Safety, Monotonicity & Full 64-bit Oracle Equivalence
 - **Target**: `engine/domain/culling.k:84-111` (`culling::select_lod`)
 - **Source**: Module doc comment ("Deterministic integer hysteresis LOD selector") and tier thresholds `28m / 68m / 140m` with bounded hysteresis `<= 5m`.
-- **Rule**: For every triple of unconstrained 64-bit signed integers `(dist_mm, prev_lod, hys_mm)` (full `int64_t` range; no bounds, no assumptions), `select_lod` never triggers a K runtime overflow/unreachable trap, always returns a tier in `[0, 3]`, is monotone non-decreasing in `dist_mm`, and matches an independent reference oracle.
+- **Rule**: For every triple of unconstrained 64-bit signed integers `(dist_mm, prev_lod, hys_mm)` (full `int64_t` range; no bounds), `select_lod` never triggers a K runtime overflow/unreachable trap, always returns a tier in `[0, 3]`, is monotone non-decreasing in `dist_mm`, and matches an independent reference oracle.
 - **Assertion**: `__CPROVER_assert(actual == expected, "R8: culling select_lod full 64-bit oracle equivalence")` + monotonicity + bounds + K runtime traps.
+
+## R9: SceneTree Generational Handle Validation & ABA Rejection (Full-Width)
+- **Target**: `engine/domain/scene_tree.k:176-180` (`scene_tree::validate_slot_gen`)
+- **Source**: Module doc comment ("Pure generational handle validator ... Guarantees zero OOB slot reads and strict ABA stale-generation rejection.").
+- **Rule**: For every unconstrained 5-tuple `(slot: int64_t, gen: uint32_t, pool_len: int64_t, alive: bool, slot_gen: uint32_t)` across the full bit-width domain (no bounds), `validate_slot_gen` never traps and returns `true` iff `0 <= slot < pool_len`, `pool_len > 0`, `alive == true`, `gen != 0`, and `slot_gen == gen`.
+- **Assertion**: `__CPROVER_assert((bool)actual == expected, "R9: scene_tree validate_slot_gen full-width ABA oracle equivalence")` + strict bounds/liveness assertion + K runtime traps.
+
+## R10: Multi-Layer 3D NavMap Cell Index Safety & Bijection (Full 64-bit)
+- **Target**: `engine/domain/nav3d.k:85-93` (`nav3d::layer_cell_index`)
+- **Source**: Module doc comment ("Bounds- and overflow-checked 3D multi-layer grid cell index ... Returns -1 if any coordinate/dimension is out of range; otherwise strict bijection in [0, num_layers * grid_w * grid_h).") and `MAX_LAYERS = 2`, `MAX_CELLS = 32768`.
+- **Rule**: For every unconstrained 6-tuple of 64-bit signed integers `(layer, cx, cz, grid_w, grid_h, num_layers)` (full `int64_t` range; no bounds), `layer_cell_index` never triggers a K signed overflow/unreachable trap, returns `-1` outside valid bounds (`1 <= grid_w, grid_h <= 128`, `1 <= num_layers <= 2`, `0 <= layer < num_layers`, `0 <= cx < grid_w`, `0 <= cz < grid_h`), and otherwise returns `idx` in `[0, 32768)` satisfying exact Euclidean inverse uniqueness for `(layer, cz, cx)` and oracle equivalence.
+- **Assertion**: `__CPROVER_assert(actual == expected, "R10: nav3d layer_cell_index full 64-bit bounds and bijection")` + Euclidean inverse assertion + K runtime traps.
+
+## R11: AudioBus Cycle-Free Send-Graph Validator Safety & Oracle Equivalence
+- **Target**: `engine/domain/audio_bus.k:136-147` (`audio_bus::can_route_bus`)
+- **Source**: Module doc comment ("Pure cycle-free send-graph validator ... Guarantees bus 0 (Master) stays the unique root sink, bounds stay safe, and idx -> target creates no cycle.") and `MAX_BUSES = 16`.
+- **Rule**: For every send-table slice of length `0..16` with unconstrained 64-bit signed entries and unconstrained 64-bit signed `(count, idx, target)`, `can_route_bus` never triggers a K slice OOB or overflow trap, always rejects bus `0` (Master) re-routing, self-loops, out-of-range indices, and cycles, and matches an independent reference oracle.
+- **Assertion**: `__CPROVER_assert((bool)actual == expected, "R11: audio_bus can_route_bus cycle-free DAG oracle equivalence")` + Master-sink/bounds invariant + K slice/runtime traps.
+
+## R12: UndoRedo Cursor/Count State-Machine Transitions (Full 64-bit)
+- **Target**: `engine/domain/undo_redo.k:52-69` (`undo_redo::step_cursor`)
+- **Source**: Module doc comment ("Pure cursor/count state machine transition ... Guarantees 0 <= cursor <= count <= cap and strict forward-redo truncation on OP_COMMIT.") and `MAX_HISTORY = 64`.
+- **Rule**: For every unconstrained 4-tuple of 64-bit signed integers `(cursor, count, cap, op)` (full `int64_t` range; no bounds), `step_cursor` never triggers a K signed overflow/unreachable trap, preserves `0 <= nc <= nt <= cap` on every accepted transition, enforces `nc == nt` on `OP_COMMIT` (forward redo truncation), and matches an independent reference oracle on `(nc, nt, ok)`.
+- **Assertion**: `__CPROVER_assert(nc == exp_c && nt == exp_t && (bool)ok == exp_ok, "R12: undo_redo step_cursor full 64-bit state-machine oracle equivalence")` + bounds/truncation invariants + K runtime traps.
+
+## R13: NavLayer 32-Bit Mask Algebra & WorldIR ProcessMode Parser Safety
+- **Target**: `engine/domain/nav3d.k:96-98` (`nav3d::layer_mask_allows`) and `engine/domain/world_ir.k:234-251` (`world_ir::parse_process_mode_code`)
+- **Source**: Navigation layer 32-bit bitmask overlap (`(cell_mask & agent_mask) != 0`) and Godot `ProcessMode` string parser (`inherit` / `pausable` / `when_paused` / `always` / `disabled` -> `0..4`, else `-1`).
+- **Rule**: For every unconstrained 32-bit pair `(cell_mask, agent_mask)` and every byte slice `s` of length `0..13` (covering empty, all 5 valid mode strings of length `6..11`, and longer strings), neither function triggers a K slice OOB or runtime trap, `layer_mask_allows` obeys commutativity and zero-annihilation, `parse_process_mode_code` outputs strictly in `[-1, 4]`, and both match independent reference oracles.
+- **Assertion**: `__CPROVER_assert(mode_act == mode_exp && (bool)mask_act == mask_exp, "R13: nav3d layer_mask_allows and world_ir parse_process_mode_code oracle equivalence")` + bitmask algebra + output bounds + K slice traps.
