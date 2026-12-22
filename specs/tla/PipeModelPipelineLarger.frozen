@@ -1,0 +1,18 @@
+# model-check-design freeze: spec=PipeModelPipeline.tla config=PipeModelPipelineLarger.cfg at 2026-12-22T13:46Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 5ebc995b3908a558f4249b09c3868ef8a4a5b6c2dd3c2c1105d6834679a2277d TypeOK
+inv 3bf02c6cfe1fb836362d24015c1be0563159207a0cc46937838726b98e3736bd BudgetBounded
+inv 68e18b861430e6326c1fd8074bd80cdf1cdc52d3267fd276214eb8c48f036da3 ExportRequiresValidEval
+inv 731fe4569672a00bad59f8fb9ffbc1e52c6b528e77a429ebbab3248ea39d5310 VariantIsolation
+const MaxSteps 4
+const MaxParts 3
+const MaxRuns 3
+const Variants {1, 2}
+action AddPart
+action Done
+action EvalPipeStep
+action ExportGlbOrObj
+action ExportStlStrict
+action FailEval
+action FinishEvalOk
+deadlock on
