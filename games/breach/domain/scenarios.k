@@ -199,15 +199,15 @@ fn build_watchtower(bp: Blueprint&) {
             add_weld(bp, prev_slab, par);
         }
     }
-    // Rooftop tactical comms mast + dual-wing radar array + armored HVAC/generator box
-    let mast = add_block(bp, float3 { cx, roof_y + 2.5, cz }, float3 { 0.16, 2.5, 0.16 },
-                         destruction::MAT_STEEL, true, false, [205, 212, 220, 255]);
+    // Rooftop armored observation cupola + compact tactical sensor box + HVAC generator unit (zero T-cross silhouette!)
+    let mast = add_block(bp, float3 { cx - 1.15, roof_y + 0.52, cz - 0.85 }, float3 { 0.68, 0.52, 0.68 },
+                         destruction::MAT_CONCRETE, true, false, [168, 168, 162, 255]);
     add_weld(bp, prev_slab, mast);
-    let radar = add_block(bp, float3 { cx + 0.55, roof_y + 3.9, cz }, float3 { 1.15, 0.36, 0.12 },
-                          destruction::MAT_STEEL, true, false, [188, 198, 208, 255]);
+    let radar = add_block(bp, float3 { cx - 1.45, roof_y + 1.85, cz - 1.15 }, float3 { 0.07, 0.82, 0.07 },
+                          destruction::MAT_STEEL, true, false, [86, 92, 96, 255]);
     add_weld(bp, mast, radar);
-    let hvac = add_block(bp, float3 { cx - 1.5, roof_y + 0.58, cz - 1.3 }, float3 { 0.85, 0.58, 0.72 },
-                         destruction::MAT_STEEL, true, false, [152, 162, 158, 255]);
+    let hvac = add_block(bp, float3 { cx + 1.35, roof_y + 0.58, cz - 1.1 }, float3 { 0.85, 0.58, 0.72 },
+                         destruction::MAT_STEEL, true, false, [112, 122, 114, 255]);
     add_weld(bp, prev_slab, hvac);
 
     // Explosive red fuel barrels at key base pillars + foreground concrete cover walls

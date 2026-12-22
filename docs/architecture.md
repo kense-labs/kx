@@ -9,6 +9,7 @@
 ```text
 fixtures/relay ────→ engine
 games/breach   ────→ engine
+games/voyager  ────→ engine
 
 engine/interfaces → engine/application → engine/domain (pure K, KRun-safe)
 engine/infrastructure → os, net
@@ -20,9 +21,9 @@ The [engine](../engine) owns reusable 2D and 3D rules and services. Both the [re
 
 | Module / 模块 | Responsibility / 职责 |
 | --- | --- |
-| [engine/domain](../engine/domain) | Pure KRun-safe domain: ECS, spatial, animation, snapshots, input, sessions, Q-learning, 3D `destruction`, `particles`, `audio_hdr`, `terrain`, `mesh_obj`, `net_sync` / 纯 KRun 领域层 |
-| [engine/application](../engine/application) | 2D plugins, scheduling, sprites + 3D `physics3d` (Box3D), `render3d` (SDL3 GPU PBR/CSM/SSAO/Bloom/Compute), `audio_mix` / 2D 调度渲染与 3D 物理/渲染/音频应用层 |
-| [engine/interfaces](../engine/interfaces) | `engine.k` (2D pipeline) and `engine3d.k` (3D Frostbite composition root) / 组装与更新二维/三维管线 |
+| [engine/domain](../engine/domain) | Pure KRun-safe domain: ECS, spatial, animation, snapshots, input, sessions, Q-learning, Godot-aligned `scene_tree`, `undo_redo`, `tween`, `input_map`, `char_body`, `nav3d`, `audio_bus`, plus 3D `destruction`, `particles`, `audio_hdr`, `terrain`, `world_ir`, `tex_canvas`, `subd`, `gltf`, `mesh_obj`, `net_sync` / 纯 KRun 领域层 |
+| [engine/application](../engine/application) | 2D plugins, scheduling, sprites + 3D `physics3d` (Box3D + `CharacterBody3D` + spatial overlaps), `render3d` (SDL3 GPU OpenPBR/CSM/GTAO/SSGI/SSR/Froxel/Frustum+CSM Culling/Multi-LOD), `audio_mix` (HDR + `AudioBus` DSP + `ReverbZone`) / 2D 调度渲染与 3D 物理/渲染/音频应用层 |
+| [engine/interfaces](../engine/interfaces) | `engine.k` (2D pipeline), `engine3d.k` (3D Frostbite composition root), and `world_runtime.k` (Voyager V7 scene/tween/multi-layer nav runtime) / 组装与更新二维/三维管线 |
 | [engine/infrastructure](../engine/infrastructure/transport.k) | Network and KRun subprocess I/O / 网络与 KRun 子进程通信 |
 
 ## ECS and scheduling · ECS 与调度

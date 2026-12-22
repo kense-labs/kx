@@ -1,0 +1,634 @@
+{
+  "title": "Wet Forest Rally — KX Voyager V5 First-Principles Photoreal Benchmark",
+  "environment": {
+    "preset": "wet_forest",
+    "sun_elevation": 0.48,
+    "sun_azimuth": 1.82,
+    "sun_intensity": 1.24,
+    "cloud_coverage": 0.68,
+    "fog_density": 0.0023,
+    "fog_height": 0.095,
+    "volumetric_strength": 0.72,
+    "wetness": 0.92,
+    "wind": 0.40,
+    "exposure_ev": 0.22,
+    "tonemapper": "agx",
+    "gi_strength": 1.25,
+    "ssr_strength": 1.0,
+    "bloom_strength": 0.16,
+    "ambient_tint": [0.98, 1.0, 1.05],
+    "probe_pos": [1.18, 1.24, 0.0],
+    "probe_exclude_r": 2.75,
+    "use_terrain": false
+  },
+  "cameras": [
+    {
+      "name": "hero",
+      "pos": [4.35, 1.18, 6.95],
+      "target": [1.18, 0.68, -0.25],
+      "fov": 40.0,
+      "focal_dist": 8.4,
+      "f_stop": 5.6,
+      "dof": false
+    },
+    {
+      "name": "rear_angle",
+      "pos": [-2.75, 1.58, -6.55],
+      "target": [1.18, 0.74, 0.45],
+      "fov": 44.0,
+      "focal_dist": 8.5,
+      "f_stop": 5.6,
+      "dof": false
+    }
+  ],
+  "textures": [
+    { "name": "tex_eu_plate",     "preset": "eu_plate",      "title": "KX-07 WRC",      "subtitle": "D",         "weathering": 0.12, "seed": 701 },
+    { "name": "tex_rally_door",   "preset": "rally_door",    "title": "07",             "subtitle": "KX RACING", "accent": [188, 22, 22, 255], "weathering": 0.10, "seed": 702 },
+    { "name": "tex_rally_banner", "preset": "rally_banner",  "title": "KX MOTORSPORT",  "accent": [196, 20, 20, 255], "weathering": 0.06, "seed": 703 },
+    { "name": "tex_chevron",      "preset": "rally_chevron", "title": "STAGE 07",       "weathering": 0.20, "seed": 704 }
+  ],
+  "materials": [
+    {
+      "name": "wet_road",
+      "base_color": [0.11, 0.115, 0.125],
+      "roughness": 0.26,
+      "metallic": 0.02,
+      "clearcoat": 0.92,
+      "clearcoat_roughness": 0.025,
+      "bump": 0.032,
+      "uv_scale": 1.0,
+      "procedural": "asphalt_wet"
+    },
+    {
+      "name": "forest_ground",
+      "base_color": [0.17, 0.21, 0.11],
+      "roughness": 0.90,
+      "metallic": 0.0,
+      "bump": 0.10,
+      "uv_scale": 1.0,
+      "procedural": "forest_floor"
+    },
+    {
+      "name": "rally_red",
+      "base_color": [0.34, 0.004, 0.004],
+      "roughness": 0.10,
+      "metallic": 0.38,
+      "clearcoat": 1.0,
+      "clearcoat_roughness": 0.012,
+      "bump": 0.001,
+      "procedural": "car_paint"
+    },
+    {
+      "name": "rally_trim",
+      "base_color": [0.105, 0.11, 0.12],
+      "roughness": 0.36,
+      "metallic": 0.48,
+      "clearcoat": 0.28,
+      "bump": 0.01,
+      "procedural": "steel"
+    },
+    {
+      "name": "rally_interior_m",
+      "base_color": [0.85, 0.85, 0.88],
+      "roughness": 0.48,
+      "metallic": 0.35,
+      "clearcoat": 0.10,
+      "bump": 0.01,
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "rally_flap",
+      "base_color": [0.22, 0.015, 0.015],
+      "roughness": 0.84,
+      "metallic": 0.0,
+      "clearcoat": 0.04,
+      "bump": 0.03,
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "rally_rim",
+      "base_color": [0.95, 0.78, 0.34],
+      "roughness": 0.15,
+      "metallic": 0.96,
+      "clearcoat": 0.45,
+      "bump": 0.004,
+      "procedural": "chrome"
+    },
+    {
+      "name": "rally_chrome",
+      "base_color": [0.86, 0.88, 0.91],
+      "roughness": 0.12,
+      "metallic": 0.96,
+      "clearcoat": 0.45,
+      "bump": 0.004,
+      "procedural": "chrome"
+    },
+    {
+      "name": "exhaust_bore",
+      "base_color": [0.01, 0.01, 0.012],
+      "roughness": 0.95,
+      "metallic": 0.0,
+      "bump": 0.0,
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "brake_caliper",
+      "base_color": [0.76, 0.04, 0.02],
+      "roughness": 0.24,
+      "metallic": 0.25,
+      "clearcoat": 0.85,
+      "bump": 0.005,
+      "procedural": "car_paint"
+    },
+    {
+      "name": "rally_tire",
+      "base_color": [0.045, 0.046, 0.050],
+      "roughness": 0.42,
+      "metallic": 0.0,
+      "bump": 0.08,
+      "procedural": "tire"
+    },
+    {
+      "name": "car_glass",
+      "base_color": [0.06, 0.08, 0.10],
+      "roughness": 0.014,
+      "metallic": 0.02,
+      "clearcoat": 1.0,
+      "clearcoat_roughness": 0.010,
+      "transmission": 0.62,
+      "ior": 1.52,
+      "procedural": "glass"
+    },
+    {
+      "name": "windshield_glass",
+      "base_color": [0.06, 0.08, 0.10],
+      "roughness": 0.014,
+      "metallic": 0.02,
+      "clearcoat": 1.0,
+      "clearcoat_roughness": 0.010,
+      "transmission": 0.62,
+      "ior": 1.52,
+      "albedo_tex": "tex_rally_banner",
+      "procedural": "glass"
+    },
+    {
+      "name": "mat_eu_plate",
+      "base_color": [0.98, 0.98, 0.98],
+      "roughness": 0.26,
+      "metallic": 0.14,
+      "clearcoat": 0.55,
+      "clearcoat_roughness": 0.12,
+      "albedo_tex": "tex_eu_plate",
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "mat_rally_door",
+      "base_color": [0.98, 0.98, 0.98],
+      "roughness": 0.20,
+      "metallic": 0.06,
+      "clearcoat": 0.85,
+      "clearcoat_roughness": 0.05,
+      "albedo_tex": "tex_rally_door",
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "mat_chevron_face",
+      "base_color": [0.98, 0.98, 0.98],
+      "roughness": 0.28,
+      "metallic": 0.12,
+      "clearcoat": 0.50,
+      "albedo_tex": "tex_chevron",
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "headlight_glow",
+      "base_color": [1.0, 0.90, 0.68],
+      "roughness": 0.04,
+      "metallic": 0.15,
+      "clearcoat": 1.0,
+      "emissive": [2.8, 2.1, 1.1],
+      "procedural": "optic"
+    },
+    {
+      "name": "taillight_glow",
+      "base_color": [1.0, 0.08, 0.04],
+      "roughness": 0.06,
+      "metallic": 0.05,
+      "clearcoat": 0.95,
+      "emissive": [4.5, 0.35, 0.12],
+      "procedural": "optic"
+    },
+    {
+      "name": "pine_bark",
+      "base_color": [0.22, 0.15, 0.10],
+      "roughness": 0.90,
+      "metallic": 0.0,
+      "bump": 0.14,
+      "procedural": "bark"
+    },
+    {
+      "name": "pine_fronds",
+      "base_color": [0.072, 0.165, 0.082],
+      "roughness": 0.72,
+      "metallic": 0.0,
+      "sss": 0.34,
+      "sheen": 0.16,
+      "bump": 0.14,
+      "procedural": "pine_cards"
+    },
+    {
+      "name": "sword_fern",
+      "base_color": [0.065, 0.16, 0.055],
+      "roughness": 0.64,
+      "metallic": 0.0,
+      "clearcoat": 0.14,
+      "clearcoat_roughness": 0.30,
+      "sss": 0.28,
+      "sheen": 0.12,
+      "bump": 0.10,
+      "procedural": "fern_cards"
+    },
+    {
+      "name": "wild_grass_m",
+      "base_color": [0.065, 0.135, 0.045],
+      "roughness": 0.78,
+      "metallic": 0.0,
+      "sss": 0.24,
+      "sheen": 0.12,
+      "bump": 0.04,
+      "procedural": "foliage"
+    },
+    {
+      "name": "moss_rock",
+      "base_color": [0.22, 0.24, 0.21],
+      "roughness": 0.86,
+      "metallic": 0.02,
+      "bump": 0.11,
+      "procedural": "rock"
+    },
+    {
+      "name": "guard_steel",
+      "base_color": [0.54, 0.56, 0.58],
+      "roughness": 0.40,
+      "metallic": 0.82,
+      "clearcoat": 0.22,
+      "bump": 0.025,
+      "procedural": "steel"
+    },
+    {
+      "name": "sign_paint",
+      "base_color": [0.95, 0.95, 0.95],
+      "roughness": 0.28,
+      "metallic": 0.12,
+      "clearcoat": 0.55,
+      "clearcoat_roughness": 0.10,
+      "bump": 0.008,
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "tow_yellow",
+      "base_color": [0.98, 0.78, 0.06],
+      "roughness": 0.22,
+      "metallic": 0.18,
+      "clearcoat": 0.75,
+      "clearcoat_roughness": 0.08,
+      "bump": 0.004,
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "rally_plate",
+      "base_color": [0.95, 0.91, 0.70],
+      "roughness": 0.28,
+      "metallic": 0.08,
+      "clearcoat": 0.45,
+      "bump": 0.005,
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "eu_blue",
+      "base_color": [0.06, 0.22, 0.64],
+      "roughness": 0.28,
+      "clearcoat": 0.45,
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "reverse_lamp",
+      "base_color": [0.96, 0.98, 1.0],
+      "roughness": 0.08,
+      "clearcoat": 0.95,
+      "emissive": [1.8, 1.85, 2.0],
+      "procedural": "clean_pbr"
+    },
+    {
+      "name": "guard_wood",
+      "base_color": [0.24, 0.18, 0.12],
+      "roughness": 0.86,
+      "metallic": 0.0,
+      "bump": 0.06,
+      "procedural": "wood"
+    },
+    {
+      "name": "reflector_amber",
+      "base_color": [1.0, 0.55, 0.10],
+      "roughness": 0.10,
+      "clearcoat": 0.9,
+      "emissive": [4.0, 1.5, 0.18],
+      "procedural": "optic"
+    }
+  ],
+  "meshes": [
+    { "name": "valley_floor", "kind": "plane",        "size": [95.0, 1.0, 95.0], "p0": 2.4, "p1": 24.0, "p2": 0.045 },
+    { "name": "forest_road",  "kind": "road",         "size": [3.6, 1.0, 80.0],  "p0": 4.5, "p1": 0.22, "p2": 0.045 },
+    { "name": "car_hull",     "kind": "rally_car" },
+    { "name": "car_int_m",    "kind": "car_interior" },
+    { "name": "car_under",    "kind": "bevel_box",    "size": [0.90, 0.06, 1.88], "p0": 0.02, "p1": 1 },
+    { "name": "wheel_tire",   "kind": "tire_tread",   "size": [0.37, 0.172, 0.37], "p1": 48 },
+    { "name": "wheel_rim",    "kind": "spoke_rim",    "size": [0.258, 0.162, 0.258], "p1": 6 },
+    { "name": "brake_disc",   "kind": "cylinder",     "size": [0.185, 0.026, 0.185], "p0": 0.185, "p1": 24, "p2": 0.008 },
+    { "name": "caliper_box",  "kind": "bevel_box",    "size": [0.055, 0.075, 0.055], "p0": 0.015, "p1": 1 },
+    { "name": "mudflap",      "kind": "bevel_box",    "size": [0.125, 0.105, 0.008], "p0": 0.003, "p1": 1 },
+    { "name": "ic_bar",       "kind": "bevel_box",    "size": [0.52, 0.012, 0.024], "p0": 0.004, "p1": 1 },
+    { "name": "tow_ring",     "kind": "torus",        "size": [0.048, 0.012, 0.048], "p0": 0.048, "p1": 0.012 },
+    { "name": "hood_pin",     "kind": "bevel_box",    "size": [0.066, 0.014, 0.080], "p0": 0.005, "p1": 1 },
+    { "name": "hood_stud",    "kind": "cylinder",     "size": [0.018, 0.024, 0.018], "p0": 0.018, "p1": 10, "p2": 0.004 },
+    { "name": "lic_plate",    "kind": "sign_board",   "size": [0.25, 0.062, 0.008] },
+    { "name": "door_panel",   "kind": "sign_board",   "size": [0.34, 0.23, 0.004] },
+    { "name": "chevron_face", "kind": "sign_board",   "size": [0.33, 0.25, 0.008] },
+    { "name": "tail_rev",     "kind": "bevel_box",    "size": [0.068, 0.018, 0.032], "p0": 0.005, "p1": 1 },
+    { "name": "tail_amb",     "kind": "bevel_box",    "size": [0.068, 0.016, 0.032], "p0": 0.005, "p1": 1 },
+    { "name": "side_win_l",   "kind": "side_glass",   "p0":  1.0 },
+    { "name": "side_win_r",   "kind": "side_glass",   "p0": -1.0 },
+    { "name": "windshield_g", "kind": "curved_glass", "size": [0.84, 0.358, 0.69], "p0": 0.088, "p2": 0.036 },
+    { "name": "rear_glass_g", "kind": "curved_glass", "size": [0.84, 0.348, 0.69], "p0": 0.078, "p2": 0.032 },
+    { "name": "front_split",  "kind": "bevel_box",    "size": [0.92, 0.026, 0.16], "p0": 0.014, "p1": 2 },
+    { "name": "front_grille", "kind": "bevel_box",    "size": [0.60, 0.13, 0.04],  "p0": 0.016, "p1": 1 },
+    { "name": "rear_diff",    "kind": "bevel_box",    "size": [0.74, 0.095, 0.09], "p0": 0.02,  "p1": 1 },
+    { "name": "exhaust_tip",  "kind": "cylinder",     "size": [0.056, 0.11, 0.056], "p0": 0.056, "p1": 18, "p2": 0.01 },
+    { "name": "exhaust_hole", "kind": "cylinder",     "size": [0.044, 0.02, 0.044], "p0": 0.044, "p1": 16, "p2": 0.004 },
+    { "name": "lamp_bezel",   "kind": "cylinder",     "size": [0.112, 0.026, 0.112], "p0": 0.104, "p1": 20, "p2": 0.008 },
+    { "name": "lamp_pod",     "kind": "sphere",       "size": [0.098, 0.092, 0.036], "p1": 18 },
+    { "name": "tail_bezel",   "kind": "bevel_box",    "size": [0.30, 0.088, 0.045], "p0": 0.018, "p1": 2 },
+    { "name": "tail_bar",     "kind": "bevel_box",    "size": [0.22, 0.016, 0.036], "p0": 0.006, "p1": 1 },
+    { "name": "brake_strip",  "kind": "bevel_box",    "size": [0.26, 0.016, 0.028], "p0": 0.006, "p1": 1 },
+    { "name": "trunk_a",      "kind": "tree_trunk",   "size": [0.32, 9.2, 0.32], "seed": 42 },
+    { "name": "canopy_a",     "kind": "pine_cards",   "size": [3.05, 8.4, 3.05], "seed": 42 },
+    { "name": "trunk_b",      "kind": "tree_trunk",   "size": [0.27, 7.8, 0.27], "seed": 108 },
+    { "name": "canopy_b",     "kind": "pine_cards",   "size": [2.65, 7.2, 2.65], "seed": 108 },
+    { "name": "fern_a",       "kind": "fern_clump",   "size": [1.05, 0.72, 1.05], "seed": 55 },
+    { "name": "grass_a",      "kind": "grass_tuft",   "size": [0.72, 0.56, 0.72], "seed": 77 },
+    { "name": "grass_b",      "kind": "grass_tuft",   "size": [0.58, 0.42, 0.58], "seed": 213 },
+    { "name": "log_a",        "kind": "fallen_log",   "size": [0.22, 0.22, 2.9],  "seed": 91 },
+    { "name": "boulder_a",    "kind": "rock",         "size": [1.20, 0.78, 1.02], "seed": 19 },
+    { "name": "pebble_a",     "kind": "rock",         "size": [0.34, 0.22, 0.28], "seed": 83 },
+    { "name": "rail_sec",     "kind": "guardrail",    "size": [1.0, 1.0, 4.6] },
+    { "name": "chevron_sign", "kind": "rally_sign" },
+    { "name": "post_box",     "kind": "bevel_box",    "size": [0.085, 0.52, 0.085], "p0": 0.02, "p1": 1 },
+    { "name": "refl_chip",    "kind": "bevel_box",    "size": [0.038, 0.068, 0.024], "p0": 0.008, "p1": 1 }
+  ],
+  "nodes": [
+    { "id": "ground", "mesh": "valley_floor", "material": "forest_ground", "pos": [0.0, -0.06, 0.0], "cast_shadow": false },
+    { "id": "road",   "mesh": "forest_road",  "material": "wet_road",      "pos": [0.0,  0.03, 0.0], "cast_shadow": false },
+
+    { "id": "rally_body", "mesh": "car_hull",     "material": "rally_red",        "pos": [ 1.18, 0.045,  0.00], "rot": [0, 12, 0] },
+    { "id": "rally_int",  "parent": "rally_body", "mesh": "car_int_m",            "material": "rally_interior_m", "pos": [ 0.00, 0.00,  0.00], "cast_shadow": false },
+    { "id": "rally_und",  "parent": "rally_body", "mesh": "car_under",            "material": "rally_tire",       "pos": [ 0.00, 0.16,  0.00] },
+    { "id": "rally_wl",   "parent": "rally_body", "mesh": "side_win_l",           "material": "car_glass",        "pos": [ 0.00, 0.00,  0.00], "cast_shadow": false },
+    { "id": "rally_ws",   "parent": "rally_body", "mesh": "side_win_r",           "material": "car_glass",        "pos": [ 0.00, 0.00,  0.00], "cast_shadow": false },
+    { "id": "rally_wf",   "parent": "rally_body", "mesh": "windshield_g",         "material": "windshield_glass", "pos": [ 0.00, 1.072, 0.895], "rot": [-45, 0, 0], "cast_shadow": false },
+    { "id": "rally_wr",   "parent": "rally_body", "mesh": "rear_glass_g",         "material": "car_glass",        "pos": [ 0.00, 1.095,-1.280], "rot": [-45, 180, 0], "cast_shadow": false },
+    { "id": "door_num_l", "parent": "rally_body", "mesh": "door_panel",           "material": "mat_rally_door",   "pos": [ 1.015, 0.56, -0.06], "rot": [-7,  90, 0], "cast_shadow": false },
+    { "id": "door_num_r", "parent": "rally_body", "mesh": "door_panel",           "material": "mat_rally_door",   "pos": [-1.015, 0.56, -0.06], "rot": [-7, -90, 0], "cast_shadow": false },
+    { "id": "splitter_c", "parent": "rally_body", "mesh": "front_split",          "material": "rally_trim",       "pos": [ 0.00, 0.23,  1.96] },
+    { "id": "grille",     "parent": "rally_body", "mesh": "front_grille",         "material": "rally_trim",       "pos": [ 0.00, 0.42,  2.12] },
+    { "id": "ic_1",       "parent": "rally_body", "mesh": "ic_bar",               "material": "rally_trim",       "pos": [ 0.00, 0.35,  2.145], "cast_shadow": false },
+    { "id": "ic_2",       "parent": "rally_body", "mesh": "ic_bar",               "material": "rally_trim",       "pos": [ 0.00, 0.385, 2.145], "cast_shadow": false },
+    { "id": "ic_3",       "parent": "rally_body", "mesh": "ic_bar",               "material": "rally_trim",       "pos": [ 0.00, 0.42,  2.145], "cast_shadow": false },
+    { "id": "ic_4",       "parent": "rally_body", "mesh": "ic_bar",               "material": "rally_trim",       "pos": [ 0.00, 0.455, 2.145], "cast_shadow": false },
+    { "id": "ic_5",       "parent": "rally_body", "mesh": "ic_bar",               "material": "rally_trim",       "pos": [ 0.00, 0.49,  2.145], "cast_shadow": false },
+    { "id": "tow_hk",     "parent": "rally_body", "mesh": "tow_ring",             "material": "tow_yellow",       "pos": [ 0.54, 0.28,  2.21], "rot": [18, 0, 0] },
+    { "id": "hpin_l",     "parent": "rally_body", "mesh": "hood_pin",             "material": "sign_paint",       "pos": [ 0.55, 0.720, 1.76], "rot": [18, 0, 0], "cast_shadow": false },
+    { "id": "hpin_ls",    "parent": "rally_body", "mesh": "hood_stud",            "material": "rally_trim",       "pos": [ 0.55, 0.735, 1.76], "rot": [18, 0, 0], "cast_shadow": false },
+    { "id": "hpin_r",     "parent": "rally_body", "mesh": "hood_pin",             "material": "sign_paint",       "pos": [-0.55, 0.720, 1.76], "rot": [18, 0, 0], "cast_shadow": false },
+    { "id": "hpin_rs",    "parent": "rally_body", "mesh": "hood_stud",            "material": "rally_trim",       "pos": [-0.55, 0.735, 1.76], "rot": [18, 0, 0], "cast_shadow": false },
+    { "id": "plate_f",    "parent": "rally_body", "mesh": "lic_plate",            "material": "mat_eu_plate",     "pos": [-0.44, 0.375, 2.208], "scale": [0.86, 0.90, 1.0], "cast_shadow": false },
+    { "id": "plate_r",    "parent": "rally_body", "mesh": "lic_plate",            "material": "mat_eu_plate",     "pos": [ 0.00, 0.56, -2.192], "rot": [0, 180, 0], "cast_shadow": false },
+    { "id": "diffuser",   "parent": "rally_body", "mesh": "rear_diff",            "material": "rally_trim",       "pos": [ 0.00, 0.27, -2.12] },
+    { "id": "exh_l",      "parent": "rally_body", "mesh": "exhaust_tip",          "material": "rally_chrome",     "pos": [ 0.48, 0.27, -2.20], "rot": [90, 0, 0] },
+    { "id": "exh_l_in",   "parent": "rally_body", "mesh": "exhaust_hole",         "material": "exhaust_bore",     "pos": [ 0.48, 0.27, -2.30], "rot": [90, 0, 0], "cast_shadow": false },
+    { "id": "exh_r",      "parent": "rally_body", "mesh": "exhaust_tip",          "material": "rally_chrome",     "pos": [-0.48, 0.27, -2.20], "rot": [90, 0, 0] },
+    { "id": "exh_r_in",   "parent": "rally_body", "mesh": "exhaust_hole",         "material": "exhaust_bore",     "pos": [-0.48, 0.27, -2.30], "rot": [90, 0, 0], "cast_shadow": false },
+    { "id": "flap_fl",    "parent": "rally_body", "mesh": "mudflap",              "material": "rally_flap",       "pos": [ 0.92, 0.19,  0.86] },
+    { "id": "flap_fr",    "parent": "rally_body", "mesh": "mudflap",              "material": "rally_flap",       "pos": [-0.92, 0.19,  0.86] },
+    { "id": "flap_rl",    "parent": "rally_body", "mesh": "mudflap",              "material": "rally_flap",       "pos": [ 0.93, 0.22, -1.70] },
+    { "id": "flap_rr",    "parent": "rally_body", "mesh": "mudflap",              "material": "rally_flap",       "pos": [-0.93, 0.22, -1.70] },
+
+    { "id": "whl_fl", "parent": "rally_body", "mesh": "wheel_tire",  "material": "rally_tire",    "pos": [ 0.975, 0.335,  1.28], "rot": [0, 0, 90] },
+    { "id": "rim_fl", "parent": "rally_body", "mesh": "wheel_rim",   "material": "rally_rim",     "pos": [ 0.975, 0.335,  1.28], "rot": [0, 0, 90] },
+    { "id": "brk_fl", "parent": "rally_body", "mesh": "brake_disc",  "material": "rally_chrome",  "pos": [ 0.930, 0.335,  1.28], "rot": [0, 0, 90] },
+    { "id": "cal_fl", "parent": "rally_body", "mesh": "caliper_box", "material": "brake_caliper", "pos": [ 0.950, 0.355,  1.15] },
+
+    { "id": "whl_fr", "parent": "rally_body", "mesh": "wheel_tire",  "material": "rally_tire",    "pos": [-0.975, 0.335,  1.28], "rot": [0, 0, 90] },
+    { "id": "rim_fr", "parent": "rally_body", "mesh": "wheel_rim",   "material": "rally_rim",     "pos": [-0.975, 0.335,  1.28], "rot": [0, 0, 90] },
+    { "id": "brk_fr", "parent": "rally_body", "mesh": "brake_disc",  "material": "rally_chrome",  "pos": [-0.930, 0.335,  1.28], "rot": [0, 0, 90] },
+    { "id": "cal_fr", "parent": "rally_body", "mesh": "caliper_box", "material": "brake_caliper", "pos": [-0.950, 0.355,  1.15] },
+
+    { "id": "whl_rl", "parent": "rally_body", "mesh": "wheel_tire",  "material": "rally_tire",    "pos": [ 0.975, 0.335, -1.34], "rot": [0, 0, 90] },
+    { "id": "rim_rl", "parent": "rally_body", "mesh": "wheel_rim",   "material": "rally_rim",     "pos": [ 0.975, 0.335, -1.34], "rot": [0, 0, 90] },
+    { "id": "brk_rl", "parent": "rally_body", "mesh": "brake_disc",  "material": "rally_chrome",  "pos": [ 0.930, 0.335, -1.34], "rot": [0, 0, 90] },
+    { "id": "cal_rl", "parent": "rally_body", "mesh": "caliper_box", "material": "brake_caliper", "pos": [ 0.950, 0.355, -1.21] },
+
+    { "id": "whl_rr", "parent": "rally_body", "mesh": "wheel_tire",  "material": "rally_tire",    "pos": [-0.975, 0.335, -1.34], "rot": [0, 0, 90] },
+    { "id": "rim_rr", "parent": "rally_body", "mesh": "wheel_rim",   "material": "rally_rim",     "pos": [-0.975, 0.335, -1.34], "rot": [0, 0, 90] },
+    { "id": "brk_rr", "parent": "rally_body", "mesh": "brake_disc",  "material": "rally_chrome",  "pos": [-0.930, 0.335, -1.34], "rot": [0, 0, 90] },
+    { "id": "cal_rr", "parent": "rally_body", "mesh": "caliper_box", "material": "brake_caliper", "pos": [-0.950, 0.355, -1.21] },
+
+    { "id": "hl_bl",  "parent": "rally_body", "mesh": "lamp_bezel",  "material": "rally_trim",     "pos": [ 0.70, 0.56,  2.005], "rot": [90, 0, 0] },
+    { "id": "hl_l",   "parent": "rally_body", "mesh": "lamp_pod",    "material": "headlight_glow", "pos": [ 0.70, 0.56,  2.018], "cast_shadow": false },
+    { "id": "hl_br",  "parent": "rally_body", "mesh": "lamp_bezel",  "material": "rally_trim",     "pos": [-0.70, 0.56,  2.005], "rot": [90, 0, 0] },
+    { "id": "hl_r",   "parent": "rally_body", "mesh": "lamp_pod",    "material": "headlight_glow", "pos": [-0.70, 0.56,  2.018], "cast_shadow": false },
+    { "id": "hl_bc1", "parent": "rally_body", "mesh": "lamp_bezel",  "material": "rally_trim",     "pos": [ 0.21, 0.565, 2.065], "rot": [90, 0, 0] },
+    { "id": "hl_c1",  "parent": "rally_body", "mesh": "lamp_pod",    "material": "headlight_glow", "pos": [ 0.21, 0.565, 2.078], "cast_shadow": false },
+    { "id": "hl_bc2", "parent": "rally_body", "mesh": "lamp_bezel",  "material": "rally_trim",     "pos": [-0.21, 0.565, 2.065], "rot": [90, 0, 0] },
+    { "id": "hl_c2",  "parent": "rally_body", "mesh": "lamp_pod",    "material": "headlight_glow", "pos": [-0.21, 0.565, 2.078], "cast_shadow": false },
+
+    { "id": "tl_bl",  "parent": "rally_body", "mesh": "tail_bezel",  "material": "rally_trim",      "pos": [ 0.56, 0.72, -2.14] },
+    { "id": "tl_l1",  "parent": "rally_body", "mesh": "tail_bar",    "material": "taillight_glow",  "pos": [ 0.62, 0.755,-2.172], "scale": [0.85, 1.0, 1.0], "cast_shadow": false },
+    { "id": "tl_l2",  "parent": "rally_body", "mesh": "tail_bar",    "material": "taillight_glow",  "pos": [ 0.62, 0.692,-2.172], "scale": [0.85, 1.0, 1.0], "cast_shadow": false },
+    { "id": "tl_rl",  "parent": "rally_body", "mesh": "tail_rev",    "material": "reverse_lamp",    "pos": [ 0.36, 0.745,-2.174], "cast_shadow": false },
+    { "id": "tl_al",  "parent": "rally_body", "mesh": "tail_amb",    "material": "reflector_amber", "pos": [ 0.36, 0.698,-2.174], "cast_shadow": false },
+    { "id": "tl_br",  "parent": "rally_body", "mesh": "tail_bezel",  "material": "rally_trim",      "pos": [-0.56, 0.72, -2.14] },
+    { "id": "tl_r1",  "parent": "rally_body", "mesh": "tail_bar",    "material": "taillight_glow",  "pos": [-0.62, 0.755,-2.172], "scale": [0.85, 1.0, 1.0], "cast_shadow": false },
+    { "id": "tl_r2",  "parent": "rally_body", "mesh": "tail_bar",    "material": "taillight_glow",  "pos": [-0.62, 0.692,-2.172], "scale": [0.85, 1.0, 1.0], "cast_shadow": false },
+    { "id": "tl_rr",  "parent": "rally_body", "mesh": "tail_rev",    "material": "reverse_lamp",    "pos": [-0.36, 0.745,-2.174], "cast_shadow": false },
+    { "id": "tl_ar",  "parent": "rally_body", "mesh": "tail_amb",    "material": "reflector_amber", "pos": [-0.36, 0.698,-2.174], "cast_shadow": false },
+    { "id": "tl_mid", "parent": "rally_body", "mesh": "brake_strip", "material": "taillight_glow",  "pos": [ 0.00, 0.85, -2.155], "cast_shadow": false },
+
+    { "id": "rail_1", "mesh": "rail_sec", "material": "guard_steel", "pos": [-4.05, 0.0,  2.4], "rot": [0, 8, 0] },
+    { "id": "rail_2", "mesh": "rail_sec", "material": "guard_steel", "pos": [-4.72, 0.0, -2.1], "rot": [0, 9, 0] },
+    { "id": "rail_3", "mesh": "rail_sec", "material": "guard_steel", "pos": [-5.48, 0.0, -6.6], "rot": [0, 10, 0] },
+    { "id": "rail_4", "mesh": "rail_sec", "material": "guard_steel", "pos": [-6.28, 0.0, -11.1], "rot": [0, 9, 0] },
+
+    { "id": "sign_1", "mesh": "chevron_sign", "material": "sign_paint", "pos": [-5.95, 0.0,  -5.4], "rot": [0,  34, 0] },
+    { "id": "sign_1f","parent": "sign_1", "mesh": "chevron_face", "material": "mat_chevron_face", "pos": [0.0, 1.24, 0.024], "cast_shadow": false },
+    { "id": "sign_2", "mesh": "chevron_sign", "material": "sign_paint", "pos": [-6.55, 0.0,  -9.6], "rot": [0,  38, 0] },
+    { "id": "sign_2f","parent": "sign_2", "mesh": "chevron_face", "material": "mat_chevron_face", "pos": [0.0, 1.24, 0.024], "cast_shadow": false },
+
+    { "id": "p5", "mesh": "post_box",  "material": "guard_wood",      "pos": [ 4.5, 0.45, -2.2] },
+    { "id": "r5", "parent": "p5", "mesh": "refl_chip", "material": "reflector_amber", "pos": [-0.10, 0.36, 0.0], "cast_shadow": false },
+    { "id": "p6", "mesh": "post_box",  "material": "guard_wood",      "pos": [ 3.5, 0.45, -8.0] },
+    { "id": "r6", "parent": "p6", "mesh": "refl_chip", "material": "reflector_amber", "pos": [-0.10, 0.36, 0.0], "cast_shadow": false },
+    { "id": "p7", "mesh": "post_box",  "material": "guard_wood",      "pos": [ 2.1, 0.45, -14.0] },
+    { "id": "r7", "parent": "p7", "mesh": "refl_chip", "material": "reflector_amber", "pos": [-0.10, 0.36, 0.0], "cast_shadow": false },
+
+    { "id": "hero_log_1", "mesh": "log_a",     "material": "pine_bark", "pos": [-5.6,  0.04, -1.6], "rot": [0,  62, 0] },
+    { "id": "hero_log_2", "mesh": "log_a",     "material": "pine_bark", "pos": [ 6.8,  0.05, -2.4], "rot": [0, -35, 0], "scale": [0.92, 0.92, 0.92] },
+    { "id": "hero_rock_l","mesh": "boulder_a", "material": "moss_rock", "pos": [-6.2, -0.05,  1.5], "rot": [0,  42, 0], "scale": [1.15, 0.88, 1.05] },
+    { "id": "hero_rock_r","mesh": "boulder_a", "material": "moss_rock", "pos": [ 6.4, -0.06, -5.8], "rot": [0, 118, 0], "scale": [1.30, 1.00, 1.12] },
+    { "id": "hero_rock_f","mesh": "boulder_a", "material": "moss_rock", "pos": [-6.4, -0.06,  6.2], "rot": [0,  84, 0], "scale": [0.95, 0.72, 0.90] },
+    { "id": "hero_fern_l1","mesh": "fern_a",   "material": "sword_fern","pos": [-4.4, -0.14,  2.8], "rot": [0,  25, 0], "scale": [1.10, 1.05, 1.10] },
+    { "id": "hero_fern_l2","mesh": "fern_a",   "material": "sword_fern","pos": [-5.0, -0.14, -0.4], "rot": [0, 140, 0], "scale": [1.25, 1.15, 1.25] },
+    { "id": "hero_fern_r1","mesh": "fern_a",   "material": "sword_fern","pos": [ 5.3, -0.14, -0.2], "rot": [0,  70, 0], "scale": [1.05, 1.00, 1.05] },
+    { "id": "hero_fern_r2","mesh": "fern_a",   "material": "sword_fern","pos": [ 5.4, -0.14, -4.4], "rot": [0, 210, 0], "scale": [1.20, 1.10, 1.20] },
+    { "id": "fg_edge_g1",  "mesh": "grass_b",  "material": "wild_grass_m","pos": [ 4.55, -0.10,  2.2], "rot": [0,  30, 0], "scale": [1.35, 1.10, 1.35] },
+    { "id": "fg_edge_g2",  "mesh": "grass_a",  "material": "wild_grass_m","pos": [ 4.85, -0.10,  3.4], "rot": [0, 120, 0], "scale": [1.40, 1.15, 1.40] },
+    { "id": "fg_edge_g3",  "mesh": "grass_b",  "material": "wild_grass_m","pos": [ 5.10, -0.10,  4.6], "rot": [0, 215, 0], "scale": [1.30, 1.05, 1.30] },
+    { "id": "fg_edge_p1",  "mesh": "pebble_a", "material": "moss_rock",   "pos": [ 4.65, -0.09,  2.8], "rot": [0,  55, 0], "scale": [1.45, 0.85, 1.35] },
+    { "id": "fg_edge_p2",  "mesh": "pebble_a", "material": "moss_rock",   "pos": [ 5.25, -0.10,  4.0], "rot": [0, 145, 0], "scale": [1.80, 0.95, 1.55] },
+    { "id": "fg_edge_p3",  "mesh": "pebble_a", "material": "moss_rock",   "pos": [ 5.65, -0.08,  2.4], "rot": [0,  82, 0], "scale": [1.60, 0.90, 1.40] }
+  ],
+  "scatters": [
+    {
+      "mesh": "trunk_a", "material": "pine_bark",
+      "count": 50, "seed": 2026,
+      "area_min": [-38.0, -52.0], "area_max": [38.0, 22.0],
+      "scale_min": 0.92, "scale_max": 1.48,
+      "avoid_road_w": 7.6, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.25
+    },
+    {
+      "mesh": "canopy_a", "material": "pine_fronds",
+      "count": 50, "seed": 2026,
+      "area_min": [-38.0, -52.0], "area_max": [38.0, 22.0],
+      "scale_min": 0.92, "scale_max": 1.48,
+      "avoid_road_w": 7.6, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": 1.35
+    },
+    {
+      "mesh": "trunk_b", "material": "pine_bark",
+      "count": 42, "seed": 7711,
+      "area_min": [-32.0, -48.0], "area_max": [32.0, 18.0],
+      "scale_min": 0.82, "scale_max": 1.32,
+      "avoid_road_w": 7.2, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.25
+    },
+    {
+      "mesh": "canopy_b", "material": "pine_fronds",
+      "count": 42, "seed": 7711,
+      "area_min": [-32.0, -48.0], "area_max": [32.0, 18.0],
+      "scale_min": 0.82, "scale_max": 1.32,
+      "avoid_road_w": 7.2, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": 1.25
+    },
+    {
+      "mesh": "fern_a", "material": "sword_fern",
+      "count": 180, "seed": 4242,
+      "area_min": [-24.0, -46.0], "area_max": [24.0, 18.0],
+      "scale_min": 0.65, "scale_max": 1.42,
+      "avoid_road_w": 4.05, "verge_max_w": 9.8, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.06
+    },
+    {
+      "mesh": "grass_a", "material": "wild_grass_m",
+      "count": 240, "seed": 5151,
+      "area_min": [-20.0, -42.0], "area_max": [20.0, 18.0],
+      "scale_min": 0.68, "scale_max": 1.45,
+      "avoid_road_w": 3.88, "verge_max_w": 11.5, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.05
+    },
+    {
+      "mesh": "grass_b", "material": "wild_grass_m",
+      "count": 220, "seed": 6262,
+      "area_min": [-16.0, -34.0], "area_max": [16.0, 16.0],
+      "scale_min": 0.55, "scale_max": 1.25,
+      "avoid_road_w": 3.80, "verge_max_w": 7.5, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.04
+    },
+    {
+      "mesh": "boulder_a", "material": "moss_rock",
+      "count": 32, "seed": 991,
+      "area_min": [-24.0, -42.0], "area_max": [24.0, 2.5],
+      "scale_min": 0.55, "scale_max": 1.38,
+      "avoid_road_w": 5.1, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.22
+    },
+    {
+      "mesh": "pebble_a", "material": "moss_rock",
+      "count": 110, "seed": 3137,
+      "area_min": [-14.0, -32.0], "area_max": [14.0, 14.0],
+      "scale_min": 0.35, "scale_max": 1.15,
+      "avoid_road_w": 4.25, "verge_max_w": 7.2, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.08
+    },
+    {
+      "mesh": "trunk_a", "material": "pine_bark",
+      "count": 56, "seed": 8841,
+      "area_min": [-48.0, 16.0], "area_max": [48.0, 66.0],
+      "scale_min": 1.10, "scale_max": 1.75,
+      "avoid_road_w": 6.4, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.35
+    },
+    {
+      "mesh": "canopy_a", "material": "pine_fronds",
+      "count": 56, "seed": 8841,
+      "area_min": [-48.0, 16.0], "area_max": [48.0, 66.0],
+      "scale_min": 1.10, "scale_max": 1.75,
+      "avoid_road_w": 6.4, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": 1.25
+    },
+    {
+      "mesh": "trunk_a", "material": "pine_bark",
+      "count": 32, "seed": 9942,
+      "area_min": [-36.0, -78.0], "area_max": [36.0, -48.0],
+      "scale_min": 1.35, "scale_max": 2.05,
+      "avoid_road_w": 0.0, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": -0.40
+    },
+    {
+      "mesh": "canopy_a", "material": "pine_fronds",
+      "count": 32, "seed": 9942,
+      "area_min": [-36.0, -78.0], "area_max": [36.0, -48.0],
+      "scale_min": 1.35, "scale_max": 2.05,
+      "avoid_road_w": 0.0, "hill_amp": 2.4, "hill_freq": 0.045, "y_offset": 1.30
+    }
+  ],
+  "lights": [
+    {
+      "kind": "spot",
+      "pos": [1.82, 0.56, 2.04],
+      "dir": [0.21, -0.06, 0.97],
+      "color": [1.0, 0.86, 0.58],
+      "intensity": 0.68,
+      "range": 22.0,
+      "cone_deg": 36.0,
+      "cast_shadow": true
+    },
+    {
+      "kind": "spot",
+      "pos": [0.54, 0.56, 2.28],
+      "dir": [0.21, -0.06, 0.97],
+      "color": [1.0, 0.86, 0.58],
+      "intensity": 0.68,
+      "range": 22.0,
+      "cone_deg": 36.0,
+      "cast_shadow": false
+    },
+    {
+      "kind": "spot",
+      "pos": [0.72, 0.74, -2.32],
+      "dir": [-0.21, -0.14, -0.97],
+      "color": [1.0, 0.08, 0.03],
+      "intensity": 0.70,
+      "range": 2.4,
+      "cone_deg": 32.0,
+      "cast_shadow": false
+    }
+  ],
+  "animations": [
+    { "target": "whl_fl", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 },
+    { "target": "rim_fl", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 },
+    { "target": "whl_fr", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 },
+    { "target": "rim_fr", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 },
+    { "target": "whl_rl", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 },
+    { "target": "rim_rl", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 },
+    { "target": "whl_rr", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 },
+    { "target": "rim_rr", "kind": "spin", "axis": [0, 1, 0], "amp": 1.0, "speed": 4.2 }
+  ]
+}

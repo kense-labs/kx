@@ -50,6 +50,10 @@ struct Telemetry {
     culled_inst:   i64  = 0,
     undo_depth:    i64  = 0,
     redo_depth:    i64  = 0,
+    master_vu_pct: i64  = 0,
+    sfx_vu_pct:    i64  = 0,
+    amb_vu_pct:    i64  = 0,
+    reverb_pct:    i64  = 0,
 }
 
 struct Actions {
@@ -83,6 +87,11 @@ root struct State {
     taa_enabled:    bool        = true,
     quality_tier:   i32         = 3,
     muted:          bool        = false,
+    master_db:      f32         = 0.0,
+    sfx_db:         f32         = 0.0,
+    amb_db:         f32         = -3.0,
+    sfx_mute:       bool        = false,
+    amb_solo:       bool        = false,
     mouse_locked:   bool        = false,
     hit_timer:      f32         = 0.0,
     score_total:    i64         = 0,
@@ -281,13 +290,13 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
     // 4. Right Frostbite Inspector + FrostEd-lite Editor Panel
     if h.panel_open {
         let pw: f32 = 304.0;
-        let ph = clamp(win_h - 36.0, 360.0, 760.0);
+        let ph = clamp(win_h - 56.0, 360.0, 680.0);
         let pflags = ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE;
         if ui::begin(h.ctx, "KX Frostbite Inspector [Tab]", ui::rect(win_w - pw - 12.0, 12.0, pw, ph), pflags) {
             ui::layout_row_dynamic(h.ctx, 18.0, 1);
             ui::label(h.ctx, str("FPS: ", round(t.fps) as i64, "  p95: ", round(t.frame_p95_ms * 10.0) as i64 / 10, "ms  Rdr: ", round(t.render_ms * 10.0) as i64 / 10, "ms"), ui::TEXT_LEFT);
             ui::label(h.ctx, str("Box3D: ", round(t.phys_ms * 100.0) as i64, "x0.01ms (", t.workers, "T)  Draws: ", t.draw_calls), ui::TEXT_LEFT);
-            ui::label(h.ctx, str("Vis: ", t.drawn_inst, " (cull ", t.culled_inst, ")  Lights: ", t.active_lights, "  Decals: ", t.decals), ui::TEXT_LEFT);
+            ui::label(h.ctx, str("Vis:", t.drawn_inst, " (-", t.culled_inst, ")  L:", t.active_lights, "  Dec:", t.decals), ui::TEXT_LEFT);
             ui::label(h.ctx, str("Bodies: ", t.awake_bodies, "/", t.total_bodies, "  Cells: ", t.stream_cells, "  HDR: ", round(t.hdr_db) as i64, "dB"), ui::TEXT_LEFT);
             if t.net_connected {
                 ui::label(h.ctx, str("LAN: Seat ", t.net_seat, " Ep ", t.net_epoch,
@@ -375,10 +384,32 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
             if ui::option_label(h.ctx, "GI",    h.debug_mode == render3d::DEBUG_GI) { h.debug_mode = render3d::DEBUG_GI; }
             if ui::option_label(h.ctx, "Decal", h.debug_mode == render3d::DEBUG_DECALS) { h.debug_mode = render3d::DEBUG_DECALS; }
 
-            ui::layout_row_dynamic(h.ctx, 22.0, 1);
-            let _ = ui::checkbox_label(h.ctx, "Mute HDR Audio", h.muted);
             ui::layout_row_dynamic(h.ctx, 26.0, 1);
             if ui::button_label(h.ctx, "Send User Feedback [F9]") { h.feedback_open = true; }
+        }
+        ui::end(h.ctx);
+
+        // 4b. Dedicated Left Godot AudioBus Rack & Live VU Meter Dock (always visible above fold!)
+        let aw: f32 = 248.0;
+        let ah: f32 = 256.0;
+        if ui::begin(h.ctx, "KX AudioBus Rack", ui::rect(12.0, 96.0, aw, ah), pflags) {
+            ui::layout_row_dynamic(h.ctx, 18.0, 1);
+            let _ = ui::checkbox_label(h.ctx, "Mute Master Audio", h.muted);
+            ui::layout_row_dynamic(h.ctx, 16.0, 2);
+            ui::label(h.ctx, str("Master: ", round(h.master_db) as i64, "dB"), ui::TEXT_LEFT);
+            let _ = ui::slider_float(h.ctx, -40.0, h.master_db, 6.0, 0.5);
+            ui::label(h.ctx, str("SFX: ", round(h.sfx_db) as i64, "dB"), ui::TEXT_LEFT);
+            let _ = ui::slider_float(h.ctx, -40.0, h.sfx_db, 6.0, 0.5);
+            ui::label(h.ctx, str("Amb: ", round(h.amb_db) as i64, "dB"), ui::TEXT_LEFT);
+            let _ = ui::slider_float(h.ctx, -40.0, h.amb_db, 6.0, 0.5);
+            ui::layout_row_dynamic(h.ctx, 20.0, 2);
+            let _ = ui::checkbox_label(h.ctx, "Mute SFX", h.sfx_mute);
+            let _ = ui::checkbox_label(h.ctx, "Solo Amb", h.amb_solo);
+            ui::layout_row_dynamic(h.ctx, 16.0, 1);
+            ui::label(h.ctx, str("VU M:", t.master_vu_pct, "% S:", t.sfx_vu_pct, "% A:", t.amb_vu_pct, "%"), ui::TEXT_LEFT);
+            var mvu = t.master_vu_pct;
+            let _ = ui::progress(h.ctx, mvu, 100, false);
+            ui::label(h.ctx, str("Reverb Zone: ", t.reverb_pct, "%  HDR: ", round(t.hdr_db) as i64, "dB"), ui::TEXT_LEFT);
         }
         ui::end(h.ctx);
     }

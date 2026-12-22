@@ -14,6 +14,10 @@ import engine.domain.terrain;
 import engine.domain.materials;
 import engine.domain.world_stream;
 import engine.domain.profiler;
+import engine.domain.input_map;
+import engine.domain.char_body;
+import engine.domain.audio_bus;
+import engine.domain.undo_redo;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.application.audio_mix;
@@ -151,7 +155,7 @@ fn main() {
             }
             if argv[a] == "--debug" {
                 let dm, ok = parse_int(argv[a + 1]);
-                if ok && dm >= 0 && dm <= 7 { init_debug = dm as i32; }
+                if ok && dm >= 0 && dm <= 11 { init_debug = dm as i32; }
                 a += 2; continue;
             }
             if argv[a] == "--weapon" {
@@ -206,9 +210,13 @@ fn main() {
     var undo_lens: i64[>..] = [];
     var redo_buf: u8[>..] = [];
     var redo_lens: i64[>..] = [];
+    var ed_hist = undo_redo::History { .. };
+    undo_redo::init(ed_hist, 32);
 
     engine3d::init(dest, tf, phys, vfx, gfx3d, mix, true, !smoke, false, workers);
     defer engine3d::shutdown(phys, gfx3d, mix);
+    // Watchtower Bunker interior acoustic reverb zone (auto-warms & deepens reverb inside concrete walls!)
+    let _ = audio_mix::add_reverb_zone(mix, float3 { 0.0, 2.0, 0.0 }, 8.5, 0.52, 3400.0);
     render3d::upload_materials(gfx3d, mat_lib);
     if !smoke { hud::init(ui_state); }
     defer hud::shutdown(ui_state);
@@ -224,7 +232,17 @@ fn main() {
     var cam_pos = bp.cam_pos;
     var cam_yaw = bp.cam_yaw;
     var cam_pitch = bp.cam_pitch;
-    var char_vel_y: f32 = 0.0;
+    var cbody = char_body::Body { pos: cam_pos, .. };
+    var prev_ctrl_mode: i64 = ui_state.control_mode;
+    var imap = input_map::Map { .. };
+    let _ = input_map::add_action(imap, "move_fwd", 0.05);
+    let _ = input_map::add_action(imap, "move_back", 0.05);
+    let _ = input_map::add_action(imap, "move_left", 0.05);
+    let _ = input_map::add_action(imap, "move_right", 0.05);
+    let _ = input_map::add_action(imap, "move_up", 0.05);
+    let _ = input_map::add_action(imap, "move_down", 0.05);
+    let _ = input_map::add_action(imap, "sprint", 0.05);
+    let _ = input_map::add_action(imap, "jump", 0.05);
 
     var fps_smooth: f32 = 60.0;
     var frame_idx: i64 = 0;
@@ -282,6 +300,7 @@ fn main() {
                         render3d::clear_decals(gfx3d);
                         undo_buf.clear(); undo_lens.clear();
                         redo_buf.clear(); redo_lens.clear();
+                        undo_redo::clear(ed_hist);
                         cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
                     } else {
                         hud::toast(ui_state, "LAN reset is host-only (Seat 1)");
@@ -307,40 +326,47 @@ fn main() {
             }
             let fwd, right = camera_basis(cam_yaw, cam_pitch);
             var wish_strafe: f32 = 0.0;
+            if ui_state.control_mode != prev_ctrl_mode {
+                if ui_state.control_mode == hud::MODE_WALK {
+                    cbody = char_body::Body { pos: cam_pos, .. };
+                }
+                prev_ctrl_mode = ui_state.control_mode;
+            }
+            input_map::begin_frame(imap, raw_dt);
+            if !ui_busy {
+                input_map::set_action_raw(imap, "move_fwd",   if gfx::key_down("W") { 1.0 } else { 0.0 });
+                input_map::set_action_raw(imap, "move_back",  if gfx::key_down("S") { 1.0 } else { 0.0 });
+                input_map::set_action_raw(imap, "move_right", if gfx::key_down("D") { 1.0 } else { 0.0 });
+                input_map::set_action_raw(imap, "move_left",  if gfx::key_down("A") { 1.0 } else { 0.0 });
+                input_map::set_action_raw(imap, "move_up",    if gfx::key_down("E") { 1.0 } else { 0.0 });
+                input_map::set_action_raw(imap, "move_down",  if gfx::key_down("Q") { 1.0 } else { 0.0 });
+                input_map::set_action_raw(imap, "sprint",     if gfx::key_down("Left Shift") { 1.0 } else { 0.0 });
+                input_map::set_action_raw(imap, "jump",       if gfx::key_down("Space") { 1.0 } else { 0.0 }, 0.12);
+            }
+            let mv = input_map::get_vector(imap, "move_left", "move_right", "move_back", "move_fwd");
             if ui_state.control_mode == hud::MODE_VEHICLE && phys.vehicle.active {
-                var th: f32 = 0.0;
-                var st: f32 = 0.0;
-                if gfx::key_down("W") { th += 1.0; }
-                if gfx::key_down("S") { th -= 1.0; }
-                if gfx::key_down("D") { st += 1.0; }
-                if gfx::key_down("A") { st -= 1.0; }
-                physics3d::drive_vehicle(phys, th, st, gfx::key_down("Space"));
+                physics3d::drive_vehicle(phys, mv.y, mv.x, input_map::is_action_pressed(imap, "jump"));
                 phys.vehicle.turret_yaw = cam_yaw;
                 let vpos = phys.vehicle.chassis_tf.p;
                 cam_pos = vpos - fwd * float3 { 9.0, 9.0, 9.0 } + float3 { 0.0, 4.2, 0.0 };
             } else if ui_state.control_mode == hud::MODE_WALK {
                 physics3d::drive_vehicle(phys, 0.0, 0.0, true);
-                let move_spd: f32 = (if gfx::key_down("Left Shift") { 11.5 } else { 6.5 }) * raw_dt;
+                let spd: f32 = if input_map::is_action_pressed(imap, "sprint") { 11.5 } else { 6.5 };
                 let h_fwd = normalize(float3 { fwd.x, 0.0, fwd.z });
-                var wish = float3 { 0.0, 0.0, 0.0 };
-                if gfx::key_down("W") { wish = wish + h_fwd * float3 { move_spd, move_spd, move_spd }; }
-                if gfx::key_down("S") { wish = wish - h_fwd * float3 { move_spd, move_spd, move_spd }; }
-                if gfx::key_down("D") { wish = wish + right * float3 { move_spd, move_spd, move_spd }; wish_strafe = -1.0; }
-                if gfx::key_down("A") { wish = wish - right * float3 { move_spd, move_spd, move_spd }; wish_strafe =  1.0; }
-                if length(wish) > 0.001 { cfg.walk_bob += raw_dt * 11.0; }
-                physics3d::step_character(phys, tf, cam_pos, wish, char_vel_y,
-                                          gfx::key_pressed("Space") && !ui_busy, raw_dt);
+                let wish_v = (h_fwd * float3 { mv.y, mv.y, mv.y } + right * float3 { mv.x, mv.x, mv.x }) * float3 { spd, spd, spd };
+                wish_strafe = -mv.x;
+                if length(mv) > 0.05 { cfg.walk_bob += raw_dt * 11.0; }
+                let do_jump = (cbody.on_floor || cbody.coyote_timer > 0.0) && input_map::consume_buffered(imap, "jump");
+                physics3d::step_character_body(phys, tf, cbody, wish_v, do_jump, raw_dt);
+                cam_pos = cbody.pos;
             } else {
                 physics3d::drive_vehicle(phys, 0.0, 0.0, true);
-                let move_spd: f32 = (if gfx::key_down("Left Shift") { 20.0 } else { 10.5 }) * raw_dt;
-                var moved = false;
-                if gfx::key_down("W") { cam_pos = cam_pos + fwd * float3 { move_spd, move_spd, move_spd }; moved = true; }
-                if gfx::key_down("S") { cam_pos = cam_pos - fwd * float3 { move_spd, move_spd, move_spd }; moved = true; }
-                if gfx::key_down("D") { cam_pos = cam_pos + right * float3 { move_spd, move_spd, move_spd }; moved = true; wish_strafe = -1.0; }
-                if gfx::key_down("A") { cam_pos = cam_pos - right * float3 { move_spd, move_spd, move_spd }; moved = true; wish_strafe =  1.0; }
-                if gfx::key_down("E") { cam_pos.y += move_spd; }
-                if gfx::key_down("Q") { cam_pos.y = max(1.1, cam_pos.y - move_spd); }
-                if moved { cfg.walk_bob += raw_dt * 6.5; }
+                let spd: f32 = if input_map::is_action_pressed(imap, "sprint") { 20.0 } else { 10.5 };
+                let vy = input_map::get_axis(imap, "move_down", "move_up");
+                cam_pos = cam_pos + (fwd * float3 { mv.y, mv.y, mv.y } + right * float3 { mv.x, mv.x, mv.x }) * float3 { spd * raw_dt, spd * raw_dt, spd * raw_dt };
+                cam_pos.y = max(1.1, cam_pos.y + vy * spd * raw_dt);
+                wish_strafe = -mv.x;
+                if length(mv) > 0.05 { cfg.walk_bob += raw_dt * 6.5; }
                 cam_pos.y = max(terrain::sample_height(tf, cam_pos.x, cam_pos.z) + 1.0, cam_pos.y);
             }
             cfg.strafe_tilt = cfg.strafe_tilt + (wish_strafe - cfg.strafe_tilt) * clamp(raw_dt * 10.0, 0.0, 1.0);
@@ -367,6 +393,7 @@ fn main() {
                     scenarios::serialize(bp, snap);
                     push_snap(undo_buf, undo_lens, snap);
                     redo_buf.clear(); redo_lens.clear();
+                    let _ = undo_redo::commit(ed_hist, undo_redo::Entry { action_id: 10, .. }, "place_block");
                     let half = if ui_state.editor_mat == destruction::MAT_EXPLOSIVE { float3 { 0.44, 0.72, 0.44 } }
                                else { float3 { 0.75, 0.75, 0.75 } };
                     let place = hit.point + hit.normal * half;
@@ -458,6 +485,11 @@ fn main() {
         }
         world_stream::update(wstream, world_stream::WorldPos64 { x: cam_pos.x, y: cam_pos.y, z: cam_pos.z });
         mix.muted = ui_state.muted;
+        audio_bus::set_bus_volume_db(mix.bus_rack, audio_bus::BUS_MASTER, ui_state.master_db);
+        audio_bus::set_bus_volume_db(mix.bus_rack, audio_bus::BUS_SFX, ui_state.sfx_db);
+        audio_bus::set_bus_volume_db(mix.bus_rack, audio_bus::BUS_AMB, ui_state.amb_db);
+        audio_bus::set_bus_mute(mix.bus_rack, audio_bus::BUS_SFX, ui_state.sfx_mute);
+        audio_bus::set_bus_solo(mix.bus_rack, audio_bus::BUS_AMB, ui_state.amb_solo);
         let prev_proj = phys.projectiles.len;
         let prev_broken = dest.broken_welds;
         let prev_dets = dest.detonations;
@@ -563,8 +595,12 @@ fn main() {
                 frame_p95_ms: ps.max_ms,
                 drawn_inst: gfx3d.last_drawn,
                 culled_inst: gfx3d.last_culled,
-                undo_depth: undo_lens.len,
-                redo_depth: redo_lens.len,
+                undo_depth: undo_redo::undo_depth(ed_hist),
+                redo_depth: undo_redo::redo_depth(ed_hist),
+                master_vu_pct: clamp(round((mix.bus_rack.buses[audio_bus::BUS_MASTER].peak_db + 60.0) * 1.66) as i64, 0, 100),
+                sfx_vu_pct:    clamp(round((mix.bus_rack.buses[audio_bus::BUS_SFX].peak_db + 60.0) * 1.66) as i64, 0, 100),
+                amb_vu_pct:    clamp(round((mix.bus_rack.buses[audio_bus::BUS_AMB].peak_db + 60.0) * 1.66) as i64, 0, 100),
+                reverb_pct:    clamp(round(mix.active_reverb_wet * 100.0) as i64, 0, 100),
             };
             let act = hud::draw(ui_state, tel, raw_dt);
             if act.switch_scenario >= 0 {
@@ -575,6 +611,7 @@ fn main() {
                     render3d::clear_decals(gfx3d);
                     undo_buf.clear(); undo_lens.clear();
                     redo_buf.clear(); redo_lens.clear();
+                    undo_redo::clear(ed_hist);
                     cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
                 } else {
                     hud::toast(ui_state, "LAN scenario switch is host-only (Seat 1)");
@@ -587,6 +624,7 @@ fn main() {
                     render3d::clear_decals(gfx3d);
                     undo_buf.clear(); undo_lens.clear();
                     redo_buf.clear(); redo_lens.clear();
+                    undo_redo::clear(ed_hist);
                     cam_pos = bp.cam_pos; cam_yaw = bp.cam_yaw; cam_pitch = bp.cam_pitch;
                 } else {
                     hud::toast(ui_state, "LAN reset is host-only (Seat 1)");
@@ -625,6 +663,7 @@ fn main() {
                 scenarios::serialize(bp, cur);
                 push_snap(redo_buf, redo_lens, cur);
                 var prev: u8[>..] = [];
+                let _, _ = undo_redo::undo(ed_hist);
                 if pop_snap(undo_buf, undo_lens, prev) && scenarios::deserialize(prev, bp) {
                     spawn_from_blueprint(bp, ui_state.weld_strength, dest, tf, phys, vfx, workers);
                     hud::toast(ui_state, "FrostEd Undo");
@@ -635,6 +674,7 @@ fn main() {
                 scenarios::serialize(bp, cur);
                 push_snap(undo_buf, undo_lens, cur);
                 var nxt: u8[>..] = [];
+                let _, _ = undo_redo::redo(ed_hist);
                 if pop_snap(redo_buf, redo_lens, nxt) && scenarios::deserialize(nxt, bp) {
                     spawn_from_blueprint(bp, ui_state.weld_strength, dest, tf, phys, vfx, workers);
                     hud::toast(ui_state, "FrostEd Redo");

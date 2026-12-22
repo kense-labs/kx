@@ -95,7 +95,7 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
             pos: pr.pos,
             vel: float3 { particles::randf(vfx, -0.7, 0.7), particles::randf(vfx, 0.2, 1.2), particles::randf(vfx, -0.7, 0.7) },
             size: 0.34, grow: 1.25, age: 0.0, life: 0.65,
-            color: float4 { 0.62, 0.60, 0.58, 0.44 },
+            color: float4 { 0.028, 0.025, 0.022, 0.44 },
             kind: particles::KIND_SMOKE,
         });
         particles::spawn(vfx, particles::Particle {
@@ -153,7 +153,7 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
                 pos: fp + float3 { particles::randf(vfx, -0.6, 0.6), 0.18, particles::randf(vfx, -0.6, 0.6) },
                 vel: float3 { particles::randf(vfx, -0.35, 0.35), particles::randf(vfx, 1.0, 2.0), particles::randf(vfx, -0.35, 0.35) },
                 size: 0.55, grow: 0.65, age: 0.0, life: 2.1,
-                color: float4 { 0.16, 0.14, 0.13, 0.42 },
+                color: float4 { 0.008, 0.007, 0.006, 0.62 },
                 kind: particles::KIND_SMOKE,
             });
         }
@@ -250,8 +250,8 @@ fn emit_armored_vehicle(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxI
     let armor_col: u8[4] = [74, 86, 68, render3d::MAT_TAG_ARMOR];
     let armor_dk:  u8[4] = [56, 66, 54, render3d::MAT_TAG_ARMOR];
     let steel_col: u8[4] = [62, 68, 70, render3d::MAT_TAG_STEEL];
-    let armor_mat = float4 { 0.44, 0.58, 0.0, 0.0 };
-    let steel_mat = float4 { 0.30, 0.86, 0.0, 0.0 };
+    let armor_mat = float4 { 0.78, 0.08, 0.0, 0.0 };
+    let steel_mat = float4 { 0.36, 0.82, 0.0, 0.0 };
 
     // Main armored lower hull + sloped upper deck + sloped front glacis plate (front = -Z!)
     push_rel_box(boxes, cp, cq, float3 { 0.0, 0.04, 0.0 }, float3 { 1.24, 0.44, 2.28 }, id_q, armor_col, armor_mat);
@@ -284,17 +284,33 @@ fn emit_armored_vehicle(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxI
     push_rel_box(boxes, cp, cq, float3 { -0.96, 0.22,  2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.8 });
     push_rel_box(boxes, cp, cq, float3 {  0.96, 0.22,  2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.8 });
 
-    // 4 lugged rubber armored wheels with procedural recessed metallic hubs (MAT_TAG_TIRE)
+    // 4 heavy armored wheels with 3D matte CARC olive beadlock rims + planetary steel hubs!
     let wheel_align = physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, 1.5707963);
     for i in 4 {
         let wtf = veh.wheel_tfs[i];
         let wq = mul_quat(wtf.q, wheel_align);
+        let q4 = float4 { wq.x, wq.y, wq.z, wq.w };
         cyls.push(render3d::BoxInstance {
             position: wtf.p,
             half: float3 { 0.58, 0.34, 0.58 },
-            rotation: float4 { wq.x, wq.y, wq.z, wq.w },
-            color: [30, 32, 34, render3d::MAT_TAG_TIRE],
-            material: float4 { 0.90, 0.06, 0.0, 0.0 },
+            rotation: q4,
+            color: [36, 38, 40, render3d::MAT_TAG_TIRE],
+            material: float4 { 0.88, 0.04, 0.0, 0.0 },
+        });
+        // Matte olive beadlock wheel rim ring + armored steel planetary axle hub
+        cyls.push(render3d::BoxInstance {
+            position: wtf.p,
+            half: float3 { 0.33, 0.356, 0.33 },
+            rotation: q4,
+            color: armor_col,
+            material: armor_mat,
+        });
+        cyls.push(render3d::BoxInstance {
+            position: wtf.p,
+            half: float3 { 0.16, 0.378, 0.16 },
+            rotation: q4,
+            color: steel_col,
+            material: steel_mat,
         });
     }
 
@@ -374,16 +390,16 @@ fn push_iso_container(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxIns
     let q = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, yaw);
     let steel: u8[4] = [74, 80, 88, render3d::MAT_TAG_STEEL];
     let steel_dk: u8[4] = [44, 48, 54, render3d::MAT_TAG_STEEL];
-    push_rel_box(boxes, pos, q, float3 { 0.0, 0.0, 0.0 }, float3 { 1.24, 1.32, 3.05 }, id_q, body_col, float4 { 0.44, 0.62, 0.0, 0.0 });
-    push_rel_box(boxes, pos, q, float3 { 0.0, 1.32, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.38, 0.84, 0.0, 0.0 });
-    push_rel_box(boxes, pos, q, float3 { 0.0, -1.26, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.38, 0.84, 0.0, 0.0 });
+    push_rel_box(boxes, pos, q, float3 { 0.0, 0.0, 0.0 }, float3 { 1.24, 1.32, 3.05 }, id_q, body_col, float4 { 0.78, 0.08, 0.0, 0.0 });
+    push_rel_box(boxes, pos, q, float3 { 0.0, 1.32, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.74, 0.28, 0.0, 0.0 });
+    push_rel_box(boxes, pos, q, float3 { 0.0, -1.26, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.74, 0.28, 0.0, 0.0 });
     // 4 vertical steel corner posts + 8 corner castings
     let corners: float2[4] = [
         float2 { -1.24, -3.04 }, float2 {  1.24, -3.04 },
         float2 {  1.24,  3.04 }, float2 { -1.24,  3.04 },
     ];
     for c in corners {
-        push_rel_box(boxes, pos, q, float3 { c.x, 0.0, c.y }, float3 { 0.09, 1.34, 0.09 }, id_q, steel_dk, float4 { 0.36, 0.86, 0.0, 0.0 });
+        push_rel_box(boxes, pos, q, float3 { c.x, 0.0, c.y }, float3 { 0.09, 1.34, 0.09 }, id_q, steel_dk, float4 { 0.72, 0.30, 0.0, 0.0 });
     }
     // Double-door vertical locking bars on +Z face
     for b in 4 {
@@ -403,7 +419,7 @@ fn emit_battlefield_props(boxes: render3d::BoxInstance[>..]&, cyls: render3d::Bo
     let steel_dk: u8[4] = [44, 48, 54, render3d::MAT_TAG_STEEL];
     let conc:  u8[4] = [148, 146, 140, render3d::MAT_TAG_CONCRETE];
     let lamp:  u8[4] = [255, 232, 185, render3d::MAT_TAG_GLASS];
-    let lamp_em: f32 = if weather == render3d::WEATHER_DUSK { 5.2 } else if weather == render3d::WEATHER_STORM { 3.6 } else { 2.4 };
+    let lamp_em: f32 = if weather == render3d::WEATHER_DUSK { 4.2 } else if weather == render3d::WEATHER_STORM { 2.8 } else { 0.55 };
     let strobe_on: f32 = if sin(time_sec * 4.5) > 0.35 { 4.2 } else { 0.15 };
 
     // 4 Corner Steel Lattice Floodlight Towers (4-legged truss frame + transformer + triple halogen head)
@@ -962,9 +978,9 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         if cf.w <= 0.0 { continue; }
         let fade = clamp(cf.w / 4.0, 0.0, 1.0);
         let flk = 0.78 + 0.22 * sin(cfg.time_sec * 11.3 + i * 2.1) * cos(cfg.time_sec * 7.1);
-        let fpwr = 22.0 * fade * flk;
+        let fpwr = 11.0 * fade * flk;
         extra_lights.push(render3d::GpuLight {
-            pos_rad: float4 { cf.x, cf.y + 0.55, cf.z, 14.0 },
+            pos_rad: float4 { cf.x, cf.y + 0.55, cf.z, 7.5 },
             color_kind: float4 { 1.0 * fpwr, 0.38 * fpwr, 0.08 * fpwr, 1.0 },
             dir_cone: float4 { 0.0, -1.0, 0.0, 0.0 },
         });

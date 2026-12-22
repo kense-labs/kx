@@ -103,36 +103,70 @@ fn emit_explosion(p: Pool&, origin: float3, power: f32) {
     add_flash(p, origin + float3 { 0.0, 1.4, 0.0 }, float3 { 1.0, 0.48, 0.14 },
               38.0 * scale, 24.0 * scale, 0.68);
     add_trauma(p, 0.55 * scale);
-    p.exposure_flash = min(0.75, p.exposure_flash + 0.28 * scale);
+    p.exposure_flash = min(0.32, p.exposure_flash + 0.08 * scale);
 
-    // Multi-layered turbulent incandescent fireball core (shorter intense flash, organic clustered lobes)
-    for i in 24 {
-        var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.78 + 0.14;
-        let spd = randf(p, 1.0, 5.4) * scale;
-        spawn(p, Particle {
-            pos: origin + dir * float3 { 0.55, 0.45, 0.55 },
-            vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 1.05, 2.15) * scale,
-            grow: 2.1 * scale,
-            age: 0.0,
-            life: randf(p, 0.22, 0.52),
-            color: float4 { 4.4, randf(p, 1.3, 2.3), 0.36, 0.94 },
-            kind: KIND_FIRE,
-        });
-    }
-    // Soft dusty expanding ground-hug pressure wave (no crisp wireframe ring!)
+    // 1. Expanding broken ground-hug dirt shockwave (linear HDR dark soil dust!)
     spawn(p, Particle {
         pos: float3 { origin.x, max(0.16, min(origin.y, 0.85)), origin.z },
         vel: float3 { 0.0, 0.18, 0.0 },
         size: 1.4 * scale,
-        grow: 14.5 * scale,
+        grow: 13.5 * scale,
         age: 0.0,
-        life: 0.55,
-        color: float4 { 0.42, 0.37, 0.31, 0.34 },
+        life: 0.50,
+        color: float4 { 0.032, 0.026, 0.020, 0.28 },
         kind: KIND_RING,
     });
-    // Sparse realistic hot embers (avoid confetti spam!)
+    // 2. Ground-hugging gritty concrete & rubble dust cloud (linear HDR!)
+    for i in 18 {
+        var dir = rand_dir(p);
+        dir.y = abs(dir.y) * 0.25 + 0.05;
+        let spd = randf(p, 2.2, 6.2) * scale;
+        let shade = randf(p, 0.024, 0.052);
+        spawn(p, Particle {
+            pos: float3 { origin.x + dir.x * 1.1, max(0.35, origin.y * 0.5), origin.z + dir.z * 1.1 },
+            vel: dir * float3 { spd, spd * 0.45, spd },
+            size: randf(p, 1.1, 2.0) * scale,
+            grow: randf(p, 1.2, 2.0) * scale,
+            age: 0.0,
+            life: randf(p, 1.4, 2.8),
+            color: float4 { shade, shade * 0.88, shade * 0.72, 0.68 },
+            kind: KIND_DUST,
+        });
+    }
+    // 3. Dense opaque billowing dark-charcoal volcanic combat smoke column (true linear HDR soot: 0.004..0.016!)
+    for i in 38 {
+        var dir = rand_dir(p);
+        dir.y = abs(dir.y) * 0.95 + 0.25;
+        let spd = randf(p, 0.8, 3.8) * scale;
+        let shade = randf(p, 0.004, 0.016);
+        spawn(p, Particle {
+            pos: origin + dir * float3 { 0.75, 0.65, 0.75 },
+            vel: dir * float3 { spd, spd, spd },
+            size: randf(p, 1.35, 2.65) * scale,
+            grow: randf(p, 1.15, 1.95) * scale,
+            age: 0.0,
+            life: randf(p, 2.2, 4.0),
+            color: float4 { shade, shade * 0.94, shade * 0.88, 0.94 },
+            kind: KIND_SMOKE,
+        });
+    }
+    // 4. Multi-layered alpha-blended pyrotechnic fireball lobes (spawned AFTER smoke/dust so crimson/amber flames burst boldly OUT of the dark soot column!)
+    for i in 22 {
+        var dir = rand_dir(p);
+        dir.y = abs(dir.y) * 0.82 + 0.16;
+        let spd = randf(p, 1.2, 5.4) * scale;
+        spawn(p, Particle {
+            pos: origin + dir * float3 { 0.75, 0.55, 0.75 },
+            vel: dir * float3 { spd, spd, spd },
+            size: randf(p, 1.25, 2.35) * scale,
+            grow: 2.0 * scale,
+            age: 0.0,
+            life: randf(p, 0.55, 0.92),
+            color: float4 { 1.0, 1.0, 1.0, 0.96 },
+            kind: KIND_FIRE,
+        });
+    }
+    // 5. Sparse realistic hot molten sparks
     for i in 12 {
         var dir = rand_dir(p);
         dir.y = abs(dir.y) * 0.85 + 0.15;
@@ -146,40 +180,6 @@ fn emit_explosion(p: Pool&, origin: float3, power: f32) {
             life: randf(p, 0.28, 0.65),
             color: float4 { 4.8, 2.1, 0.5, 0.95 },
             kind: KIND_SPARK,
-        });
-    }
-    // Dense opaque billowing dark-charcoal volcanic smoke column + underlit blast soot
-    for i in 38 {
-        var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.95 + 0.25;
-        let spd = randf(p, 0.8, 3.8) * scale;
-        let shade = randf(p, 0.07, 0.18);
-        spawn(p, Particle {
-            pos: origin + dir * float3 { 0.75, 0.65, 0.75 },
-            vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 1.25, 2.45) * scale,
-            grow: randf(p, 1.05, 1.85) * scale,
-            age: 0.0,
-            life: randf(p, 2.0, 3.8),
-            color: float4 { shade, shade * 0.94, shade * 0.88, 0.88 },
-            kind: KIND_SMOKE,
-        });
-    }
-    // Ground-hugging concrete dust cloud expanding across the rubble base
-    for i in 18 {
-        var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.25 + 0.05;
-        let spd = randf(p, 2.2, 6.2) * scale;
-        let shade = randf(p, 0.34, 0.48);
-        spawn(p, Particle {
-            pos: float3 { origin.x + dir.x * 1.1, max(0.35, origin.y * 0.5), origin.z + dir.z * 1.1 },
-            vel: dir * float3 { spd, spd * 0.45, spd },
-            size: randf(p, 1.1, 2.0) * scale,
-            grow: randf(p, 1.2, 2.0) * scale,
-            age: 0.0,
-            life: randf(p, 1.4, 2.8),
-            color: float4 { shade, shade * 0.92, shade * 0.82, 0.62 },
-            kind: KIND_DUST,
         });
     }
 }
@@ -209,7 +209,7 @@ fn emit_chip(p: Pool&, point: float3, normal: float3) {
             grow: 0.85,
             age: 0.0,
             life: randf(p, 0.45, 0.95),
-            color: float4 { 0.66, 0.64, 0.60, 0.55 },
+            color: float4 { 0.036, 0.032, 0.027, 0.48 },
             kind: KIND_DUST,
         });
     }
@@ -228,7 +228,7 @@ fn emit_collapse_dust(p: Pool&, point: float3, intensity: f32) {
             grow: 0.55,
             age: 0.0,
             life: randf(p, 0.5, 1.1),
-            color: float4 { 0.54, 0.52, 0.48, 0.18 },
+            color: float4 { 0.028, 0.024, 0.020, 0.30 },
             kind: KIND_DUST,
         });
     }

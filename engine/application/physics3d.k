@@ -10,6 +10,7 @@ import physics;
 import engine.domain.destruction;
 import engine.domain.terrain;
 import engine.domain.fracture;
+import engine.domain.char_body;
 
 struct BlockMeta {
     body:         physics::Body = physics::Body { 0 },
@@ -359,31 +360,88 @@ fn vehicle_muzzle(pw: const World3D&) -> float3, float3 {
     return base + fwd * float3 { 2.4, 2.4, 2.4 }, fwd;
 }
 
-// Grounded FPS capsule mover using Box3D cast_mover + terrain height sampling.
-fn step_character(pw: const World3D&, tf: const terrain::Field&, pos: float3&,
-                  wish_move: float3, vel_y: f32&, jump: bool, dt: f32) {
+// Godot CharacterBody3D-style multi-slide Box3D capsule controller:
+// Performs up to 4 tangential wall-slide iterations, low-curb stair auto-stepping,
+// `floor_max_angle` classification, downhill floor snap, and coyote-time jumping!
+fn step_character_body(pw: const World3D&, tf: const terrain::Field&, cb: char_body::Body&,
+                       wish_horiz_vel: float3, jump: bool, dt: f32) {
     if pw.world.id == 0 || dt <= 0.0 { return; }
+    let was_on_floor = cb.on_floor;
+    let _ = char_body::apply_jump_and_gravity(cb, wish_horiz_vel, jump, dt);
+    cb.on_floor = false;
+    cb.on_wall = false;
+    cb.on_ceiling = false;
+    cb.wall_normal = float3 { 0.0, 0.0, 0.0 };
+    cb.slide_count = 0;
+
     let cap = physics::Capsule {
         center1: float3 { 0.0, -0.55, 0.0 },
         center2: float3 { 0.0,  0.55, 0.0 },
-        radius: 0.42,
+        radius: cb.radius,
     };
-    let horiz = float3 { wish_move.x, 0.0, wish_move.z };
-    let hlen = length(horiz);
-    if hlen > 0.0001 {
-        let frac = physics::cast_mover(pw.world, pos, cap, horiz, physics::QueryFilter {});
-        let safe = max(0.0, frac - 0.02);
-        pos = pos + horiz * float3 { safe, safe, safe };
+    var rem = float3 { cb.velocity.x * dt, 0.0, cb.velocity.z * dt };
+    for _sl in char_body::MAX_SLIDES {
+        let rlen = length(rem);
+        if rlen < 0.0002 { break; }
+        let frac = physics::cast_mover(pw.world, cb.pos, cap, rem, physics::QueryFilter {});
+        if frac >= 0.995 {
+            cb.pos = cb.pos + rem;
+            break;
+        }
+        // Auto-step over low rubble/curbs when grounded!
+        if was_on_floor && cb.step_height > 0.02 {
+            let lifted = cb.pos + float3 { 0.0, cb.step_height, 0.0 };
+            let f_hi = physics::cast_mover(pw.world, lifted, cap, rem, physics::QueryFilter {});
+            if f_hi >= 0.95 {
+                cb.pos = lifted + rem * float3 { max(0.0, f_hi - 0.02), 0.0, max(0.0, f_hi - 0.02) };
+                cb.on_floor = true;
+                cb.coyote_timer = cb.coyote_max;
+                break;
+            }
+        }
+        let safe = max(0.0, frac - 0.015);
+        cb.pos = cb.pos + rem * float3 { safe, safe, safe };
+        let dir = rem * float3 { 1.0 / rlen, 0.0, 1.0 / rlen };
+        let probe = physics::cast_ray_closest(pw.world, cb.pos - float3 { 0.0, 0.25, 0.0 },
+                                              dir * float3 { cb.radius + rlen + 0.35, 0.0, cb.radius + rlen + 0.35 },
+                                              physics::QueryFilter {});
+        let nrm = if probe.hit { probe.normal } else { float3 { -dir.x, 0.0, -dir.z } };
+        rem = rem * float3 { 1.0 - safe, 0.0, 1.0 - safe };
+        char_body::classify_and_slide(cb, nrm, rem);
+        cb.slide_count += 1;
     }
-    let ground_y = terrain::sample_height(tf, pos.x, pos.z) + 1.65;
-    let on_ground = pos.y <= ground_y + 0.08;
-    if on_ground && jump { vel_y = 7.2; }
-    vel_y -= 18.0 * dt;
-    pos.y += vel_y * dt;
-    if pos.y < ground_y {
-        pos.y = ground_y;
-        if vel_y < 0.0 { vel_y = 0.0; }
+
+    cb.pos.y += cb.velocity.y * dt;
+    let ground_y = terrain::sample_height(tf, cb.pos.x, cb.pos.z) + cb.eye_height;
+    if cb.pos.y <= ground_y + 0.004 {
+        cb.pos.y = ground_y;
+        if cb.velocity.y < 0.0 { cb.velocity.y = 0.0; }
+        cb.on_floor = true;
+        cb.floor_normal = cb.up_dir;
+        cb.coyote_timer = cb.coyote_max;
+    } else if was_on_floor && cb.velocity.y <= 0.0 && (cb.pos.y - ground_y) <= cb.floor_snap_length {
+        cb.pos.y = ground_y;
+        cb.velocity.y = 0.0;
+        cb.on_floor = true;
+        cb.floor_normal = cb.up_dir;
+        cb.coyote_timer = cb.coyote_max;
     }
+}
+
+// Backward-compatible FPS capsule mover delegating to the Godot CharacterBody3D solver.
+fn step_character(pw: const World3D&, tf: const terrain::Field&, pos: float3&,
+                  wish_move: float3, vel_y: f32&, jump: bool, dt: f32) {
+    if dt <= 0.0 { return; }
+    var cb = char_body::Body {
+        pos: pos,
+        velocity: float3 { 0.0, vel_y, 0.0 },
+        on_floor: pos.y <= terrain::sample_height(tf, pos.x, pos.z) + 1.73,
+        ..
+    };
+    let inv_dt = 1.0 / max(dt, 0.001);
+    step_character_body(pw, tf, cb, float3 { wish_move.x * inv_dt, 0.0, wish_move.z * inv_dt }, jump, dt);
+    pos = cb.pos;
+    vel_y = cb.velocity.y;
 }
 
 // Raycast acoustic occlusion probe: returns 11.0 dB when solid geometry blocks LOS.
@@ -451,6 +509,40 @@ fn raycast(pw: const World3D&, origin: float3, dir: float3, max_dist: f32) -> ph
     if n < 0.0001 || pw.world.id == 0 { return default<physics::RayHit>(); }
     let tr = dir * float3 { max_dist / n, max_dist / n, max_dist / n };
     return physics::cast_ray_closest(pw.world, origin, tr, physics::QueryFilter {});
+}
+
+// Godot PhysicsDirectSpaceState3D.intersect_shape: 3D sphere overlap against all live Box3D blocks!
+fn overlap_sphere(pw: const World3D&, center: float3, radius: f32, out_ids: i64[>..]&) -> i64 {
+    out_ids.clear();
+    let r = max(0.01, radius);
+    let r2 = r * r;
+    for i in pw.blocks.len {
+        let pos = if i < pw.transforms.len { pw.transforms[i].p } else { physics::position(pw.blocks[i].body) };
+        let h = pw.blocks[i].half;
+        let dx = max(0.0, abs(center.x - pos.x) - h.x);
+        let dy = max(0.0, abs(center.y - pos.y) - h.y);
+        let dz = max(0.0, abs(center.z - pos.z) - h.z);
+        if dx * dx + dy * dy + dz * dz <= r2 {
+            out_ids.push(i);
+        }
+    }
+    return out_ids.len;
+}
+
+// Godot PhysicsDirectSpaceState3D.intersect_shape: 3D AABB box overlap against all live Box3D blocks!
+fn overlap_box(pw: const World3D&, center: float3, half: float3, out_ids: i64[>..]&) -> i64 {
+    out_ids.clear();
+    let hx = abs(half.x); let hy = abs(half.y); let hz = abs(half.z);
+    for i in pw.blocks.len {
+        let pos = if i < pw.transforms.len { pw.transforms[i].p } else { physics::position(pw.blocks[i].body) };
+        let h = pw.blocks[i].half;
+        if abs(center.x - pos.x) <= (hx + h.x) &&
+           abs(center.y - pos.y) <= (hy + h.y) &&
+           abs(center.z - pos.z) <= (hz + h.z) {
+            out_ids.push(i);
+        }
+    }
+    return out_ids.len;
 }
 
 fn fire_rifle(pw: World3D&, ds: destruction::State&, origin: float3, dir: float3) -> bool, float3, float3 {

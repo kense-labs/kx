@@ -1,0 +1,1329 @@
+// Public Voyager World Engine Runtime (Composition Root for Arbitrary LLM-Authored `.kxworld` Scenes).
+// Compiles declarative `world_ir::World` into GPU meshes (parametric + standard glTF/GLB + OBJ),
+// 256-slot OpenPBR materials, instanced opaque & refractive draw batches, dynamic/shadowed lights,
+// optional Box3D rigid-body physics, and structured JSON inspection reports for multimodal LLM loops.
+namespace world_runtime;
+
+import std;
+import vec;
+import math;
+import gfx;
+import physics;
+import engine.domain.geometry;
+import engine.domain.geometry_kit;
+import engine.domain.subd;
+import engine.domain.tex_canvas;
+import engine.domain.gltf;
+import engine.domain.mesh_obj;
+import engine.domain.materials;
+import engine.domain.world_ir;
+import engine.domain.scene_tree;
+import engine.domain.tween;
+import engine.domain.nav3d;
+import engine.domain.destruction;
+import engine.domain.particles;
+import engine.domain.terrain;
+import engine.application.physics3d;
+import engine.application.render3d;
+import engine.infrastructure.asset_io;
+
+struct NodePhysicsLink {
+    node_idx:    i64    = -1,
+    inst_idx:    i64    = -1,
+    body_idx:    i64    = -1,
+    aabb_offset: float3 = float3 { 0.0, 0.0, 0.0 },
+}
+
+fn qrot_local(q: float4, v: float3) -> float3 {
+    let u = float3 { q.x, q.y, q.z };
+    let t = cross(u, v) * float3 { 2.0, 2.0, 2.0 };
+    return v + t * float3 { q.w, q.w, q.w } + cross(u, t);
+}
+
+struct NodeInstLink {
+    node_idx: i64    = -1,
+    inst_idx: i64    = -1,
+    base_pos: float3 = float3 { 0.0, 0.0, 0.0 },
+    base_rot: float4 = float4 { 0.0, 0.0, 0.0, 1.0 },
+}
+
+root struct Runtime {
+    mat_ids:         i64[192]                     = [31; 192],
+    mat_trans:       bool[192]                    = [false; 192],
+    mat_cutout:      bool[192]                    = [false; 192],
+    tex_slots:       i32[32]                      = [-1; 32],
+    mesh_handles:    i64[192]                     = [-1; 192],
+    mesh_tris:       i64[192]                     = [0; 192],
+    mesh_aabb_min:   float3[192]                  = [float3 { -0.5, -0.5, -0.5 }; 192],
+    mesh_aabb_max:   float3[192]                  = [float3 {  0.5,  0.5,  0.5 }; 192],
+    insts:           render3d::MeshInstance[>..]  = [],
+    node_links:      NodeInstLink[>..]            = [],
+    batches:         render3d::MeshDrawBatch[>..] = [],
+    lights:          render3d::GpuLight[>..]      = [],
+    phys_links:      NodePhysicsLink[>..]         = [],
+    spot_shadow_idx: i32                          = -1,
+    total_tris:      i64                          = 0,
+    total_nodes:     i64                          = 0,
+    floating_nodes:  i64                          = 0,
+    compiled:        bool                         = false,
+}
+
+fn find_mesh_spec(w: const world_ir::World&, name: const u8[32]&, len: i64) -> i64 {
+    for i in w.meshes.len {
+        if world_ir::eq_name32_pair(w.meshes[i].name, w.meshes[i].name_len, name, len) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn find_mat_spec(w: const world_ir::World&, name: const u8[32]&, len: i64) -> i64 {
+    for i in w.mats.len {
+        if world_ir::eq_name32_pair(w.mats[i].name, w.mats[i].name_len, name, len) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn resolve_builtin_mat(name: const u8[32]&, len: i64) -> i64, bool {
+    if world_ir::eq_name32(name, len, "concrete")     { return 0, false; }
+    if world_ir::eq_name32(name, len, "brick")        { return 1, false; }
+    if world_ir::eq_name32(name, len, "steel")        { return 2, false; }
+    if world_ir::eq_name32(name, len, "wood")         { return 3, false; }
+    if world_ir::eq_name32(name, len, "barrel")       { return 4, false; }
+    if world_ir::eq_name32(name, len, "armor")        { return 5, false; }
+    if world_ir::eq_name32(name, len, "tire")         { return 6, false; }
+    if world_ir::eq_name32(name, len, "glass")        { return 7, true; }
+    if world_ir::eq_name32(name, len, "fabric")       { return 8, false; }
+    if world_ir::eq_name32(name, len, "foliage")      { return 9, false; }
+    if world_ir::eq_name32(name, len, "walnut")       { return 10, false; }
+    if world_ir::eq_name32(name, len, "corrugated")   { return 11, false; }
+    if world_ir::eq_name32(name, len, "rock")         { return 12, false; }
+    if world_ir::eq_name32(name, len, "asphalt_wet")  { return 16, false; }
+    if world_ir::eq_name32(name, len, "car_paint")    { return 17, false; }
+    if world_ir::eq_name32(name, len, "stucco")       { return 18, false; }
+    if world_ir::eq_name32(name, len, "roof_tile")    { return 19, false; }
+    if world_ir::eq_name32(name, len, "cobblestone")  { return 20, false; }
+    if world_ir::eq_name32(name, len, "bark")         { return 21, false; }
+    if world_ir::eq_name32(name, len, "forest_floor") { return 22, false; }
+    if world_ir::eq_name32(name, len, "water")        { return 23, true; }
+    if world_ir::eq_name32(name, len, "painted_wood") { return 24, false; }
+    if world_ir::eq_name32(name, len, "limestone")    { return 25, false; }
+    if world_ir::eq_name32(name, len, "marble")       { return 26, false; }
+    if world_ir::eq_name32(name, len, "fur")          { return 27, false; }
+    if world_ir::eq_name32(name, len, "warm_window")  { return 28, false; }
+    if world_ir::eq_name32(name, len, "chrome")       { return 29, false; }
+    if world_ir::eq_name32(name, len, "optic")        { return 30, false; }
+    if world_ir::eq_name32(name, len, "pine_cards")   { return 32, false; }
+    if world_ir::eq_name32(name, len, "oak_cards")    { return 33, false; }
+    if world_ir::eq_name32(name, len, "fern_cards")   { return 34, false; }
+    return 31, false;
+}
+
+fn build_mesh_from_spec(ms: const world_ir::MeshSpec&, out: geometry::MeshData&) -> bool {
+    geometry::clear(out);
+    if ms.kind == world_ir::MESH_BEVEL_BOX {
+        geometry::build_bevel_box(out, ms.size, ms.p0, clamp(round(ms.p1) as i64, 1, 4));
+        return true;
+    }
+    if ms.kind == world_ir::MESH_SPHERE {
+        let segs = clamp(round(ms.p1) as i64, 12, 36);
+        geometry::build_uv_sphere(out, ms.size, segs, segs * 3 / 2);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CYLINDER {
+        let rt = if ms.p0 > 0.001 { ms.p0 } else { ms.size.x };
+        let segs = clamp(round(ms.p1) as i64, 12, 48);
+        let bv = if ms.p2 > 0.0005 { ms.p2 } else { 0.04 };
+        geometry::build_cylinder(out, ms.size.x, rt, ms.size.y, segs, bv);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CAPSULE {
+        geometry::build_capsule(out, ms.size.x, ms.size.y, clamp(round(ms.p1) as i64, 12, 32));
+        return true;
+    }
+    if ms.kind == world_ir::MESH_TORUS {
+        // Use explicit size.x / size.y directly so omitted MeshSpec.p1 default (2.0) never explodes torus tube radius!
+        let maj = if ms.size.x > 0.005 { ms.size.x } else { max(0.02, ms.p0) };
+        let mnr = if ms.size.y > 0.002 { ms.size.y } else { min(maj * 0.45, max(0.005, ms.p1)) };
+        geometry::build_torus(out, maj, mnr, 28, 16);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_ARCH {
+        let th = if ms.p2 > 0.05 { ms.p2 } else { 0.55 };
+        geometry::build_arch(out, ms.size.x, ms.size.y, ms.size.z, th, clamp(round(ms.p1) as i64, 8, 24));
+        return true;
+    }
+    if ms.kind == world_ir::MESH_ROOF {
+        let ov = if ms.p1 > 0.01 { ms.p1 } else { 0.30 };
+        geometry::build_pitched_roof(out, ms.size.x, ms.size.y, ms.size.z, ov);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_TREE_TRUNK {
+        geometry::build_organic_tree_trunk(out, ms.size.y, ms.size.x, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_FOLIAGE {
+        let is_conifer = ms.p2 >= 0.0;
+        geometry::build_organic_foliage(out, ms.size.x, ms.size.y, is_conifer, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_ROCK {
+        geometry::build_sculpted_rock(out, ms.size, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_RALLY_CAR {
+        geometry::build_rally_car_body(out);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_ROAD {
+        // Winding alpine forest road ribbon along Z from -size.z to +size.z with sinusoidal curve p0!
+        let half_len = max(10.0, ms.size.z);
+        let half_w = max(1.5, ms.size.x);
+        let amp = ms.p0;
+        let freq = if ms.p2 > 0.001 { ms.p2 } else { 0.045 };
+        let uv_s = if ms.p1 > 0.01 { ms.p1 } else { 0.25 };
+        var pts: float3[>..] = [];
+        let steps: i64 = 72;
+        for i in steps + 1 {
+            let t = (i as f32 / steps) * 2.0 - 1.0;
+            let z = t * half_len;
+            let x = sin(z * freq) * amp;
+            pts.push(float3 { x, 0.02, z });
+        }
+        geometry::build_road_ribbon(out, pts, half_w, uv_s);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_PLANE {
+        let uv_rep = if ms.p1 > 0.1 { ms.p1 } else { 12.0 };
+        let h_freq = if ms.p2 > 0.001 { ms.p2 } else { 0.06 };
+        geometry::build_plane(out, ms.size.x, ms.size.z, 96, 96, uv_rep, ms.p0, h_freq, 0.0);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_PINE_CARDS {
+        geometry_kit::build_pine_foliage_cards(out, ms.size.x, ms.size.y, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_OAK_CARDS {
+        geometry_kit::build_oak_foliage_cards(out, ms.size.x, ms.size.y, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_FERN_CLUMP {
+        geometry_kit::build_fern_clump(out, ms.size.x, ms.size.y, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_TIRE_TREAD {
+        geometry_kit::build_tire_tread(out, ms.size.x, ms.size.y, clamp(round(ms.p1) as i64, 16, 48));
+        return true;
+    }
+    if ms.kind == world_ir::MESH_SPOKE_RIM {
+        geometry_kit::build_spoke_rim(out, ms.size.x, ms.size.y, clamp(round(ms.p1) as i64, 5, 10));
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CORNICE_HOUSE {
+        geometry_kit::build_cornice_house(out, ms.size.x, ms.size.y, ms.size.z);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_WIN_UNIT {
+        let dp = if ms.size.z > 0.02 { ms.size.z } else { 0.16 };
+        geometry_kit::build_recessed_window(out, ms.size.x, ms.size.y, dp);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_TILE_ROOF {
+        let ov = if ms.p1 > 0.01 { ms.p1 } else { 0.40 };
+        geometry_kit::build_detailed_roof(out, ms.size.x, ms.size.y, ms.size.z, ov);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_DETAILED_ARCH {
+        let th = if ms.p2 > 0.05 { ms.p2 } else { 0.65 };
+        geometry_kit::build_detailed_arch(out, ms.size.x, ms.size.y, ms.size.z, th, clamp(round(ms.p1) as i64, 12, 24));
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CLASSICAL_FOUNTAIN {
+        geometry_kit::build_classical_fountain(out, ms.size.x);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_WATER_ARCS {
+        let uy = if ms.size.y > 0.2 { ms.size.y } else { 2.10 };
+        let ly = if ms.size.z > 0.1 { ms.size.z } else { 0.58 };
+        geometry_kit::build_water_arcs(out, ms.size.x, uy, ly, clamp(round(ms.p1) as i64, 4, 16));
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CAFE_SET {
+        geometry_kit::build_cafe_bistro(out);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_PLANTER {
+        geometry_kit::build_planter_pot(out, ms.size.x, ms.size.y);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_GUARDRAIL {
+        geometry_kit::build_guardrail(out, ms.size.z);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CAR_INTERIOR {
+        geometry_kit::build_car_interior(out);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_RALLY_SIGN {
+        geometry_kit::build_rally_sign(out);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_GRASS_TUFT {
+        geometry_kit::build_grass_tuft(out, ms.size.x, ms.size.y, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_FALLEN_LOG {
+        geometry_kit::build_fallen_log(out, ms.size.z, ms.size.x, ms.seed);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CRITTER {
+        geometry_kit::build_critter(out);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_BALCONY {
+        geometry_kit::build_balcony(out, ms.size.x, ms.size.z);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_SHOPFRONT {
+        geometry_kit::build_shopfront(out, ms.size.x, ms.size.y);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_STREET_LAMP {
+        geometry_kit::build_street_lamp(out, ms.size.y);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_BENCH {
+        geometry_kit::build_bench(out, ms.size.x);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_FLOWER_BOX {
+        geometry_kit::build_flower_box(out, ms.size.x, ms.seed, ms.size.z);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_PRODUCE_CRATE {
+        geometry_kit::build_produce_crate(out, ms.size.x);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_PARASOL {
+        geometry_kit::build_parasol(out, ms.size.x, ms.size.y);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_SIGN_BOARD {
+        geometry_kit::build_sign_board(out, ms.size);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_CURVED_GLASS {
+        let cx = if ms.p0 > 0.001 { ms.p0 } else { 0.052 };
+        let cy = if ms.p2 > 0.001 { ms.p2 } else { 0.024 };
+        geometry_kit::build_curved_glass(out, ms.size.x, ms.size.z, ms.size.y, cx, cy);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_SIDE_GLASS {
+        geometry_kit::build_side_window_glass(out, if ms.p0 < 0.0 { -1.0 } else { 1.0 });
+        return true;
+    }
+    if ms.kind == world_ir::MESH_LATHE {
+        let r = max(0.08, ms.size.x);
+        let h = max(0.15, ms.size.y);
+        let segs = clamp(round(ms.p1) as i64, 12, 48);
+        let prof: float2[9] = [
+            float2 { r * 0.52, 0.0 },
+            float2 { r * 0.62, h * 0.10 },
+            float2 { r * 0.96, h * 0.34 },
+            float2 { r * 1.00, h * 0.56 },
+            float2 { r * 0.78, h * 0.76 },
+            float2 { r * 0.44, h * 0.88 },
+            float2 { r * 0.56, h * 0.96 },
+            float2 { r * 0.50, h },
+            float2 { r * 0.36, h * 0.94 },
+        ];
+        subd::build_lathe(out, prof[..], segs);
+        return true;
+    }
+    if ms.kind == world_ir::MESH_GLTF && ms.path_len > 0 {
+        var bytes: u8[>..] = [];
+        let path_slice = ms.path[..ms.path_len];
+        if !asset_io::load_bytes(path_slice, bytes) { return false; }
+        var asset = gltf::Asset { .. };
+        let ok = if bytes.len >= 4 && bytes[0] == 0x67 && bytes[1] == 0x6C && bytes[2] == 0x54 && bytes[3] == 0x46 {
+            gltf::parse_glb(bytes, asset)
+        } else {
+            gltf::parse_gltf(bytes, asset)
+        };
+        if !ok { return false; }
+        return gltf::to_mesh_data(asset, out, false);
+    }
+    if ms.kind == world_ir::MESH_OBJ && ms.path_len > 0 {
+        var bytes: u8[>..] = [];
+        let path_slice = ms.path[..ms.path_len];
+        if !asset_io::load_bytes(path_slice, bytes) { return false; }
+        var md = mesh_obj::MeshData { .. };
+        if !mesh_obj::parse_obj(bytes, md) || md.positions.len == 0 { return false; }
+        for i in md.positions.len {
+            let p = md.positions[i];
+            let n = md.normals[i];
+            out.verts.push(geometry::MeshVertex {
+                pos: p, normal: n, uv: float2 { p.x, p.z }, color: [255, 255, 255, 255], ..
+            });
+        }
+        for idx in md.indices { out.indices.push(idx); }
+        geometry::compute_tangents(out);
+        return true;
+    }
+    return false;
+}
+
+// Compile a parsed `world_ir::World` into GPU buffers, OpenPBR materials, draw batches & optional physics!
+fn rebuild_gpu_scene(rt: Runtime&, world: const world_ir::World&, mat_lib: materials::Library&,
+                     gfx3d: render3d::Renderer3D&, phys: physics3d::World3D&,
+                     dest: destruction::State&, tf: terrain::Field&,
+                     vfx: particles::Pool&, enable_physics: bool) -> bool {
+    render3d::clear_custom_meshes(gfx3d);
+    render3d::invalidate_probe(gfx3d);
+    rt.insts.clear();
+    rt.node_links.clear();
+    rt.batches.clear();
+    rt.lights.clear();
+    rt.phys_links.clear();
+    rt.total_tris = 0;
+    rt.total_nodes = 0;
+    rt.floating_nodes = 0;
+    rt.spot_shadow_idx = -1;
+
+    // 0. Synthesize & Upload Pure-K 512x512 Typography / Graphic Decal Canvas Textures!
+    for ti in 32 { rt.tex_slots[ti] = -1; }
+    var canvas = tex_canvas::Canvas { .. };
+    let tcount = min(world.textures.len, 32);
+    for ti in tcount {
+        let tx = world.textures[ti];
+        let spec = tex_canvas::StyleSpec {
+            preset: tx.preset, preset_len: tx.preset_len,
+            title: tx.title, title_len: tx.title_len,
+            subtitle: tx.subtitle, sub_len: tx.sub_len,
+            bg_color: tx.bg_color, accent: tx.accent, text_color: tx.text_color,
+            weathering: tx.weathering, seed: tx.seed,
+        };
+        tex_canvas::generate_style(canvas, spec);
+        if render3d::upload_decal_layer(gfx3d, ti as i32, canvas.pixels) {
+            rt.tex_slots[ti] = ti as i32;
+        }
+    }
+
+    // 1. Compile OpenPBR Materials into GPU SSBO (slots 0..34 defaults, 35..255 world custom materials!)
+    materials::init_defaults(mat_lib);
+    let mcount = min(world.mats.len, 192);
+    for i in mcount {
+        let ms = world.mats[i];
+        var mg = materials::make_principled(
+            ms.base_color, ms.roughness, ms.metallic, ms.bump, ms.proc_id,
+            ms.clearcoat, ms.clearcoat_roughness, ms.sss, ms.sheen,
+            ms.emissive, ms.transmission, ms.ior
+        );
+        mg.metal_bump.z = ms.uv_scale;
+        if ms.albedo_tex_len > 0 {
+            let tname = ms.albedo_tex[..ms.albedo_tex_len];
+            for ti in tcount {
+                if rt.tex_slots[ti] >= 0 && world_ir::eq_name32(world.textures[ti].name, world.textures[ti].name_len, tname) {
+                    mg.tex_params.x = 100.0 + rt.tex_slots[ti];
+                    break;
+                }
+            }
+        }
+        let gpu_id = materials::alloc(mat_lib, mg);
+        rt.mat_ids[i] = gpu_id;
+        rt.mat_trans[i] = ms.transmission > 0.08;
+        rt.mat_cutout[i] = ms.proc_id >= 31.5 && ms.proc_id <= 34.5;
+    }
+    render3d::upload_materials(gfx3d, mat_lib);
+
+    // 2. Build & Upload All Procedural / SubD / glTF / OBJ Meshes into Renderer3D's Custom Mesh Pool
+    let mesh_n = min(world.meshes.len, 192);
+    for i in 192 { rt.mesh_handles[i] = -1; rt.mesh_tris[i] = 0; }
+    var tmp_mesh = geometry::MeshData { .. };
+    for i in mesh_n {
+        if build_mesh_from_spec(world.meshes[i], tmp_mesh) {
+            if world.meshes[i].subdivide > 0 {
+                subd::subdivide_loop(tmp_mesh, world.meshes[i].subdivide, world.meshes[i].crease_deg);
+            }
+            let h = render3d::register_mesh(gfx3d, tmp_mesh);
+            rt.mesh_handles[i] = h;
+            rt.mesh_tris[i] = tmp_mesh.indices.len / 3;
+            rt.mesh_aabb_min[i] = tmp_mesh.aabb_min;
+            rt.mesh_aabb_max[i] = tmp_mesh.aabb_max;
+        }
+    }
+
+    // 3. Optional Box3D Physics Reset for Interactive / Destructible Worlds
+    if enable_physics {
+        terrain::init(tf);
+        physics3d::init(phys, 2048, 4);
+        physics3d::sync_terrain_collider(phys, tf);
+        destruction::clear(dest);
+        particles::reset(vfx);
+    }
+
+    // 4. Group Nodes by (pass_mode: 0=opaque, 1=cutout foliage, 2=transparent) + mesh_idx into Instanced Draw Batches!
+    for pass_mode in 3 {
+        let want_cutout = pass_mode == 1;
+        let want_trans  = pass_mode == 2;
+        for mi in mesh_n {
+            let gh = rt.mesh_handles[mi];
+            if gh < 0 { continue; }
+            let start = rt.insts.len;
+            var batch_shadow = false;
+            var batch_vbegin: f32 = 0.0;
+            var batch_vend: f32 = 0.0;
+            for ni in world.nodes.len {
+                let nd = world.nodes[ni];
+                if !world_ir::eq_name32_pair(world.meshes[mi].name, world.meshes[mi].name_len, nd.mesh, nd.mesh_len) {
+                    continue;
+                }
+                let mat_spec_i = find_mat_spec(world, nd.material, nd.mat_len);
+                var gpu_mat: i64 = 31;
+                var is_trans = false;
+                var is_cutout = false;
+                if mat_spec_i >= 0 {
+                    gpu_mat = rt.mat_ids[mat_spec_i];
+                    is_trans = rt.mat_trans[mat_spec_i];
+                    is_cutout = rt.mat_cutout[mat_spec_i];
+                } else {
+                    let bm, bt = resolve_builtin_mat(nd.material, nd.mat_len);
+                    gpu_mat = bm;
+                    is_trans = bt;
+                    is_cutout = bm >= 32 && bm <= 34;
+                }
+                let node_mode: i64 = if is_trans { 2 } else if is_cutout { 1 } else { 0 };
+                if node_mode != pass_mode { continue; }
+
+                // Resolve full hierarchical parent -> child world transform!
+                let wpos, wrot, wscl = world_ir::node_world_transform(world, ni);
+                let mk = world.meshes[mi].kind;
+                let is_foliage: f32 = if mk == world_ir::MESH_FOLIAGE || mk == world_ir::MESH_PINE_CARDS || mk == world_ir::MESH_OAK_CARDS || mk == world_ir::MESH_FERN_CLUMP { 1.0 } else { 0.0 };
+                let inst_idx = rt.insts.len;
+                rt.insts.push(render3d::MeshInstance {
+                    position: wpos,
+                    scale: wscl,
+                    rotation: wrot,
+                    color: nd.tint,
+                    mat_flags: float4 { gpu_mat, 0.0, is_foliage, 0.0 },
+                    prev_pos: wpos,
+                    prev_rot: wrot,
+                });
+                if nd.id_len > 0 {
+                    rt.node_links.push(NodeInstLink { node_idx: ni, inst_idx: inst_idx, base_pos: wpos, base_rot: wrot });
+                }
+                if nd.cast_shadow { batch_shadow = true; }
+                if nd.vis_begin > batch_vbegin { batch_vbegin = nd.vis_begin; }
+                if nd.vis_end > 0.01 && (batch_vend <= 0.01 || nd.vis_end > batch_vend) { batch_vend = nd.vis_end; }
+                rt.total_tris += rt.mesh_tris[mi];
+                rt.total_nodes += 1;
+
+                let min_y = wpos.y + rt.mesh_aabb_min[mi].y * wscl.y;
+                if min_y > 0.35 && nd.physics == world_ir::PHYS_NONE && nd.parent_len == 0 && is_foliage < 0.5 && mk != world_ir::MESH_ROOF && mk != world_ir::MESH_TILE_ROOF && mk != world_ir::MESH_TREE_TRUNK && mk != world_ir::MESH_ROCK {
+                    rt.floating_nodes += 1;
+                }
+
+                if enable_physics && nd.physics != world_ir::PHYS_NONE {
+                    let half = float3 {
+                        max(0.08, (rt.mesh_aabb_max[mi].x - rt.mesh_aabb_min[mi].x) * 0.5 * abs(wscl.x)),
+                        max(0.08, (rt.mesh_aabb_max[mi].y - rt.mesh_aabb_min[mi].y) * 0.5 * abs(wscl.y)),
+                        max(0.08, (rt.mesh_aabb_max[mi].z - rt.mesh_aabb_min[mi].z) * 0.5 * abs(wscl.z)),
+                    };
+                    // Align Box3D center to mesh AABB center so bottom-pivoted props (crates, planters, glTF) never float or sink!
+                    let aabb_off = float3 {
+                        (rt.mesh_aabb_min[mi].x + rt.mesh_aabb_max[mi].x) * 0.5 * wscl.x,
+                        (rt.mesh_aabb_min[mi].y + rt.mesh_aabb_max[mi].y) * 0.5 * wscl.y,
+                        (rt.mesh_aabb_min[mi].z + rt.mesh_aabb_max[mi].z) * 0.5 * wscl.z,
+                    };
+                    let body_pos = wpos + qrot_local(wrot, aabb_off);
+                    let is_dyn = nd.physics == world_ir::PHYS_DYNAMIC || nd.physics == world_ir::PHYS_DESTRUCTIBLE;
+                    let bidx = physics3d::spawn_block(phys, dest, body_pos, half, destruction::MAT_WOOD, is_dyn, false, nd.tint);
+                    if bidx >= 0 && is_dyn {
+                        rt.phys_links.push(NodePhysicsLink { node_idx: ni, inst_idx: inst_idx, body_idx: bidx, aabb_offset: aabb_off });
+                    }
+                }
+            }
+            let cnt = rt.insts.len - start;
+            if cnt > 0 {
+                rt.batches.push(render3d::MeshDrawBatch {
+                    mesh_id: gh, start: start, count: cnt,
+                    cast_shadow: batch_shadow, transparent: want_trans, cutout: want_cutout,
+                    vis_begin: batch_vbegin, vis_end: batch_vend, lod_max_tier: 3,
+                });
+            }
+        }
+    }
+
+    // 5. Compile Dynamic Lights (identifying strongest cast_shadow spotlight for 1024^2 Shadow Map!)
+    for i in world.lights.len {
+        let lt = world.lights[i];
+        let dir = if length(lt.dir) > 0.001 { normalize(lt.dir) } else { float3 { 0.0, -1.0, 0.0 } };
+        let cos_cone = cos(clamp(lt.cone_deg, 5.0, 88.0) * 0.0174532925);
+        if lt.kind == 2 && lt.cast_shadow && rt.spot_shadow_idx < 0 {
+            rt.spot_shadow_idx = rt.lights.len as i32;
+        }
+        rt.lights.push(render3d::GpuLight {
+            pos_rad:    float4 { lt.pos.x, lt.pos.y, lt.pos.z, lt.range },
+            color_kind: float4 { lt.color.x * lt.intensity, lt.color.y * lt.intensity, lt.color.z * lt.intensity, lt.kind },
+            dir_cone:   float4 { dir.x, dir.y, dir.z, cos_cone },
+        });
+    }
+
+    rt.compiled = true;
+    return true;
+}
+
+fn load_world_text(rt: Runtime&, world: world_ir::World&, mat_lib: materials::Library&,
+                   src: const u8[:], gfx3d: render3d::Renderer3D&,
+                   phys: physics3d::World3D&, dest: destruction::State&,
+                   tf: terrain::Field&, vfx: particles::Pool&, enable_physics: bool) -> bool {
+    if !world_ir::parse_world(src, world) { return false; }
+    let _ = world_ir::expand_scatters(world);
+    return rebuild_gpu_scene(rt, world, mat_lib, gfx3d, phys, dest, tf, vfx, enable_physics);
+}
+
+fn load_world_file(rt: Runtime&, world: world_ir::World&, mat_lib: materials::Library&,
+                   path: const u8[:], gfx3d: render3d::Renderer3D&,
+                   phys: physics3d::World3D&, dest: destruction::State&,
+                   tf: terrain::Field&, vfx: particles::Pool&, enable_physics: bool) -> bool {
+    var src: u8[>..] = [];
+    if !asset_io::load_bytes(path, src) { return false; }
+    return load_world_text(rt, world, mat_lib, src, gfx3d, phys, dest, tf, vfx, enable_physics);
+}
+
+fn step_physics(rt: Runtime&, phys: physics3d::World3D&, dest: destruction::State&, dt: f32) {
+    if !rt.compiled || rt.phys_links.len == 0 { return; }
+    physics3d::step(phys, dest, clamp(dt, 0.001, 0.033));
+    if phys.bodies.len > 0 {
+        phys.transforms.resize(phys.bodies.len, physics::transform_identity);
+        physics::transforms(phys.bodies, phys.transforms);
+    }
+    for lk in rt.phys_links {
+        if lk.inst_idx >= 0 && lk.inst_idx < rt.insts.len && lk.body_idx >= 0 && lk.body_idx < phys.transforms.len {
+            let tfb = phys.transforms[lk.body_idx];
+            let q_b = float4 { tfb.q.x, tfb.q.y, tfb.q.z, tfb.q.w };
+            rt.insts[lk.inst_idx].prev_pos = rt.insts[lk.inst_idx].position;
+            rt.insts[lk.inst_idx].prev_rot = rt.insts[lk.inst_idx].rotation;
+            rt.insts[lk.inst_idx].position = tfb.p - qrot_local(q_b, lk.aabb_offset);
+            rt.insts[lk.inst_idx].rotation = q_b;
+        }
+    }
+}
+
+// Evaluate declarative `.kxworld` animation channels smoothly for live play & sequence capture!
+fn update_animations(rt: Runtime&, world: const world_ir::World&, time_sec: f32) {
+    if !rt.compiled || world.anims.len == 0 { return; }
+    for an in world.anims {
+        if an.target_len <= 0 { continue; }
+        let ax_l = length(an.axis);
+        let ax = if ax_l > 0.001 { an.axis / float3 { ax_l, ax_l, ax_l } } else { float3 { 0.0, 1.0, 0.0 } };
+        for lk in rt.node_links {
+            if lk.node_idx < 0 || lk.node_idx >= world.nodes.len || lk.inst_idx < 0 || lk.inst_idx >= rt.insts.len { continue; }
+            let nd = world.nodes[lk.node_idx];
+            if !world_ir::eq_name32_pair(nd.id, nd.id_len, an.target, an.target_len) { continue; }
+            rt.insts[lk.inst_idx].prev_pos = rt.insts[lk.inst_idx].position;
+            rt.insts[lk.inst_idx].prev_rot = rt.insts[lk.inst_idx].rotation;
+            let ph = time_sec * an.speed + an.phase;
+            if an.kind == world_ir::ANIM_SPIN {
+                let ha = ph * an.amp * 0.5;
+                let s = sin(ha);
+                let q = float4 { ax.x * s, ax.y * s, ax.z * s, cos(ha) };
+                rt.insts[lk.inst_idx].rotation = world_ir::quat_mul(lk.base_rot, q);
+            } else if an.kind == world_ir::ANIM_BOB {
+                let off = sin(ph) * an.amp;
+                rt.insts[lk.inst_idx].position = lk.base_pos + ax * float3 { off, off, off };
+            } else if an.kind == world_ir::ANIM_SWAY || an.kind == world_ir::ANIM_WAVE {
+                let ha = sin(ph) * an.amp * 0.5;
+                let s = sin(ha);
+                let q = float4 { ax.x * s, ax.y * s, ax.z * s, cos(ha) };
+                rt.insts[lk.inst_idx].rotation = world_ir::quat_mul(lk.base_rot, q);
+            } else if an.kind == world_ir::ANIM_ORBIT {
+                let ox = cos(ph) * an.amp;
+                let oz = sin(ph) * an.amp;
+                rt.insts[lk.inst_idx].position = lk.base_pos + float3 { ox, 0.0, oz };
+            }
+        }
+    }
+}
+
+fn render_camera(rt: const Runtime&, world: const world_ir::World&, gfx3d: render3d::Renderer3D&,
+                 tf: terrain::Field&, vfx: const particles::Pool&,
+                 cam_idx: i64, time_sec: f32, dt: f32, debug_mode: i32,
+                 override_eye: float3 = float3 { 0.0, 0.0, 0.0 },
+                 override_target: float3 = float3 { 0.0, 0.0, 0.0 },
+                 use_override: bool = false, taa_enabled: bool = true) {
+    if !rt.compiled || world.cameras.len == 0 { return; }
+    let ci = clamp(cam_idx, 0, world.cameras.len - 1);
+    let cam = world.cameras[ci];
+    let eye = if use_override { override_eye } else { cam.pos };
+    let tgt = if use_override { override_target } else { cam.target };
+    let env = world.env;
+
+    let cfg = render3d::RenderSettings {
+        fov_deg:         cam.fov_deg,
+        sun_elevation:   env.sun_elevation,
+        sun_azimuth:     env.sun_azimuth,
+        sun_intensity:   env.sun_intensity,
+        cloud_coverage:  env.cloud_coverage,
+        fog_density:     env.fog_density,
+        fog_height:      env.fog_height,
+        volumetric_str:  env.volumetric_str,
+        wetness:         env.wetness,
+        wind:            env.wind,
+        exposure_ev:     env.exposure_ev,
+        tonemapper:      env.tonemapper,
+        gi_strength:     env.gi_strength,
+        ssr_strength:    env.ssr_strength,
+        bloom_strength:  env.bloom_strength,
+        ambient_tint:    env.ambient_tint,
+        focal_dist:      cam.focal_dist,
+        f_stop:          cam.f_stop,
+        dof_enabled:     cam.dof_enabled,
+        weather:         env.preset,
+        lightning:       0.0,
+        debug_mode:      debug_mode,
+        taa_enabled:     taa_enabled,
+        quality_tier:    3,
+        draw_terrain:    env.use_terrain,
+        draw_mountains:  env.preset != world_ir::ENV_STUDIO,
+        spot_shadow_idx: rt.spot_shadow_idx,
+        use_scene_probe: env.use_scene_probe,
+        probe_pos:       env.probe_pos,
+        probe_exclude_r: env.probe_exclude_r,
+    };
+
+    let empty_b: render3d::BoxInstance[>..] = [];
+    render3d::render_frame(gfx3d, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b,
+                           rt.insts[..], rt.batches[..], tf, vfx, eye, tgt,
+                           time_sec, dt, rt.lights[..], cfg);
+}
+
+// Format finite f32 rounded to 2 decimal places into valid JSON (never NaN/Inf).
+fn append_f2(js: u8[>..]&, val: f32) {
+    let v = if val == val { clamp(val, -99999.0, 99999.0) } else { 0.0 };
+    let sc = round(v * 100.0) as i64;
+    if sc < 0 { js.push('-'); }
+    let a = if sc < 0 { -sc } else { sc };
+    let whole = a / 100;
+    let frac = a % 100;
+    format(js, whole, ".");
+    if frac < 10 { js.push('0'); }
+    format(js, frac);
+}
+
+// Project all named nodes through camera view_proj + sample screen exposure for closed-loop LLM spatial inspection!
+fn inspect_camera_json(rt: const Runtime&, world: const world_ir::World&, gfx3d: const render3d::Renderer3D&,
+                       cam_idx: i64, sample_pixels: bool, out_js: u8[>..]&) {
+    out_js.clear();
+    let ci = if world.cameras.len > 0 { clamp(cam_idx, 0, world.cameras.len - 1) } else { 0 };
+    var eye = float3 { 0.0, 2.0, 8.0 };
+    var tgt = float3 { 0.0, 1.0, 0.0 };
+    var fov_deg: f32 = 45.0;
+    if world.cameras.len > 0 {
+        eye = world.cameras[ci].pos;
+        tgt = world.cameras[ci].target;
+        fov_deg = world.cameras[ci].fov_deg;
+    }
+    let sz = gfx::screen_size();
+    let aspect = max(1, sz.x) as f32 / max(1, sz.y);
+    let view = gfx::look_at(eye, tgt, float3 { 0.0, 1.0, 0.0 });
+    let proj = gfx::perspective(fov_deg * 0.0174532925, aspect, 0.15, 220.0);
+    let vp = gfx::mul(proj, view);
+    let cam_fwd = normalize(tgt - eye);
+
+    // Optional real GPU framebuffer luminance/exposure telemetry
+    var mean_luma: f32 = 0.0;
+    var black_frac: f32 = 0.0;
+    var clip_frac: f32 = 0.0;
+    if sample_pixels {
+        let px = gfx::read_pixels(gfx::screen());
+        let total_px = px.len / 4;
+        if total_px > 0 {
+            let step = max(1, total_px / 4096);
+            var cnt: i64 = 0;
+            var blk: i64 = 0;
+            var clp: i64 = 0;
+            var lsum: f32 = 0.0;
+            var p: i64 = 0;
+            while p < total_px {
+                let r = px[p * 4 + 0] as f32 / 255.0;
+                let g = px[p * 4 + 1] as f32 / 255.0;
+                let b = px[p * 4 + 2] as f32 / 255.0;
+                let lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+                lsum += lum;
+                if lum < 0.015 { blk += 1; }
+                if r > 0.985 && g > 0.985 && b > 0.985 { clp += 1; }
+                cnt += 1;
+                p += step;
+            }
+            if cnt > 0 {
+                mean_luma = lsum / cnt;
+                black_frac = blk as f32 / cnt;
+                clip_frac = clp as f32 / cnt;
+            }
+        }
+    }
+
+    var occluders: i64 = 0;
+    var vis_js: u8[>..] = [];
+    var vis_cnt: i64 = 0;
+
+    for i in world.nodes.len {
+        let nd = world.nodes[i];
+        if nd.id_len <= 0 { continue; }
+        let mi = find_mesh_spec(world, nd.mesh, nd.mesh_len);
+        if mi < 0 || mi >= 192 { continue; }
+        let wpos, wrot, wscl = world_ir::node_world_transform(world, i);
+        let mn = rt.mesh_aabb_min[mi];
+        let mx = rt.mesh_aabb_max[mi];
+
+        var x0: f32 = 10.0; var y0: f32 = 10.0;
+        var x1: f32 = -10.0; var y1: f32 = -10.0;
+        var min_d: f32 = 9999.0;
+        var front_cnt: i64 = 0;
+        for c in 8 {
+            let lx = if (c & 1) == 0 { mn.x } else { mx.x };
+            let ly = if (c & 2) == 0 { mn.y } else { mx.y };
+            let lz = if (c & 4) == 0 { mn.z } else { mx.z };
+            let wp = wpos + world_ir::quat_rotate(wrot, float3 { lx * wscl.x, ly * wscl.y, lz * wscl.z });
+            let d = dot(wp - eye, cam_fwd);
+            if d < min_d { min_d = d; }
+            let clip = vp.c0 * float4 { wp.x, wp.x, wp.x, wp.x }
+                     + vp.c1 * float4 { wp.y, wp.y, wp.y, wp.y }
+                     + vp.c2 * float4 { wp.z, wp.z, wp.z, wp.z }
+                     + vp.c3;
+            if clip.w > 0.05 {
+                front_cnt += 1;
+                let u = (clip.x / clip.w) * 0.5 + 0.5;
+                let v = 0.5 - (clip.y / clip.w) * 0.5;
+                if u < x0 { x0 = u; }
+                if u > x1 { x1 = u; }
+                if v < y0 { y0 = v; }
+                if v > y1 { y1 = v; }
+            }
+        }
+        if front_cnt == 0 { continue; }
+        let cx0 = clamp(x0, 0.0, 1.0);
+        let cy0 = clamp(y0, 0.0, 1.0);
+        let cx1 = clamp(x1, 0.0, 1.0);
+        let cy1 = clamp(y1, 0.0, 1.0);
+        let area = max(0.0, cx1 - cx0) * max(0.0, cy1 - cy0);
+        if area < 0.0002 { continue; }
+        let is_occ = min_d > 0.02 && min_d < 1.8 && area > 0.20;
+        if is_occ { occluders += 1; }
+        if vis_cnt < 64 {
+            if vis_cnt > 0 { vis_js.push(','); }
+            format(vis_js, "{\"id\":\"", nd.id[..nd.id_len], "\",\"dist\":");
+            append_f2(vis_js, max(0.0, min_d));
+            vis_js.append(",\"bbox\":[");
+            append_f2(vis_js, cx0); vis_js.push(',');
+            append_f2(vis_js, cy0); vis_js.push(',');
+            append_f2(vis_js, cx1); vis_js.push(',');
+            append_f2(vis_js, cy1);
+            vis_js.append("],\"area\":");
+            append_f2(vis_js, area);
+            if is_occ { vis_js.append(",\"occluder\":true}"); } else { vis_js.append(",\"occluder\":false}"); }
+            vis_cnt += 1;
+        }
+    }
+
+    format(out_js, "{\"ok\":true,\"op\":\"inspect\",\"camera\":", ci,
+           ",\"total_nodes\":", rt.total_nodes,
+           ",\"total_triangles\":", rt.total_tris,
+           ",\"draw_batches\":", rt.batches.len,
+           ",\"drawn_instances\":", gfx3d.last_drawn,
+           ",\"culled_instances\":", gfx3d.last_culled,
+           ",\"shadow_culled_instances\":", gfx3d.last_shadow_culled,
+           ",\"active_lights\":", rt.lights.len,
+           ",\"gpu_handles\":", render3d::live_handles(gfx3d),
+           ",\"floating_nodes\":", rt.floating_nodes,
+           ",\"occluders\":", occluders,
+           ",\"mean_luma\":");
+    append_f2(out_js, mean_luma);
+    out_js.append(",\"black_frac\":");
+    append_f2(out_js, black_frac);
+    out_js.append(",\"clip_frac\":");
+    append_f2(out_js, clip_frac);
+    out_js.append(",\"visible_nodes\":[");
+    out_js.append(vis_js);
+    out_js.append("]}");
+}
+
+// Complete machine-readable catalog of built-in mesh kits, PBR materials, presets & AOVs for any LLM!
+fn catalog_json(out_js: u8[>..]&) {
+    out_js.clear();
+    out_js.append("{\"ok\":true,\"op\":\"catalog\",\"engine\":\"kx-voyager\",\"version\":\"7.0.0\",");
+    out_js.append("\"godot_subsystems\":[\"scene_tree_lifecycle\",\"node_path_unique\",\"groups_call_group\",\"signals\",\"process_mode\",\"area3d_layers\",\"packed_scene\",\"undo_redo\",\"tween\",\"anim_blend_space_1d_2d\",\"input_map\",\"character_body3d_platforms\",\"nav3d_multilayer_links_obstacles_rvo\",\"audio_bus_reverb_zones\",\"csm_cascade_culling\",\"multi_lod_visibility_range\"],");
+    out_js.append("\"meshes\":[\"bevel_box\",\"sphere\",\"cylinder\",\"capsule\",\"torus\",\"arch\",\"roof\",\"tree_trunk\",\"foliage\",\"rock\",\"rally_car\",\"road\",\"plane\",\"gltf\",\"obj\",\"pine_cards\",\"oak_cards\",\"fern_clump\",\"tire_tread\",\"spoke_rim\",\"cornice_house\",\"win_unit\",\"tile_roof\",\"detailed_arch\",\"classical_fountain\",\"water_arcs\",\"cafe_set\",\"planter\",\"guardrail\",\"car_interior\",\"rally_sign\",\"grass_tuft\",\"fallen_log\",\"critter\",\"balcony\",\"shopfront\",\"street_lamp\",\"bench\",\"flower_box\",\"produce_crate\",\"parasol\",\"lathe\",\"sign_board\",\"curved_glass\",\"side_glass\"],");
+    out_js.append("\"texture_presets\":[\"eu_plate\",\"rally_door\",\"rally_banner\",\"rally_chevron\",\"cafe_sign\",\"shop_sign\",\"street_plaque\",\"container_stencil\",\"custom\"],");
+    out_js.append("\"animations\":[\"spin\",\"bob\",\"sway\",\"orbit\",\"wave\"],");
+    out_js.append("\"materials\":[\"concrete\",\"brick\",\"steel\",\"wood\",\"barrel\",\"armor\",\"tire\",\"glass\",\"fabric\",\"foliage\",\"walnut\",\"corrugated\",\"rock\",\"terrain\",\"asphalt_wet\",\"car_paint\",\"stucco\",\"roof_tile\",\"cobblestone\",\"bark\",\"forest_floor\",\"water\",\"painted_wood\",\"limestone\",\"marble\",\"fur\",\"warm_window\",\"chrome\",\"optic\",\"pine_cards\",\"oak_cards\",\"fern_cards\",\"clean_pbr\"],");
+    out_js.append("\"presets\":[\"golden\",\"storm\",\"dusk\",\"wet_forest\",\"sunny_town\",\"studio\"],");
+    out_js.append("\"tonemappers\":[\"agx\",\"pbr_neutral\",\"aces\"],");
+    out_js.append("\"aovs\":[\"beauty\",\"albedo\",\"normal\",\"shadow\",\"wireframe\",\"gtao\",\"ssgi\",\"rough_metal\",\"ssr\",\"volumetric\",\"depth\"]}");
+}
+
+// Compute exact world AABB of node `ni` in `world`.
+fn node_world_aabb(rt: const Runtime&, world: const world_ir::World&, ni: i64) -> float3, float3, bool {
+    let nd = world.nodes[ni];
+    let mi = find_mesh_spec(world, nd.mesh, nd.mesh_len);
+    if mi < 0 || mi >= 192 { return float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, false; }
+    let wpos, wrot, wscl = world_ir::node_world_transform(world, ni);
+    let lmn = rt.mesh_aabb_min[mi];
+    let lmx = rt.mesh_aabb_max[mi];
+    var mn = float3 { 99999.0, 99999.0, 99999.0 };
+    var mx = float3 { -99999.0, -99999.0, -99999.0 };
+    for c in 8 {
+        let lx = if (c & 1) == 0 { lmn.x } else { lmx.x };
+        let ly = if (c & 2) == 0 { lmn.y } else { lmx.y };
+        let lz = if (c & 4) == 0 { lmn.z } else { lmx.z };
+        let wp = wpos + world_ir::quat_rotate(wrot, float3 { lx * wscl.x, ly * wscl.y, lz * wscl.z });
+        mn = float3 { min(mn.x, wp.x), min(mn.y, wp.y), min(mn.z, wp.z) };
+        mx = float3 { max(mx.x, wp.x), max(mx.y, wp.y), max(mx.z, wp.z) };
+    }
+    return mn, mx, true;
+}
+
+// Ground-truth world-space raycast against all named nodes (for LLM spatial placement & clearance verification!).
+fn raycast_world_json(rt: const Runtime&, world: const world_ir::World&,
+                      origin: float3, dir_raw: float3, max_dist: f32, out_js: u8[>..]&) {
+    out_js.clear();
+    let dl = length(dir_raw);
+    let dir = if dl > 0.0001 { dir_raw / float3 { dl, dl, dl } } else { float3 { 0.0, -1.0, 0.0 } };
+    var best_t = max(0.1, max_dist);
+    var best_ni: i64 = -1;
+    for ni in world.nodes.len {
+        if world.nodes[ni].id_len <= 0 { continue; }
+        let mn, mx, ok = node_world_aabb(rt, world, ni);
+        if !ok { continue; }
+        var tmin: f32 = 0.001;
+        var tmax: f32 = best_t;
+        // Slab X/Y/Z intersection
+        let oxs: f32[3] = [origin.x, origin.y, origin.z];
+        let dxs: f32[3] = [dir.x, dir.y, dir.z];
+        let mns: f32[3] = [mn.x, mn.y, mn.z];
+        let mxs: f32[3] = [mx.x, mx.y, mx.z];
+        var hit = true;
+        for ax in 3 {
+            if abs(dxs[ax]) < 1e-6 {
+                if oxs[ax] < mns[ax] || oxs[ax] > mxs[ax] { hit = false; break; }
+            } else {
+                let inv = 1.0 / dxs[ax];
+                var t0 = (mns[ax] - oxs[ax]) * inv;
+                var t1 = (mxs[ax] - oxs[ax]) * inv;
+                if t0 > t1 { let tmp = t0; t0 = t1; t1 = tmp; }
+                tmin = max(tmin, t0);
+                tmax = min(tmax, t1);
+                if tmax < tmin { hit = false; break; }
+            }
+        }
+        if hit && tmin < best_t {
+            best_t = tmin;
+            best_ni = ni;
+        }
+    }
+    if best_ni >= 0 {
+        let hp = origin + dir * float3 { best_t, best_t, best_t };
+        let nd = world.nodes[best_ni];
+        format(out_js, "{\"ok\":true,\"op\":\"raycast\",\"hit\":true,\"id\":\"", nd.id[..nd.id_len], "\",\"dist\":");
+        append_f2(out_js, best_t);
+        out_js.append(",\"point\":[");
+        append_f2(out_js, hp.x); out_js.push(','); append_f2(out_js, hp.y); out_js.push(','); append_f2(out_js, hp.z);
+        out_js.append("]}");
+    } else {
+        out_js.append("{\"ok\":true,\"op\":\"raycast\",\"hit\":false}");
+    }
+}
+
+// Detect unwanted AABB overlaps between unrelated named root nodes (gives LLMs automatic anti-clipping QA!).
+fn check_overlaps_json(rt: const Runtime&, world: const world_ir::World&, out_js: u8[>..]&) {
+    out_js.clear();
+    var root_ids: i64[>..] = [];
+    var r_min: float3[>..] = [];
+    var r_max: float3[>..] = [];
+    for ni in world.nodes.len {
+        let nd = world.nodes[ni];
+        if nd.id_len <= 0 || nd.parent_len > 0 { continue; }
+        let mi = find_mesh_spec(world, nd.mesh, nd.mesh_len);
+        if mi < 0 { continue; }
+        let mk = world.meshes[mi].kind;
+        if mk == world_ir::MESH_PLANE || mk == world_ir::MESH_ROAD { continue; }
+        let mn, mx, ok = node_world_aabb(rt, world, ni);
+        if ok {
+            root_ids.push(ni); r_min.push(mn); r_max.push(mx);
+        }
+    }
+    var pairs: u8[>..] = [];
+    var ov_cnt: i64 = 0;
+    let margin: f32 = 0.04;
+    for i in root_ids.len {
+        for j in (i + 1)..root_ids.len {
+            let ox = min(r_max[i].x, r_max[j].x) - max(r_min[i].x, r_min[j].x);
+            let oy = min(r_max[i].y, r_max[j].y) - max(r_min[i].y, r_min[j].y);
+            let oz = min(r_max[i].z, r_max[j].z) - max(r_min[i].z, r_min[j].z);
+            if ox > margin && oy > margin && oz > margin {
+                if ov_cnt < 32 {
+                    if ov_cnt > 0 { pairs.push(','); }
+                    let a = world.nodes[root_ids[i]];
+                    let b = world.nodes[root_ids[j]];
+                    format(pairs, "{\"a\":\"", a.id[..a.id_len], "\",\"b\":\"", b.id[..b.id_len], "\",\"depth\":");
+                    append_f2(pairs, min(ox, min(oy, oz)));
+                    pairs.push('}');
+                }
+                ov_cnt += 1;
+            }
+        }
+    }
+    format(out_js, "{\"ok\":true,\"op\":\"check_overlaps\",\"checked_roots\":", root_ids.len,
+           ",\"overlaps\":", ov_cnt, ",\"pairs\":[", pairs, "]}");
+}
+
+// Report live post-physics world positions & rotations of all dynamic rigid bodies!
+fn physics_state_json(rt: const Runtime&, world: const world_ir::World&, out_js: u8[>..]&) {
+    out_js.clear();
+    format(out_js, "{\"ok\":true,\"op\":\"physics_state\",\"bodies\":[");
+    for i in rt.phys_links.len {
+        let lk = rt.phys_links[i];
+        if i > 0 { out_js.push(','); }
+        out_js.append("{\"id\":\"");
+        if lk.node_idx >= 0 && lk.node_idx < world.nodes.len && world.nodes[lk.node_idx].id_len > 0 {
+            out_js.append(world.nodes[lk.node_idx].id[..world.nodes[lk.node_idx].id_len]);
+        } else {
+            format(out_js, "body_", i);
+        }
+        let p = if lk.inst_idx >= 0 && lk.inst_idx < rt.insts.len { rt.insts[lk.inst_idx].position } else { float3 { 0.0, 0.0, 0.0 } };
+        let q = if lk.inst_idx >= 0 && lk.inst_idx < rt.insts.len { rt.insts[lk.inst_idx].rotation } else { float4 { 0.0, 0.0, 0.0, 1.0 } };
+        out_js.append("\",\"pos\":[");
+        append_f2(out_js, p.x); out_js.push(','); append_f2(out_js, p.y); out_js.push(','); append_f2(out_js, p.z);
+        out_js.append("],\"rot\":[");
+        append_f2(out_js, q.x); out_js.push(','); append_f2(out_js, q.y); out_js.push(',');
+        append_f2(out_js, q.z); out_js.push(','); append_f2(out_js, q.w);
+        out_js.append("]}");
+    }
+    format(out_js, "],\"count\":", rt.phys_links.len, "}");
+}
+
+// Snap a named root node (or all grounded root nodes if target_id is empty) flush onto surface height!
+fn snap_to_ground(rt: const Runtime&, world: world_ir::World&, target_id: const u8[:]) -> i64 {
+    var snapped: i64 = 0;
+    for i in world.nodes.len {
+        let nd = world.nodes[i];
+        if nd.parent_len > 0 { continue; }
+        if target_id.len > 0 {
+            if nd.id_len == 0 || !world_ir::eq_name32(nd.id, nd.id_len, target_id) { continue; }
+        } else {
+            if nd.id_len == 0 { continue; }
+        }
+        let mi = find_mesh_spec(world, nd.mesh, nd.mesh_len);
+        if mi < 0 || mi >= 192 { continue; }
+        let mk = world.meshes[mi].kind;
+        if target_id.len == 0 && (mk == world_ir::MESH_PLANE || mk == world_ir::MESH_ROAD || mk == world_ir::MESH_ROOF || mk == world_ir::MESH_TILE_ROOF || mk == world_ir::MESH_FOLIAGE || mk == world_ir::MESH_PINE_CARDS || mk == world_ir::MESH_OAK_CARDS) {
+            continue;
+        }
+        let gy = world_ir::query_ground_y(world, nd.pos.x, nd.pos.z);
+        let new_y = gy - rt.mesh_aabb_min[mi].y * nd.scale.y;
+        world.nodes[i].pos.y = new_y;
+        snapped += 1;
+    }
+    return snapped;
+}
+
+// Automatically position camera `cam_idx` with cinema framing around `target_id` (and all its parented children)!
+fn frame_camera_on_node(rt: const Runtime&, world: world_ir::World&, cam_idx: i64,
+                        target_id: const u8[:], az_deg: f32, el_deg: f32, margin: f32) -> bool {
+    if world.cameras.len == 0 || target_id.len == 0 { return false; }
+    var mn = float3 { 99999.0, 99999.0, 99999.0 };
+    var mx = float3 { -99999.0, -99999.0, -99999.0 };
+    var found: i64 = 0;
+    for i in world.nodes.len {
+        let nd = world.nodes[i];
+        let is_self = nd.id_len > 0 && world_ir::eq_name32(nd.id, nd.id_len, target_id);
+        let is_child = nd.parent_len > 0 && world_ir::eq_name32(nd.parent, nd.parent_len, target_id);
+        if !is_self && !is_child { continue; }
+        let mi = find_mesh_spec(world, nd.mesh, nd.mesh_len);
+        if mi < 0 || mi >= 192 { continue; }
+        let wpos, wrot, wscl = world_ir::node_world_transform(world, i);
+        let lmn = rt.mesh_aabb_min[mi];
+        let lmx = rt.mesh_aabb_max[mi];
+        for c in 8 {
+            let lx = if (c & 1) == 0 { lmn.x } else { lmx.x };
+            let ly = if (c & 2) == 0 { lmn.y } else { lmx.y };
+            let lz = if (c & 4) == 0 { lmn.z } else { lmx.z };
+            let wp = wpos + world_ir::quat_rotate(wrot, float3 { lx * wscl.x, ly * wscl.y, lz * wscl.z });
+            mn = float3 { min(mn.x, wp.x), min(mn.y, wp.y), min(mn.z, wp.z) };
+            mx = float3 { max(mx.x, wp.x), max(mx.y, wp.y), max(mx.z, wp.z) };
+        }
+        found += 1;
+    }
+    if found == 0 { return false; }
+    let ci = clamp(cam_idx, 0, world.cameras.len - 1);
+    let center = (mn + mx) * float3 { 0.5, 0.5, 0.5 };
+    let rad = max(0.5, length(mx - mn) * 0.5);
+    let fov_rad = clamp(world.cameras[ci].fov_deg, 20.0, 90.0) * 0.0174532925;
+    let dist = (rad * max(1.1, margin)) / max(sin(fov_rad * 0.5), 0.18);
+    let az = az_deg * 0.0174532925;
+    let el = clamp(el_deg, -20.0, 75.0) * 0.0174532925;
+    let eye = float3 {
+        center.x + cos(el) * sin(az) * dist,
+        max(0.45, center.y + sin(el) * dist),
+        center.z + cos(el) * cos(az) * dist,
+    };
+    world.cameras[ci].pos = eye;
+    world.cameras[ci].target = center;
+    world.cameras[ci].focal_dist = dist;
+    return true;
+}
+
+// Write a structured JSON inspection report for closed-loop multimodal LLM self-evaluation!
+fn write_report(rt: const Runtime&, world: const world_ir::World&, gfx3d: const render3d::Renderer3D&,
+                out_path: const u8[:], render_count: i64) -> bool {
+    var js: u8[>..] = [];
+    js.append("{\n");
+    format(js, "  \"title\": \"", world.title[..world.title_len], "\",\n");
+    format(js, "  \"valid\": true,\n");
+    format(js, "  \"total_nodes\": ", rt.total_nodes, ",\n");
+    format(js, "  \"total_triangles\": ", rt.total_tris, ",\n");
+    format(js, "  \"draw_calls\": ", gfx3d.last_draw_calls, ",\n");
+    format(js, "  \"drawn_instances\": ", gfx3d.last_drawn, ",\n");
+    format(js, "  \"culled_instances\": ", gfx3d.last_culled, ",\n");
+    format(js, "  \"shadow_culled_instances\": ", gfx3d.last_shadow_culled, ",\n");
+    format(js, "  \"draw_batches\": ", rt.batches.len, ",\n");
+    format(js, "  \"active_lights\": ", rt.lights.len, ",\n");
+    format(js, "  \"spot_shadow_idx\": ", rt.spot_shadow_idx, ",\n");
+    format(js, "  \"cameras\": ", world.cameras.len, ",\n");
+    format(js, "  \"rendered_images\": ", render_count, ",\n");
+    format(js, "  \"elevated_non_physics_nodes\": ", rt.floating_nodes, ",\n");
+    format(js, "  \"gpu_handles\": ", render3d::live_handles(gfx3d), "\n");
+    js.append("}\n");
+    return asset_io::save_text(out_path, js);
+}
+
+// --- Godot-Aligned Runtime Subsystems: SceneTree Sync, Tweens, NavMesh Baking & RVO2 Crowd Stepping ---
+
+fn sync_scene_tree(rt: const Runtime&, world: const world_ir::World&, tree: scene_tree::Tree&) {
+    scene_tree::reset(tree);
+    var node_ids: scene_tree::NodeId[>..] = [];
+    node_ids.resize(world.nodes.len, scene_tree::INVALID_NODE);
+    // Pass 1: create named nodes under /root first
+    for i in world.nodes.len {
+        let nd = world.nodes[i];
+        if nd.id_len <= 0 { continue; }
+        let ltf = scene_tree::Transform3D {
+            pos: nd.pos,
+            rot: world_ir::euler_deg_to_quat(nd.rot_deg),
+            scale: nd.scale,
+        };
+        let nid = scene_tree::add_node(tree, tree.root_id, nd.id[..nd.id_len], ltf, i as i32, nd.process_mode);
+        node_ids[i] = nid;
+        // Support comma-separated group tags on nodes (`"actors,selectable"`)
+        if nd.group_len > 0 {
+            let gs = nd.group[..nd.group_len];
+            var p: i64 = 0;
+            while p < gs.len {
+                var e = p;
+                while e < gs.len && gs[e] != ',' { e += 1; }
+                if e > p { let _ = scene_tree::add_to_group(tree, nid, gs[p..e]); }
+                p = e + 1;
+            }
+        }
+        if nd.area_radius > 0.01 {
+            let _ = scene_tree::add_area(tree, nid, nd.area_radius);
+        }
+    }
+    // Pass 2: wire parent->child hierarchy cleanly
+    for i in world.nodes.len {
+        let nd = world.nodes[i];
+        if nd.id_len <= 0 || nd.parent_len <= 0 || !scene_tree::is_valid(tree, node_ids[i]) { continue; }
+        let pid = scene_tree::find_by_name(tree, nd.parent[..nd.parent_len]);
+        if scene_tree::is_valid(tree, pid) {
+            let _ = scene_tree::reparent(tree, node_ids[i], pid);
+        }
+    }
+    scene_tree::propagate_transforms(tree);
+    let _keep = rt.total_nodes;
+}
+
+fn seed_tweens(world: const world_ir::World&, runner: tween::Runner&) {
+    tween::clear(runner);
+    for ts in world.tweens {
+        if ts.target_len <= 0 { continue; }
+        var from_v = float3 { 0.0, 0.0, 0.0 };
+        for nd in world.nodes {
+            if nd.id_len > 0 && world_ir::eq_name32_pair(nd.id, nd.id_len, ts.target, ts.target_len) {
+                if ts.prop == tween::PROP_ROT { from_v = nd.rot_deg; }
+                else if ts.prop == tween::PROP_SCALE { from_v = nd.scale; }
+                else { from_v = nd.pos; }
+                break;
+            }
+        }
+        let _ = tween::add_tweener(runner, ts.target[..ts.target_len], ts.prop, from_v, ts.to_val,
+                                   ts.duration, ts.trans, ts.ease, ts.delay, ts.parallel, ts.loops, ts.ping_pong, true);
+    }
+}
+
+fn apply_tweens(rt: Runtime&, world: const world_ir::World&, tree: const scene_tree::Tree&,
+                runner: tween::Runner&, dt: f32) -> i64 {
+    if !rt.compiled || runner.items.len == 0 || tree.paused { return 0; }
+    let fin = tween::step(runner, dt);
+    for tw in runner.items {
+        if !tw.active || tw.target_len <= 0 { continue; }
+        let nid = scene_tree::find_by_name(tree, tw.target_id[..tw.target_len]);
+        if scene_tree::is_valid(tree, nid) && !scene_tree::can_process(tree, nid) { continue; }
+        for lk in rt.node_links {
+            if lk.node_idx < 0 || lk.node_idx >= world.nodes.len || lk.inst_idx < 0 || lk.inst_idx >= rt.insts.len { continue; }
+            let nd = world.nodes[lk.node_idx];
+            if !world_ir::eq_name32_pair(nd.id, nd.id_len, tw.target_id, tw.target_len) { continue; }
+            rt.insts[lk.inst_idx].prev_pos = rt.insts[lk.inst_idx].position;
+            rt.insts[lk.inst_idx].prev_rot = rt.insts[lk.inst_idx].rotation;
+            if tw.prop == tween::PROP_POS {
+                rt.insts[lk.inst_idx].position = tw.current_v;
+            } else if tw.prop == tween::PROP_ROT {
+                rt.insts[lk.inst_idx].rotation = world_ir::euler_deg_to_quat(tw.current_v);
+            } else if tw.prop == tween::PROP_SCALE {
+                rt.insts[lk.inst_idx].scale = tw.current_v;
+            }
+        }
+    }
+    return fin;
+}
+
+fn bake_navmesh(rt: const Runtime&, world: const world_ir::World&, map: nav3d::NavMap&,
+                cell_size: f32 = 0.40, agent_radius: f32 = 0.35, half_extent: f32 = 22.0) -> i64 {
+    nav3d::init_map(map, -half_extent, -half_extent, half_extent, half_extent, cell_size);
+    // Sample ground elevation across every nav cell
+    for cz in map.grid_h {
+        for cx in map.grid_w {
+            let wp = nav3d::cell_to_world(map, cx, cz);
+            map.heights[nav3d::cell_idx(map, cx, cz)] = world_ir::query_ground_y(world, wp.x, wp.z);
+        }
+    }
+    var omins: float3[>..] = [];
+    var omaxs: float3[>..] = [];
+    var ccents: float3[>..] = [];
+    var crads: f32[>..] = [];
+    for ni in world.nodes.len {
+        let nd = world.nodes[ni];
+        if nd.parent_len > 0 || nd.physics == world_ir::PHYS_DYNAMIC { continue; }
+        let mi = find_mesh_spec(world, nd.mesh, nd.mesh_len);
+        if mi < 0 { continue; }
+        let mk = world.meshes[mi].kind;
+        if mk == world_ir::MESH_PLANE || mk == world_ir::MESH_ROAD || mk == world_ir::MESH_CRITTER ||
+           mk == world_ir::MESH_PINE_CARDS || mk == world_ir::MESH_OAK_CARDS || mk == world_ir::MESH_FOLIAGE ||
+           mk == world_ir::MESH_FERN_CLUMP || mk == world_ir::MESH_GRASS_TUFT || mk == world_ir::MESH_WATER_ARCS ||
+           mk == world_ir::MESH_PARASOL {
+            continue;
+        }
+        let mn, mx, ok = node_world_aabb(rt, world, ni);
+        if !ok || mn.y > 2.4 || mx.y < 0.12 { continue; }
+        if mk == world_ir::MESH_CLASSICAL_FOUNTAIN || mk == world_ir::MESH_PLANTER ||
+           mk == world_ir::MESH_CYLINDER || mk == world_ir::MESH_SPHERE ||
+           mk == world_ir::MESH_TREE_TRUNK || mk == world_ir::MESH_STREET_LAMP ||
+           mk == world_ir::MESH_CAFE_SET {
+            let ctr = (mn + mx) * float3 { 0.5, 0.5, 0.5 };
+            let rad = if mk == world_ir::MESH_STREET_LAMP { 0.24 }
+                      else if mk == world_ir::MESH_CAFE_SET { 0.72 }
+                      else { max(mx.x - mn.x, mx.z - mn.z) * 0.5 };
+            ccents.push(ctr);
+            crads.push(rad);
+        } else {
+            omins.push(mn);
+            omaxs.push(mx);
+        }
+    }
+    nav3d::bake_obstacles(map, omins[..], omaxs[..], agent_radius);
+    nav3d::bake_circles(map, ccents[..], crads[..], agent_radius);
+    // Sync dynamic physics bodies as live NavObstacle3Ds cleanly without disturbing static bake!
+    sync_dynamic_nav_obstacles(rt, world, map, agent_radius);
+    return map.walk_cnt;
+}
+
+fn sync_dynamic_nav_obstacles(rt: const Runtime&, world: const world_ir::World&,
+                              map: nav3d::NavMap&, agent_radius: f32 = 0.35) {
+    if !map.baked { return; }
+    map.obstacles.clear();
+    for lk in rt.phys_links {
+        if lk.inst_idx < 0 || lk.inst_idx >= rt.insts.len { continue; }
+        let p = rt.insts[lk.inst_idx].position;
+        let sc = rt.insts[lk.inst_idx].scale;
+        let rad = max(0.35, max(sc.x, sc.z) * 0.45) + agent_radius * 0.5;
+        let li = nav3d::world_to_layer(map, p);
+        let _ = nav3d::add_obstacle(map, p, rad, li);
+    }
+    let _keep = world.nodes.len;
+}
+
+fn apply_nav_agents(rt: Runtime&, world: const world_ir::World&, pool: nav3d::AgentPool&,
+                    map: const nav3d::NavMap&, dt: f32) -> i64 {
+    let moved = nav3d::step_agents(pool, map, dt);
+    if !rt.compiled { return moved; }
+    for ag in pool.items {
+        if !ag.active || ag.target_len <= 0 { continue; }
+        for lk in rt.node_links {
+            if lk.node_idx < 0 || lk.node_idx >= world.nodes.len || lk.inst_idx < 0 || lk.inst_idx >= rt.insts.len { continue; }
+            let nd = world.nodes[lk.node_idx];
+            if !world_ir::eq_name32_pair(nd.id, nd.id_len, ag.target_id, ag.target_len) { continue; }
+            rt.insts[lk.inst_idx].prev_pos = rt.insts[lk.inst_idx].position;
+            rt.insts[lk.inst_idx].prev_rot = rt.insts[lk.inst_idx].rotation;
+            rt.insts[lk.inst_idx].position = ag.pos;
+            let spd = length(float3 { ag.vel.x, 0.0, ag.vel.z });
+            if spd > 0.12 {
+                let yaw_deg = atan2(ag.vel.x, ag.vel.z) * 57.2957795;
+                rt.insts[lk.inst_idx].rotation = world_ir::euler_deg_to_quat(float3 { 0.0, yaw_deg, 0.0 });
+            }
+        }
+    }
+    return moved;
+}
+
+fn scene_tree_json(tree: const scene_tree::Tree&, out_js: u8[>..]&) {
+    out_js.clear();
+    format(out_js, "{\"ok\":true,\"op\":\"scene_tree\",\"paused\":", if tree.paused { "true" } else { "false" },
+           ",\"live_nodes\":", tree.live_count, ",\"areas\":", tree.areas.len, ",\"nodes\":[");
+    var first = true;
+    for i in tree.nodes.len {
+        let nd = tree.nodes[i];
+        if !nd.alive { continue; }
+        if !first { out_js.push(','); }
+        first = false;
+        format(out_js, "{\"slot\":", i, ",\"name\":\"", nd.name[..nd.name_len],
+               "\",\"parent\":", nd.parent, ",\"depth\":", nd.depth,
+               ",\"rid\":", nd.rid, ",\"groups\":", nd.group_count,
+               ",\"can_process\":", if scene_tree::can_process(tree, scene_tree::NodeId { slot: i as i32, gen: nd.gen }) { "true" } else { "false" },
+               ",\"pos\":[");
+        append_f2(out_js, nd.global.pos.x); out_js.push(',');
+        append_f2(out_js, nd.global.pos.y); out_js.push(',');
+        append_f2(out_js, nd.global.pos.z);
+        out_js.append("]}");
+    }
+    out_js.append("]}");
+}
+
+fn group_nodes_json(tree: const scene_tree::Tree&, group: const u8[:], out_js: u8[>..]&) {
+    out_js.clear();
+    var hits: scene_tree::NodeId[>..] = [];
+    scene_tree::get_nodes_in_group(tree, group, hits);
+    format(out_js, "{\"ok\":true,\"op\":\"query_group\",\"group\":\"", group, "\",\"count\":", hits.len, ",\"nodes\":[");
+    for i in hits.len {
+        if i > 0 { out_js.push(','); }
+        let nd = tree.nodes[hits[i].slot];
+        format(out_js, "\"", nd.name[..nd.name_len], "\"");
+    }
+    out_js.append("]}");
+}
+
+fn path_json(pts: const float3[:], found: bool, out_js: u8[>..]&) {
+    out_js.clear();
+    format(out_js, "{\"ok\":true,\"op\":\"find_path\",\"found\":", if found { "true" } else { "false" },
+           ",\"waypoints\":", pts.len, ",\"points\":[");
+    for i in pts.len {
+        if i > 0 { out_js.push(','); }
+        out_js.push('[');
+        append_f2(out_js, pts[i].x); out_js.push(',');
+        append_f2(out_js, pts[i].y); out_js.push(',');
+        append_f2(out_js, pts[i].z);
+        out_js.push(']');
+    }
+    out_js.append("]}");
+}

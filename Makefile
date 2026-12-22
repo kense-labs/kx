@@ -36,14 +36,15 @@ engine-test: $(OUT)/engine_tests
 # An engine checkout does not need a training fixture or showcase game.
 -include fixtures/relay/relay.mk
 -include games/breach/breach.mk
+-include games/voyager/voyager.mk
 
 boundaries:
-	$(K) run tools/architecture.k -- $(CORE) $(RELAY_FILES) $(BREACH_FILES)
+	$(K) run tools/architecture.k -- $(CORE) $(RELAY_FILES) $(BREACH_FILES) $(VOYAGER_FILES)
 
 check: boundaries
-	@set -e; for file in engine/tests/*.k $(RELAY_ENTRY) $(BREACH_ENTRY); do $(K) check "$$file" $(KFLAGS); done
+	@set -e; for file in engine/tests/*.k $(RELAY_ENTRY) $(BREACH_ENTRY) $(VOYAGER_ENTRY); do $(K) check "$$file" $(KFLAGS); done
 
-test: check engine-test relay-test breach-test
+test: check engine-test relay-test breach-test voyager-test
 
 verify:
 	python3 verification/verify.py

@@ -17,6 +17,7 @@ fn context(name: const u8[:]) -> const u8[:] {
     if starts(name, "engine.") { return "engine."; }
     if starts(name, "fixtures.relay.") { return "fixtures.relay."; }
     if starts(name, "games.breach.") { return "games.breach."; }
+    if starts(name, "games.voyager.") { return "games.voyager."; }
     return "";
 }
 
@@ -44,7 +45,7 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
         if source == "engine.application.render3d" { return target == "gfx"; }
         if source == "engine.application.physics3d" { return target == "physics"; }
         if source == "engine.application.audio_mix" { return target == "gfx.audio"; }
-        if source == "engine.interfaces.engine3d" { return target == "gfx" || target == "physics"; }
+        if source == "engine.interfaces.engine3d" || source == "engine.interfaces.world_runtime" { return target == "gfx" || target == "physics"; }
         return false;
     }
     if target == "net" || target == "os" {
@@ -57,7 +58,7 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
     if context(source) != context(target) && !starts(target, "engine.") { return false; }
     if a == ENTRY || b == DOMAIN || a == b { return true; }
     if a == PRESENTATION { return b == APPLICATION || b == INTERFACES; }
-    if a == INTERFACES { return b == APPLICATION || target == "engine.infrastructure.transport"; }
+    if a == INTERFACES { return b == APPLICATION || target == "engine.infrastructure.transport" || target == "engine.infrastructure.asset_io"; }
     return false;
 }
 

@@ -21,6 +21,10 @@ tasks {
         desc = "Build and launch KX Breach 3D destruction sandbox"
         run = ["make build/breach", "./build/breach {{ARGS}}"]
     }
+    voyager = {
+        desc = "Build and launch KX Voyager Live-Reload LLM 3D World Studio"
+        run = ["make build/kx_world", "./build/kx_world {{ARGS}}"]
+    }
     server = {
         desc = "Start KX Breach LAN multiplayer server (with KRun kernel)"
         run = "make breach-server"
