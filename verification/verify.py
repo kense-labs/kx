@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC = "ec5d0465c41c646e96f05b9dd3a05a41283000b0"
+SYNC = "ffcd2d4425d89de1b1fea9a03b870f256dbad3fd"
 DMOKA = Path(os.environ.get(
     "DMOKA_SKILLS",
     str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
