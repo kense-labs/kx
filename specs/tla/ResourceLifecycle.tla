@@ -1,17 +1,17 @@
 ---- MODULE ResourceLifecycle ----
-\* sync: 4ec32337b53c6755caacea02fd2c00c44c4ba063
+\* sync: 9f513e297df4560f5c85d9b9101b8b936540f7f2
 EXTENDS Naturals
 
 CONSTANTS Slots, MaxOps
 
 \* anchor phase: model-only — game process phase (running vs after defer shutdown)
-\* anchor gpuHandles: engine/application/render3d.k:1116-1435@4ec3233
-\* anchor physHandles: engine/application/physics3d.k:100-195@4ec3233
-\* anchor audioHandles: engine/application/audio_mix.k:196-237@4ec3233
-\* anchor uiHandles: games/voyager/presentation/studio_hud.k:41-55@4ec3233
-\* anchor procState: engine/infrastructure/transport.k:51-121@4ec3233
+\* anchor gpuHandles: engine/application/render3d.k:1138-1458@9f513e2
+\* anchor physHandles: engine/application/physics3d.k:100-195@9f513e2
+\* anchor audioHandles: engine/application/audio_mix.k:196-237@9f513e2
+\* anchor uiHandles: games/voyager/presentation/studio_hud.k:140-158@9f513e2
+\* anchor procState: engine/infrastructure/transport.k:51-121@9f513e2
 \* anchor ops: model-only — bounded churn operation counter
-\* anchor doubleRelease: engine/domain/lifecycle.k:39-49@4ec3233
+\* anchor doubleRelease: engine/domain/lifecycle.k:39-49@9f513e2
 VARIABLES phase, gpuHandles, physHandles, audioHandles, uiHandles, procState, ops, doubleRelease
 vars == <<phase, gpuHandles, physHandles, audioHandles, uiHandles, procState, ops, doubleRelease>>
 
@@ -25,11 +25,11 @@ Init ==
     /\ ops = 0
     /\ doubleRelease = FALSE
 
-\* anchor InitSubsystems: engine/application/render3d.k:1434@4ec3233
-\* anchor InitSubsystems: engine/application/physics3d.k:100@4ec3233
-\* anchor InitSubsystems: engine/application/audio_mix.k:196@4ec3233
-\* anchor InitSubsystems: games/voyager/presentation/studio_hud.k:41@4ec3233
-\* anchor InitSubsystems: games/breach/presentation/hud.k:109@4ec3233
+\* anchor InitSubsystems: engine/application/render3d.k:1457@9f513e2
+\* anchor InitSubsystems: engine/application/physics3d.k:100@9f513e2
+\* anchor InitSubsystems: engine/application/audio_mix.k:196@9f513e2
+\* anchor InitSubsystems: games/voyager/presentation/studio_hud.k:140@9f513e2
+\* anchor InitSubsystems: games/breach/presentation/hud.k:256@9f513e2
 InitSubsystems ==
     /\ phase = "running"
     /\ ops < MaxOps
@@ -41,8 +41,8 @@ InitSubsystems ==
     /\ ops' = ops + 1
     /\ UNCHANGED <<phase, procState, doubleRelease>>
 
-\* anchor ResizeOrReset: engine/application/render3d.k:908@4ec3233
-\* anchor ResizeOrReset: engine/application/physics3d.k:158@4ec3233
+\* anchor ResizeOrReset: engine/application/render3d.k:929@9f513e2
+\* anchor ResizeOrReset: engine/application/physics3d.k:158@9f513e2
 ResizeOrReset ==
     /\ phase = "running"
     /\ ops < MaxOps
@@ -53,7 +53,7 @@ ResizeOrReset ==
     /\ ops' = ops + 1
     /\ UNCHANGED <<phase, audioHandles, uiHandles, procState, doubleRelease>>
 
-\* anchor SpawnChild: engine/infrastructure/transport.k:96@4ec3233
+\* anchor SpawnChild: engine/infrastructure/transport.k:96@9f513e2
 SpawnChild(s) ==
     /\ phase = "running"
     /\ ops < MaxOps
@@ -69,14 +69,14 @@ ChildSelfExit(s) ==
     /\ procState' = [procState EXCEPT ![s] = "exited_unreaped"]
     /\ UNCHANGED <<phase, gpuHandles, physHandles, audioHandles, uiHandles, ops, doubleRelease>>
 
-\* anchor PollReapChild: engine/infrastructure/transport.k:113@4ec3233
+\* anchor PollReapChild: engine/infrastructure/transport.k:113@9f513e2
 PollReapChild(s) ==
     /\ phase = "running"
     /\ procState[s] = "exited_unreaped"
     /\ procState' = [procState EXCEPT ![s] = "reaped"]
     /\ UNCHANGED <<phase, gpuHandles, physHandles, audioHandles, uiHandles, ops, doubleRelease>>
 
-\* anchor StopChild: engine/infrastructure/transport.k:71@4ec3233
+\* anchor StopChild: engine/infrastructure/transport.k:71@9f513e2
 StopChild(s) ==
     /\ phase = "running"
     /\ procState[s] \in {"running", "exited_unreaped", "reaped"}
@@ -86,12 +86,12 @@ StopChild(s) ==
        ELSE UNCHANGED <<procState, doubleRelease>>
     /\ UNCHANGED <<phase, gpuHandles, physHandles, audioHandles, uiHandles, ops>>
 
-\* anchor ShutdownGame: engine/infrastructure/transport.k:57@4ec3233
-\* anchor ShutdownGame: engine/application/render3d.k:1116@4ec3233
-\* anchor ShutdownGame: engine/application/physics3d.k:129@4ec3233
-\* anchor ShutdownGame: engine/application/audio_mix.k:222@4ec3233
-\* anchor ShutdownGame: games/voyager/presentation/studio_hud.k:46@4ec3233
-\* anchor ShutdownGame: games/breach/presentation/hud.k:114@4ec3233
+\* anchor ShutdownGame: engine/infrastructure/transport.k:57@9f513e2
+\* anchor ShutdownGame: engine/application/render3d.k:1138@9f513e2
+\* anchor ShutdownGame: engine/application/physics3d.k:129@9f513e2
+\* anchor ShutdownGame: engine/application/audio_mix.k:222@9f513e2
+\* anchor ShutdownGame: games/voyager/presentation/studio_hud.k:153@9f513e2
+\* anchor ShutdownGame: games/breach/presentation/hud.k:269@9f513e2
 ShutdownGame ==
     /\ phase = "running"
     /\ phase' = "stopped"

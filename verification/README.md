@@ -1,8 +1,8 @@
-# KX Formal Verification Report (@ 4ec3233)
+# KX Formal Verification Report (@ 9f513e2)
 
 **All 25 TLA+ safety invariants (across 7 specs and 14 exhaustive BFS configs: `DestructionChain`, `DestructionSync`, `ResourceLifecycle`, `UdpReconciliation`, `SceneTreeLifecycle`, `AudioBusRouting`, and `UndoRedoTransaction`, totaling 20.93M generated / 3.38M distinct states with 0 left on queue) passed at both base and larger model sizes. All 13 CBMC bounded model checks (`R1`–`R13`, covering 14 unmodified K-generated C functions) passed with 100% cover reachability (76/76) and 100% targeted mutant detection (38/38 total mutants caught). Zero escape hatches.**
 
-> Status: All 25 TLA+ invariants and CBMC rules `R1`–`R13` were approved by the user via `implementation_plan.md` and frozen against read-only sync commit `4ec32337b53c6755caacea02fd2c00c44c4ba063`.
+> Status: All 25 TLA+ invariants and CBMC rules `R1`–`R13` were approved by the user via `implementation_plan.md` and frozen against read-only sync commit `9f513e297df4560f5c85d9b9101b8b936540f7f2`.
 
 ## Reproduce
 
@@ -17,7 +17,7 @@ Prerequisites: Python 3, Git, Java 11+ (tested on OpenJDK 27), `tla2tools-1.7.4.
 
 ## 1. TLA+ / TLC Model Checking (`specs/tla/`)
 
-All seven specifications are anchored line-by-line to sync commit `4ec32337b53c6755caacea02fd2c00c44c4ba063`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh` (`FROZEN OK`), checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
+All seven specifications are anchored line-by-line to sync commit `9f513e297df4560f5c85d9b9101b8b936540f7f2`, verified with `anchors.sh` (`ANCHORS OK`), frozen with `freeze.sh` (`FROZEN OK`), checked with deadlock detection enabled and zero state constraints, and validated with `escape-hatches.sh` (`escape hatches: 0`).
 
 | Model & Config | Parameters | Generated | Distinct | Queue Left | Depth | Verdict |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
@@ -48,8 +48,8 @@ All seven specifications are anchored line-by-line to sync commit `4ec32337b53c6
 | `DestructionChain` | `WeldCountConsistent` | `engine/domain/destruction.k:119-128` | `L48: IF weldIntact[w]` → `IF TRUE` | **ABLE TO FAIL** |
 | `DestructionChain` | `BrokenWeldMonotone` | `engine/domain/destruction.k:119-128` | `L52: restore weldIntact[w]=TRUE & dec brokenCount` | **ABLE TO FAIL** |
 | `ResourceLifecycle` | `NoZombieAfterShutdown` | `engine/infrastructure/transport.k:51-121` | `L103: skip reaping active/exited child on shutdown` | **ABLE TO FAIL** |
-| `ResourceLifecycle` | `ZeroLeaksAfterShutdown` | `games/voyager/presentation/studio_hud.k:41-55` | `L101: uiHandles' = 0` → `uiHandles` | **ABLE TO FAIL** |
-| `ResourceLifecycle` | `BoundedHandles` | `engine/application/render3d.k:1434` | `L37: gpuHandles' = 1` → `gpuHandles + 1` | **ABLE TO FAIL** |
+| `ResourceLifecycle` | `ZeroLeaksAfterShutdown` | `games/voyager/presentation/studio_hud.k:140-158` | `L101: uiHandles' = 0` → `uiHandles` | **ABLE TO FAIL** |
+| `ResourceLifecycle` | `BoundedHandles` | `engine/application/render3d.k:1457` | `L37: gpuHandles' = 1` → `gpuHandles + 1` | **ABLE TO FAIL** |
 | `ResourceLifecycle` | `NoDoubleRelease` | `engine/domain/lifecycle.k:39-49` | `L86: flag doubleRelease on idempotent stop` | **ABLE TO FAIL** |
 | `UdpReconciliation` | `BoundedPendingInputs` | `engine/domain/net_udp.k:207-223` | `L50: skip ring-buffer eviction when full` | **ABLE TO FAIL** |
 | `UdpReconciliation` | `MonotonicAck` | `engine/domain/net_udp.k:227-256` | `L107: accept out-of-order older ack` | **ABLE TO FAIL** |

@@ -1,13 +1,13 @@
 ---- MODULE AudioBusRouting ----
-\* sync: 4ec32337b53c6755caacea02fd2c00c44c4ba063
+\* sync: 9f513e297df4560f5c85d9b9101b8b936540f7f2
 EXTENDS Integers, FiniteSets
 
 CONSTANTS Buses, MaxOps
 
-\* anchor sendIdx: engine/domain/audio_bus.k:100-157@4ec3233
-\* anchor muted: engine/domain/audio_bus.k:123-126@4ec3233
-\* anchor solo: engine/domain/audio_bus.k:128-132@4ec3233
-\* anchor audible: engine/domain/audio_bus.k:188-205@4ec3233
+\* anchor sendIdx: engine/domain/audio_bus.k:100-157@9f513e2
+\* anchor muted: engine/domain/audio_bus.k:123-126@9f513e2
+\* anchor solo: engine/domain/audio_bus.k:128-132@9f513e2
+\* anchor audible: engine/domain/audio_bus.k:188-205@9f513e2
 \* anchor ops: model-only — bounded mixer mutation counter
 VARIABLES sendIdx, muted, solo, audible, ops
 vars == <<sendIdx, muted, solo, audible, ops>>
@@ -46,7 +46,7 @@ Init ==
     /\ ops = 0
 
 \* Re-route non-Master bus idx -> target when can_route_bus accepts (no cycles, Master stays sink).
-\* anchor SetBusSend: engine/domain/audio_bus.k:136-157@4ec3233
+\* anchor SetBusSend: engine/domain/audio_bus.k:136-157@9f513e2
 SetBusSend ==
     /\ ops < MaxOps
     /\ \E idx \in Buses, target \in Buses :
@@ -61,8 +61,8 @@ SetBusSend ==
     /\ UNCHANGED <<muted, solo>>
 
 \* Toggle mute flag on any bus and refresh effective chain audibility.
-\* anchor ToggleMute: engine/domain/audio_bus.k:123-126@4ec3233
-\* anchor ToggleMute: engine/domain/audio_bus.k:188-205@4ec3233
+\* anchor ToggleMute: engine/domain/audio_bus.k:123-126@9f513e2
+\* anchor ToggleMute: engine/domain/audio_bus.k:188-205@9f513e2
 ToggleMute ==
     /\ ops < MaxOps
     /\ \E b \in Buses :
@@ -73,8 +73,8 @@ ToggleMute ==
     /\ UNCHANGED <<sendIdx, solo>>
 
 \* Toggle solo flag on any bus and refresh global solo + effective chain audibility.
-\* anchor ToggleSolo: engine/domain/audio_bus.k:128-132@4ec3233
-\* anchor ToggleSolo: engine/domain/audio_bus.k:188-205@4ec3233
+\* anchor ToggleSolo: engine/domain/audio_bus.k:128-132@9f513e2
+\* anchor ToggleSolo: engine/domain/audio_bus.k:188-205@9f513e2
 ToggleSolo ==
     /\ ops < MaxOps
     /\ \E b \in Buses :

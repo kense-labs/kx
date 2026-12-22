@@ -1,12 +1,12 @@
 ---- MODULE UndoRedoTransaction ----
-\* sync: 4ec32337b53c6755caacea02fd2c00c44c4ba063
+\* sync: 9f513e297df4560f5c85d9b9101b8b936540f7f2
 EXTENDS Naturals, Sequences
 
 CONSTANTS Cap, MaxOps, Vals
 
-\* anchor cursor: engine/domain/undo_redo.k:38@4ec3233
-\* anchor count: engine/domain/undo_redo.k:39@4ec3233
-\* anchor hist: engine/domain/undo_redo.k:37@4ec3233
+\* anchor cursor: engine/domain/undo_redo.k:38@9f513e2
+\* anchor count: engine/domain/undo_redo.k:39@9f513e2
+\* anchor hist: engine/domain/undo_redo.k:37@9f513e2
 \* anchor curState: model-only — current document value modified by Commit / Undo / Redo
 \* anchor lastWasCommit: model-only — witness flag true immediately after CommitAction or CommitMergedAction
 \* anchor ops: model-only — bounded history operation counter
@@ -22,8 +22,8 @@ Init ==
     /\ ops = 0
 
 \* Commit a new undoable transaction: truncates any forward redo branch and ring-evicts oldest when full.
-\* anchor CommitAction: engine/domain/undo_redo.k:64-67@4ec3233
-\* anchor CommitAction: engine/domain/undo_redo.k:115-130@4ec3233
+\* anchor CommitAction: engine/domain/undo_redo.k:64-67@9f513e2
+\* anchor CommitAction: engine/domain/undo_redo.k:115-130@9f513e2
 CommitAction ==
     /\ ops < MaxOps
     /\ \E v \in Vals :
@@ -40,7 +40,7 @@ CommitAction ==
             /\ ops' = ops + 1
 
 \* Godot MERGE_ENDS / MERGE_ALL: coalesce repeated edit onto top entry at history head, preserving old state.
-\* anchor CommitMergedAction: engine/domain/undo_redo.k:105-114@4ec3233
+\* anchor CommitMergedAction: engine/domain/undo_redo.k:105-114@9f513e2
 CommitMergedAction ==
     /\ ops < MaxOps
     /\ cursor > 0 /\ cursor = count
@@ -52,8 +52,8 @@ CommitMergedAction ==
     /\ UNCHANGED <<cursor, count>>
 
 \* Undo the entry at cursor and restore its exact pre-edit state.
-\* anchor UndoAction: engine/domain/undo_redo.k:56-59@4ec3233
-\* anchor UndoAction: engine/domain/undo_redo.k:132-139@4ec3233
+\* anchor UndoAction: engine/domain/undo_redo.k:56-59@9f513e2
+\* anchor UndoAction: engine/domain/undo_redo.k:132-139@9f513e2
 UndoAction ==
     /\ ops < MaxOps
     /\ cursor > 0
@@ -64,8 +64,8 @@ UndoAction ==
     /\ UNCHANGED <<count, hist>>
 
 \* Redo the next entry above cursor and restore its exact post-edit state.
-\* anchor RedoAction: engine/domain/undo_redo.k:60-63@4ec3233
-\* anchor RedoAction: engine/domain/undo_redo.k:141-148@4ec3233
+\* anchor RedoAction: engine/domain/undo_redo.k:60-63@9f513e2
+\* anchor RedoAction: engine/domain/undo_redo.k:141-148@9f513e2
 RedoAction ==
     /\ ops < MaxOps
     /\ cursor < count
@@ -76,8 +76,8 @@ RedoAction ==
     /\ UNCHANGED <<count, hist>>
 
 \* Clear all undo/redo history while preserving current document state.
-\* anchor ClearHistory: engine/domain/undo_redo.k:55@4ec3233
-\* anchor ClearHistory: engine/domain/undo_redo.k:78-82@4ec3233
+\* anchor ClearHistory: engine/domain/undo_redo.k:55@9f513e2
+\* anchor ClearHistory: engine/domain/undo_redo.k:78-82@9f513e2
 ClearHistory ==
     /\ ops < MaxOps
     /\ count > 0
