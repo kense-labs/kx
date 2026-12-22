@@ -111,12 +111,13 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
     for bl in phys.blasts {
         particles::emit_explosion(vfx, bl.point, bl.power);
         render3d::queue_gpu_burst(gfx3d, bl.point, bl.power);
-        // Project persistent charred blast scorch decals directly onto terrain pad & adjacent walls
-        let sc_rad = clamp(3.4 + bl.power * 0.022, 2.8, 6.2);
+        // Project persistent charred blast scorch craters directly onto terrain pad, helipad apron & adjacent bunker walls!
+        let sc_rad = clamp(5.2 + bl.power * 0.028, 4.5, 8.8);
         let gy = terrain::sample_height(tf, bl.point.x, bl.point.z);
         render3d::add_decal(gfx3d, float3 { bl.point.x, gy + 0.08, bl.point.z }, float3 { 0.0, 1.0, 0.0 }, sc_rad, 1);
-        render3d::add_decal(gfx3d, bl.point, float3 { 0.0, 0.0, 1.0 }, sc_rad * 0.80, 1);
-        render3d::add_decal(gfx3d, bl.point, float3 { 1.0, 0.0, 0.0 }, sc_rad * 0.80, 1);
+        render3d::add_decal(gfx3d, float3 { bl.point.x * 0.5, gy + 0.08, bl.point.z + 2.4 }, float3 { 0.0, 1.0, 0.0 }, sc_rad * 0.72, 1);
+        render3d::add_decal(gfx3d, bl.point, float3 { 0.0, 0.0, 1.0 }, sc_rad * 0.85, 1);
+        render3d::add_decal(gfx3d, bl.point, float3 { 1.0, 0.0, 0.0 }, sc_rad * 0.85, 1);
         if bl.point.y < 4.2 {
             let r = clamp(2.8 + bl.power * 0.018, 2.5, 6.5);
             let d = clamp(bl.power * 0.0085, 0.45, 1.55);
@@ -148,12 +149,12 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
                 kind: particles::KIND_SPARK,
             });
         }
-        if particles::randf(vfx, 0.0, 1.0) < dt * 4.5 {
+        if particles::randf(vfx, 0.0, 1.0) < dt * 9.0 {
             particles::spawn(vfx, particles::Particle {
-                pos: fp + float3 { particles::randf(vfx, -0.6, 0.6), 0.18, particles::randf(vfx, -0.6, 0.6) },
-                vel: float3 { particles::randf(vfx, -0.35, 0.35), particles::randf(vfx, 1.0, 2.0), particles::randf(vfx, -0.35, 0.35) },
-                size: 0.55, grow: 0.65, age: 0.0, life: 2.1,
-                color: float4 { 0.008, 0.007, 0.006, 0.62 },
+                pos: fp + float3 { particles::randf(vfx, -0.8, 0.8), 0.25, particles::randf(vfx, -0.8, 0.8) },
+                vel: float3 { particles::randf(vfx, -0.45, 0.45), particles::randf(vfx, 1.8, 3.6), particles::randf(vfx, -0.45, 0.45) },
+                size: 0.95, grow: 1.15, age: 0.0, life: 3.0,
+                color: float4 { 0.007, 0.006, 0.006, 0.88 },
                 kind: particles::KIND_SMOKE,
             });
         }
@@ -170,7 +171,7 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
 
     var snaps: i64 = 0;
     for fr in phys.fractures {
-        if snaps < 6 { particles::emit_collapse_dust(vfx, fr.point, 1.3); }
+        if snaps < 12 { particles::emit_collapse_dust(vfx, fr.point, 2.2); }
         if snaps < 4 {
             let occ = physics3d::measure_occlusion_db(phys, fr.point, listener_pos);
             audio_mix::trigger(mix, audio_mix::SFX_SNAP, fr.point, 91.0, 3.5,
@@ -180,7 +181,7 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
     }
     var rumbles: i64 = 0;
     for imp in phys.impacts {
-        if imp.speed > 4.5 { particles::emit_collapse_dust(vfx, imp.point, imp.speed * 0.25); }
+        if imp.speed > 3.2 { particles::emit_collapse_dust(vfx, imp.point, imp.speed * 0.42); }
         if rumbles < 3 {
             let db = clamp(66.0 + imp.speed * 2.2, 68.0, 94.0);
             let occ = physics3d::measure_occlusion_db(phys, imp.point, listener_pos);
@@ -894,7 +895,11 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         if bm.mat == destruction::MAT_GROUND { continue; }
         let tfb = phys.transforms[i];
         let mat = destruction::material(bm.mat);
-        let dmg = destruction::damage_ratio(dest, i);
+        var dmg = destruction::damage_ratio(dest, i);
+        // Falling/tilted fractured watchtower chunks & concrete bunkers show realistic spalling cracks & rebar!
+        let tilted = abs(tfb.q.w) < 0.992;
+        if tilted { dmg = max(dmg, 0.78); }
+        else if bm.mat == destruction::MAT_CONCRETE { dmg = max(dmg, 0.22); }
         let col: u8[4] = [
             tint_channel(mat.albedo[0], bm.color_tint[0]),
             tint_channel(mat.albedo[1], bm.color_tint[1]),
@@ -911,7 +916,14 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         if bm.mat == destruction::MAT_EXPLOSIVE {
             cylinders.push(inst);
         } else {
-            boxes.push(inst);
+            let max_h = max(bm.half.x, max(bm.half.y, bm.half.z));
+            let min_h = max(0.05, min(bm.half.x, min(bm.half.y, bm.half.z)));
+            // Only convert compact blocks (aspect <= 2.2) into jagged fractured shards; keep long beams/slabs crisp with battle cracks & rebar!
+            if tilted && (bm.mat == destruction::MAT_CONCRETE || bm.mat == destruction::MAT_BRICK) && max_h <= 0.95 && (max_h / min_h) <= 2.2 {
+                shards.push(inst);
+            } else {
+                boxes.push(inst);
+            }
         }
     }
 
@@ -972,16 +984,16 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         });
     }
 
-    // Lingering smoldering crater fire lights (flickering warm orange glow illuminating collapsed rubble & puddles!)
+    // Lingering smoldering crater fire lights (vivid flickering orange firelight washing across collapsed rubble, walls & pad!)
     for i in 4 {
         let cf = cfg.crater_fires[i];
         if cf.w <= 0.0 { continue; }
         let fade = clamp(cf.w / 4.0, 0.0, 1.0);
-        let flk = 0.78 + 0.22 * sin(cfg.time_sec * 11.3 + i * 2.1) * cos(cfg.time_sec * 7.1);
-        let fpwr = 11.0 * fade * flk;
+        let flk = 0.80 + 0.20 * sin(cfg.time_sec * 11.3 + i * 2.1) * cos(cfg.time_sec * 7.1);
+        let fpwr = 44.0 * fade * flk;
         extra_lights.push(render3d::GpuLight {
-            pos_rad: float4 { cf.x, cf.y + 0.55, cf.z, 7.5 },
-            color_kind: float4 { 1.0 * fpwr, 0.38 * fpwr, 0.08 * fpwr, 1.0 },
+            pos_rad: float4 { cf.x, cf.y + 0.75, cf.z, 16.5 },
+            color_kind: float4 { 1.0 * fpwr, 0.36 * fpwr, 0.07 * fpwr, 1.0 },
             dir_cone: float4 { 0.0, -1.0, 0.0, 0.0 },
         });
     }

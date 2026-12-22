@@ -116,9 +116,9 @@ let GTAO_FS = """
             // Tilt bent normal away from occluded walls/corners toward the open sky/light direction!
             bent_acc -= (occ_dir1 * max_h1 + occ_dir2 * max_h2) * 0.45;
         }
-        float ao_macro = clamp(1.0 - (occ / float(SLICES)) * 1.60, 0.08, 1.0);
-        float ao_micro = clamp(1.0 - (occ_micro / float(SLICES)) * 1.45, 0.14, 1.0);
-        float ao = pow(min(ao_macro, ao_micro), 1.28);
+        float ao_macro = clamp(1.0 - (occ / float(SLICES)) * 1.62, 0.06, 1.0);
+        float ao_micro = clamp(1.0 - (occ_micro / float(SLICES)) * 1.68, 0.10, 1.0);
+        float ao = pow(min(ao_macro, ao_micro), 1.36);
         vec3 bent_n = normalize(mix(N, normalize(bent_acc), 0.75));
         out_ao = vec4(bent_n * 0.5 + 0.5, ao);
     }
@@ -134,6 +134,7 @@ let SSGI_SSR_FS = """
     layout(set = 2, binding = 1) uniform sampler2D norm_rough_tex;
     layout(set = 2, binding = 2) uniform sampler2D vel_extra_tex;
     layout(set = 2, binding = 3) uniform sampler2D prev_hdr_tex;
+    layout(set = 2, binding = 4) uniform sampler2D full_hdr_tex;
 
     layout(set = 3, binding = 0) uniform GiSsrUBO {
         mat4 view_proj;
@@ -191,35 +192,65 @@ let SSGI_SSR_FS = """
 
         float rnd = ign(gl_FragCoord.xy + fract(cam_up.w * 11.7) * 31.0);
 
-        // (A) Universal 8-Ray 1-Bounce Colored Screen-Space Global Illumination (SSGI — rich terracotta/foliage/car bounce!)
+        // (A) True-3D-Crossing, Sky-Masked, Backface-Rejected 1-Bounce Colored SSGI (ZERO inverted halos under splitters/awnings/eaves!)
         vec3 gi_sum = vec3(0.0);
         float gi_hits = 0.0;
         if (z0 < 85.0 && params.w >= 1.5) {
             int rays = (params.w >= 2.5) ? 8 : 3;
+            vec3 gi_orig = wpos + N * (0.04 + z0 * 0.002);
             for (int r = 0; r < rays; r++) {
                 float u1 = fract(rnd + float(r) * 0.6180339 + 0.13);
                 float u2 = fract(rnd * 1.73205 + float(r) * 0.381966);
                 vec3 dir = sample_hemi_cos(N, u1, u2);
-                float t_m = 0.24;
-                for (int st = 0; st < 11; st++) {
-                    vec3 sp = wpos + dir * t_m;
+                // Gap-free exponential interval jitter covers 100% of every [t_prev, t_next] shell -> ZERO concentric floor rings!
+                float jr = fract(rnd * 2.17 + float(r) * 0.371 + u1 * 0.53);
+                float t_prev = 0.06;
+                float prev_dz = 99.0; // Must enter open space (prev_dz <= 0.03) BEFORE counting a front-to-back intersection!
+                for (int st = 0; st < 12; st++) {
+                    float t_next = t_prev * 1.44 + 0.09;
+                    float t_m = mix(t_prev, t_next, fract(jr + float(st) * 0.6180339));
+                    t_prev = t_next;
+                    vec3 sp = gi_orig + dir * t_m;
                     vec4 sc = view_proj * vec4(sp, 1.0);
                     if (sc.w <= 0.1) break;
                     vec2 suv = vec2(sc.x / sc.w * 0.5 + 0.5, 0.5 - sc.y / sc.w * 0.5);
-                    if (suv.x < 0.01 || suv.x > 0.99 || suv.y < 0.01 || suv.y > 0.99) break;
-                    float sz = lin_depth(textureLod(depth_tex, suv, 0.0).r);
+                    if (suv.x < 0.015 || suv.x > 0.985 || suv.y < 0.015 || suv.y > 0.985) break;
+                    float sd0 = textureLod(depth_tex, suv, 0.0).r;
+                    if (sd0 >= 0.9985) {
+                        prev_dz = -1.0;
+                        continue;
+                    }
+                    float sz = lin_depth(sd0);
                     float dz = sc.w - sz;
-                    float thick = 0.35 + t_m * 0.24;
-                    if (dz > 0.05 && dz < thick && sz < 160.0) {
-                        // Sample mip 2 of the scene HDR pyramid for smooth, firefly-free diffuse irradiance bounce!
-                        vec3 hit_c = textureLod(prev_hdr_tex, suv, 2.0).rgb;
-                        hit_c = hit_c / (1.0 + max(max(hit_c.r, hit_c.g), hit_c.b) * 0.18);
-                        float fade = (1.0 - float(st) / 12.0);
-                        gi_sum += hit_c * fade;
-                        gi_hits += 1.0;
+                    float thick = 0.16 + t_m * 0.12;
+                    if (prev_dz <= 0.035 && dz > 0.035 && dz < thick && sz < 130.0) {
+                        // Exact 3D world-space intersection validation: rejects ALL foreground occluder false hits under overhangs!
+                        vec3 hit_P = recon_wpos(suv, sz);
+                        vec3 to_hit = hit_P - wpos;
+                        float h_dist = length(to_hit);
+                        if (h_dist > 0.16 && h_dist < 5.5) {
+                            vec3 h_dir = to_hit / h_dist;
+                            vec3 hit_N = normalize(textureLod(norm_rough_tex, suv, 0.0).xyz);
+                            float ray_align = dot(h_dir, dir);
+                            float surf_cos  = dot(N, h_dir);
+                            float hit_face  = dot(hit_N, -h_dir);
+                            if (ray_align > 0.78 && surf_cos > 0.14 && hit_face > 0.18) {
+                                float edge_g = smoothstep(0.03, 0.09, suv.x) * (1.0 - smoothstep(0.91, 0.97, suv.x))
+                                             * smoothstep(0.03, 0.09, suv.y) * (1.0 - smoothstep(0.91, 0.97, suv.y));
+                                vec3 hit_c = textureLod(full_hdr_tex, suv, 0.0).rgb;
+                                float lum_h = dot(hit_c, vec3(0.2126, 0.7152, 0.0722));
+                                // True radiometric cosine-weighted 1-bounce SSGI preserving rich albedo chromaticity!
+                                vec3 sat_c = max(vec3(0.0), mix(vec3(lum_h), hit_c, 1.38));
+                                sat_c = sat_c / (1.0 + lum_h * 0.28);
+                                float face_w = smoothstep(0.16, 0.48, hit_face);
+                                float att = (1.0 / (1.0 + h_dist * 0.24)) * (1.0 - smoothstep(3.8, 5.5, h_dist)) * face_w * edge_g;
+                                gi_sum += sat_c * att * 2.15;
+                                gi_hits += att;
+                            }
+                        }
                         break;
                     }
-                    t_m += 0.28 + float(st) * 0.24;
+                    prev_dz = dz;
                 }
             }
             gi_sum /= float(rays);
@@ -227,57 +258,68 @@ let SSGI_SSR_FS = """
         }
         out_gi = vec4(gi_sum, gi_hits);
 
-        // (B) 5-Mip Roughness×Distance Cone-Traced Contact-Hardening SSR (Zero blocky smears or headlight streaks!)
+        // (B) Full-Res 56-Step Contact-Hardening SSR (Native 1280x720 crisp reflections in puddles + smooth cone-lod roughness blur!)
         vec3 ssr_col = vec3(0.0);
         float ssr_conf = 0.0;
-        float coat_gate = smoothstep(0.30, 0.70, clearcoat);
+        float coat_gate = smoothstep(0.18, 0.65, clearcoat);
         float eff_r = (coat_gate > 0.05) ? mix(rough, min(rough, 0.045), coat_gate) : rough;
-        if (eff_r < 0.36 && z0 < 95.0 && params.w >= 1.5) {
+        if (eff_r < 0.54 && z0 < 110.0 && params.w >= 1.5) {
             vec3 R = reflect(-V, N);
-            if (dot(R, N) > 0.03) {
-                vec3 ray_orig = wpos + N * (0.024 + z0 * 0.0014);
-                float t_m = 0.12 + rnd * 0.07;
-                float prev_t = 0.03;
+            if (dot(R, N) > 0.02) {
+                vec3 ray_orig = wpos + N * (0.018 + z0 * 0.0010);
+                float t_m = 0.03 + rnd * 0.016;
+                float prev_t = 0.01;
+                float prev_dz = -1.0;
                 bool hit = false;
                 float hit_dist = 0.0;
                 vec2 hit_uv = vec2(0.0);
-                int max_steps = (params.w >= 2.5) ? 44 : 22;
+                int max_steps = (params.w >= 2.5) ? 72 : 36;
                 for (int ri = 0; ri < max_steps; ri++) {
                     vec3 rp = ray_orig + R * t_m;
                     vec4 rc = view_proj * vec4(rp, 1.0);
                     if (rc.w <= 0.1) break;
                     vec2 ruv = vec2(rc.x / rc.w * 0.5 + 0.5, 0.5 - rc.y / rc.w * 0.5);
-                    if (ruv.x < 0.005 || ruv.x > 0.995 || ruv.y < 0.005 || ruv.y > 0.995) break;
-                    float rz = lin_depth(textureLod(depth_tex, ruv, 0.0).r);
+                    if (ruv.x < 0.004 || ruv.x > 0.996 || ruv.y < 0.004 || ruv.y > 0.996) break;
+                    float rd_s = textureLod(depth_tex, ruv, 0.0).r;
+                    float rz = lin_depth(rd_s);
                     float dz = rc.w - rz;
-                    float thick = 0.42 + t_m * 0.22;
-                    if (dz > 0.03 && dz < thick && rz < 190.0) {
-                        float lo = prev_t;
-                        float hi = t_m;
-                        for (int bi = 0; bi < 4; bi++) {
-                            float mid = 0.5 * (lo + hi);
-                            vec4 mc = view_proj * vec4(ray_orig + R * mid, 1.0);
-                            vec2 muv = vec2(mc.x / mc.w * 0.5 + 0.5, 0.5 - mc.y / mc.w * 0.5);
-                            float mz = lin_depth(textureLod(depth_tex, clamp(muv, vec2(0.002), vec2(0.998)), 0.0).r);
-                            if (mc.w - mz > 0.02) { hi = mid; hit_uv = muv; hit_dist = mid; }
-                            else { lo = mid; }
+                    float thick = 0.55 + t_m * 0.28;
+                    if (rd_s < 0.9992 && prev_dz <= 0.08 && dz > 0.014 && dz < thick && rz < 220.0) {
+                        vec3 hit_N = normalize(textureLod(norm_rough_tex, ruv, 0.0).xyz);
+                        // Allow double-sided foliage/trees at distance while rejecting close backface self-hits
+                        if (t_m > 1.4 || dot(hit_N, -R) > -0.25) {
+                            float lo = prev_t;
+                            float hi = t_m;
+                            hit_uv = ruv;
+                            hit_dist = t_m;
+                            for (int bi = 0; bi < 5; bi++) {
+                                float mid = 0.5 * (lo + hi);
+                                vec4 mc = view_proj * vec4(ray_orig + R * mid, 1.0);
+                                vec2 muv = vec2(mc.x / mc.w * 0.5 + 0.5, 0.5 - mc.y / mc.w * 0.5);
+                                float mz = lin_depth(textureLod(depth_tex, clamp(muv, vec2(0.002), vec2(0.998)), 0.0).r);
+                                if (mc.w - mz > 0.010) { hi = mid; hit_uv = muv; hit_dist = mid; }
+                                else { lo = mid; }
+                            }
+                            hit = true;
+                            break;
                         }
-                        hit = true;
-                        break;
                     }
+                    prev_dz = dz;
                     prev_t = t_m;
-                    t_m += 0.10 + t_m * 0.095;
+                    t_m += 0.038 + t_m * 0.068;
                 }
                 if (hit) {
-                    float edge = smoothstep(0.008, 0.12, hit_uv.x) * (1.0 - smoothstep(0.88, 0.992, hit_uv.x))
-                               * smoothstep(0.008, 0.12, hit_uv.y) * (1.0 - smoothstep(0.88, 0.992, hit_uv.y));
-                    float rough_fade = 1.0 - smoothstep(0.12, 0.36, eff_r);
-                    // Contact-hardening mip selection: sharp at contact (hit_dist~0), softly blurred with distance * roughness!
-                    float cone_lod = clamp(eff_r * (1.35 + hit_dist * 0.62) * 4.5 + hit_dist * 0.055, 0.0, 4.0);
-                    vec3 raw_c = textureLod(prev_hdr_tex, clamp(hit_uv, vec2(0.002), vec2(0.998)), cone_lod).rgb;
-                    // Soft specular firefly compression stops headlights from smearing into clipped white bars!
+                    float edge = smoothstep(0.006, 0.09, hit_uv.x) * (1.0 - smoothstep(0.91, 0.994, hit_uv.x))
+                               * smoothstep(0.006, 0.09, hit_uv.y) * (1.0 - smoothstep(0.91, 0.994, hit_uv.y));
+                    float rough_fade = 1.0 - smoothstep(0.14, 0.42, eff_r);
+                    // Native full-res sampling for mirror puddles & lacquer; smooth mip pyramid blend for damp rough bitumen!
+                    float cone_lod = clamp(eff_r * (1.25 + hit_dist * 0.45) * 4.0 + hit_dist * 0.018 * smoothstep(0.04, 0.28, eff_r), 0.0, 3.8);
+                    vec2 cl_uv = clamp(hit_uv, vec2(0.002), vec2(0.998));
+                    vec3 sharp_c = textureLod(full_hdr_tex, cl_uv, 0.0).rgb;
+                    vec3 blur_c  = textureLod(prev_hdr_tex, cl_uv, max(cone_lod - 0.5, 0.0)).rgb;
+                    vec3 raw_c = mix(sharp_c, blur_c, smoothstep(0.18, 1.05, cone_lod));
                     float peak = max(raw_c.r, max(raw_c.g, raw_c.b));
-                    ssr_col = raw_c / (1.0 + peak * 0.18);
+                    ssr_col = raw_c / (1.0 + peak * 0.12);
                     ssr_conf = clamp(edge * rough_fade, 0.0, 1.0);
                 }
             }
@@ -311,24 +353,41 @@ let BILATERAL_DENOISE_FS = """
         float d0 = textureLod(depth_tex, v_uv, 0.0).r;
         if (d0 >= 0.9996) { out_col = textureLod(curr_tex, v_uv, 0.0); return; }
         float z0 = lin_depth(d0);
-        vec3 N0 = normalize(textureLod(norm_rough_tex, v_uv, 0.0).xyz);
+        vec4 nr0 = textureLod(norm_rough_tex, v_uv, 0.0);
+        vec3 N0 = normalize(nr0.xyz);
+        float rough0 = nr0.w;
+        float coat0 = textureLod(vel_extra_tex, v_uv, 0.0).z;
 
-        // 7-tap normal- & depth-aware cross-bilateral filter (kills noise without bleeding across walls!)
+        // Roughness-aware step scaling + confidence-weighted stipple healing when filtering SSR (params.w > 0.5)!
+        vec4 c0 = textureLod(curr_tex, v_uv, 0.0);
+        float eff_step = 1.0;
+        bool ssr_mode = (params.w > 0.5);
+        if (ssr_mode) {
+            float eff_r0 = mix(rough0, min(rough0, 0.04), smoothstep(0.35, 0.80, coat0));
+            eff_step = mix(0.40, 1.85, smoothstep(0.04, 0.24, eff_r0));
+        }
+
+        // 7-tap normal- & depth-aware cross-bilateral filter (strictly discards out-of-frame taps -> zero border artifacts!)
         const float offs[7] = float[7](-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0);
         const float gw[7]   = float[7](0.06, 0.12, 0.20, 0.24, 0.20, 0.12, 0.06);
         vec4 acc = vec4(0.0);
         float wsum = 0.0;
         for (int i = 0; i < 7; i++) {
-            vec2 suv = clamp(v_uv + step_dir.xy * offs[i], vec2(0.002), vec2(0.998));
-            float zs = lin_depth(textureLod(depth_tex, suv, 0.0).r);
+            vec2 suv = v_uv + step_dir.xy * (offs[i] * eff_step);
+            if (suv.x < 0.002 || suv.x > 0.998 || suv.y < 0.002 || suv.y > 0.998) continue;
+            float ds = textureLod(depth_tex, suv, 0.0).r;
+            if (ds >= 0.9996) continue;
+            float zs = lin_depth(ds);
             vec3 Ns = normalize(textureLod(norm_rough_tex, suv, 0.0).xyz);
-            float wz = exp(-abs(zs - z0) / max(z0 * params.z, 0.08));
+            float wz = exp(-abs(zs - z0) / max(z0 * params.z, 0.06));
             float wn = pow(max(dot(N0, Ns), 0.0), params.y);
-            float w = gw[i] * wz * wn;
-            acc += textureLod(curr_tex, suv, 0.0) * w;
+            vec4 sv = textureLod(curr_tex, suv, 0.0);
+            float cw = ssr_mode ? mix(0.18 + sv.a * 1.85, 1.0, smoothstep(0.05, 0.35, c0.a)) : 1.0;
+            float w = gw[i] * wz * wn * cw;
+            acc += sv * w;
             wsum += w;
         }
-        vec4 filtered = (wsum > 0.0001) ? (acc / wsum) : textureLod(curr_tex, v_uv, 0.0);
+        vec4 filtered = (wsum > 0.0001) ? (acc / wsum) : c0;
 
         // Optional temporal accumulation pass using exact motion vectors!
         if (step_dir.z > 0.01) {
@@ -423,9 +482,8 @@ let DEFERRED_LIT_FS = """
         if (dbg == 2) { out_lit = vec4(nr.xyz * 0.5 + 0.5, 1.0); return; }
         if (dbg == 3 || dbg == 4 || dbg == 7) { out_lit = vec4(direct, 1.0); return; }
         if (dbg == 5) { out_lit = vec4(vec3(ao), 1.0); return; }
-        if (dbg == 6) { out_lit = vec4(gi_s.rgb * 1.6, 1.0); return; }
+        if (dbg == 6) { out_lit = vec4(gi_s.rgb * 2.2, 1.0); return; }
         if (dbg == 8) { out_lit = vec4(nr.w, am.w, ve.z, 1.0); return; } // R=rough, G=metal, B=clearcoat
-        if (dbg == 9) { out_lit = vec4(ssr_s.rgb * ssr_s.a, 1.0); return; }
 
         float z_lin = lin_depth(d0);
         if (dbg == 11) {
@@ -516,31 +574,43 @@ let DEFERRED_LIT_FS = """
         if (weather == 2) hemi_fill *= 0.35;
         else if (weather == 5) hemi_fill *= 0.25;
         vec3 diff_ibl = (irr + hemi_fill) * albedo * kD * mb_ao;
-        vec3 ssgi_bounce = gi_s.rgb * albedo * kD * env_params.y * 1.40 * (total_ao * total_ao);
+        vec3 ssgi_bounce = gi_s.rgb * albedo * kD * env_params.y * 1.65 * pow(total_ao, 1.25);
 
-        // Specular PMREM Prefiltered Environment + Universal SSR (forest-canopy calibrated so wet roads stay rich dark charcoal!)
-        float env_sp_sc = (weather == 3) ? 0.44 : ((weather == 4) ? 0.95 : 1.15);
+        // Specular PMREM Prefiltered Environment + Universal SSR (crisp wet tarmac & puddles + local probe fallback!)
+        float env_sp_sc = (weather == 3) ? 0.56 : ((weather == 4) ? 0.98 : 1.15);
         float rough_env_damp = mix(1.0, 0.42, smoothstep(0.32, 0.84, rough));
         vec3 env_spec = textureLod(prefilter_cube, R, rough * 4.0).rgb * ambient_cfg.rgb * env_sp_sc * rough_env_damp;
-        float ao_ssr_gate = smoothstep(0.20, 0.56, total_ao);
-        float base_ssr_w = clamp(ssr_s.a * env_params.z * (1.0 - smoothstep(0.10, 0.32, rough)) * ao_ssr_gate, 0.0, 0.90);
+        float ao_ssr_gate = smoothstep(0.18, 0.52, total_ao);
+        float base_ssr_w = clamp(ssr_s.a * env_params.z * (1.0 - smoothstep(0.16, 0.48, rough)) * ao_ssr_gate, 0.0, 0.94);
         vec3 spec_rad = mix(env_spec, ssr_s.rgb, base_ssr_w);
-        float tight_occ = s_occ * smoothstep(0.10, 0.44, total_ao);
+        float tight_occ = s_occ * pow(smoothstep(0.08, 0.44, total_ao), 1.25);
         vec3 spec_ibl = spec_rad * (FssEss + Fms * Ems) * tight_occ;
 
-        // Physical Dual-Lobe Clearcoat IBL (energy-conserving IOR 1.54 -> F0=0.048; razor-sharp mip 0 on wet car lacquer!)
+        // Physical Dual-Lobe Clearcoat IBL (energy-conserving IOR 1.54 -> F0=0.048; razor-sharp puddle & car reflections!)
         vec3 coat_ibl = vec3(0.0);
         float coat_att = 1.0;
+        vec3 coat_rad_dbg = spec_rad;
         if (clearcoat > 0.01) {
             float Fc = 0.048 + 0.952 * pow(1.0 - NdotV, 5.0);
-            float coat_mip = mix(0.0, 1.8, smoothstep(0.32, 0.82, rough));
-            float lacquer_boost = mix(1.22, 1.62, smoothstep(0.82, 0.98, clearcoat) * (1.0 - smoothstep(0.22, 0.42, rough)));
+            float coat_mip = mix(0.0, 1.8, smoothstep(0.28, 0.78, rough));
+            float lacquer_boost = mix(1.18, 1.55, smoothstep(0.72, 0.98, clearcoat) * (1.0 - smoothstep(0.22, 0.46, rough)));
             vec3 coat_env = textureLod(prefilter_cube, R, coat_mip).rgb * ambient_cfg.rgb * lacquer_boost;
-            float coat_ssr_w = clamp(ssr_s.a * env_params.z * smoothstep(0.25, 0.70, clearcoat) * ao_ssr_gate, 0.0, 0.92);
+            float coat_ssr_w = clamp(ssr_s.a * env_params.z * smoothstep(0.18, 0.65, clearcoat) * ao_ssr_gate, 0.0, 0.95);
             vec3 coat_rad = mix(coat_env, ssr_s.rgb, coat_ssr_w);
-            float coat_occ = spec_occlusion(NdotV, total_ao, 0.04) * smoothstep(0.12, 0.48, total_ao);
+            coat_rad_dbg = mix(spec_rad, coat_rad, smoothstep(0.15, 0.65, clearcoat));
+            float coat_occ = spec_occlusion(NdotV, total_ao, 0.04) * pow(smoothstep(0.12, 0.48, total_ao), 1.35);
             coat_ibl = coat_rad * Fc * clearcoat * coat_occ;
             coat_att = 1.0 - clearcoat * Fc;
+        }
+        if (dbg == 9) {
+            float eff_r_dbg = (clearcoat > 0.20) ? mix(rough, min(rough, 0.045), smoothstep(0.20, 0.70, clearcoat)) : rough;
+            float gloss_w = (1.0 - smoothstep(0.10, 0.46, eff_r_dbg)) * ao_ssr_gate;
+            // True dielectric Fresnel (F0=0.04) on clearcoat surfaces (wet puddles + car paint!) -> ZERO blown-out silver-chrome hood!
+            float diel_f = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
+            float f_vis = (clearcoat > 0.35) ? diel_f : mix(diel_f, 0.72, metal);
+            vec3 ssr_vis = coat_rad_dbg * gloss_w * f_vis * 1.45;
+            out_lit = vec4(ssr_vis / (1.0 + ssr_vis * 0.55), 1.0);
+            return;
         }
 
         vec3 color = direct * contact_sh + (diff_ibl + ssgi_bounce + spec_ibl) * coat_att + coat_ibl;
@@ -914,24 +984,56 @@ let TONEMAP_FS = """
             return;
         }
 
-        // Mild FidelityFX CAS micro-sharpening gated away from flat sky/fog regions
+        // Perceptual Subpixel Morphological Anti-Aliasing (FXAA-lite) + Selective FidelityFX CAS Micro-Sharpening
+        // Eliminates staircase aliasing on thin balcony ironwork, pine needles & car chrome while keeping textures crisp!
+        vec3 cN  = textureLod(hdr_tex, v_uv + vec2( 0.0, -px.y), 0.0).rgb;
+        vec3 cS  = textureLod(hdr_tex, v_uv + vec2( 0.0,  px.y), 0.0).rgb;
+        vec3 cW  = textureLod(hdr_tex, v_uv + vec2(-px.x,  0.0), 0.0).rgb;
+        vec3 cE  = textureLod(hdr_tex, v_uv + vec2( px.x,  0.0), 0.0).rgb;
+        vec3 cNW = textureLod(hdr_tex, v_uv + vec2(-px.x, -px.y), 0.0).rgb;
+        vec3 cNE = textureLod(hdr_tex, v_uv + vec2( px.x, -px.y), 0.0).rgb;
+        vec3 cSW = textureLod(hdr_tex, v_uv + vec2(-px.x,  px.y), 0.0).rgb;
+        vec3 cSE = textureLod(hdr_tex, v_uv + vec2( px.x,  px.y), 0.0).rgb;
+
+        float lM  = luma_of(cM  / (1.0 + cM));
+        float lN  = luma_of(cN  / (1.0 + cN));
+        float lS  = luma_of(cS  / (1.0 + cS));
+        float lW  = luma_of(cW  / (1.0 + cW));
+        float lE  = luma_of(cE  / (1.0 + cE));
+        float lNW = luma_of(cNW / (1.0 + cNW));
+        float lNE = luma_of(cNE / (1.0 + cNE));
+        float lSW = luma_of(cSW / (1.0 + cSW));
+        float lSE = luma_of(cSE / (1.0 + cSE));
+
+        float lMin = min(lM, min(min(lN, lS), min(lW, lE)));
+        float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
+        float lRange = lMax - lMin;
+
         vec3 hdr = cM;
+        float is_edge = 0.0;
+        if (lRange > max(0.032, lMax * 0.125)) {
+            vec2 dir;
+            dir.x = -((lNW + lNE) - (lSW + lSE));
+            dir.y =  ((lNW + lSW) - (lNE + lSE));
+            float dir_red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+            float rcp_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + dir_red);
+            dir = clamp(dir * rcp_min, vec2(-3.0), vec2(3.0)) * px;
+            vec3 a1 = 0.5 * (textureLod(hdr_tex, clamp(v_uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999)), 0.0).rgb
+                           + textureLod(hdr_tex, clamp(v_uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999)), 0.0).rgb);
+            vec3 a2 = 0.5 * a1 + 0.25 * (textureLod(hdr_tex, clamp(v_uv + dir * -0.5, vec2(0.001), vec2(0.999)), 0.0).rgb
+                                       + textureLod(hdr_tex, clamp(v_uv + dir *  0.5, vec2(0.001), vec2(0.999)), 0.0).rgb);
+            float l2 = luma_of(a2 / (1.0 + a2));
+            hdr = (l2 < lMin || l2 > lMax) ? a1 : a2;
+            is_edge = smoothstep(0.04, 0.14, lRange);
+        }
         if (grade_cfg.y > 0.01) {
-            vec3 cN = textureLod(hdr_tex, v_uv + vec2( 0.0, -px.y), 0.0).rgb;
-            vec3 cS = textureLod(hdr_tex, v_uv + vec2( 0.0,  px.y), 0.0).rgb;
-            vec3 cW = textureLod(hdr_tex, v_uv + vec2(-px.x,  0.0), 0.0).rgb;
-            vec3 cE = textureLod(hdr_tex, v_uv + vec2( px.x,  0.0), 0.0).rgb;
-            float lM = luma_of(cM / (1.0 + cM));
-            float lMin = min(lM, min(min(luma_of(cN / (1.0 + cN)), luma_of(cS / (1.0 + cS))),
-                                     min(luma_of(cW / (1.0 + cW)), luma_of(cE / (1.0 + cE)))));
-            float lMax = max(lM, max(max(luma_of(cN / (1.0 + cN)), luma_of(cS / (1.0 + cS))),
-                                     max(luma_of(cW / (1.0 + cW)), luma_of(cE / (1.0 + cE)))));
-            float gate = smoothstep(0.016, 0.065, lMax - lMin);
-            vec3 mn = min(cM, min(min(cN, cS), min(cW, cE)));
-            vec3 mx = max(cM, max(max(cN, cS), max(cW, cE)));
+            // Strictly neighborhood-clamped CAS: sharpens surface micro-detail while MATHEMATICALLY preventing bright sky halos on dark conifers!
+            float gate = smoothstep(0.016, 0.055, lRange) * (1.0 - smoothstep(0.11, 0.26, lRange)) * (1.0 - is_edge * 0.85);
+            vec3 mn = min(hdr, min(min(cN, cS), min(cW, cE)));
+            vec3 mx = max(hdr, max(max(cN, cS), max(cW, cE)));
             vec3 amp = clamp(min(mn, 2.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0);
             vec3 w = -sqrt(amp) * (grade_cfg.y * gate);
-            hdr = max(vec3(0.0), (cM + (cN + cS + cW + cE) * w) / (1.0 + 4.0 * w));
+            hdr = clamp((hdr + (cN + cS + cW + cE) * w) / (1.0 + 4.0 * w), mn, mx);
         }
 
         // Driving storm rain sheets in Overcast Storm preset

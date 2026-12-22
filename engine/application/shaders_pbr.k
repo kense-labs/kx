@@ -95,6 +95,7 @@ let GPU_PART_VS = """
     layout(location = 0) out vec2 v_uv;
     layout(location = 1) out vec4 v_color;
     layout(location = 2) out vec4 v_extra;
+    layout(location = 3) out vec4 v_world_sz;
 
     void main() {
         Particle p = items[gl_InstanceIndex];
@@ -104,6 +105,7 @@ let GPU_PART_VS = """
             v_uv = vec2(0.0);
             v_color = vec4(0.0);
             v_extra = vec4(3.0, 0.0, 1.0, 0.0);
+            v_world_sz = vec4(0.0, 0.0, 0.0, 0.2);
             return;
         }
         float age_n = 1.0 - clamp(life / max(p.vel_max.w, 0.05), 0.0, 1.0);
@@ -123,6 +125,7 @@ let GPU_PART_VS = """
         v_uv = a_corner;
         v_color = vec4(p.color_size.rgb, fade);
         v_extra = vec4(1.0, float(gl_InstanceIndex & 255u) / 255.0, age_n, sun_dir.w);
+        v_world_sz = vec4(world, max(sz, 0.15));
         gl_Position = view_proj * vec4(world, 1.0);
     }
 """;
@@ -1049,7 +1052,16 @@ let PBR_FS = """
             rough = mix(mix(0.88, 0.96, char_mask) - pad_mask * 0.05 + (n_fine - 0.5) * 0.08, 0.035, puddle_mask);
             clearcoat = max(clearcoat, puddle_mask * 0.95);
             coat_rough = mix(coat_rough, 0.03, puddle_mask);
-            bump_str = mix(0.082, 0.002, puddle_mask);
+            // Dual-scale rotated 1024^2 crushed-granite micro-normals on pad, dirt & alpine cliffs (ZERO bark/cobble tiling!)
+            vec2 r_uv = vec2(v_world.x * 0.7986 - v_world.z * 0.6018, v_world.x * 0.6018 + v_world.z * 0.7986);
+            vec3 pad_n = texture(tex_array, vec3(v_world.xz * 0.95, 10.0)).xyz * 2.0 - 1.0;
+            vec3 dir_n1 = texture(tex_array, vec3(v_world.xz * 0.78, 10.0)).xyz * 2.0 - 1.0;
+            vec3 dir_n2 = texture(tex_array, vec3(r_uv * 0.24, 10.0)).xyz * 2.0 - 1.0;
+            vec3 dir_n = normalize(vec3((dir_n1.xy * 0.72 + dir_n2.xy * 0.68) * (1.0 + outer_m * 0.55), 0.75));
+            vec3 terr_n = mix(dir_n * 0.92, pad_n * 1.15, pad_mask);
+            baked_ts_nrm = normalize(mix(vec3(terr_n.xy, max(terr_n.z, 0.42)), vec3(0.0, 0.0, 1.0), puddle_mask * 0.92));
+            use_baked_nrm = true;
+            bump_str = mix(0.068, 0.002, puddle_mask);
         } else if (proc_id == 1) {
             // Running-bond brick masonry WITH 5-step Parallax Occlusion Mapping (POM) for real recessed mortar!
             vec2 uv = (abs(N0.x) > 0.65) ? sample_p.zy : (abs(N0.y) > 0.65 ? sample_p.xz : sample_p.xy);
@@ -1086,66 +1098,91 @@ let PBR_FS = """
             vec3 tint_m = mix(vec3(1.0), clamp(albedo * 2.6, vec3(0.45), vec3(1.45)), 0.42);
             albedo = pow(alb_a.rgb, vec3(2.2)) * tint_m;
             if (proc_id == 34) {
-                // Grounded root-contact moss shading on sword-ferns (eliminates bright pasted-on bases!)
-                albedo *= mix(0.28, 1.05, clamp(v_color.a, 0.0, 1.0));
+                // Grounded root-contact moss shading on sword-ferns (deep velvety PNW emerald, zero glossy plastic or lime!)
+                albedo *= mix(0.32, 0.94, clamp(v_color.a, 0.0, 1.0));
             }
-            baked_ao *= orm.r;
-            rough = clamp(orm.g * 0.92 - global_wet * 0.10, 0.34, 0.88);
+            // Lift minimum inner-canopy AO & soften sub-pixel pine needle normal chatter (eliminates black foliage holes & normal noise!)
+            baked_ao = max(baked_ao * orm.r, (proc_id == 33) ? 0.44 : 0.36);
+            rough = (proc_id == 34) ? clamp(max(orm.g, 0.62), 0.60, 0.92) : clamp(orm.g * 0.92 - global_wet * 0.06, 0.42, 0.90);
+            clearcoat = 0.0;
             metal = 0.0;
-            sss_str = max(sss_str, orm.b * 1.15);
-            baked_ts_nrm = normalize(vec3(leaf_n.xy * 1.15, max(leaf_n.z, 0.28)));
+            sss_str = max(sss_str, orm.b * ((proc_id == 34) ? 1.45 : 1.25));
+            float n_amt = (proc_id == 32) ? 0.68 : 0.86;
+            baked_ts_nrm = normalize(vec3(leaf_n.xy * n_amt, max(leaf_n.z, 0.38)));
             use_baked_nrm = true;
             bump_str = 0.0;
         } else if (proc_id == 16) {
-            // Voyager V4 True Micro-Scale Wet Asphalt (1024^2 Fine Crushed Granite + Hairline Cracks + Wheel-Track Puddles!)
+            // Voyager First-Principles Rain-Drenched Micro-Aggregate Asphalt + Real Wheel-Rut Puddles + Wind Ripples!
             vec2 auv = v_world.xz * 1.45;
             vec4 asp_a = texture(tex_array, vec3(auv, 9.0));
             vec3 asp_n = texture(tex_array, vec3(auv, 10.0)).xyz * 2.0 - 1.0;
             vec4 asp_orm = texture(tex_array, vec3(auv, 11.0));
             float h_micro = asp_a.a;
-            float macro_pat = 0.82 + 0.36 * fbm2(v_world.xz * 0.16);
-            // Physically calibrated wet dark charcoal asphalt (true linear diffuse 0.025..0.048, never bright tan/grey in sunlight!)
-            vec3 dry_asp = pow(asp_a.rgb, vec3(2.2)) * 0.30 * macro_pat * (0.85 + 0.40 * albedo / vec3(0.11, 0.115, 0.125));
+            float macro_pat = 0.80 + 0.40 * fbm2(v_world.xz * 0.16);
+            // Physically calibrated wet dark charcoal asphalt (true linear diffuse 0.020..0.044)
+            vec3 dry_asp = pow(asp_a.rgb, vec3(2.2)) * 0.28 * macro_pat * (0.85 + 0.40 * albedo / vec3(0.11, 0.115, 0.125));
 
             float u_road = v_uv_matid.x;
-            float tire_tr = exp(-pow((abs(u_road - 0.5) - 0.18) * 10.0, 2.0));
-            float paint_wear = 0.65 + 0.35 * fbm2(v_world.xz * 2.6);
+            float tire_tr = exp(-pow((abs(u_road - 0.5) - 0.175) * 9.2, 2.0));
+            float paint_chip = fbm2(v_world.xz * 3.8 + vec2(1.1, -0.7));
+            float paint_wear = smoothstep(0.24, 0.62, paint_chip) * (0.58 + 0.42 * h_micro);
             float center_line = (1.0 - smoothstep(0.005, 0.011, abs(u_road - 0.5))) * step(0.45, fract(v_uv_matid.y * 0.35));
             float edge_line = 1.0 - smoothstep(0.0035, 0.0075, abs(abs(u_road - 0.5) - 0.365));
-            // Organic crumbled wet gravel/moss/needle shoulder edge completing BEFORE road dips under valley_floor (ZERO straight seam!)
+            // Organic crumbled wet gravel/moss/needle shoulder edge completing BEFORE road dips under valley_floor
             float sh_jit = (fbm2(v_world.xz * 1.35) - 0.5) * 0.052;
             float shoulder = smoothstep(0.372 + sh_jit, 0.416 + sh_jit, abs(u_road - 0.5));
             float moss_edge = smoothstep(0.405 + sh_jit, 0.442 + sh_jit, abs(u_road - 0.5));
-            float lane_only = 1.0 - smoothstep(0.33, 0.38, abs(u_road - 0.5));
+            float lane_only = 1.0 - smoothstep(0.34, 0.39, abs(u_road - 0.5));
 
-            vec3 wet_asp = mix(dry_asp, dry_asp * 0.58, tire_tr * 0.58);
-            wet_asp = mix(wet_asp, vec3(0.68, 0.48, 0.11), center_line * 0.72 * paint_wear * (0.65 + 0.35 * h_micro));
-            wet_asp = mix(wet_asp, vec3(0.70, 0.72, 0.70), edge_line * 0.55 * paint_wear * (0.65 + 0.35 * h_micro));
+            vec3 wet_asp = mix(dry_asp, dry_asp * 0.54, tire_tr * 0.62);
+            wet_asp = mix(wet_asp, vec3(0.62, 0.43, 0.09), center_line * 0.72 * paint_wear);
+            wet_asp = mix(wet_asp, vec3(0.64, 0.66, 0.64), edge_line * 0.52 * paint_wear);
+            // Scattered fallen wet pine needles / amber forest litter near road edges!
+            float edge_litter = smoothstep(0.25, 0.37, abs(u_road - 0.5)) * (1.0 - shoulder)
+                              * smoothstep(0.56, 0.80, fbm2(v_world.xz * 3.2 + vec2(4.2, -1.9)));
+            wet_asp = mix(wet_asp, vec3(0.085, 0.048, 0.018), edge_litter * 0.52);
+
             // Crisp 1024^2 mipmapped wet gravel shoulder blending seamlessly into dark mossy forest earth!
             vec4 sh_a = texture(tex_array, vec3(v_world.xz * 2.10, 9.0));
             vec3 sh_n = texture(tex_array, vec3(v_world.xz * 2.10, 10.0)).xyz * 2.0 - 1.0;
             float sh_g = clamp(sh_a.a, 0.0, 1.0);
             float sh_m = smoothstep(0.36, 0.74, fbm2(v_world.xz * 1.25));
-            vec3 gravel_sh = mix(vec3(0.022, 0.018, 0.014), vec3(0.095, 0.088, 0.078), pow(sh_g, 0.85));
-            vec3 moss_sh = mix(vec3(0.020, 0.044, 0.015), vec3(0.060, 0.084, 0.028), sh_m) * (0.45 + 1.05 * sh_g);
+            vec3 gravel_sh = mix(vec3(0.020, 0.016, 0.012), vec3(0.090, 0.084, 0.074), pow(sh_g, 0.85));
+            vec3 moss_sh = mix(vec3(0.018, 0.042, 0.014), vec3(0.058, 0.082, 0.026), sh_m) * (0.45 + 1.05 * sh_g);
             gravel_sh = mix(gravel_sh, moss_sh, moss_edge * 0.94);
             albedo = mix(wet_asp, gravel_sh, shoulder);
 
-            // Physical rainwater pooling in organic localized puddles (rain-drenched gleaming wet forest tarmac!)
-            float puddle_break = fbm2(v_world.xz * 0.62 + vec2(-3.1, 1.4));
-            float macro_wet = fbm2(v_world.xz * 0.22 + vec2(1.7, -2.3)) * 0.46 + puddle_break * 0.38 + tire_tr * 0.30;
-            float water_lvl = clamp((macro_wet - 0.50) * (0.86 + 0.38 * global_wet), 0.0, 0.84);
-            puddle_mask = clamp(smoothstep(h_micro - 0.03, h_micro + 0.11, water_lvl) * lane_only, 0.0, 1.0);
-            float damp_halo = clamp(smoothstep(h_micro - 0.14, h_micro + 0.04, water_lvl) * lane_only, 0.0, 1.0);
-            albedo *= (0.84 - damp_halo * 0.20 - puddle_mask * 0.38);
-            baked_ao *= mix(asp_orm.r, 1.0, puddle_mask * 0.65);
+            // Physical rainwater pooling in wheel ruts & organic tarmac depressions (38-55% standing mirror puddles at wetness=0.92!)
+            float macro_dep = fbm2(v_world.xz * 0.17 + vec2(1.7, -2.3)) * 0.58
+                            + fbm2(v_world.xz * 0.48 + vec2(-3.1, 1.4)) * 0.42;
+            float pool_field = macro_dep + tire_tr * 0.26;
+            float wet_drive = smoothstep(0.18, 0.85, global_wet);
+            float water_lvl = clamp((pool_field - (0.56 - wet_drive * 0.24)) * 2.45, 0.0, 1.0);
+            // Individual granite aggregate peaks poke cleanly through the puddle meniscus edge!
+            puddle_mask = clamp(smoothstep(h_micro * 0.68 + 0.08, h_micro * 0.68 + 0.24, water_lvl) * lane_only * wet_drive, 0.0, 1.0);
+            float damp_halo = clamp(smoothstep(h_micro * 0.55 - 0.10, h_micro * 0.55 + 0.14, water_lvl) * lane_only * wet_drive, 0.0, 1.0);
+            float wet_sheen = clamp(max(damp_halo, wet_drive * (0.52 + 0.30 * tire_tr)) * lane_only, 0.0, 1.0);
 
-            float base_r = mix(clamp(asp_orm.g * 1.24 - damp_halo * 0.14, 0.54, 0.88), 0.94, shoulder);
-            rough = mix(base_r, 0.036, puddle_mask);
-            clearcoat = max(puddle_mask * 0.92, damp_halo * 0.32) * (1.0 - shoulder);
-            coat_rough = mix(0.24, 0.022, puddle_mask);
-            vec3 road_n = mix(vec3(asp_n.xy * 0.56, max(asp_n.z, 0.52)), vec3(sh_n.xy * 1.15, max(sh_n.z, 0.36)), shoulder);
-            baked_ts_nrm = normalize(mix(road_n, vec3(0.0, 0.0, 1.0), puddle_mask * 0.90));
+            // Porous asphalt darkens significantly when saturated with water (Beer-Lambert internal scattering)
+            albedo *= (1.0 - wet_sheen * 0.26 - puddle_mask * 0.44);
+            baked_ao *= mix(asp_orm.r, 1.0, puddle_mask * 0.72);
+
+            // Damp bitumen keeps glossy wet specular sheen (0.20..0.38) while standing puddles become liquid mirrors (0.018)!
+            float dry_r = clamp(asp_orm.g * 1.18, 0.52, 0.86);
+            float damp_r = mix(dry_r, clamp(0.19 + h_micro * 0.18, 0.18, 0.40), wet_sheen);
+            float base_r = mix(damp_r, 0.92, shoulder);
+            rough = mix(base_r, 0.018, puddle_mask);
+            clearcoat = max(puddle_mask, wet_sheen * 0.58) * (1.0 - shoulder);
+            coat_rough = mix(0.15, 0.012, puddle_mask);
+
+            // Rich crushed-granite micro-normals on damp asphalt; mirror puddles with crisp subtle wind ripples!
+            float t_rip = eye_pos.w;
+            vec2 wind_rip = vec2(
+                sin(v_world.x * 18.0 + v_world.z * 11.0 + t_rip * 2.2) + 0.5 * cos(v_world.x * 34.0 - t_rip * 3.1),
+                cos(v_world.z * 21.0 - v_world.x * 9.0 - t_rip * 1.9) + 0.5 * sin(v_world.z * 37.0 + t_rip * 2.8)
+            ) * 0.014;
+            vec3 road_n = mix(vec3(asp_n.xy * 1.95, max(asp_n.z, 0.30)), vec3(sh_n.xy * 1.65, max(sh_n.z, 0.28)), shoulder);
+            baked_ts_nrm = normalize(mix(road_n, vec3(wind_rip, 1.0), puddle_mask * 0.95));
             use_baked_nrm = true;
             bump_str = 0.0;
         } else if (proc_id == 17) {
@@ -1178,38 +1215,54 @@ let PBR_FS = """
             coat_rough = mix(0.012, 0.34, mud);
             bump_str = mix(0.001 + beads * 0.008, 0.028, mud);
         } else if (proc_id == 18) {
-            // Voyager V5 Aged Mediterranean Lime Stucco (warm mineral plaster depth, rising plinth damp, cornice patina & trowel micro-roughness!)
+            // Voyager First-Principles Aged Mediterranean Lime Stucco (trowel relief, hairline plaster cracks, exposed warm brick patches & plinth damp!)
             vec2 suv = ((abs(N0.x) > 0.65) ? v_world.zy : ((abs(N0.y) > 0.65) ? v_world.xz : v_world.xy)) * 0.38;
             vec4 st_a = texture(tex_array, vec3(suv, 18.0));
             vec3 st_n = texture(tex_array, vec3(suv, 19.0)).xyz * 2.0 - 1.0;
             vec4 st_orm = texture(tex_array, vec3(suv, 20.0));
-            float macro = 0.84 + 0.30 * fbm2(v_world.xz * 0.28 + v_world.y * 0.24);
-            float base_damp = (1.0 - smoothstep(0.0, 1.15, v_world.y)) * (0.30 + 0.18 * fbm2(v_world.xz * 1.4));
-            float eave_ao = smoothstep(4.2, 5.4, v_world.y) * (1.0 - smoothstep(5.4, 7.2, v_world.y)) * 0.12;
-            float rain_streak = smoothstep(0.54, 0.84, fbm2(vec2(suv.x * 5.4, suv.y * 0.52))) * smoothstep(1.2, 4.8, v_world.y) * 0.16;
-            albedo = albedo * mix(vec3(1.0), pow(st_a.rgb, vec3(2.2)), 0.78) * macro * (1.0 - base_damp - rain_streak - eave_ao);
-            baked_ao *= st_orm.r * (1.0 - base_damp * 0.36 - eave_ao * 0.55);
-            rough = clamp(st_orm.g + (macro - 0.96) * 0.22 - base_damp * 0.14, 0.58, 0.96);
-            baked_ts_nrm = normalize(vec3(st_n.xy * 0.68, max(st_n.z, 0.44)));
+            float macro = 0.82 + 0.34 * fbm2(v_world.xz * 0.28 + v_world.y * 0.24);
+            float base_damp = (1.0 - smoothstep(0.0, 1.25, v_world.y)) * (0.34 + 0.22 * fbm2(v_world.xz * 1.4));
+            float eave_ao = smoothstep(4.2, 5.4, v_world.y) * (1.0 - smoothstep(5.4, 7.2, v_world.y)) * 0.14;
+            float rain_streak = smoothstep(0.52, 0.82, fbm2(vec2(suv.x * 5.8, suv.y * 0.48))) * smoothstep(1.1, 4.8, v_world.y) * 0.18;
+            float crack_f = abs(fbm2(suv * 3.6 + vec2(2.3, -1.1)) - 0.5);
+            float crack_m = (1.0 - smoothstep(0.004, 0.018, crack_f)) * smoothstep(0.52, 0.78, fbm2(suv * 1.4));
+            float spall = smoothstep(0.68, 0.84, fbm2(suv * 2.2 + vec2(-3.1, 0.7))) * (1.0 - smoothstep(0.15, 1.65, v_world.y));
+            vec3 under_brick = vec3(0.42, 0.24, 0.16) * (0.78 + 0.36 * noise3(v_world * 9.0));
+            vec3 stucco_c = albedo * mix(vec3(1.0), pow(st_a.rgb, vec3(2.2)), 0.82) * macro * (1.0 - base_damp - rain_streak - eave_ao - crack_m * 0.38);
+            albedo = mix(stucco_c, under_brick, spall * 0.55);
+            baked_ao *= st_orm.r * (1.0 - base_damp * 0.38 - eave_ao * 0.55 - crack_m * 0.45);
+            rough = clamp(st_orm.g + (macro - 0.96) * 0.22 - base_damp * 0.12 + spall * 0.14, 0.56, 0.96);
+            baked_ts_nrm = normalize(vec3(st_n.xy * 1.05, max(st_n.z, 0.36)));
             use_baked_nrm = true;
             bump_str = 0.0;
         } else if (proc_id == 19) {
-            // Voyager V4 Sculpted 3D Mediterranean Clay Barrel Tiles (subtle terracotta patina & weathered grain, lets 3D tiles own relief!)
-            float clay_n = fbm2(v_world.xz * 2.8 + v_world.y * 1.6);
-            float speck = noise3(v_world * 24.0);
-            float moss_g = smoothstep(0.68, 0.90, fbm2(v_world.xz * 0.85)) * 0.20;
-            albedo = albedo * (0.78 + 0.34 * clay_n + 0.10 * speck);
-            albedo = mix(albedo, vec3(0.24, 0.28, 0.14), moss_g);
-            baked_ao *= (0.82 + 0.18 * clay_n);
-            rough = clamp(0.62 + (1.0 - clay_n) * 0.26, 0.54, 0.90);
-            bump_str = 0.038;
+            // Voyager First-Principles Aged Mediterranean Clay Barrel Tiles (varied kiln-fired sienna/ochre/soot per tile + lichen/moss!)
+            vec2 tcell = floor(v_world.xz * vec2(2.8, 2.2));
+            float th1 = hash21(tcell);
+            float th2 = hash21(tcell + vec2(13.7, 29.1));
+            float clay_n = fbm2(v_world.xz * 3.1 + v_world.y * 1.8);
+            float speck = noise3(v_world * 26.0);
+            float moss_g = smoothstep(0.62, 0.88, fbm2(v_world.xz * 0.92 + vec2(1.4, -2.1))) * 0.30;
+            float soot_g = smoothstep(0.68, 0.92, th2) * 0.28;
+            // Subtle white mineral salt-efflorescence & weathered porous clay grit on Tuscan terracotta pots/tiles!
+            float salt_eff = smoothstep(0.64, 0.88, fbm2(v_world.xy * 4.2 + v_world.zy * 3.8)) * 0.22;
+            vec3 clay_n_ts = texture(tex_array, vec3(v_world.xz * 2.2 + vec2(0.0, v_world.y * 2.2), 10.0)).xyz * 2.0 - 1.0;
+            vec3 tile_var = mix(vec3(0.76, 0.68, 0.62), vec3(1.22, 1.06, 0.88), th1);
+            albedo = albedo * tile_var * (0.76 + 0.34 * clay_n + 0.12 * speck) * (1.0 - soot_g);
+            albedo = mix(albedo, vec3(0.20, 0.26, 0.12), moss_g);
+            albedo = mix(albedo, vec3(0.56, 0.50, 0.44), salt_eff);
+            baked_ao *= (0.76 + 0.24 * clay_n);
+            rough = clamp(0.68 + (1.0 - clay_n) * 0.24 + moss_g * 0.18 + salt_eff * 0.22, 0.58, 0.96);
+            baked_ts_nrm = normalize(vec3(clay_n_ts.xy * 0.72, max(clay_n_ts.z, 0.48)));
+            use_baked_nrm = true;
+            bump_str = 0.048;
         } else if (proc_id == 20) {
             // Voyager V2 European Granite Cobblestone Setts WITH 16-Step Adaptive POM + Linear Secant Refinement!
             vec2 base_cuv = v_world.xz * 0.26;
             float cam_d = length(eye_pos.xyz - v_world);
             float view_n = max(abs(dot(V, N0)), 0.18);
             // Smoothly taper parallax depth at grazing angles & distance (strictly ascending smoothstep for Metal!)
-            float pom_scale = 0.034 * smoothstep(0.18, 0.56, view_n) * (1.0 - smoothstep(5.0, 26.0, cam_d));
+            float pom_scale = 0.048 * smoothstep(0.16, 0.54, view_n) * (1.0 - smoothstep(5.5, 28.0, cam_d));
             vec2 cuv = base_cuv;
             if (pom_scale > 0.001) {
                 vec3 v_ts = normalize(vec3(dot(V, T0), dot(V, B0), max(view_n, 0.34)));
@@ -1253,11 +1306,13 @@ let PBR_FS = """
             albedo = pow(cb_a.rgb, vec3(2.2)) * stone_tint * macro_patina * (0.76 + 0.48 * grit_a.a) * mix(vec3(1.14), albedo * 2.05, 0.35);
             albedo = mix(albedo, vec3(0.24, 0.21, 0.17) * (0.72 + 0.56 * grit_a.a), dirt_joint * 0.48);
             baked_ao *= clamp(cb_orm.r * (0.80 + 0.28 * st_h2), 0.22, 1.0);
-            // Distinct crisp fountain splash wet-zone apron (r=2.77..4.0m) + subtle plaza damp stone sheen!
+            // Distinct crisp fountain splash wet-zone apron (r=2.77..4.55m) + subtle mossy cobblestone crevices!
             float r_fnt = length(v_world.xz);
             float splash_n = fbm2(v_world.xz * 0.85 + vec2(1.3, -0.8));
-            float edge_r = 3.95 + (splash_n - 0.5) * 1.15;
-            float f_splash = (1.0 - smoothstep(edge_r - 0.38, edge_r, r_fnt)) * (1.0 - smoothstep(0.02, 0.16, abs(v_world.y)));
+            float edge_r = 4.45 + (splash_n - 0.5) * 1.25;
+            float f_splash = (1.0 - smoothstep(edge_r - 0.45, edge_r, r_fnt)) * (1.0 - smoothstep(0.02, 0.16, abs(v_world.y)));
+            float j_moss = dirt_joint * smoothstep(0.56, 0.82, fbm2(v_world.xz * 1.35 + vec2(-2.1, 3.4)));
+            albedo = mix(albedo, vec3(0.055, 0.105, 0.032), j_moss * 0.65);
             float wet_g = max(smoothstep(0.18, 0.48, global_wet), f_splash);
             float pn = fbm2(v_world.xz * 0.24 + vec2(3.1, -1.4));
             puddle_mask = clamp(max(
@@ -1369,20 +1424,22 @@ let PBR_FS = """
             float sin_t = sqrt(max(0.0, 1.0 - ndv * ndv)); // 0.0 at optical center -> 1.0 at circular lens rim!
             float bulb_core = exp(-sin_t * sin_t * 28.0);
             float chrome_dish = (1.0 - smoothstep(0.62, 0.78, sin_t)) * smoothstep(0.24, 0.40, sin_t);
-            float concentric = 0.45 + 0.55 * cos(sin_t * 36.0);
-            float flutes = 0.80 + 0.20 * sin(v_world.x * 180.0 + v_world.y * 120.0);
+            float concentric = 0.38 + 0.62 * cos(sin_t * 42.0);
+            float flutes = 0.62 + 0.38 * sin(v_world.x * 240.0 + v_world.z * 90.0);
             float em_len = length(emissive_hdr);
             if (em_len > 0.05) {
-                // Dark smoked outer lens bezel -> concentric ribbed chrome reflector bowl -> intense warm golden bulb core!
-                vec3 edge_col = vec3(0.02, 0.022, 0.028);
-                vec3 dish_col = vec3(0.22, 0.25, 0.29) * (0.55 + 0.65 * concentric) * flutes;
-                albedo = mix(edge_col, mix(dish_col, albedo, bulb_core), 1.0 - smoothstep(0.68, 0.84, sin_t));
-                metal = mix(0.94, 0.15, bulb_core);
-                emissive_hdr = emissive_hdr * (0.0 + 0.10 * chrome_dish * concentric + 2.6 * bulb_core);
-                rough = clamp(mix(0.16, 0.03, bulb_core) + (1.0 - flutes) * 0.05, 0.02, 0.24);
-                clearcoat = max(clearcoat, 0.96);
-                coat_rough = 0.012;
-                bump_str = 0.008;
+                // Dark smoked lens bezel -> crisp vertical fluted parabolic chrome reflector + LED halo ring -> hot pinpoint filament!
+                float pin_core = exp(-sin_t * sin_t * 88.0);
+                float halo_ring = exp(-pow(sin_t - 0.56, 2.0) * 240.0);
+                vec3 edge_col = vec3(0.008, 0.010, 0.014);
+                vec3 dish_col = vec3(0.55, 0.60, 0.66) * (0.28 + 0.96 * concentric) * flutes;
+                albedo = mix(edge_col, mix(dish_col, albedo, max(pin_core, halo_ring * 0.55)), 1.0 - smoothstep(0.70, 0.86, sin_t));
+                metal = mix(0.98, 0.10, max(pin_core, halo_ring * 0.5));
+                emissive_hdr = emissive_hdr * (0.018 + 0.14 * chrome_dish * concentric * flutes + 0.64 * halo_ring + 3.8 * pin_core);
+                rough = clamp(mix(0.10, 0.02, pin_core) + (1.0 - flutes) * 0.05, 0.02, 0.18);
+                clearcoat = max(clearcoat, 0.98);
+                coat_rough = 0.010;
+                bump_str = 0.024;
             } else {
                 // Sleek Glossy Obsidian-Tinted Automotive Laminated Glass (real hardware depth + SSR + dual-lobe clearcoat + WRC top sun-strip!)
                 float sun_strip = smoothstep(0.16, 0.21, -v_local.z) * smoothstep(0.32, 0.68, abs(N0.y));
@@ -1396,62 +1453,137 @@ let PBR_FS = """
                 bump_str = 0.0;
             }
         } else if (proc_id == 28) {
-            // Architectural Mullioned Café/Shop Window: deep dark glossy smoked plate glass (NO milky clearcoat double-Fresnel!)
-            // with crisp hard-edged spun-brass hanging pendant domes, suspension cords, and jewel-like glowing filament globes!
-            float mull_x  = smoothstep(0.016, 0.030, abs(v_local.x));
-            float mull_y  = smoothstep(0.016, 0.030, abs(v_local.y));
-            float glass_m = mull_x * mull_y;
-            vec2 par_uv = v_local.xy - vec2(dot(V, T0), dot(V, B0)) * 0.14;
-            vec3 interior_em = vec3(0.002, 0.003, 0.006);
-            for (int li = 0; li < 4; li++) {
-                float lx = (li == 0) ? -0.68 : ((li == 1) ? -0.22 : ((li == 2) ? 0.22 : 0.68));
-                float ly = (li == 1 || li == 2) ? 0.05 : 0.02;
-                vec2 q = par_uv - vec2(lx, ly);
-                // Crisp dark bronze suspension cord running vertically up behind the glass
-                float cord = (1.0 - smoothstep(0.004, 0.009, abs(q.x))) * smoothstep(0.052, 0.068, q.y);
-                // Crisp spun-brass domed café pendant shade (hard-edged silhouette!)
-                float shade_t = clamp((q.y - 0.004) / 0.068, 0.0, 1.0);
-                float shade_r = mix(0.092, 0.022, shade_t * shade_t);
-                float in_y = smoothstep(-0.002, 0.008, q.y) * (1.0 - smoothstep(0.064, 0.076, q.y));
-                float shade = (1.0 - smoothstep(shade_r - 0.012, shade_r + 0.006, abs(q.x))) * in_y;
-                float shade_spec = 0.55 + 0.65 * (1.0 - smoothstep(0.0, shade_r, abs(q.x + shade_r * 0.22)));
-                // Sharp-edged luminous warm golden filament globe peeking below the brass dome (NO blurry smudge!)
-                float r_bulb = length(q - vec2(0.0, -0.022));
-                float bulb_core = 1.0 - smoothstep(0.024, 0.044, r_bulb);
-                float bulb_rim  = (1.0 - smoothstep(0.044, 0.072, r_bulb)) * (1.0 - bulb_core);
-                // Subtle warm downward pool strictly beneath the shade (leaves 80%+ of pane deep dark charcoal-navy!)
-                float cone_y = smoothstep(-0.34, -0.02, q.y) * (1.0 - smoothstep(-0.01, 0.03, q.y));
-                float cone_x = exp(-q.x * q.x * 52.0);
-                interior_em += vec3(0.08, 0.05, 0.03) * cord
-                             + vec3(1.15, 0.74, 0.22) * shade * shade_spec
-                             + vec3(9.2, 5.4, 1.45) * bulb_core
-                             + vec3(1.10, 0.52, 0.11) * bulb_rim
-                             + vec3(0.24, 0.11, 0.03) * cone_x * cone_y;
+            // First-Principles 3D Raycast Interior Mapping for ALL Ground-Floor Café/Bakery/Gelateria Storefronts & Upper Windows!
+            // Expects [0..1] face UV (sign_board mesh): v_uv_matid.y=0 is top (+1), v_uv_matid.y=1 is bottom (-1)!
+            vec2 ro_xy = clamp(vec2(v_uv_matid.x * 2.0 - 1.0, (1.0 - v_uv_matid.y) * 2.0 - 1.0), vec2(-0.98), vec2(0.98));
+            bool is_wide_shop = (v_world.y < 2.65);
+            float mull_x  = is_wide_shop ? 1.0 : smoothstep(0.028, 0.052, abs(ro_xy.x));
+            float mull_y  = is_wide_shop ? 1.0 : smoothstep(0.028, 0.052, abs(ro_xy.y));
+            float frame_b = is_wide_shop ? 1.0 : ((1.0 - smoothstep(0.92, 0.96, abs(ro_xy.x))) * (1.0 - smoothstep(0.92, 0.96, abs(ro_xy.y))));
+            float glass_m = mull_x * mull_y * frame_b;
+
+            // World-up-aligned orthonormal frame (100% immune to sign_board UV bitangent flip!)
+            vec3 w_up = normalize(vec3(0.0, 1.0, 0.0) - N0 * N0.y);
+            vec3 w_rt = normalize(cross(w_up, N0));
+            vec3 v_in = normalize(vec3(dot(-V, w_rt), dot(-V, w_up), min(dot(-V, N0), -0.24)));
+            float room_d = is_wide_shop ? 1.55 : 1.35;
+            float rx = 1.06;
+            float ry = 1.04;
+            float tx = ((v_in.x > 0.0 ? rx : -rx) - ro_xy.x) / (abs(v_in.x) > 0.001 ? v_in.x : 0.001);
+            float ty = ((v_in.y > 0.0 ? ry : -ry) - ro_xy.y) / (abs(v_in.y) > 0.001 ? v_in.y : 0.001);
+            float tz = -room_d / min(v_in.z, -0.001);
+            float t_hit = min(tz, min(max(tx, 0.01), max(ty, 0.01)));
+            vec3 hp = vec3(ro_xy, 0.0) + v_in * t_hit;
+
+            // Per-shop seed: deep dark espresso-walnut interior cavity so glowing brass pendants & pastry case read with real 3D depth!
+            float shop_id = fract(sin(floor(v_world.x * 0.30 + v_world.z * 0.25) * 91.7) * 43758.5);
+            vec3 wall_warm = mix(vec3(0.036, 0.015, 0.006), vec3(0.052, 0.022, 0.009), shop_id);
+            vec3 room_rad = vec3(0.0);
+
+            float lamp_att = 1.0 / (0.42 + dot(hp - vec3(0.0, 0.10, -0.52), hp - vec3(0.0, 0.10, -0.52)) * 1.05);
+            if (t_hit >= tz - 0.005) {
+                // BACK WALL: dark cozy espresso plaster + chalkboard menu + walnut shelves + glowing warm pastry/gelato case!
+                vec2 buv = hp.xy * 0.5 + 0.5;
+                float plaster_v = 0.78 + 0.32 * fbm2(buv * 6.0 + vec2(shop_id * 5.0, 1.3));
+                vec3 col_b = wall_warm * plaster_v * (0.35 + 1.05 * lamp_att);
+                // Framed charcoal slate chalkboard menu with crisp chalk text lines
+                float menu_box = smoothstep(0.12, 0.14, buv.x) * (1.0 - smoothstep(0.46, 0.48, buv.x))
+                               * smoothstep(0.44, 0.46, buv.y) * (1.0 - smoothstep(0.80, 0.82, buv.y));
+                float chalk_lines = smoothstep(0.32, 0.66, sin(buv.y * 96.0)) * smoothstep(0.24, 0.78, fbm2(buv * vec2(18.0, 42.0)));
+                col_b = mix(col_b, vec3(0.008, 0.009, 0.011) + vec3(0.55, 0.46, 0.28) * chalk_lines * 0.55, menu_box * 0.96);
+                // Silhouetted dark walnut shelves + colorful wine/coffee jars
+                float shelf_y = fract(buv.y * 3.8);
+                float shelf_bar = (1.0 - smoothstep(0.04, 0.09, shelf_y)) * step(0.34, buv.y) * step(buv.y, 0.84);
+                float jar_cell = floor(buv.x * 12.0 + shop_id * 7.0);
+                float jar_h = 0.28 + 0.46 * hash21(vec2(jar_cell, floor(buv.y * 3.8)));
+                float jar_x = abs(fract(buv.x * 12.0 + shop_id * 7.0) - 0.5);
+                float jar_m = (1.0 - smoothstep(0.18, 0.25, jar_x)) * smoothstep(0.05, 0.09, shelf_y) * (1.0 - smoothstep(jar_h, jar_h + 0.06, shelf_y))
+                            * step(0.34, buv.y) * step(buv.y, 0.82) * (1.0 - menu_box);
+                vec3 jar_col = mix(vec3(0.03, 0.012, 0.006), vec3(0.38, 0.14, 0.03), hash21(vec2(jar_cell + 3.0, 9.1)));
+                col_b = mix(col_b, jar_col * (0.65 + 0.85 * lamp_att), jar_m * 0.92);
+                col_b = mix(col_b, vec3(0.025, 0.012, 0.006), shelf_bar * 0.95);
+                // Warm backlit glass pastry/gelato display counter with visible golden croissant/cake silhouettes!
+                float counter_m = 1.0 - smoothstep(0.33, 0.36, buv.y);
+                float case_win = smoothstep(0.14, 0.17, buv.y) * (1.0 - smoothstep(0.30, 0.33, buv.y));
+                float pastry_bump = smoothstep(0.28, 0.72, sin(buv.x * 38.0 + shop_id * 6.0) * 0.5 + 0.5);
+                vec3 pastry_col = mix(vec3(0.95, 0.46, 0.10), vec3(1.65, 0.92, 0.26), pastry_bump);
+                col_b = mix(col_b, vec3(0.035, 0.016, 0.008), counter_m);
+                col_b = mix(col_b, pastry_col, case_win * 0.94);
+                room_rad = col_b;
+            } else if (ty < tx) {
+                if (v_in.y > 0.0) {
+                    // CEILING: dark timber beams + warm tungsten recessed downlights
+                    float beam = 1.0 - smoothstep(0.06, 0.12, abs(fract(hp.z * 2.2) - 0.5));
+                    vec3 ceil_c = mix(vec3(0.06, 0.032, 0.014), vec3(0.018, 0.009, 0.004), beam) * (0.40 + 0.65 * lamp_att);
+                    float d_dl = length(fract(hp.xz * 1.1 + 0.5) - 0.5);
+                    float downlight = 1.0 - smoothstep(0.07, 0.16, d_dl);
+                    room_rad = ceil_c + vec3(5.2, 2.5, 0.60) * downlight;
+                } else {
+                    // FLOOR: dark walnut/terracotta Tuscan checker tiles
+                    vec2 f_id = floor(hp.xz * 3.2);
+                    float chk = mod(f_id.x + f_id.y, 2.0);
+                    vec3 fl_c = mix(vec3(0.035, 0.016, 0.008), vec3(0.11, 0.062, 0.028), chk);
+                    room_rad = fl_c * (0.45 + 0.85 * lamp_att);
+                }
+            } else {
+                // SIDE WALLS: dark espresso timber wainscot + cozy plaster receding into warm tungsten pools
+                float wainscot = 1.0 - smoothstep(-0.35, -0.25, hp.y);
+                vec3 sw_c = mix(wall_warm * 0.85, vec3(0.024, 0.012, 0.006), wainscot);
+                room_rad = sw_c * (0.40 + 0.85 * lamp_att);
             }
-            // Faint warm silhouette of backlit espresso bar shelf strictly near bottom sill (never washes upper glass!)
-            float sill_warm = (1.0 - smoothstep(-0.72, -0.56, par_uv.y)) * (0.45 + 0.55 * fbm2(par_uv * 8.0 + v_world.xz * 0.4));
-            interior_em += vec3(0.18, 0.08, 0.02) * sill_warm;
-            vec3 wood_col = vec3(0.055, 0.032, 0.016);
-            vec3 glass_bg = vec3(0.002, 0.005, 0.011);
+
+            // Mid-plane hanging spun-brass Edison café pendants suspended CLEANLY BELOW the striped awning valance!
+            vec2 p_uv = ro_xy + v_in.xy * (-0.32 / min(v_in.z, -0.08));
+            int n_pends = is_wide_shop ? 3 : 2;
+            float pend_y = is_wide_shop ? -0.02 : 0.18;
+            for (int li = 0; li < 3; li++) {
+                if (li >= n_pends) break;
+                float lx = is_wide_shop ? (-0.54 + float(li) * 0.54) : ((li == 0) ? -0.42 : 0.42);
+                vec2 q = p_uv - vec2(lx, pend_y);
+                float cord = (1.0 - smoothstep(0.009, 0.018, abs(q.x))) * smoothstep(0.09, 0.11, q.y);
+                float shade_t = clamp((q.y - 0.0) / 0.14, 0.0, 1.0);
+                float shade_r = mix(0.17, 0.042, shade_t * shade_t);
+                float in_y = smoothstep(-0.006, 0.010, q.y) * (1.0 - smoothstep(0.13, 0.15, q.y));
+                float shade = (1.0 - smoothstep(shade_r - 0.018, shade_r + 0.010, abs(q.x))) * in_y;
+                float r_bulb = length(q - vec2(0.0, -0.045));
+                float bulb = 1.0 - smoothstep(0.040, 0.075, r_bulb);
+                float glow = exp(-r_bulb * r_bulb * 14.0) * 1.15;
+                room_rad = mix(room_rad, vec3(0.012, 0.009, 0.007), cord * 0.94);
+                room_rad = mix(room_rad, vec3(0.88, 0.48, 0.10), shade * 0.96);
+                room_rad += vec3(12.5, 6.2, 1.35) * bulb + vec3(1.55, 0.68, 0.12) * glow;
+            }
+
+            // Anti-reflective café plate glass: keeps subtle sky sheen while ZERO SSR cobblestone wash obscures the cozy interior!
+            float nv_win = clamp(abs(dot(N0, V)), 0.0, 1.0);
+            float f_win = 0.04 + 0.96 * pow(1.0 - nv_win, 5.0);
+            vec3 wood_col = vec3(0.042, 0.024, 0.012);
+            vec3 glass_bg = vec3(0.002, 0.002, 0.002);
             albedo = mix(wood_col, glass_bg, glass_m);
-            emissive_hdr = glass_m * interior_em;
-            rough = mix(0.64, 0.045, glass_m);
+            emissive_hdr = glass_m * room_rad * (1.35 - f_win * 0.35);
+            rough = mix(0.64, is_wide_shop ? 0.30 : 0.18, glass_m);
             metal = 0.0;
-            // Single physical glass interface (clearcoat=0 eliminates milky double-Fresnel beige plaza haze!)
             clearcoat = 0.0;
-            coat_rough = 0.06;
-            baked_ao = mix(baked_ao, baked_ao * 0.28, glass_m);
+            coat_rough = 0.12;
+            baked_ao = mix(baked_ao, 0.35, glass_m);
             bump_str = mix(0.04, 0.0, glass_m);
         } else if (proc_id == 2) {
+            // Weathered Galvanized Steel / Carbon Trim (zinc mottling, bolt-line rust streaks, road-spray lower-post mud!)
             float n = noise3(sample_p * 18.0);
             float fine = noise3(sample_p * 52.0);
-            albedo = albedo * (0.82 + 0.26 * n + 0.08 * fine);
+            float zinc = fbm2(v_world.xz * 3.8 + v_world.y * 2.2);
+            albedo = albedo * (0.76 + 0.30 * zinc + 0.14 * n + 0.08 * fine);
             vec3 a = abs(v_local);
             float edge_w = smoothstep(0.88, 0.98, max(max(min(a.x, a.y), min(a.y, a.z)), min(a.x, a.z)));
             albedo = mix(albedo, vec3(0.58, 0.60, 0.63), edge_w * 0.34);
-            rough = clamp(rough + (n - 0.5) * 0.16 - edge_w * 0.12, 0.14, 0.60);
-            metal = clamp(metal, 0.76, 0.97);
-            bump_str = 0.036;
+            // Road-edge mud & oxidation strictly on outdoor highway posts/rails (brighter steel, not dark car trim)
+            float is_galv = smoothstep(0.28, 0.48, dot(albedo, vec3(0.33)));
+            float rust_m = smoothstep(0.60, 0.84, fbm2(v_world.xz * 2.4 + vec2(v_world.y * 1.8, -1.3))) * is_galv;
+            float mud_m  = (1.0 - smoothstep(0.05, 0.48, v_world.y)) * smoothstep(0.34, 0.72, zinc) * is_galv;
+            albedo = mix(albedo, vec3(0.22, 0.09, 0.035), rust_m * 0.55);
+            albedo = mix(albedo, vec3(0.08, 0.062, 0.042), mud_m * 0.72);
+            rough = clamp(rough + (n - 0.5) * 0.18 - edge_w * 0.12 + rust_m * 0.38 + mud_m * 0.42, 0.14, 0.92);
+            metal = clamp(metal * (1.0 - rust_m * 0.78) * (1.0 - mud_m * 0.90), 0.06, 0.97);
+            bump_str = 0.042 + rust_m * 0.045;
         } else if (proc_id == 3 || proc_id == 24) {
             vec2 uv = (abs(N0.y) > 0.7) ? sample_p.xz : ((abs(N0.x) > 0.7) ? sample_p.zy : sample_p.xy);
             float grain = noise2(vec2(uv.x * 3.5, uv.y * 28.0));
@@ -1537,39 +1669,62 @@ let PBR_FS = """
             clearcoat = 0.0;
             bump_str = 0.24;
         } else if (proc_id == 12) {
-            // Stratified Fractured Mossy Pacific-Northwest Wet Basalt Boulder (organic smooth-upward moss — ZERO polygon camo blotches!)
+            // Stratified Fractured Mossy Pacific-Northwest Basalt Boulder (true smooth triplanar 1024^2 rock normals — ZERO stretched striations!)
             vec3 smooth_up = normalize(v_local + vec3(0.0001));
-            float st = fbm2(sample_p.xz * 1.8 + sample_p.y * 3.0);
-            float cleft1 = smoothstep(0.015, 0.14, abs(fbm2(sample_p.xy * 3.2 + sample_p.z * 2.5) - 0.5));
-            float cleft2 = smoothstep(0.015, 0.12, abs(fbm2(sample_p.zy * 4.2 - sample_p.x * 2.1) - 0.48));
-            float cleft = cleft1 * (0.48 + 0.52 * cleft2);
-            float fine = noise3(sample_p * 24.0) * 0.52 + noise3(sample_p * 64.0) * 0.48;
-            vec3 rock = mix(albedo * 0.26, albedo * 1.18, st) * (0.62 + 0.56 * fine) * (0.36 + 0.64 * cleft);
-            float lichen = smoothstep(0.76, 0.90, noise3(sample_p * 16.0 + vec3(4.1, 1.7, 8.3))) * smoothstep(0.20, 0.72, smooth_up.y);
-            rock = mix(rock, vec3(0.18, 0.21, 0.15), lichen * 0.36);
-            float moss_n = fbm2(v_world.xz * 2.6) * 0.55 + fbm2(v_world.xz * 8.8) * 0.45;
-            float moss = smoothstep(0.42, 0.82, smooth_up.y) * smoothstep(0.42, 0.78, moss_n);
-            albedo = mix(rock, vec3(0.032, 0.082, 0.024) * (0.75 + 0.50 * fine), moss * 0.72);
-            baked_ao *= (0.48 + 0.52 * cleft);
-            rough = mix(clamp(0.74 + (1.0 - fine) * 0.20 - global_wet * 0.18, 0.42, 0.95), 0.94, moss);
-            bump_str = 0.21;
+            vec3 tri_w = pow(abs(N0), vec3(4.0));
+            tri_w /= max(tri_w.x + tri_w.y + tri_w.z, 0.001);
+            vec3 rn_x = texture(tex_array, vec3(v_world.zy * 1.15, 10.0)).xyz * 2.0 - 1.0;
+            vec3 rn_y = texture(tex_array, vec3(v_world.xz * 1.15, 10.0)).xyz * 2.0 - 1.0;
+            vec3 rn_z = texture(tex_array, vec3(v_world.xy * 1.15, 10.0)).xyz * 2.0 - 1.0;
+            vec3 rn1 = rn_x * tri_w.x + rn_y * tri_w.y + rn_z * tri_w.z;
+            float st = fbm2(sample_p.xz * 2.1 + sample_p.y * 3.8);
+            float cleft1 = smoothstep(0.010, 0.11, abs(fbm2(sample_p.xy * 3.8 + sample_p.z * 2.9) - 0.5));
+            float cleft2 = smoothstep(0.010, 0.10, abs(fbm2(sample_p.zy * 5.2 - sample_p.x * 2.6) - 0.48));
+            float cleft = cleft1 * (0.38 + 0.62 * cleft2);
+            float fine = noise3(sample_p * 32.0) * 0.50 + noise3(sample_p * 84.0) * 0.50;
+            vec3 rock = mix(albedo * 0.22, albedo * 1.24, st) * (0.56 + 0.64 * fine) * (0.28 + 0.72 * cleft);
+            float lichen = smoothstep(0.72, 0.88, noise3(sample_p * 18.0 + vec3(4.1, 1.7, 8.3))) * smoothstep(0.20, 0.72, smooth_up.y);
+            rock = mix(rock, vec3(0.18, 0.21, 0.14), lichen * 0.42);
+            float moss_n = fbm2(v_world.xz * 2.8) * 0.55 + fbm2(v_world.xz * 9.5) * 0.45;
+            float moss = smoothstep(0.40, 0.78, smooth_up.y) * smoothstep(0.38, 0.74, moss_n);
+            albedo = mix(rock, vec3(0.024, 0.082, 0.020) * (0.72 + 0.56 * fine), moss * 0.80);
+            float wet_rock = smoothstep(0.25, 0.80, global_wet) * (1.0 - moss);
+            albedo *= (1.0 - wet_rock * 0.28);
+            baked_ao *= (0.40 + 0.60 * cleft);
+            // Natural damp porous basalt roughness (0.52..0.90 — NEVER glossy clay plastic!)
+            rough = mix(clamp(0.76 + (1.0 - fine) * 0.18 - wet_rock * 0.20, 0.50, 0.96), 0.95, moss);
+            clearcoat = max(clearcoat, wet_rock * 0.14 * smoothstep(0.35, 0.85, N0.y));
+            coat_rough = 0.28;
+            baked_ts_nrm = normalize(vec3(rn1.xy * 1.45, max(rn1.z, 0.34)));
+            use_baked_nrm = true;
+            bump_str = 0.20;
         } else if (proc_id == 27) {
-            // Tactile Pixar CRITTERZ plush fur groom: multi-scale directional fur strands + warm peach backlit SSS & velvety rim halo!
-            float tuft = fbm2(vec2(sample_p.x * 24.0 + sample_p.z * 24.0, sample_p.y * 42.0));
-            float strand = noise3(vec3(sample_p.x * 74.0, sample_p.y * 28.0, sample_p.z * 74.0));
-            float micro_f = noise3(sample_p * 135.0);
-            float rim_fuzz = pow(1.0 - clamp(abs(dot(N0, V)), 0.0, 1.0), 2.1);
-            vec3 root_c = albedo * vec3(0.68, 0.60, 0.54);
-            vec3 tip_c  = albedo * vec3(1.22, 1.15, 1.04);
-            float fur_k = clamp(tuft * 0.52 + strand * 0.34 + micro_f * 0.14, 0.0, 1.0);
-            albedo = mix(root_c, tip_c, fur_k);
-            // Warm sunlit translucent peach-gold velvet fuzz halo on ear & cheek silhouettes!
-            albedo = mix(albedo, tip_c * vec3(1.26, 1.12, 0.96), rim_fuzz * 0.46);
-            baked_ao *= (0.74 + 0.26 * tuft);
-            rough = clamp(0.86 + (strand - 0.5) * 0.16, 0.72, 0.98);
-            sss_str = max(sss_str, 0.62);
-            sheen = max(sheen, 0.98);
-            bump_str = 0.095;
+            // Tactile Pixar CRITTERZ plush fur groom vs glossy wet cornea + warm luminous amber-hazel iris & brass bell!
+            float v_luma = dot(base, vec3(0.299, 0.587, 0.114));
+            float is_pupil = 1.0 - smoothstep(0.008, 0.030, v_luma);
+            float is_iris  = (1.0 - smoothstep(0.030, 0.16, v_luma)) * smoothstep(0.008, 0.022, v_luma) * smoothstep(0.02, 0.08, base.r - base.b);
+            float is_glossy_eye = max(is_pupil, is_iris);
+            float is_brass = smoothstep(0.55, 0.78, base.r) * smoothstep(0.32, 0.52, base.g) * (1.0 - smoothstep(0.10, 0.24, base.b));
+            float tuft = fbm2(vec2(sample_p.x * 26.0 + sample_p.z * 26.0, sample_p.y * 46.0));
+            float strand = noise3(vec3(sample_p.x * 84.0, sample_p.y * 30.0, sample_p.z * 84.0));
+            float micro_f = noise3(sample_p * 145.0);
+            float rim_fuzz = pow(1.0 - clamp(abs(dot(N0, V)), 0.0, 1.0), 2.0);
+            vec3 root_c = albedo * vec3(0.64, 0.56, 0.50);
+            vec3 tip_c  = albedo * vec3(1.26, 1.18, 1.06);
+            float fur_k = clamp(tuft * 0.48 + strand * 0.36 + micro_f * 0.16, 0.0, 1.0);
+            vec3 fur_alb = mix(root_c, tip_c, fur_k);
+            fur_alb = mix(fur_alb, tip_c * vec3(1.28, 1.14, 0.98), rim_fuzz * 0.48);
+            vec3 eye_alb = mix(vec3(0.006, 0.006, 0.008), vec3(0.56, 0.24, 0.04), is_iris);
+            albedo = mix(fur_alb, mix(eye_alb, albedo, is_brass), max(is_glossy_eye, is_brass));
+            emissive_hdr += vec3(0.38, 0.16, 0.02) * is_iris; // Warm internal corneal scattering so amber iris gleams in shade!
+            baked_ao *= mix(0.70 + 0.30 * tuft, 1.0, max(is_glossy_eye, is_brass));
+            rough = mix(clamp(0.86 + (strand - 0.5) * 0.18, 0.70, 0.98), mix(0.03, 0.18, is_brass), max(is_glossy_eye, is_brass));
+            metal = mix(metal, 0.90, is_brass);
+            clearcoat = max(clearcoat, is_glossy_eye * 1.0);
+            coat_rough = mix(coat_rough, 0.012, is_glossy_eye);
+            sss_str = mix(max(sss_str, 0.65), 0.0, max(is_glossy_eye, is_brass));
+            sheen = mix(max(sheen, 0.98), 0.0, max(is_glossy_eye, is_brass));
+            bump_str = mix(0.125, 0.002, max(is_glossy_eye, is_brass));
         } else if (proc_id == 0) {
             vec2 uv = (abs(N0.y) > 0.7) ? sample_p.xz : ((abs(N0.x) > 0.7) ? sample_p.zy : sample_p.xy);
             float stain = fbm2(vec2(uv.x * 1.6, uv.y * 0.30));
@@ -1579,8 +1734,21 @@ let PBR_FS = """
             albedo = albedo * (0.84 + grain - stain * 0.18) * (1.0 - seam * 0.28);
             float damp = (1.0 - smoothstep(0.0, 1.2, v_world.y)) * 0.30;
             albedo *= (1.0 - damp);
-            rough = clamp(rough + (grain - 0.12) * 0.22 - damp * 0.16, 0.46, 0.96);
-            bump_str = 0.062;
+            // Dynamic structural battle-damage cracks, spalled aggregate & exposed dark steel rebar mesh!
+            if (damage > 0.04) {
+                float cf1 = abs(fbm2(uv * 3.2 + vec2(1.4, -0.9)) - 0.5);
+                float crack_d = (1.0 - smoothstep(0.008, 0.045 + damage * 0.08, cf1)) * smoothstep(0.04, 0.35, damage);
+                float spall_d = smoothstep(0.42, 0.72, fbm2(uv * 2.4 + vec2(-2.1, 1.7))) * smoothstep(0.25, 0.85, damage);
+                vec2 rb = abs(fract(uv * 5.2) - 0.5);
+                float rebar = (1.0 - smoothstep(0.04, 0.09, min(rb.x, rb.y))) * spall_d;
+                albedo = mix(albedo, vec3(0.04, 0.036, 0.034), crack_d * 0.85);
+                albedo = mix(albedo, vec3(0.16, 0.15, 0.14) * (0.65 + 0.70 * noise3(sample_p * 28.0)), spall_d * 0.72);
+                albedo = mix(albedo, vec3(0.12, 0.06, 0.04), rebar * 0.85);
+                metal = mix(metal, 0.78, rebar * 0.85);
+                baked_ao *= (1.0 - crack_d * 0.55 - spall_d * 0.25);
+            }
+            rough = clamp(rough + (grain - 0.12) * 0.22 - damp * 0.16 + damage * 0.14, 0.46, 0.96);
+            bump_str = 0.068 + damage * 0.09;
         }
 
         // World-space Decal Projection (bullet craters, blast scorch, oil stains)
@@ -1599,19 +1767,22 @@ let PBR_FS = """
             float dk = dn.w;
             float n_edge = noise3(v_world * 11.0);
             if (dk < 0.5) {
-                float hole = smoothstep(0.42, 0.16, r + (n_edge - 0.5) * 0.18);
-                float halo = smoothstep(0.95, 0.35, r) * (1.0 - hole);
+                float hole = 1.0 - smoothstep(0.16, 0.42, r + (n_edge - 0.5) * 0.18);
+                float halo = (1.0 - smoothstep(0.35, 0.95, r)) * (1.0 - hole);
                 albedo = mix(albedo, vec3(0.03, 0.03, 0.03), hole * 0.92);
                 albedo = mix(albedo, albedo * 0.62 + vec3(0.18, 0.17, 0.15), halo * 0.55);
                 rough = mix(rough, 0.96, max(hole, halo * 0.5));
                 decal_vis = max(decal_vis, max(hole, halo));
             } else if (dk < 1.5) {
-                float scorch = (1.0 - smoothstep(0.12, 1.0, r + (n_edge - 0.5) * 0.38)) * smoothstep(0.25, 0.65, align);
-                albedo = mix(albedo, vec3(0.025, 0.020, 0.018), scorch * 0.86);
-                rough = mix(rough, 0.96, scorch * 0.8);
+                // Deep charred blast scorch crater + subtle smoldering hot ember cracks at core!
+                float scorch = (1.0 - smoothstep(0.08, 1.0, r + (n_edge - 0.5) * 0.34)) * smoothstep(0.22, 0.60, align);
+                float ember_c = (1.0 - smoothstep(0.04, 0.36, r)) * smoothstep(0.66, 0.88, n_edge) * smoothstep(0.35, 0.70, align);
+                albedo = mix(albedo, vec3(0.014, 0.012, 0.011), scorch * 0.94);
+                emissive_hdr += vec3(3.4, 0.72, 0.08) * ember_c;
+                rough = mix(rough, 0.98, scorch * 0.9);
                 decal_vis = max(decal_vis, scorch);
             } else {
-                float stain = smoothstep(1.0, 0.2, r + (n_edge - 0.5) * 0.25);
+                float stain = 1.0 - smoothstep(0.20, 1.0, r + (n_edge - 0.5) * 0.25);
                 albedo *= (1.0 - stain * 0.58);
                 rough = mix(rough, 0.10, stain * 0.78);
                 clearcoat = max(clearcoat, stain * 0.7);
@@ -1720,7 +1891,7 @@ let PBR_FS = """
             float back = pow(max(dot(-V, L), 0.0), 3.2);
             bool is_leaf = (proc_id == 9 || (proc_id >= 32 && proc_id <= 34));
             vec3 sss_tint = is_leaf ? (albedo * vec3(0.95, 1.32, 0.58)) : (albedo * vec3(1.25, 0.85, 0.70));
-            float back_w = is_leaf ? 0.36 : 0.32;
+            float back_w = (proc_id == 32) ? 0.14 : (is_leaf ? 0.32 : 0.32);
             float sh_sss = is_leaf ? (0.06 + 0.94 * shadow) : (0.22 + 0.78 * shadow);
             color += sss_tint * sun_col * (back * sss_str * back_w + wrap_l * sss_str * 0.14) * sh_sss;
         }
@@ -1805,14 +1976,24 @@ let TRANS_FS = """
         int proc_id = int(m_sss.w + 0.5);
 
         if (proc_id == 23) {
-            // Animated multi-wave clear water surface + concentric radial impact ripple normals centered at r=1.32m!
-            float w1 = sin(v_world.x * 5.2 + t * 2.4) * cos(v_world.z * 5.8 - t * 2.0);
-            float w2 = sin((v_world.x - v_world.z) * 11.0 + t * 3.5) * 0.45;
+            // 4-Octave Capillary Wave + Per-Jet Concentric Impact Ripple Surface Normals!
+            float w1 = sin(v_world.x * 4.8 + v_world.z * 1.9 + t * 2.2) * cos(v_world.z * 5.4 - t * 1.8);
+            float w2 = sin((v_world.x - v_world.z) * 10.5 + t * 3.4) * 0.52;
+            float w3 = cos((v_world.x * 1.3 + v_world.z * 0.9) * 19.0 - t * 4.6) * 0.28;
+            float w4 = sin((v_world.x * 0.7 - v_world.z * 1.4) * 33.0 + t * 5.5) * 0.14;
             float r_w = length(v_world.xz);
+            float ang_w = atan(v_world.z, v_world.x);
+            float sec_w = floor((ang_w + 0.392699) / 0.785398) * 0.785398;
+            vec2 j_rel = v_world.xz - vec2(cos(sec_w), sin(sec_w)) * 1.32;
+            float j_d = length(j_rel);
+            vec2 j_dir = (j_d > 0.005) ? (j_rel / j_d) : vec2(1.0, 0.0);
+            float on_basin = 1.0 - smoothstep(0.02, 0.22, abs(v_world.y - 0.60));
+            float j_rip = cos(j_d * 42.0 - t * 11.0) * exp(-j_d * 3.4) * on_basin * 0.16;
             vec2 r_dir = (r_w > 0.01) ? (v_world.xz / r_w) : vec2(1.0, 0.0);
-            float rip_env = exp(-pow(r_w - 1.32, 2.0) * 4.5) * (1.0 - smoothstep(0.02, 0.20, abs(v_world.y - 0.60)));
-            float rip_slp = cos((r_w - 1.32) * 34.0 - t * 8.5) * rip_env * 0.14;
-            N = normalize(N + vec3((w1 + w2) * 0.036 + r_dir.x * rip_slp, 0.0, (w2 - w1) * 0.036 + r_dir.y * rip_slp));
+            float c_rip = cos(r_w * 26.0 - t * 7.2) * exp(-abs(r_w - 0.55) * 1.8) * on_basin * 0.06;
+            N = normalize(N + vec3((w1 + w2 + w3 + w4) * 0.042 + j_dir.x * j_rip + r_dir.x * c_rip,
+                                   0.0,
+                                   (w2 - w1 + w3 - w4) * 0.042 + j_dir.y * j_rip + r_dir.y * c_rip));
         }
 
         vec2 suv = gl_FragCoord.xy * screen_sz.xy;
@@ -1821,8 +2002,8 @@ let TRANS_FS = """
         float f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
         float fresnel = f0 + (1.0 - f0) * pow(1.0 - NdotV, 5.0);
 
-        // Screen-space Snell refraction offset + Beer-Lambert depth absorption + sunlight water caustics!
-        vec2 refract_off = N.xz * ((proc_id == 23) ? 0.024 : 0.010);
+        // Screen-space Snell refraction offset + Beer-Lambert depth absorption + dual-layer optical caustics!
+        vec2 refract_off = N.xz * ((proc_id == 23) ? 0.030 : 0.010);
         vec2 ruv = clamp(suv + refract_off, vec2(0.002), vec2(0.998));
         float bg_z = lin_depth(textureLod(opaque_depth, ruv, 0.0).r, sun_dir.w, screen_sz.z);
         float fg_z = lin_depth(gl_FragCoord.z, sun_dir.w, screen_sz.z);
@@ -1834,103 +2015,113 @@ let TRANS_FS = """
         float top_foam = 0.0;
         bool is_spray = (proc_id == 23) && (m_ar.r > 0.45);
         if (proc_id == 23 && is_spray) {
-            // Shimmering Sunlit Droplet-Streaked Fountain Water Ribbons (airy broken sparkle spray, ZERO rigid grey pipe look!)
-            float flow1 = 0.5 + 0.5 * sin(v_uv_matid.y * 38.0 - t * 24.0 + sin(v_world.x * 26.0 + v_world.z * 24.0) * 2.2);
-            float flow2 = 0.5 + 0.5 * cos(v_world.y * 64.0 + sin(v_world.x * 34.0 - v_world.z * 30.0) * 1.8 - t * 28.0);
-            float streak = pow(clamp(flow1 * 0.58 + flow2 * 0.42, 0.0, 1.0), 1.45);
-            float glint_sp = pow(clamp(flow1 * flow2, 0.0, 1.0), 4.0) * 3.8;
-            float edge_rim = pow(1.0 - clamp(NdotV, 0.0, 1.0), 1.5);
-            vec3 crystal_bg = bg_col * vec3(0.92, 0.98, 1.0);
-            vec3 sparkle_foam = vec3(1.55, 1.62, 1.70) + vec3(glint_sp);
-            refracted = mix(crystal_bg, sparkle_foam, 0.22 + streak * 0.62 + edge_rim * 0.28);
+            // Aerated Sparkling White-Water Fountain Streams & Frothy Droplet Breakup (ZERO rigid solid tubes!)
+            float turb_u = v_uv_matid.x * 26.0 + sin(v_uv_matid.y * 16.0 - t * 18.0) * 2.6;
+            float flow1 = 0.5 + 0.5 * sin(turb_u + v_uv_matid.y * 9.0 - t * 22.0);
+            float flow2 = 0.5 + 0.5 * cos(v_world.x * 42.0 - v_world.z * 39.0 + v_world.y * 28.0 - t * 26.0);
+            float drops = pow(clamp(0.5 + 0.5 * sin(v_world.y * 62.0 + v_uv_matid.x * 38.0 - t * 32.0), 0.0, 1.0), 2.2);
+            float streak = pow(clamp(flow1 * 0.52 + flow2 * 0.48, 0.0, 1.0), 1.35);
+            float splash_crown = 1.0 - smoothstep(0.60, 0.88, v_world.y);
+            float glint_sp = pow(clamp(flow1 * flow2 + drops * 0.45, 0.0, 1.0), 3.0) * 11.0;
+            float edge_rim = pow(1.0 - clamp(NdotV, 0.0, 1.0), 1.35);
+            vec3 crystal_bg = bg_col * vec3(0.90, 0.99, 1.05) + vec3(0.42, 0.62, 0.72);
+            vec3 frothy_white = vec3(3.45, 3.70, 3.95) + vec3(glint_sp);
+            float foam_mix = clamp(0.42 + streak * 0.52 + drops * 0.45 + splash_crown * 0.72, 0.38, 1.0);
+            refracted = mix(crystal_bg, frothy_white, foam_mix);
             vec3 R_s = reflect(-V, N);
-            vec3 env_s = textureLod(prefilter_cube, R_s, 0.0).rgb * 0.85;
+            vec3 env_s = textureLod(prefilter_cube, R_s, 0.0).rgb * 1.25;
             vec3 H_s = normalize(V + L);
-            float spec_s = pow(max(dot(N, H_s), 0.0), 120.0) * 8.2 * screen_sz.w;
-            vec3 col_s = mix(refracted, env_s, clamp(fresnel * 0.46 + 0.12, 0.12, 0.56)) + vec3(spec_s);
-            float a_s = clamp(0.28 + streak * 0.56 + edge_rim * 0.24, 0.24, 0.88);
+            float spec_s = pow(max(dot(N, H_s), 0.0), 110.0) * 13.0 * screen_sz.w;
+            vec3 col_s = mix(refracted, env_s, clamp(fresnel * 0.22 + 0.04, 0.04, 0.26)) + vec3(spec_s);
+            float a_s = clamp(streak * 0.68 + drops * 0.52 + edge_rim * 0.16 + splash_crown * 0.70, 0.0, 0.96);
+            if (a_s < 0.22) discard;
             out_hdr = vec4(col_s, a_s);
             return;
         } else if (proc_id == 23) {
-            // Crystal-Clear Shallow Mediterranean Fountain Pool: sharp underwater mosaic tiles, golden wishing coins & sunlit caustics!
-            vec3 absorb = exp(-thick * vec3(0.18, 0.055, 0.032));
-            float c1 = sin(v_world.x * 11.5 + sin(v_world.z * 9.0 + t * 2.2) * 1.6);
-            float c2 = cos(v_world.z * 12.5 - cos(v_world.x * 9.8 - t * 1.9) * 1.6);
-            float caust = pow(clamp(0.5 + 0.5 * c1 * c2, 0.0, 1.0), 2.4) * exp(-thick * 0.30);
-            // Crisp Mediterranean ceramic mosaic tiles (radial azure/turquoise/ivory rings!) + bright glinting gold wishing coins!
+            // Physically Optical Clear Mediterranean Fountain Pool:
+            // Beer-Lambert turquoise depth absorption + refracted natural stone basin + dual-layer optical caustics + Fresnel sky/arch reflection!
+            vec3 absorb = exp(-max(thick, 0.16) * vec3(0.42, 0.13, 0.075));
+            // Crisp dual-octave optical caustic network projected onto submerged floor (zero flat checkerboard grid!)
+            vec2 wp = v_world.xz + N.xz * 0.45;
+            float ca1 = abs(sin(wp.x * 7.8 + sin(wp.y * 6.4 + t * 2.1) * 1.45) + cos(wp.y * 8.4 - cos(wp.x * 7.2 - t * 1.8) * 1.45));
+            float ca2 = abs(sin((wp.x - wp.y) * 11.2 - t * 2.6) + cos((wp.x + wp.y) * 10.6 + t * 2.2));
+            float net1 = pow(clamp(1.0 - ca1 * 0.48, 0.0, 1.0), 3.2);
+            float net2 = pow(clamp(1.0 - ca2 * 0.52, 0.0, 1.0), 3.6);
+            float caust = (net1 * 0.65 + net2 * 0.55) * exp(-thick * 0.35);
+
+            // Subtle aged natural Italian slate & travertine basin floor (fine muted stonework, NOT loud neon grid!)
             float r_p = length(v_world.xz);
             float ang_p = atan(v_world.z, v_world.x);
-            vec2 m_uv = v_world.xz * 7.2;
-            vec2 m_cell = floor(m_uv);
-            vec2 m_f = abs(fract(m_uv) - 0.5);
-            float m_tile = 1.0 - smoothstep(0.39, 0.47, max(m_f.x, m_f.y));
-            float m_hash = fract(sin(dot(m_cell, vec2(127.1, 311.7))) * 43758.5453);
-            float border_band = smoothstep(1.52, 1.56, r_p) * (1.0 - smoothstep(1.72, 1.76, r_p));
-            vec3 tile_col = mix(vec3(0.12, 0.44, 0.56), vec3(0.24, 0.68, 0.78), m_hash);
-            tile_col = mix(tile_col, vec3(0.82, 0.80, 0.72), border_band * 0.85);
-            vec3 mosaic = mix(vec3(0.08, 0.22, 0.28), tile_col, m_tile);
-            // Clustered gleaming metallic gold wishing coins catching bright sunlight across the ENTIRE crystal turquoise mosaic floor!
-            vec2 coin_g = v_world.xz * 2.4;
-            vec2 coin_c = floor(coin_g);
-            float coin_h = fract(sin(dot(coin_c, vec2(269.5, 183.3))) * 43758.5453);
-            vec2 coin_off = vec2(fract(coin_h * 13.7) - 0.5, fract(coin_h * 29.3) - 0.5) * 0.34;
-            vec2 c_rel = fract(coin_g) - vec2(0.5) - coin_off;
-            float coin_1 = (coin_h > 0.44 && r_p > 0.52 && r_p < 1.84) ? (1.0 - smoothstep(0.11, 0.16, length(c_rel))) : 0.0;
-            float coin_2 = (coin_h > 0.62 && r_p > 0.52 && r_p < 1.84) ? (1.0 - smoothstep(0.09, 0.14, length(c_rel - vec2(0.17, -0.11)))) : 0.0;
-            float coin_m = max(coin_1, coin_2);
-            mosaic = mix(mosaic, vec3(4.80, 3.35, 0.42), coin_m);
-            // Organic turbulent splash-impact foam lace around each jet impact (ZERO geometric bullseye rings!)
+            vec2 st_uv = wp * 4.8;
+            vec2 st_c = floor(st_uv);
+            vec2 st_f = abs(fract(st_uv) - 0.5);
+            float st_joint = 1.0 - smoothstep(0.43, 0.48, max(st_f.x, st_f.y));
+            float st_h = fract(sin(dot(st_c, vec2(127.1, 311.7))) * 43758.5453);
+            vec3 basin_stone = mix(vec3(0.07, 0.20, 0.24), vec3(0.14, 0.32, 0.36), st_h);
+            basin_stone = mix(vec3(0.04, 0.10, 0.13), basin_stone, st_joint);
+            // Tiny realistic sunlit bronze/gold coin glints (~1.4cm, subtle, never giant yellow circles!)
+            vec2 cg = wp * 6.5;
+            vec2 cc = floor(cg);
+            float ch = fract(sin(dot(cc, vec2(269.5, 183.3))) * 43758.5453);
+            vec2 coff = vec2(fract(ch * 13.7) - 0.5, fract(ch * 29.3) - 0.5) * 0.40;
+            float coin_m = (ch > 0.86 && r_p > 0.65 && r_p < 1.75) ? (1.0 - smoothstep(0.055, 0.085, length(fract(cg) - 0.5 - coff))) : 0.0;
+            basin_stone = mix(basin_stone, vec3(1.45, 1.12, 0.40), coin_m * 0.82);
+
+            // Organic frothy splash-impact foam & aerated bubble rings around all 8 fountain jets (r=1.34m!)
             float sector_a = floor((ang_p + 0.392699) / 0.785398) * 0.785398;
-            vec2 jet_pt = vec2(cos(sector_a), sin(sector_a)) * 1.32;
-            float turb = (sin(v_world.x * 13.0 + cos(v_world.z * 11.0 + t * 1.2) * 2.1) * cos(v_world.z * 15.0 - sin(v_world.x * 12.0 - t) * 1.9)) * 0.085;
+            vec2 jet_pt = vec2(cos(sector_a), sin(sector_a)) * 1.34;
+            float turb = (sin(v_world.x * 15.0 + cos(v_world.z * 13.0 + t * 1.4) * 2.1) * cos(v_world.z * 16.0 - sin(v_world.x * 14.0 - t) * 1.9)) * 0.075;
             float d_jet = length(v_world.xz - jet_pt) + turb;
-            float bub_raw = 0.5 + 0.28 * sin(v_world.x * 38.0 + cos(v_world.z * 34.0 + t * 2.0) * 2.4)
-                          + 0.22 * cos(v_world.z * 52.0 - sin(v_world.x * 46.0 - t * 1.7) * 2.1);
-            float bub = smoothstep(0.30, 0.80, bub_raw);
-            float splash_core = exp(-d_jet * d_jet * 135.0) * (0.72 + 0.68 * bub);
-            float lace_ring = exp(-pow(abs(d_jet - 0.20), 2.0) * 580.0) * 0.62 * bub;
+            float bub_raw = 0.5 + 0.28 * sin(v_world.x * 42.0 + cos(v_world.z * 38.0 + t * 2.2) * 2.4)
+                          + 0.22 * cos(v_world.z * 56.0 - sin(v_world.x * 50.0 - t * 1.9) * 2.1);
+            float bub = smoothstep(0.16, 0.68, bub_raw);
+            float splash_core = exp(-d_jet * d_jet * 28.0) * (1.25 + 0.95 * bub);
+            float lace_ring = exp(-pow(abs(d_jet - 0.36), 2.0) * 140.0) * 1.05 * bub;
+            float mist_halo = exp(-d_jet * d_jet * 7.5) * 0.55 * bub;
             float on_pool = 1.0 - smoothstep(0.02, 0.24, abs(v_world.y - 0.60));
-            top_foam = clamp((splash_core + lace_ring) * on_pool, 0.0, 0.96);
-            refracted = mix(bg_col, mosaic * (0.94 + 0.85 * caust), 0.86) * absorb + vec3(0.68, 0.98, 1.0) * caust * 0.48;
+            top_foam = clamp((splash_core + lace_ring + mist_halo) * on_pool, 0.0, 0.98);
+
+            vec3 under_lit = mix(bg_col, basin_stone, 0.58) * (0.95 + 2.85 * caust);
+            refracted = under_lit * absorb + vec3(0.85, 1.28, 1.38) * caust * 1.55;
         } else {
-            // Physical Compound-Curved Laminated Translucent Automotive & Architectural Glass!
-            // Reveals real 3D interior cabin (roll cage, racing seats, driver helmets) through dark-smoked glass
-            // while reflecting our 256^2 HDR 3D Scene Reflection Probe (spruce crowns & bright misty sky breaks)!
-            vec3 N_g = normalize(N + vec3(clamp(v_local.x * 0.12, -0.10, 0.10), 0.0, clamp(v_local.z * 0.10, -0.08, 0.08)));
+            // Physical Compound-Curved Crystal-Clear Dark-Smoked Laminated Automotive Glass!
+            // High-contrast crisp sky/tree Fresnel reflections (ZERO cloudy frosted milkiness!) + clear dark cabin depth!
+            vec3 N_g = normalize(N + vec3(clamp(v_local.x * 0.14, -0.12, 0.12), 0.0, clamp(v_local.z * 0.10, -0.08, 0.08)));
             float nv_g = max(dot(N_g, V), 0.001);
-            float f_g = f0 + (1.0 - f0) * pow(1.0 - nv_g, 4.2);
+            float f_g = f0 + (1.0 - f0) * pow(1.0 - nv_g, 5.0);
             vec3 R_g = reflect(-V, N_g);
-            vec3 env_g = min(textureLod(prefilter_cube, R_g, clamp(m_ar.w * 1.2, 0.0, 1.2)).rgb, vec3(1.65));
+            vec3 env_raw = max(textureLod(prefilter_cube, R_g, 0.0).rgb, vec3(0.0));
+            // Contrast-shaped crisp specular reflection (dark forest trees reflect deep black, bright sky breaks glint cleanly!)
+            vec3 env_g = min(pow(env_raw, vec3(1.38)) * 0.72, vec3(2.4));
             vec3 H_g = normalize(V + L);
-            float spec_g = pow(max(dot(N_g, H_g), 0.0), 360.0) * 7.2 * screen_sz.w;
-            float trans_amt = clamp(m_et.w, 0.12, 0.92);
-            // Physical dielectric F0 (~4.5% normal reflection) eliminates frosted-grey direct look while keeping mirror grazing reflections!
-            float refl_w = clamp(0.045 + f_g * 0.86, 0.045, 0.92);
-            float vis_t = clamp((1.0 - refl_w) * trans_amt * 0.78, 0.05, 0.68);
-            vec3 tint_body = tint * vec3(0.010, 0.015, 0.022);
-            vec3 surf_add = env_g * (refl_w * 0.72) + tint_body + vec3(spec_g) + m_et.rgb;
-            float alpha_g = clamp(1.0 - vis_t, 0.30, 0.94);
+            float spec_g = min(pow(max(dot(N_g, H_g), 0.0), 420.0) * 3.8 * screen_sz.w, 3.2);
+            float trans_amt = clamp(m_et.w, 0.15, 0.85);
+            float refl_w = clamp(0.03 + f_g * 0.72, 0.03, 0.75);
+            float vis_t = clamp((1.0 - refl_w) * trans_amt * 0.78, 0.18, 0.72);
+            vec3 tint_body = vec3(0.003, 0.005, 0.008);
+            vec3 surf_add = env_g * refl_w + tint_body + vec3(spec_g) + m_et.rgb;
+            float alpha_g = clamp(1.0 - vis_t, 0.24, 0.80);
             if (m_tex.x >= 100.0 && v_uv_matid.y < 0.22) {
-                vec2 buv = vec2(clamp(v_uv_matid.x, 0.002, 0.998), clamp(v_uv_matid.y / 0.22, 0.002, 0.998));
-                vec3 bcol = pow(textureLod(decal_array, vec3(buv, m_tex.x - 100.0), 0.0).rgb, vec3(2.2));
-                surf_add = bcol * (0.28 + 0.72 * max(dot(N_g, L), 0.15)) + env_g * 0.10 + vec3(spec_g * 0.35);
-                alpha_g = 0.98;
+                vec2 buv = vec2(clamp(v_uv_matid.x, 0.004, 0.996), clamp(v_uv_matid.y / 0.22, 0.004, 0.996));
+                vec3 bcol = pow(texture(decal_array, vec3(buv, m_tex.x - 100.0)).rgb, vec3(2.2));
+                surf_add = bcol * (0.48 + 0.62 * max(dot(N_g, L), 0.22)) + env_g * 0.08 + vec3(spec_g * 0.20);
+                alpha_g = 0.99;
             }
-            out_hdr = vec4(surf_add / max(alpha_g, 0.08), alpha_g);
+            out_hdr = vec4(surf_add / max(alpha_g, 0.26), alpha_g);
             return;
         }
 
-        // Crisp PMREM environment reflection + solar specular sparkle + TOP-LAYER splash foam (water)!
+        // Crisp PMREM environment reflection (physical Fresnel!) + solar specular sparkle + TOP-LAYER splash foam!
         vec3 R = reflect(-V, N);
-        vec3 env_refl = textureLod(prefilter_cube, R, m_ar.w * 2.0).rgb * 0.62;
+        vec3 env_refl = textureLod(prefilter_cube, R, m_ar.w * 1.2).rgb * 1.38;
         vec3 H = normalize(V + L);
-        float spec = pow(max(dot(N, H), 0.0), is_spray ? 96.0 : 280.0) * (is_spray ? 4.4 : 6.4) * screen_sz.w;
-        float refl_w = is_spray ? clamp(fresnel * 0.48 + 0.08, 0.08, 0.52)
-                                : clamp(fresnel * 0.34 + 0.03, 0.03, 0.38);
+        float spec = pow(max(dot(N, H), 0.0), is_spray ? 110.0 : 360.0) * (is_spray ? 4.8 : 9.2) * screen_sz.w;
+        float refl_w = is_spray ? clamp(fresnel * 0.58 + 0.10, 0.10, 0.64)
+                                : clamp(fresnel * 0.92 + 0.10, 0.10, 0.94);
         vec3 base_water = mix(refracted, env_refl, refl_w * (1.0 - top_foam * 0.92));
-        vec3 final_col = mix(base_water, vec3(1.60, 1.66, 1.72), top_foam) + vec3(spec) + m_et.rgb;
-        float alpha = is_spray ? clamp(0.48 + fresnel * 0.36, 0.44, 0.84)
-                               : clamp(0.88 + fresnel * 0.10 + top_foam * 0.12, 0.86, 0.99);
+        vec3 final_col = mix(base_water, vec3(4.15, 4.45, 4.75), top_foam) + vec3(spec) + m_et.rgb;
+        float alpha = is_spray ? clamp(0.46 + fresnel * 0.36, 0.42, 0.84)
+                               : clamp(0.90 + fresnel * 0.09 + top_foam * 0.10, 0.88, 0.99);
         out_hdr = vec4(final_col, alpha);
     }
 """;
@@ -2035,7 +2226,7 @@ let PROBE_FS = """
     }
 """;
 
-// --- 5. Volumetric FBM Fireballs, Lit Smoke Plumes & Shockwaves ---
+// --- 5. Soft-Depth Volumetric FBM Fireballs, Sun-Lit Smoke Plumes & Shockwaves ---
 let PART_VS = """
     layout(location = 0) in vec2 a_corner;
     layout(location = 1) in vec4 i_pos_size;
@@ -2050,6 +2241,7 @@ let PART_VS = """
     layout(location = 0) out vec2 v_uv;
     layout(location = 1) out vec4 v_color;
     layout(location = 2) out vec4 v_extra;
+    layout(location = 3) out vec4 v_world_sz;
     void main() {
         float ang = i_extra.y * 6.283185 + i_extra.z * 0.85;
         float ca = cos(ang), sa = sin(ang);
@@ -2062,6 +2254,7 @@ let PART_VS = """
         v_uv = a_corner;
         v_color = i_color;
         v_extra = i_extra;
+        v_world_sz = vec4(world, max(i_pos_size.w, 0.20));
         gl_Position = view_proj * vec4(world, 1.0);
     }
 """;
@@ -2070,7 +2263,20 @@ let PART_FS = """
     layout(location = 0) in vec2 v_uv;
     layout(location = 1) in vec4 v_color;
     layout(location = 2) in vec4 v_extra;
+    layout(location = 3) in vec4 v_world_sz;
     layout(location = 0) out vec4 out_col;
+
+    layout(set = 2, binding = 0) uniform sampler2D scene_depth;
+    layout(set = 3, binding = 0) uniform PartFrag {
+        vec4 screen_sz; // x: 1/w, y: 1/h, z: near_z, w: far_z
+        vec4 sun_cfg;   // xyz: sun_dir, w: sun_intensity
+    };
+
+    float lin_d(float d) {
+        float n = screen_sz.z;
+        float f = screen_sz.w;
+        return (d >= 0.9999) ? f : (n * f) / max(f - d * (f - n), 0.0001);
+    }
 
     float phash(vec2 p) {
         p = fract(p * vec2(127.1, 311.7));
@@ -2088,7 +2294,7 @@ let PART_FS = """
         float v = 0.0, a = 0.5;
         for (int i = 0; i < 4; i++) {
             v += a * pnoise(p);
-            p = p * 2.1 + vec2(7.3, 19.1);
+            p = p * 2.12 + vec2(7.3, 19.1);
             a *= 0.5;
         }
         return v;
@@ -2102,70 +2308,94 @@ let PART_FS = """
         float age = v_extra.z;
         float t = v_extra.w;
 
+        // Hardware soft-particle depth fade (silky ground/wall feathering without washing out low-altitude smoke!)
+        vec2 suv = clamp(gl_FragCoord.xy * screen_sz.xy, vec2(0.001), vec2(0.999));
+        float scene_z = lin_d(textureLod(scene_depth, suv, 0.0).r);
+        float frag_z  = lin_d(gl_FragCoord.z);
+        float soft_w  = (kind == 1) ? 1.0 : smoothstep(0.0, 1.0, clamp((scene_z - frag_z) / clamp(v_world_sz.w * 0.28, 0.28, 0.85), 0.0, 1.0));
+        if (soft_w < 0.005) discard;
+
+        vec3 sun_L = normalize(sun_cfg.xyz);
+
         if (kind == 4) {
-            // KIND_RING: turbulent broken ground-hug dirt shockwave (zero smooth circular dome!)
-            float rn = pfbm(v_uv * 4.5 + vec2(seed * 17.0, t * 1.6));
-            float ring = exp(-pow((r - 0.72 + (rn - 0.5) * 0.28) * 9.5, 2.0));
-            float a = ring * v_color.a * (1.0 - r * 0.40) * smoothstep(0.32, 0.78, rn);
+            // KIND_RING: turbulent broken ground-hug dirt shockwave
+            float rn = pfbm(v_uv * 4.8 + vec2(seed * 17.0, t * 1.6));
+            float ring = exp(-pow((r - 0.72 + (rn - 0.5) * 0.30) * 8.5, 2.0));
+            float a = ring * v_color.a * (1.0 - r * 0.42) * smoothstep(0.28, 0.78, rn) * soft_w;
             if (a < 0.008) discard;
-            out_col = vec4(v_color.rgb * (0.65 + 0.65 * rn), a);
+            out_col = vec4(v_color.rgb * (0.75 + 0.85 * rn), a);
             return;
         }
         if (kind == 1) {
-            // KIND_SPARK (CPU + GPU compute): glowing molten metallic spark streak!
-            float streak = exp(-v_uv.x * v_uv.x * 16.0 - v_uv.y * v_uv.y * 2.2);
+            // KIND_SPARK (CPU + GPU compute): white-hot molten metallic spark streak with amber tail!
+            float streak = exp(-v_uv.x * v_uv.x * 18.0 - v_uv.y * v_uv.y * 2.0);
             float a = streak * v_color.a;
             if (a < 0.01) discard;
-            out_col = vec4(v_color.rgb * (0.85 + streak * 1.15), a);
+            vec3 sc = mix(v_color.rgb, vec3(12.0, 8.5, 3.8), pow(streak, 2.2));
+            out_col = vec4(sc * (0.90 + streak * 1.35), a);
             return;
         }
         if (kind == 0) {
-            // KIND_FIRE: Crisp turbulent cauliflower Frostbite pyrotechnic fireball (dark linear carbon soot framing deep crimson/orange/amber flames!)
-            float n1 = pfbm(v_uv * 3.4 + vec2(seed * 19.0, -t * 2.6));
-            float n2 = pfbm(v_uv * 8.2 - vec2(seed * 11.0,  t * 4.2));
-            float n  = n1 * 0.58 + n2 * 0.42;
-            float shape = (1.0 - r * 1.10) + (n - 0.46) * 0.98;
-            float mask = smoothstep(0.08, 0.42, shape);
-            float heat = pow(clamp(shape * 1.18 + (n2 - 0.45) * 0.52, 0.0, 1.0), 1.65) * (1.0 - age * 0.52);
-            vec3 c_soot  = vec3(0.006, 0.005, 0.005);
-            vec3 c_crim  = vec3(1.15, 0.09, 0.006);
-            vec3 c_mid   = vec3(3.60, 0.78, 0.045);
-            vec3 c_core  = vec3(6.80, 3.55, 0.72);
-            vec3 col = mix(c_soot, c_crim, smoothstep(0.18, 0.42, heat));
-            col = mix(col, c_mid,  smoothstep(0.42, 0.72, heat));
-            col = mix(col, c_core, smoothstep(0.72, 0.94, heat));
-            float a = clamp(mask * v_color.a * 1.15, 0.0, 0.98);
+            // KIND_FIRE: Fiercely eroded turbulent plasma tongues (ZERO spherical peach cotton balls!)
+            vec2 warp = vec2(pfbm(v_uv * 3.4 + vec2(seed * 13.0, -t * 2.8)),
+                             pfbm(v_uv * 3.4 + vec2(-seed * 9.0,  t * 3.1))) - 0.5;
+            vec2 p = v_uv + warp * 0.42;
+            float n1 = pfbm(p * 4.4 + vec2(seed * 19.0, -t * 3.6));
+            float n2 = pfbm(p * 11.2 - vec2(seed * 11.0,  t * 5.4));
+            float n  = n1 * 0.50 + n2 * 0.50;
+            float radial = max(0.0, 1.0 - length(p) * 1.22);
+            float shape = radial + (n - 0.50) * 0.92;
+            float mask = smoothstep(0.18, 0.58, shape) * (1.0 - smoothstep(0.72, 0.98, r));
+            float heat = pow(clamp(shape * 1.32 + (n2 - 0.44) * 0.52, 0.0, 1.0), 1.65) * (1.0 - age * 0.58);
+            vec3 c_ember = vec3(1.45, 0.11, 0.008);
+            vec3 c_flame = vec3(4.20, 0.88, 0.05);
+            vec3 c_core  = vec3(7.80, 4.10, 0.85);
+            vec3 col = mix(c_ember, c_flame, smoothstep(0.14, 0.52, heat));
+            col = mix(col, c_core, smoothstep(0.58, 0.92, heat));
+            float a = clamp(mask * v_color.a * soft_w * 0.82, 0.0, 0.88);
             if (a < 0.015) discard;
             out_col = vec4(col, a);
             return;
         }
         if (kind == 3) {
-            // KIND_DUST: gritty turbulent concrete/rubble dust clouds with crisp FBM billow edges (linear HDR!)
-            float dn = pfbm(v_uv * 3.4 + vec2(seed * 29.0, -age * 0.8)) * 0.60 + pfbm(v_uv * 7.8 + vec2(seed * 13.0, age * 0.5)) * 0.40;
-            float shape_d = (1.0 - r * 1.08) + (dn - 0.46) * 1.05;
-            float billow_d = smoothstep(0.10, 0.48, shape_d);
-            vec3 nrm_d = normalize(vec3(v_uv.x * 0.7 + (dn - 0.5) * 0.75, -v_uv.y * 0.7 + (dn - 0.5) * 0.65, sqrt(max(0.08, 1.0 - r * r))));
-            float lit_d = clamp(dot(nrm_d, normalize(vec3(0.4, 0.82, 0.35))) * 0.5 + 0.5, 0.0, 1.0);
-            float a = billow_d * v_color.a;
-            if (a < 0.012) discard;
-            out_col = vec4(v_color.rgb * mix(0.22, 1.25, lit_d), a);
+            // KIND_DUST: sunlit billowing concrete & limestone demolition dust clouds with soft depth fade!
+            float dn = pfbm(v_uv * 3.6 + vec2(seed * 29.0, -age * 0.9)) * 0.58 + pfbm(v_uv * 8.4 + vec2(seed * 13.0, age * 0.6)) * 0.42;
+            float shape_d = (1.0 - r * 1.04) + (dn - 0.44) * 0.98;
+            float billow_d = smoothstep(0.08, 0.46, shape_d) * (1.0 - smoothstep(0.80, 1.0, r));
+            vec3 nrm_d = normalize(vec3(v_uv.x * 0.78 + (dn - 0.5) * 0.88, -v_uv.y * 0.78 + (dn - 0.5) * 0.78, sqrt(max(0.10, 1.0 - r * r))));
+            float sun_wrap = clamp(dot(nrm_d, sun_L) * 0.55 + 0.45, 0.0, 1.0);
+            float rim_sc = pow(1.0 - clamp(nrm_d.z, 0.0, 1.0), 2.0) * 0.42;
+            vec3 dust_col = v_color.rgb * mix(0.28, 2.25, sun_wrap) * vec3(1.14, 1.04, 0.90) + vec3(0.14, 0.11, 0.08) * rim_sc;
+            float a = clamp(billow_d * v_color.a * soft_w * 1.18, 0.0, 0.92);
+            if (a < 0.010) discard;
+            out_col = vec4(dust_col, a);
             return;
         }
-        // KIND_SMOKE (kind == 2): Dense dark charcoal-ash cauliflower billowing combat smoke (linear HDR — ZERO pale steam or blurry orange haze!)
-        float n1 = pfbm(v_uv * 3.2 + vec2(seed * 23.0, -age * 1.1));
-        float n2 = pfbm(v_uv * 7.6 + vec2(seed * 7.0, age * 0.8));
-        float n  = n1 * 0.60 + n2 * 0.40;
-        float shape_s = (1.0 - r * 1.06) + (n - 0.46) * 1.08;
-        float billow = smoothstep(0.10, 0.46, shape_s);
-        vec3 nrm = normalize(vec3(v_uv.x * 0.85 + (n - 0.5) * 0.85, -v_uv.y * 0.85 + (n - 0.5) * 0.75, sqrt(max(0.08, 1.0 - r * r))));
-        float lit = clamp(dot(nrm, normalize(vec3(0.4, 0.82, 0.35))) * 0.5 + 0.5, 0.0, 1.0);
-        float core_soot = smoothstep(0.15, 0.72, shape_s);
-        // Subtle crisp turbulent fire underlight ONLY on fresh base smoke (age < 0.22), never blurry aerosol!
-        float ember = smoothstep(0.48, 0.86, n2) * max(0.0, 1.0 - age * 4.8) * (1.0 - smoothstep(0.0, 0.55, v_uv.y + 0.35));
-        vec3 col = v_color.rgb * mix(0.12, 1.35, lit) * mix(1.0, 0.45, core_soot)
-                 + vec3(1.40, 0.28, 0.03) * ember;
-        float a = billow * v_color.a;
-        if (a < 0.012) discard;
+        // KIND_SMOKE (kind == 2): Dense Frostbite billowing charcoal-soot smoke columns with sunlit crests & fiery blast under-lit core!
+        vec2 sw = vec2(pfbm(v_uv * 2.8 + vec2(seed * 15.0, -age * 0.7)),
+                       pfbm(v_uv * 2.8 + vec2(-seed * 8.0,  age * 0.5))) - 0.5;
+        vec2 sp = v_uv + sw * 0.24;
+        float n1 = pfbm(sp * 3.6 + vec2(seed * 23.0, -age * 1.1));
+        float n2 = pfbm(sp * 8.8 + vec2(seed * 7.0,   age * 0.8));
+        float n  = n1 * 0.56 + n2 * 0.44;
+        float shape_s = (1.0 - length(sp) * 0.98) + (n - 0.40) * 0.98;
+        float billow = smoothstep(0.06, 0.40, shape_s) * (1.0 - smoothstep(0.82, 1.0, r));
+        // Frostbite 3D Sculptural Volumetric Charcoal Smoke:
+        // Hemisphere sky fill + sunlit/backlit silver-gold rim + warm internal fire-core transmission (ZERO pitch-black ink blobs!)
+        vec3 nrm = normalize(vec3(v_uv.x * 0.85 + (n - 0.5) * 0.96, -v_uv.y * 0.85 + (n - 0.5) * 0.85, sqrt(max(0.10, 1.0 - r * r))));
+        float sun_wrap = clamp(dot(nrm, sun_L) * 0.45 + 0.55, 0.0, 1.0);
+        float top_hemi = clamp(-v_uv.y * 0.5 + 0.5 + (n - 0.5) * 0.45, 0.0, 1.0);
+        float rim_back = pow(1.0 - clamp(nrm.z, 0.0, 1.0), 1.75) * (0.45 + 0.55 * top_hemi);
+        float core_soot = smoothstep(0.18, 0.72, shape_s);
+        vec3 charcoal_sh = vec3(0.042, 0.041, 0.045);
+        vec3 sunlit_ash  = vec3(0.30, 0.26, 0.22);
+        vec3 base_sm = mix(charcoal_sh, sunlit_ash, clamp(top_hemi * 0.58 + sun_wrap * 0.42, 0.0, 1.0)) * mix(1.0, 0.58, core_soot);
+        base_sm += vec3(0.32, 0.26, 0.20) * rim_back;
+        // Internal blast-core fire transmission glowing warmly through turbulent fissures of young smoke!
+        float inner_tr = exp(-r * r * 2.1) * smoothstep(0.30, 0.78, n2) * max(0.0, 1.0 - age * 2.6);
+        vec3 col = base_sm + vec3(3.4, 0.95, 0.14) * inner_tr;
+        float a = clamp(billow * v_color.a * soft_w * 1.08, 0.0, 0.88);
+        if (a < 0.010) discard;
         out_col = vec4(col, a);
     }
 """;

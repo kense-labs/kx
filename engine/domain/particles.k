@@ -99,86 +99,86 @@ fn add_trauma(p: Pool&, amount: f32) {
 
 fn emit_explosion(p: Pool&, origin: float3, power: f32) {
     let scale = clamp(power / 100.0, 0.4, 2.5);
-    // Punchy warm-orange Frostbite dynamic point light illuminating surrounding walls & wet ground
-    add_flash(p, origin + float3 { 0.0, 1.4, 0.0 }, float3 { 1.0, 0.48, 0.14 },
-              38.0 * scale, 24.0 * scale, 0.68);
+    // Punchy warm-orange Frostbite dynamic point light illuminating surrounding walls, rubble, IFV & pad!
+    add_flash(p, origin + float3 { 0.0, 1.6, 0.0 }, float3 { 1.0, 0.46, 0.12 },
+              95.0 * scale, 26.0 * scale, 0.72);
     add_trauma(p, 0.55 * scale);
     p.exposure_flash = min(0.32, p.exposure_flash + 0.08 * scale);
 
     // 1. Expanding broken ground-hug dirt shockwave (linear HDR dark soil dust!)
     spawn(p, Particle {
-        pos: float3 { origin.x, max(0.16, min(origin.y, 0.85)), origin.z },
-        vel: float3 { 0.0, 0.18, 0.0 },
-        size: 1.4 * scale,
-        grow: 13.5 * scale,
+        pos: float3 { origin.x, max(0.20, min(origin.y, 0.90)), origin.z },
+        vel: float3 { 0.0, 0.20, 0.0 },
+        size: 1.8 * scale,
+        grow: 16.5 * scale,
         age: 0.0,
-        life: 0.50,
-        color: float4 { 0.032, 0.026, 0.020, 0.28 },
+        life: 0.65,
+        color: float4 { 0.055, 0.044, 0.032, 0.56 },
         kind: KIND_RING,
     });
-    // 2. Ground-hugging gritty concrete & rubble dust cloud (linear HDR!)
-    for i in 18 {
+    // 2. Ground-hugging gritty concrete & rubble shockwave dust skirt (expands across helipad!)
+    for i in 26 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.25 + 0.05;
-        let spd = randf(p, 2.2, 6.2) * scale;
-        let shade = randf(p, 0.024, 0.052);
+        dir.y = abs(dir.y) * 0.22 + 0.06;
+        let spd = randf(p, 3.0, 8.2) * scale;
+        let shade = randf(p, 0.032, 0.068);
         spawn(p, Particle {
-            pos: float3 { origin.x + dir.x * 1.1, max(0.35, origin.y * 0.5), origin.z + dir.z * 1.1 },
-            vel: dir * float3 { spd, spd * 0.45, spd },
-            size: randf(p, 1.1, 2.0) * scale,
-            grow: randf(p, 1.2, 2.0) * scale,
+            pos: float3 { origin.x + dir.x * 1.4, max(0.45, origin.y * 0.45), origin.z + dir.z * 1.4 },
+            vel: dir * float3 { spd, spd * 0.40, spd },
+            size: randf(p, 1.35, 2.55) * scale,
+            grow: randf(p, 1.55, 2.65) * scale,
             age: 0.0,
-            life: randf(p, 1.4, 2.8),
-            color: float4 { shade, shade * 0.88, shade * 0.72, 0.68 },
+            life: randf(p, 2.2, 3.8),
+            color: float4 { shade, shade * 0.88, shade * 0.72, 0.84 },
             kind: KIND_DUST,
         });
     }
-    // 3. Dense opaque billowing dark-charcoal volcanic combat smoke column (true linear HDR soot: 0.004..0.016!)
+    // 3. Towering rising Frostbite sunlit charcoal combat smoke column (rises cleanly above the scorched crater!)
     for i in 38 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.95 + 0.25;
-        let spd = randf(p, 0.8, 3.8) * scale;
-        let shade = randf(p, 0.004, 0.016);
+        dir.y = abs(dir.y) * 1.45 + 0.65;
+        let spd = randf(p, 2.2, 6.4) * scale;
+        let shade = randf(p, 0.05, 0.12);
         spawn(p, Particle {
-            pos: origin + dir * float3 { 0.75, 0.65, 0.75 },
-            vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 1.35, 2.65) * scale,
-            grow: randf(p, 1.15, 1.95) * scale,
+            pos: origin + float3 { dir.x * 1.05, 1.2 + abs(dir.y) * 1.15, dir.z * 1.05 },
+            vel: float3 { dir.x * spd * 0.56, dir.y * spd * 1.22, dir.z * spd * 0.56 },
+            size: randf(p, 1.25, 2.35) * scale,
+            grow: randf(p, 1.45, 2.45) * scale,
             age: 0.0,
-            life: randf(p, 2.2, 4.0),
-            color: float4 { shade, shade * 0.94, shade * 0.88, 0.94 },
+            life: randf(p, 3.2, 5.4),
+            color: float4 { shade, shade * 0.96, shade * 0.92, 0.84 },
             kind: KIND_SMOKE,
         });
     }
-    // 4. Multi-layered alpha-blended pyrotechnic fireball lobes (spawned AFTER smoke/dust so crimson/amber flames burst boldly OUT of the dark soot column!)
-    for i in 22 {
+    // 4. Fierce turbulent inner incandescent fire tongues bursting visibly through the charcoal smoke column!
+    for i in 18 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.82 + 0.16;
-        let spd = randf(p, 1.2, 5.4) * scale;
+        dir.y = abs(dir.y) * 0.95 + 0.25;
+        let spd = randf(p, 1.4, 4.8) * scale;
         spawn(p, Particle {
-            pos: origin + dir * float3 { 0.75, 0.55, 0.75 },
+            pos: origin + float3 { dir.x * 0.72, 0.55 + abs(dir.y) * 0.65, dir.z * 0.72 },
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 1.25, 2.35) * scale,
-            grow: 2.0 * scale,
+            size: randf(p, 0.82, 1.48) * scale,
+            grow: 1.35 * scale,
             age: 0.0,
-            life: randf(p, 0.55, 0.92),
-            color: float4 { 1.0, 1.0, 1.0, 0.96 },
+            life: randf(p, 0.55, 0.95),
+            color: float4 { 1.0, 1.0, 1.0, 0.94 },
             kind: KIND_FIRE,
         });
     }
-    // 5. Sparse realistic hot molten sparks
-    for i in 12 {
+    // 5. Crisp flying molten sparks & glowing embers
+    for i in 24 {
         var dir = rand_dir(p);
         dir.y = abs(dir.y) * 0.85 + 0.15;
-        let spd = randf(p, 5.5, 14.0) * scale;
+        let spd = randf(p, 5.5, 16.0) * scale;
         spawn(p, Particle {
-            pos: origin,
+            pos: origin + float3 { 0.0, 0.4, 0.0 },
             vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.06, 0.13),
+            size: randf(p, 0.07, 0.15),
             grow: -0.04,
             age: 0.0,
-            life: randf(p, 0.28, 0.65),
-            color: float4 { 4.8, 2.1, 0.5, 0.95 },
+            life: randf(p, 0.35, 0.85),
+            color: float4 { 6.5, 2.8, 0.55, 0.98 },
             kind: KIND_SPARK,
         });
     }

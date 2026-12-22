@@ -832,10 +832,10 @@ fn build_sculpted_rock(out: MeshData&, radii: float3, seed_in: u32 = 17) {
         rpd[k] = pds[k] * (0.88 + 0.22 * sin(seed * 4.7 + k * 2.1));
     }
 
-    let rings: i64 = 28;
-    let slices: i64 = 36;
+    let rings: i64 = 32;
+    let slices: i64 = 42;
     let stride = (slices + 1) as u32;
-    let k_smin: f32 = 0.085;
+    let k_smin: f32 = 0.032; // Crisp fractured volcanic basalt cleavage planes (zero blobby clay spheres!)
     for ir in rings + 1 {
         let v = ir as f32 / rings;
         let phi = v * PI;
@@ -860,11 +860,11 @@ fn build_sculpted_rock(out: MeshData&, radii: float3, seed_in: u32 = 17) {
                 let h = max(k_smin - abs(s - s_bot), 0.0) / k_smin;
                 s = min(s, s_bot) - h * h * k_smin * 0.25;
             }
-            // Multi-frequency weathered basalt surface crags & bedding strata
-            let r1 = abs(sin(dir.x * 5.2 + dir.z * 4.4 + seed * 1.9));
-            let r2 = abs(cos(dir.y * 7.8 - dir.x * 3.6 + seed * 3.1));
-            let r3 = sin(dir.x * 13.0 + dir.y * 11.0 - dir.z * 12.0 + seed) * 0.018;
-            let ridge = (1.0 - r1) * 0.052 - (1.0 - r2) * 0.036 + r3;
+            // Multi-frequency weathered basalt surface crags, stepped fractures & bedding strata
+            let r1 = abs(sin(dir.x * 5.8 + dir.z * 4.8 + seed * 1.9));
+            let r2 = abs(cos(dir.y * 8.6 - dir.x * 4.2 + seed * 3.1));
+            let r3 = sin(dir.x * 16.0 + dir.y * 14.0 - dir.z * 15.0 + seed) * 0.024;
+            let ridge = (1.0 - r1) * 0.072 - (1.0 - r2) * 0.052 + r3;
             s = clamp(s + ridge, 0.42, 1.24);
             let pos = float3 { dir.x * radii.x * s, dir.y * radii.y * s, dir.z * radii.z * s };
             let crevice = clamp(0.48 + 0.52 * min(r1, r2), 0.36, 1.0);
@@ -1032,18 +1032,35 @@ fn build_rally_car_body(out: MeshData&) {
             push_quad(out, a, b, c, d);
         }
     }
+    recompute_normals(out);
+    // Dedicated hard-crease rear & front end-caps (separate ring vertices prevent normal-smoothing pinching on bumper/quarter panels!)
+    let r_cap_base = out.verts.len as u32;
+    for k in ring_pts {
+        let p = out.verts[k].pos;
+        out.verts.push(MeshVertex {
+            pos: p, normal: float3 { 0.0, 0.0, -1.0 },
+            uv: float2 { p.x * 0.5 + 0.5, p.y }, color: out.verts[k].color, ..
+        });
+    }
     let r_center = out.verts.len as u32;
-    out.verts.push(MeshVertex { pos: float3 { 0.0, 0.56, -2.19 }, normal: float3 { 0.0, 0.0, -1.0 }, uv: float2 { 0.5, 0.5 }, .. });
+    out.verts.push(MeshVertex { pos: float3 { 0.0, 0.56, -2.18 }, normal: float3 { 0.0, 0.0, -1.0 }, uv: float2 { 0.5, 0.5 }, .. });
     for k in ring_pts - 1 {
-        out.indices.append([r_center, (k + 1) as u32, k as u32]);
+        out.indices.append([r_center, r_cap_base + (k + 1) as u32, r_cap_base + k as u32]);
+    }
+    let f_base = ((n_st - 1) * ring_pts) as u32;
+    let f_cap_base = out.verts.len as u32;
+    for k in ring_pts {
+        let p = out.verts[f_base + k].pos;
+        out.verts.push(MeshVertex {
+            pos: p, normal: float3 { 0.0, 0.0, 1.0 },
+            uv: float2 { p.x * 0.5 + 0.5, p.y }, color: out.verts[f_base + k].color, ..
+        });
     }
     let f_center = out.verts.len as u32;
-    let f_base = ((n_st - 1) * ring_pts) as u32;
-    out.verts.push(MeshVertex { pos: float3 { 0.0, 0.43, 2.165 }, normal: float3 { 0.0, 0.0, 1.0 }, uv: float2 { 0.5, 0.5 }, .. });
+    out.verts.push(MeshVertex { pos: float3 { 0.0, 0.43, 2.160 }, normal: float3 { 0.0, 0.0, 1.0 }, uv: float2 { 0.5, 0.5 }, .. });
     for k in ring_pts - 1 {
-        out.indices.append([f_center, f_base + k as u32, f_base + (k + 1) as u32]);
+        out.indices.append([f_center, f_cap_base + k as u32, f_cap_base + (k + 1) as u32]);
     }
-    recompute_normals(out);
 
     // --- HOLLOW GREENHOUSE: Low, Wide Squat WRC Aerodynamic Roof Dome + Wide Sealed A/B/C Pillars + Rubber Gaskets! ---
     var roof = MeshData { .. };
@@ -1124,6 +1141,11 @@ fn build_rally_car_body(out: MeshData&) {
     for i in canard.verts.len { canard.verts[i].color = [22, 22, 26, 220]; }
     append_transformed(out, canard, float3 { -0.91, 0.34, 1.92 });
     append_transformed(out, canard, float3 {  0.91, 0.34, 1.92 });
+    // Twin stainless front splitter support turnbuckle rods tying the aero lip cleanly to the lower bumper!
+    let rod_s = out.verts.len;
+    push_branch_tube(out, float3 { -0.44, 0.24, 2.09 }, float3 { -0.42, 0.36, 2.02 }, 0.006, 0.006, 6, 0.90, 0.95);
+    push_branch_tube(out, float3 {  0.44, 0.24, 2.09 }, float3 {  0.42, 0.36, 2.02 }, 0.006, 0.006, 6, 0.90, 0.95);
+    for vi in rod_s..out.verts.len { out.verts[vi].color = [180, 185, 194, 250]; }
     var lpod = MeshData { .. };
     build_bevel_box(lpod, float3 { 0.39, 0.082, 0.080 }, 0.026, 2);
     for i in lpod.verts.len { lpod.verts[i].color = [18, 18, 22, 240]; }

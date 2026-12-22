@@ -27,6 +27,7 @@ import engine.domain.materials;
 import engine.domain.skeleton;
 import engine.domain.culling;
 import engine.domain.geometry;
+import engine.domain.geometry_kit;
 import engine.application.shaders_env;
 import engine.application.shaders_pbr;
 import engine.application.shaders_post;
@@ -274,6 +275,11 @@ struct PartUBO {
     sun_dir:   float4,
 }
 
+struct PartFragUBO {
+    screen_sz: float4,
+    sun_cfg:   float4,
+}
+
 struct ComputeUBO {
     burst_pos:  float4,
     burst_info: float4,
@@ -514,6 +520,7 @@ root struct Renderer3D {
     taa_frame:       i64                  = 0,
     hist_flip:       bool                 = false,
     has_history:     bool                 = false,
+    breach_pine_id:  i64                  = -1,
     skin_draw_ready: bool                 = false,
     last_draw_calls:    i64                  = 0,
     last_lights:        i64                  = 0,
@@ -594,27 +601,40 @@ fn build_cone(verts: Vertex[>..]&, indices: u16[>..]&) {
 }
 
 fn build_shard_mesh(verts: Vertex[>..]&, indices: u16[>..]&) {
+    // High-craft jagged 20-face fractured reinforced-concrete slab & masonry rubble chunk
     let shard_obj = """
-v  0.00  1.05  0.12
-v  0.96  0.34  0.48
-v  0.74 -0.62  0.80
-v -0.30 -0.98  0.54
-v -0.98 -0.22  0.24
-v -0.54  0.64 -0.68
-v  0.46  0.42 -0.86
-v  0.14 -0.74 -0.64
+v  0.08  1.06  0.14
+v  0.98  0.42  0.52
+v  1.04 -0.18  0.12
+v  0.66 -0.78  0.84
+v -0.18 -1.04  0.62
+v -0.94 -0.52  0.34
+v -1.06  0.16 -0.18
+v -0.58  0.74 -0.72
+v  0.32  0.62 -0.94
+v  0.78 -0.26 -0.76
+v -0.14 -0.88 -0.68
+v -0.64 -0.18 -0.88
 f 1 2 3
 f 1 3 4
 f 1 4 5
 f 1 5 6
 f 1 6 7
-f 1 7 2
-f 8 3 2
-f 8 4 3
-f 8 5 4
-f 8 6 5
-f 8 7 6
-f 8 2 7
+f 1 7 8
+f 1 8 9
+f 1 9 2
+f 2 9 10
+f 2 10 3
+f 3 10 4
+f 4 10 11
+f 4 11 5
+f 5 11 6
+f 6 11 12
+f 6 12 7
+f 7 12 8
+f 8 12 9
+f 9 12 10
+f 10 12 11
 """;
     var md = mesh_obj::MeshData { .. };
     let ok = mesh_obj::parse_obj(shard_obj, md);
@@ -826,6 +846,7 @@ fn clear_custom_meshes(r: Renderer3D&) {
     for i in MAX_CUSTOM_MESHES {
         if r.custom_meshes[i].used { release_mesh(r, i); }
     }
+    r.breach_pine_id = -1;
 }
 
 // Upload a 1024x1024 RGBA8 image into one slice of `r.tex_array` and rebuild mipmaps.
@@ -968,14 +989,15 @@ fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
 
     r.gtao_tex   = mk_rt(hw, hh);
     r.gtao_tmp   = mk_rt(hw, hh);
-    r.gi_raw     = mk_rt(hw, hh);
-    r.ssr_raw    = mk_rt(hw, hh);
-    r.gi_tmp     = mk_rt(hw, hh);
-    r.ssr_tmp    = mk_rt(hw, hh);
-    r.gi_hist_a  = mk_rt(hw, hh);
-    r.gi_hist_b  = mk_rt(hw, hh);
-    r.ssr_hist_a  = mk_rt(hw, hh);
-    r.ssr_hist_b  = mk_rt(hw, hh);
+    // Native full-resolution GI & SSR buffers -> pixel-crisp wet puddle reflections & zero half-res silhouette bleed!
+    r.gi_raw     = mk_rt(wi, hi);
+    r.ssr_raw    = mk_rt(wi, hi);
+    r.gi_tmp     = mk_rt(wi, hi);
+    r.ssr_tmp    = mk_rt(wi, hi);
+    r.gi_hist_a  = mk_rt(wi, hi);
+    r.gi_hist_b  = mk_rt(wi, hi);
+    r.ssr_hist_a  = mk_rt(wi, hi);
+    r.ssr_hist_b  = mk_rt(wi, hi);
     r.ssr_hdr_pyr = gfx::texture(gfx::TextureDesc {
         format: gfx::RGBA16F, usage: gfx::SAMPLED | gfx::COLOR_TARGET,
         width: max(1, hw), height: max(1, hh), mips: 5,
@@ -1199,6 +1221,7 @@ fn shutdown(r: Renderer3D&) {
     r.cull_meshes.clear();
     r.cull_batches.clear();
     r.has_history = false;
+    r.breach_pine_id = -1;
     r.ibl_baked = false;
     r.probe_captured = false;
     r.skin_draw_ready = false;
@@ -1704,11 +1727,11 @@ fn init(r: Renderer3D&) {
     r.nearest_clamp = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
     r.linear_repeat = gfx::sampler(gfx::SamplerDesc {
         min_filter: gfx::LINEAR, mag_filter: gfx::LINEAR, mip_filter: gfx::LINEAR,
-        wrap_u: gfx::REPEAT, wrap_v: gfx::REPEAT, wrap_w: gfx::REPEAT, max_anisotropy: 8.0,
+        wrap_u: gfx::REPEAT, wrap_v: gfx::REPEAT, wrap_w: gfx::REPEAT, max_anisotropy: 16.0,
     });
     r.decal_sampler = gfx::sampler(gfx::SamplerDesc {
         min_filter: gfx::LINEAR, mag_filter: gfx::LINEAR, mip_filter: gfx::LINEAR,
-        wrap_u: gfx::CLAMP, wrap_v: gfx::CLAMP, wrap_w: gfx::CLAMP, max_anisotropy: 8.0,
+        wrap_u: gfx::CLAMP, wrap_v: gfx::CLAMP, wrap_w: gfx::CLAMP, max_anisotropy: 16.0,
     });
 
     // Bake Split-Sum GGX BRDF Integration LUT ONCE at startup!
@@ -2006,10 +2029,10 @@ fn render_frame(r: Renderer3D&,
     var lcount: i64 = 0;
     for i in 4 {
         let fl = pool.lights[i];
-        let power = min(particles::light_intensity(fl), 16.0);
+        let power = min(particles::light_intensity(fl), 140.0);
         if power > 0.01 && lcount < MAX_LIGHTS {
             r.lights_cpu[lcount] = GpuLight {
-                pos_rad: float4 { fl.pos.x, fl.pos.y, fl.pos.z, min(fl.radius, 8.2) },
+                pos_rad: float4 { fl.pos.x, fl.pos.y, fl.pos.z, min(fl.radius, 28.0) },
                 color_kind: float4 { fl.color.x * power, fl.color.y * power, fl.color.z * power, 1.0 },
                 dir_cone: float4 { 0.0, -1.0, 0.0, 0.0 },
             };
@@ -2348,26 +2371,27 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_texture(gfx::FRAGMENT, 1, r.gbuf_norm_rough, r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 2, r.gbuf_vel_extra,  r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 3, r.ssr_hdr_pyr,     r.linear_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 4, prev_hdr_src,      r.linear_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, GiSsrUBO {
         view_proj: view_proj_unjit,
         cam_fwd:   float4 { fwd.x, fwd.y, fwd.z, tan_hf },
         cam_right: float4 { cam_r.x, cam_r.y, cam_r.z, aspect },
         cam_up:    float4 { cam_u.x, cam_u.y, cam_u.z, time_sec },
         eye_pos:   float4 { eye.x, eye.y, eye.z, near_z },
-        params:    float4 { 1.0 / hw, 1.0 / hh, far_z, cfg.quality_tier },
+        params:    float4 { 1.0 / sz.x, 1.0 / sz.y, far_z, cfg.quality_tier },
     });
     gfx::draw(3);
     gfx::end_pass();
 
-    // Pass 3c: Joint Normal/Depth Bilateral + Temporal Denoise for SSGI & SSR
+    // Pass 3c: Full-Res Joint Normal/Depth Bilateral + Temporal Denoise for SSGI & SSR
     let gi_dst  = if r.hist_flip { r.gi_hist_b } else { r.gi_hist_a };
     let gi_src  = if r.hist_flip { r.gi_hist_a } else { r.gi_hist_b };
     let ssr_dst = if r.hist_flip { r.ssr_hist_b } else { r.ssr_hist_a };
     let ssr_src = if r.hist_flip { r.ssr_hist_a } else { r.ssr_hist_b };
     let t_alpha_gi:  f32 = if r.has_history { 0.80 } else { 0.0 };
-    let t_alpha_ssr: f32 = if r.has_history { 0.72 } else { 0.0 };
+    let t_alpha_ssr: f32 = if r.has_history { 0.82 } else { 0.0 };
 
-    // GI 2-scale À-Trous spatial + temporal denoise -> silky colored bounce light with zero noise!
+    // GI tight edge-stopping cross-bilateral spatial + temporal denoise (silky colored bounce with ZERO silhouette white haloing!)
     gfx::begin_pass(r.gi_tmp, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 0.0 });
     gfx::bind(r.denoise_pipe);
     gfx::bind_texture(gfx::FRAGMENT, 0, r.gi_raw,          r.linear_clamp);
@@ -2376,8 +2400,8 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,       r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 4, r.gbuf_vel_extra,  r.nearest_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, DenoiseUBO {
-        step_dir: float4 { 2.4 / hw, 0.0, 0.0, near_z },
-        params:   float4 { far_z, 8.0, 0.07, 0.0 },
+        step_dir: float4 { 1.65 / sz.x, 0.0, 0.0, near_z },
+        params:   float4 { far_z, 28.0, 0.020, 0.0 },
     });
     gfx::draw(3);
     gfx::end_pass();
@@ -2390,13 +2414,13 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,       r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 4, r.gbuf_vel_extra,  r.nearest_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, DenoiseUBO {
-        step_dir: float4 { 0.0, 2.4 / hh, t_alpha_gi, near_z },
-        params:   float4 { far_z, 8.0, 0.07, 0.0 },
+        step_dir: float4 { 0.0, 1.65 / sz.y, t_alpha_gi, near_z },
+        params:   float4 { far_z, 28.0, 0.020, 0.0 },
     });
     gfx::draw(3);
     gfx::end_pass();
 
-    // SSR horizontal -> vertical+temporal (tighter normal/depth sigma to keep puddle mirrors razor-crisp!)
+    // SSR full-res sharpness-preserving bilateral + temporal (params.w=1.0 locks mirror puddles to pixel-crisp reflections!)
     gfx::begin_pass(r.ssr_tmp, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 0.0 });
     gfx::bind(r.denoise_pipe);
     gfx::bind_texture(gfx::FRAGMENT, 0, r.ssr_raw,         r.linear_clamp);
@@ -2405,8 +2429,8 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,       r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 4, r.gbuf_vel_extra,  r.nearest_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, DenoiseUBO {
-        step_dir: float4 { 0.85 / hw, 0.0, 0.0, near_z },
-        params:   float4 { far_z, 24.0, 0.03, 0.0 },
+        step_dir: float4 { 0.75 / sz.x, 0.0, 0.0, near_z },
+        params:   float4 { far_z, 32.0, 0.022, 1.0 },
     });
     gfx::draw(3);
     gfx::end_pass();
@@ -2419,8 +2443,8 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,       r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 4, r.gbuf_vel_extra,  r.nearest_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, DenoiseUBO {
-        step_dir: float4 { 0.0, 0.85 / hh, t_alpha_ssr, near_z },
-        params:   float4 { far_z, 24.0, 0.03, 0.0 },
+        step_dir: float4 { 0.0, 0.75 / sz.y, t_alpha_ssr, near_z },
+        params:   float4 { far_z, 32.0, 0.022, 1.0 },
     });
     gfx::draw(3);
     gfx::end_pass();
@@ -2502,6 +2526,7 @@ fn render_frame(r: Renderer3D&,
         };
         r.alpha_parts.clear();
         r.add_parts.clear();
+        var alpha_d2: f32[>..] = [];
         for i in pool.items.len {
             let pt = pool.items[i];
             let age_n = clamp(pt.age / max(0.01, pt.life), 0.0, 1.0);
@@ -2515,8 +2540,27 @@ fn render_frame(r: Renderer3D&,
             if pt.kind == particles::KIND_SPARK {
                 if r.add_parts.len < MAX_PART_INST { r.add_parts.push(inst); }
             } else {
-                if r.alpha_parts.len < MAX_PART_INST { r.alpha_parts.push(inst); }
+                if r.alpha_parts.len < MAX_PART_INST {
+                    let dp = pt.pos - eye;
+                    // Bias incandescent fire tongues slightly closer so flames burst visibly through sunlit charcoal smoke!
+                    let dist = length(dp) - (if pt.kind == particles::KIND_FIRE { 1.65 } else { 0.0 });
+                    r.alpha_parts.push(inst);
+                    alpha_d2.push(dist);
+                }
             }
+        }
+        // Back-to-front particle sorting so billowing dark charcoal smoke naturally wraps around inner fire cores!
+        for si in 1..r.alpha_parts.len {
+            let key_p = r.alpha_parts[si];
+            let key_d = alpha_d2[si];
+            var sj = si - 1;
+            while sj >= 0 && alpha_d2[sj] < key_d {
+                r.alpha_parts[sj + 1] = r.alpha_parts[sj];
+                alpha_d2[sj + 1] = alpha_d2[sj];
+                sj -= 1;
+            }
+            r.alpha_parts[sj + 1] = key_p;
+            alpha_d2[sj + 1] = key_d;
         }
         r.part_upload.clear();
         r.part_upload.append(r.alpha_parts);
@@ -2591,58 +2635,71 @@ fn render_frame(r: Renderer3D&,
             }
         }
 
+        let pfrag = PartFragUBO {
+            screen_sz: float4 { 1.0 / sz.x, 1.0 / sz.y, near_z, far_z },
+            sun_cfg:   float4 { sun.x, sun.y, sun.z, cfg.sun_intensity },
+        };
         gfx::bind_vertex_buffer(0, r.part_vb, 0);
         gfx::bind_index_buffer(r.part_ib, 2);
         if cap > 0 {
             gfx::bind_vertex_buffer(1, r.part_inst_vb, 0);
             if r.alpha_parts.len > 0 {
                 gfx::bind(r.part_alpha);
+                gfx::bind_texture(gfx::FRAGMENT, 0, r.hdr_depth, r.nearest_clamp);
                 gfx::uniforms(gfx::VERTEX, 0, pubo);
+                gfx::uniforms(gfx::FRAGMENT, 0, pfrag);
                 gfx::draw_indexed(6, r.alpha_parts.len, 0, 0, 0);
             }
             let add_n = min(r.add_parts.len, cap - r.alpha_parts.len);
             if add_n > 0 {
                 gfx::bind(r.part_add);
+                gfx::bind_texture(gfx::FRAGMENT, 0, r.hdr_depth, r.nearest_clamp);
                 gfx::uniforms(gfx::VERTEX, 0, pubo);
+                gfx::uniforms(gfx::FRAGMENT, 0, pfrag);
                 gfx::draw_indexed(6, add_n, 0, 0, r.alpha_parts.len);
             }
         }
         gfx::bind(r.gpu_part_pipe);
+        gfx::bind_texture(gfx::FRAGMENT, 0, r.hdr_depth, r.nearest_clamp);
         gfx::uniforms(gfx::VERTEX, 0, pubo);
+        gfx::uniforms(gfx::FRAGMENT, 0, pfrag);
         gfx::bind_storage_buffer(gfx::VERTEX, 0, r.gpu_part_buf);
         gfx::draw_indexed_instanced(6, GPU_PARTICLES);
         gfx::end_pass();
     }
 
-    // Pass 6a: True Motion-Vector Catmull-Rom TAA Resolve
-    let dst_hist = if r.hist_flip { r.hdr_hist_b } else { r.hdr_hist_a };
-    let src_hist = if r.hist_flip { r.hdr_hist_a } else { r.hdr_hist_b };
-    let taa_active: f32 = if use_taa && r.has_history { 1.0 } else { 0.0 };
-    gfx::begin_pass(dst_hist, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 1.0 });
-    gfx::bind(r.taa_pipe);
-    gfx::bind_texture(gfx::FRAGMENT, 0, r.hdr_lit,        r.linear_clamp);
-    gfx::bind_texture(gfx::FRAGMENT, 1, src_hist,         r.linear_clamp);
-    gfx::bind_texture(gfx::FRAGMENT, 2, r.gbuf_vel_extra, r.nearest_clamp);
-    gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,      r.nearest_clamp);
-    gfx::uniforms(gfx::FRAGMENT, 0, TaaUBO {
-        screen_px: float4 { 1.0 / sz.x, 1.0 / sz.y, 0.85, taa_active },
-    });
-    gfx::draw(3);
-    gfx::end_pass();
+    // Pass 6a: True Motion-Vector Catmull-Rom TAA Resolve (ONLY write beauty PBR frames into hdr_hist so AOV passes never pollute SSGI/SSR!)
+    var post_hdr = r.hdr_lit;
+    if cfg.debug_mode == DEBUG_PBR {
+        let dst_hist = if r.hist_flip { r.hdr_hist_b } else { r.hdr_hist_a };
+        let src_hist = if r.hist_flip { r.hdr_hist_a } else { r.hdr_hist_b };
+        let taa_active: f32 = if use_taa && r.has_history { 1.0 } else { 0.0 };
+        gfx::begin_pass(dst_hist, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 1.0 });
+        gfx::bind(r.taa_pipe);
+        gfx::bind_texture(gfx::FRAGMENT, 0, r.hdr_lit,        r.linear_clamp);
+        gfx::bind_texture(gfx::FRAGMENT, 1, src_hist,         r.linear_clamp);
+        gfx::bind_texture(gfx::FRAGMENT, 2, r.gbuf_vel_extra, r.nearest_clamp);
+        gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,      r.nearest_clamp);
+        gfx::uniforms(gfx::FRAGMENT, 0, TaaUBO {
+            screen_px: float4 { 1.0 / sz.x, 1.0 / sz.y, 0.85, taa_active },
+        });
+        gfx::draw(3);
+        gfx::end_pass();
 
-    r.prev_vp = view_proj_unjit;
-    r.prev_jitter = curr_jit;
-    r.has_history = true;
-    r.hist_flip = !r.hist_flip;
-    r.taa_frame += 1;
+        r.prev_vp = view_proj_unjit;
+        r.prev_jitter = curr_jit;
+        r.has_history = true;
+        r.hist_flip = !r.hist_flip;
+        r.taa_frame += 1;
+        post_hdr = dst_hist;
+    }
 
     // Pass 6b: Physical Bokeh Depth of Field (when enabled by camera aperture!)
-    var post_hdr = dst_hist;
     if cfg.dof_enabled && cfg.debug_mode == DEBUG_PBR && cfg.f_stop > 0.1 && cfg.f_stop < 6.0 {
         let ap_scale = clamp(7.5 / max(cfg.f_stop, 1.2), 0.8, 5.2);
         gfx::begin_pass(r.dof_tex, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 1.0 });
         gfx::bind(r.dof_pipe);
-        gfx::bind_texture(gfx::FRAGMENT, 0, dst_hist,    r.linear_clamp);
+        gfx::bind_texture(gfx::FRAGMENT, 0, post_hdr,    r.linear_clamp);
         gfx::bind_texture(gfx::FRAGMENT, 1, r.hdr_depth, r.nearest_clamp);
         gfx::uniforms(gfx::FRAGMENT, 0, DofUBO {
             screen_px: float4 { 1.0 / sz.x, 1.0 / sz.y, near_z, far_z },
@@ -2777,8 +2834,44 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
     let wind_v: f32 = if weather == WEATHER_STORM { 1.45 } else { 0.35 };
     let cloud_v: f32 = if weather == WEATHER_STORM { 0.82 } else if weather == WEATHER_DUSK { 0.55 } else { 0.44 };
 
-    let no_minst: MeshInstance[>..] = [];
-    let no_batch: MeshDrawBatch[>..] = [];
+    // Lazily upgrade Breach conifer canopies from solid pine_vb blobs to porous SpeedTree alpha-cutout foliage cards!
+    var pine_minst: MeshInstance[>..] = [];
+    var pine_batch: MeshDrawBatch[>..] = [];
+    var empty_pines: BoxInstance[>..] = [];
+    if pines.len > 0 && r.ready {
+        if r.breach_pine_id < 0 || r.breach_pine_id >= MAX_CUSTOM_MESHES || !r.custom_meshes[r.breach_pine_id].used {
+            var pm = geometry::MeshData { .. };
+            geometry_kit::build_pine_foliage_cards(pm, 1.0, 2.0, 42);
+            for vi in pm.verts.len {
+                pm.verts[vi].pos.y -= 1.0;
+            }
+            geometry::compute_bounds(pm);
+            r.breach_pine_id = register_mesh(r, pm);
+        }
+        if r.breach_pine_id >= 0 {
+            for p in pines {
+                pine_minst.push(MeshInstance {
+                    position:  p.position,
+                    scale:     p.half,
+                    rotation:  p.rotation,
+                    color:     [p.color[0], p.color[1], p.color[2], 255],
+                    mat_flags: float4 { 32.0, 0.0, 1.0, 0.0 },
+                    prev_pos:  p.position,
+                    prev_rot:  p.rotation,
+                });
+            }
+            pine_batch.push(MeshDrawBatch {
+                mesh_id: r.breach_pine_id,
+                start: 0,
+                count: pine_minst.len,
+                cast_shadow: true,
+                transparent: false,
+                cutout: true,
+                ..
+            });
+        }
+    }
+    let use_cutout_pines = pine_batch.len > 0;
     let cfg = RenderSettings {
         fov_deg: 55.0,
         sun_elevation: sun_elevation,
@@ -2804,7 +2897,8 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
         draw_mountains: true,
         ..
     };
-    render_frame(r, boxes, cylinders, cones, shards, pines, grass, rocks,
-                 no_minst[..], no_batch[..], tf, pool, eye, target,
+    render_frame(r, boxes, cylinders, cones, shards,
+                 if use_cutout_pines { empty_pines[..] } else { pines }, grass, rocks,
+                 pine_minst[..], pine_batch[..], tf, pool, eye, target,
                  time_sec, dt, all_lights[..], cfg);
 }

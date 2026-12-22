@@ -103,6 +103,21 @@ let ATMOSPHERE_LIB = """
         return v;
     }
 
+    float atm_worley(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        float md = 1.0;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                vec2 g = vec2(float(dx), float(dy));
+                vec2 o = vec2(atm_hash21(i + g), atm_hash21(i + g + vec2(37.2, 17.9)));
+                vec2 r = g + o - f;
+                md = min(md, dot(r, r));
+            }
+        }
+        return 1.0 - sqrt(clamp(md, 0.0, 1.0));
+    }
+
     float hg_phase(float mu, float g) {
         float g2 = g * g;
         return (1.0 - g2) / (4.0 * PI_ATM * pow(max(1.0 + g2 - 2.0 * g * mu, 0.001), 1.5));
@@ -165,10 +180,10 @@ let ATMOSPHERE_LIB = """
             vec3 dk_h = vec3(0.64, 0.24, 0.16);
             sky = mix(sky * 0.50, mix(dk_h, dk_z, pow(vy, 0.38)), 0.65);
         } else if (weather == 3) {
-            // Wet Alpine Forest: moody Pacific Northwest slate-blue overcast sky with dramatic silver cloud breaks!
-            vec3 wf_z = vec3(0.06, 0.14, 0.26);
-            vec3 wf_h = mix(vec3(0.28, 0.38, 0.46), vec3(0.72, 0.50, 0.34), pow(max(mu, 0.0), 3.0) * 0.55);
-            sky = mix(wf_h, wf_z, pow(vy, 0.40)) + sun_radiance * m_phase * 0.18;
+            // Wet Alpine Forest: moody Pacific Northwest post-rain golden-silver cloud break (rich directional contrast!)
+            vec3 wf_z = vec3(0.045, 0.11, 0.24);
+            vec3 wf_h = mix(vec3(0.24, 0.34, 0.44), vec3(0.95, 0.64, 0.36), pow(max(mu, 0.0), 2.4) * 0.72);
+            sky = mix(wf_h, wf_z, pow(vy, 0.42)) + sun_radiance * m_phase * 0.32;
         } else if (weather == 4) {
             // Sunny Mediterranean / Tuscan Town: crisp vivid cobalt-azure Riviera afternoon sky!
             vec3 tn_z = vec3(0.025, 0.16, 0.80);
@@ -181,87 +196,137 @@ let ATMOSPHERE_LIB = """
             sky += sun_radiance * 18.0 * disk * sun_vis;
         }
 
-        // 12-step IGN-Jittered Volumetric Cumulus Clouds (zero horizontal step banding!)
+        // 18-step IGN-Jittered Worley-Eroded Volumetric Cumulus Clouds + High-Altitude Cirrus Wisps!
         if (rd.y > 0.012 && cloud_cov > 0.02) {
             float wind_s = (weather == 1) ? 0.028 : 0.010;
             float cov = clamp(cloud_cov + ((weather == 1) ? 0.30 : 0.0), 0.08, 0.92);
-            float thresh = mix(0.62, 0.30, cov);
+            float thresh = mix(0.60, 0.28, cov);
             vec3 cloud_acc = vec3(0.0);
             float trans = 1.0;
-            float hg = min(0.65 * hg_phase(mu, 0.62) + 0.35 * hg_phase(mu, -0.22), 1.35);
+            float hg = min(0.70 * hg_phase(mu, 0.72) + 0.30 * hg_phase(mu, -0.22), 1.85);
             vec3 c_dark = (weather == 1) ? vec3(0.09, 0.12, 0.16)
                         : (weather == 2) ? vec3(0.06, 0.05, 0.13)
-                        : (weather == 3) ? vec3(0.18, 0.24, 0.31)
-                        : mix(vec3(0.24, 0.32, 0.48), vec3(0.26, 0.24, 0.36), golden);
-            vec3 c_lit  = (weather == 1) ? vec3(0.40, 0.46, 0.54)
-                        : (weather == 2) ? vec3(1.10, 0.42, 0.20)
-                        : (weather == 3) ? vec3(0.92, 0.84, 0.76)
-                        : mix(vec3(1.18, 1.14, 1.06), vec3(1.42, 0.92, 0.58), golden);
+                        : (weather == 3) ? vec3(0.16, 0.22, 0.30)
+                        : mix(vec3(0.28, 0.38, 0.56), vec3(0.28, 0.26, 0.38), golden);
+            vec3 c_lit  = (weather == 1) ? vec3(0.42, 0.48, 0.56)
+                        : (weather == 2) ? vec3(1.15, 0.44, 0.22)
+                        : (weather == 3) ? vec3(0.96, 0.88, 0.78)
+                        : mix(vec3(1.24, 1.20, 1.12), vec3(1.46, 0.96, 0.62), golden);
 
-            // Softly clamp grazing denominator so low-elevation clouds never shear into horizontal streaks!
-            float proj_y = max(rd.y, 0.0) + 0.22;
-            for (int step_i = 0; step_i < 12; step_i++) {
-                float h_frac = (float(step_i) + cloud_jitter) / 12.0;
-                float alt = 1.0 + h_frac * 0.34;
-                vec2 p = rd.xz / proj_y * (1.10 * alt) + vec2(t * wind_s, t * wind_s * 0.38);
-                float base_n = atm_fbm(p);
-                float detail = atm_fbm(p * 2.4 + vec2(3.7, -5.1));
-                float shape = sin(clamp(h_frac, 0.02, 0.98) * PI_ATM);
-                float dens = smoothstep(thresh, thresh + 0.26, base_n * 0.72 + detail * 0.34) * shape;
+            // Real 3D-sculpted flat-base billowy cumulus clouds (compact slab thickness + 3D altitude phase shift -> ZERO vertical streaking!)
+            float proj_y = max(rd.y, 0.0) + 0.24;
+            for (int step_i = 0; step_i < 16; step_i++) {
+                float h_frac = (float(step_i) + cloud_jitter) / 16.0;
+                float alt = 1.0 + h_frac * 0.14;
+                vec2 p = rd.xz / proj_y * (1.22 * alt) + vec2(t * wind_s, t * wind_s * 0.38);
+                vec2 p3 = p + vec2(h_frac * 0.32, -h_frac * 0.22);
+                float base_n = atm_fbm(p * 0.95);
+                float billow = atm_worley(p3 * 2.15 + vec2(3.7, -5.1));
+                float fine_e = atm_worley(p3 * 4.6 - vec2(2.1, 4.3));
+                // Flat cumulus bottom condensing into rounded puffy cauliflower dome top!
+                float h_env = smoothstep(0.0, 0.14, h_frac) * (1.0 - smoothstep(0.45, 1.0, h_frac));
+                float raw_d = base_n * 0.62 + billow * 0.34 + fine_e * 0.12 - h_frac * 0.22;
+                float dens = smoothstep(thresh, thresh + 0.14, raw_d) * h_env;
                 if (dens > 0.002) {
-                    vec2 sp = p + L.xz / (max(L.y, 0.18) + 0.25) * (0.14 + h_frac * 0.12);
-                    float sd = smoothstep(thresh, thresh + 0.26, atm_fbm(sp) * 0.80 + 0.12);
-                    float beer = exp(-sd * 2.5);
-                    float powder = 1.0 - exp(-dens * 3.5);
-                    float light_e = mix(beer, beer * (0.44 + 0.56 * powder), 0.5) * (0.30 + 0.70 * h_frac);
+                    vec2 l_step = L.xz / (max(L.y, 0.22) + 0.28);
+                    vec2 sp1 = p + l_step * (0.08 + h_frac * 0.05);
+                    vec2 sp2 = p + l_step * (0.20 + h_frac * 0.10);
+                    float sd1 = smoothstep(thresh, thresh + 0.15, atm_fbm(sp1 * 0.95) * 0.64 + atm_worley(sp1 * 2.15) * 0.36);
+                    float sd2 = smoothstep(thresh, thresh + 0.15, atm_fbm(sp2 * 0.95) * 0.64 + atm_worley(sp2 * 2.15) * 0.36);
+                    float opt_d = sd1 * 1.7 + sd2 * 1.5;
+                    float beer = exp(-opt_d * 1.15) + 0.34 * exp(-opt_d * 0.35);
+                    float powder = 1.0 - exp(-dens * 4.5);
+                    float light_e = mix(beer, beer * (0.36 + 0.64 * powder), 0.55) * (0.24 + 0.76 * pow(h_frac, 0.80));
                     vec3 col = mix(c_dark, c_lit, clamp(light_e, 0.0, 1.0));
-                    col += sun_radiance * hg * beer * 0.36 * sun_vis;
-                    float alpha = 1.0 - exp(-dens * 0.54);
+                    col += sun_radiance * hg * exp(-opt_d * 0.80) * 0.52 * sun_vis;
+                    float alpha = 1.0 - exp(-dens * 0.72);
                     cloud_acc += col * alpha * trans;
                     trans *= (1.0 - alpha);
                     if (trans < 0.02) break;
                 }
             }
+            // High-altitude wispy cirrus veil for sunny/golden skies
+            if (weather == 4 || weather == 0) {
+                vec2 cp = rd.xz / (max(rd.y, 0.0) + 0.34) * 2.4 + vec2(t * 0.004, 0.0);
+                float cir = smoothstep(0.60, 0.86, atm_fbm(vec2(cp.x * 0.65, cp.y * 2.2))) * 0.18;
+                cloud_acc += c_lit * cir * trans * smoothstep(0.10, 0.38, rd.y);
+            }
             float hor_fade = smoothstep(0.012, 0.12, rd.y);
             sky = mix(sky, cloud_acc + sky * trans, hor_fade);
         }
 
-        // Distant atmospheric mountain silhouette (with cool blue-violet Rayleigh perspective!)
+        // Distant atmospheric mountain / 3-layer sunlit Tuscan hillside panorama (olive groves, sunlit ridges & azure Apennine haze!)
         if (include_mountains) {
             float az = atan(rd.z, rd.x);
             float ridge_f = 1.0 - abs(atm_fbm(vec2(az * 3.0 + 1.1, 0.7)) * 2.0 - 1.0);
-            float far_peak  = 0.042 + ridge_f * 0.082 + atm_fbm(vec2(az * 6.2, 1.8)) * 0.028;
-            float near_hill = 0.020 + atm_fbm(vec2(az * 5.6 - 3.7, 2.4)) * 0.046;
+            float far_peak  = (weather == 4)
+                            ? (0.145 + ridge_f * 0.085 + atm_fbm(vec2(az * 5.2, 1.8)) * 0.022)
+                            : (0.048 + ridge_f * 0.088 + atm_fbm(vec2(az * 6.2, 1.8)) * 0.028);
+            float mid_hill  = (weather == 4)
+                            ? (0.095 + atm_fbm(vec2(az * 3.8 + 2.1, 1.4)) * 0.068)
+                            : -1.0;
+            float near_hill = (weather == 4)
+                            ? (0.052 + atm_fbm(vec2(az * 5.2 - 3.7, 2.4)) * 0.054)
+                            : (0.022 + atm_fbm(vec2(az * 5.6 - 3.7, 2.4)) * 0.048);
             vec3 aerial_hor = mix(horizon_col, vec3(0.28, 0.38, 0.52), 0.35);
             if (weather == 1) aerial_hor = vec3(0.22, 0.28, 0.35);
             else if (weather == 2) aerial_hor = vec3(0.32, 0.16, 0.20);
             else if (weather == 3) aerial_hor = vec3(0.28, 0.36, 0.42);
+            else if (weather == 4) aerial_hor = vec3(0.40, 0.60, 0.86);
 
             if (rd.y < far_peak) {
                 float ridge = atm_fbm(vec2(az * 18.0, rd.y * 52.0));
-                float snow = smoothstep(0.088, 0.128, rd.y + (ridge - 0.5) * 0.022);
-                vec3 rock_col = mix(vec3(0.08, 0.12, 0.20), vec3(0.18, 0.21, 0.28), ridge);
-                vec3 peak_col = mix(rock_col, vec3(0.86, 0.84, 0.82), snow * 0.55);
-                peak_col = mix(peak_col, aerial_hor * 0.72, 0.58);
-                sky = mix(sky, peak_col, 1.0 - smoothstep(far_peak - 0.0022, far_peak, rd.y));
+                if (weather == 4) {
+                    // Warm sunlit Chianti distant Apennine ridges (rich golden-olive contrast, zero washed-out grey bands!)
+                    vec3 tuscan_far = mix(vec3(0.14, 0.24, 0.14), vec3(0.48, 0.42, 0.24), ridge);
+                    vec3 warm_haze = mix(aerial_hor, vec3(0.82, 0.80, 0.74), 0.44);
+                    vec3 peak_col = mix(tuscan_far, warm_haze * 0.84, 0.36);
+                    sky = mix(sky, peak_col, 1.0 - smoothstep(far_peak - 0.0028, far_peak, rd.y));
+                } else {
+                    float snow = smoothstep(0.088, 0.128, rd.y + (ridge - 0.5) * 0.022);
+                    vec3 rock_col = mix(vec3(0.08, 0.12, 0.20), vec3(0.18, 0.21, 0.28), ridge);
+                    vec3 peak_col = mix(rock_col, vec3(0.86, 0.84, 0.82), snow * 0.55);
+                    peak_col = mix(peak_col, aerial_hor * 0.72, 0.58);
+                    sky = mix(sky, peak_col, 1.0 - smoothstep(far_peak - 0.0022, far_peak, rd.y));
+                }
+            }
+            if (weather == 4 && rd.y < mid_hill) {
+                float slope_t = atm_fbm(vec2(az * 26.0 + 4.1, rd.y * 64.0));
+                float vine_row = 0.5 + 0.5 * sin(az * 84.0 + rd.y * 145.0);
+                // Sunlit rolling Chianti olive & golden wheat hills with crisp ridge cypress silhouettes!
+                float cyp_sp = smoothstep(0.74, 0.92, atm_fbm(vec2(az * 68.0, 2.3))) * smoothstep(mid_hill - 0.014, mid_hill - 0.002, rd.y);
+                vec3 mid_c = mix(vec3(0.11, 0.22, 0.08), vec3(0.46, 0.39, 0.19), slope_t * 0.65 + vine_row * 0.35);
+                mid_c = mix(mid_c, vec3(0.045, 0.095, 0.042), cyp_sp * 0.78);
+                mid_c = mix(mid_c, mix(aerial_hor, vec3(0.76, 0.78, 0.80), 0.30) * 0.82, 0.34);
+                sky = mix(sky, mid_c, 1.0 - smoothstep(mid_hill - 0.0024, mid_hill, rd.y));
             }
             if (rd.y < near_hill) {
-                float tree_tex = atm_fbm(vec2(az * 30.0, rd.y * 72.0));
-                vec3 near_col = mix(vec3(0.04, 0.08, 0.07), vec3(0.10, 0.13, 0.09), tree_tex);
+                float tree_tex = atm_fbm(vec2(az * 34.0, rd.y * 78.0));
+                float vine_s = 0.5 + 0.5 * sin(az * 96.0 + rd.y * 190.0);
+                float cyp_n = smoothstep(0.70, 0.90, atm_fbm(vec2(az * 82.0 + 1.4, rd.y * 12.0)));
+                vec3 tuscan_near = mix(vec3(0.08, 0.19, 0.06), vec3(0.42, 0.36, 0.16), tree_tex * 0.65 + vine_s * 0.35);
+                tuscan_near = mix(tuscan_near, vec3(0.038, 0.092, 0.038), cyp_n * 0.72);
+                vec3 near_col = (weather == 4)
+                              ? tuscan_near
+                              : mix(vec3(0.04, 0.08, 0.07), vec3(0.10, 0.13, 0.09), tree_tex);
                 vec3 flank_n = normalize(vec3(-cos(az), 0.42, -sin(az)));
-                near_col += sun_radiance * 0.14 * max(dot(flank_n, L), 0.0) * sun_vis;
-                near_col = mix(near_col, aerial_hor * 0.56, 0.44);
+                near_col += sun_radiance * 0.28 * max(dot(flank_n, L), 0.0) * sun_vis;
+                near_col = mix(near_col, aerial_hor * 0.66, 0.18);
                 sky = mix(sky, near_col, 1.0 - smoothstep(near_hill - 0.002, near_hill, rd.y));
             }
         }
         if (rd.y < 0.0) {
-            // Realistic sunlit warm earth/meadow ground bounce hemisphere for cubemap IBL (prevents pitch-black undersides!)
+            // Realistic sunlit warm Tuscan valley / meadow below horizon (seamless sunlit olive/vineyard vista through hilltop arches!)
+            float az_g = atan(rd.z, rd.x);
+            float val_f = atm_fbm(vec2(az_g * 18.0, -rd.y * 28.0));
+            float val_r = 0.5 + 0.5 * sin(az_g * 74.0 - rd.y * 140.0);
+            vec3 tuscan_val = mix(vec3(0.10, 0.21, 0.07), vec3(0.44, 0.37, 0.17), val_f * 0.68 + val_r * 0.32);
             vec3 gnd = (weather == 2) ? vec3(0.05, 0.045, 0.07)
                      : (weather == 1) ? vec3(0.11, 0.13, 0.15)
                      : (weather == 3) ? vec3(0.14, 0.19, 0.11)
-                     : (weather == 4) ? vec3(0.32, 0.29, 0.23)
+                     : (weather == 4) ? tuscan_val
                      : vec3(0.24, 0.21, 0.16);
-            sky = mix(sky, gnd, smoothstep(0.0, 0.08, -rd.y));
+            sky = mix(sky, gnd, smoothstep(0.0, (weather == 4) ? 0.14 : 0.08, -rd.y));
         }
         return sky;
     }
@@ -568,11 +633,11 @@ let FROXEL_INJECT_CS = """
         float h_fall = fog_params.y;
         float vol_str = fog_params.z;
 
-        // Height-stratified exponential mist + subtle drifting 3D wisps (stays clear near camera!)
+        // Height-stratified exponential mist + subtle drifting 3D wisps (keeps near/midground trees crisp & un-smeared!)
         float t = cam_up.w;
         float h_fac = exp(-max(0.0, wpos.y + 0.5) * h_fall);
         float wisp = 0.72 + 0.56 * noise3(wpos * 0.075 + vec3(t * 0.14, 0.0, t * 0.08));
-        float near_clear = smoothstep(0.6, 4.5, z_lin);
+        float near_clear = (weather == 3) ? smoothstep(5.5, 18.0, z_lin) : smoothstep(0.8, 5.5, z_lin);
         float density = base_d * (0.28 + 0.72 * h_fac) * wisp * near_clear;
         if (weather == 5) density = 0.0; // Studio preset stays crystal clear!
 
@@ -581,19 +646,20 @@ let FROXEL_INJECT_CS = """
         float sun_vis = (weather == 1) ? 0.18 : 1.0;
         vec3 sun_col = mix(vec3(3.4, 3.1, 2.7), vec3(4.6, 2.7, 1.35), golden) * light_info.z * sun_vis;
         if (weather == 2) sun_col = vec3(1.5, 0.48, 0.18) * light_info.z;
-        else if (weather == 3) sun_col = vec3(3.8, 2.85, 1.85) * light_info.z;
+        else if (weather == 3) sun_col = vec3(1.85, 1.82, 1.76) * min(light_info.z, 1.6);
 
-        // Directional sunlit crepuscular shafts shadowed by 3-cascade CSM!
+        // Directional sunlit crepuscular shafts shadowed by 3-cascade CSM (cool silvery PNW mist — zero muddy brown streaks!)
         float sh = sample_csm_vol(wpos);
-        float phase = min(0.70 * hg_vol(dot(rd, L), 0.60) + 0.30 * hg_vol(dot(rd, L), 0.12), 1.2);
-        vec3 sky_amb = textureLod(irrad_cube, vec3(0.0, 1.0, 0.0), 0.0).rgb * 0.22;
-        if (weather == 3) sky_amb = mix(sky_amb, vec3(0.16, 0.24, 0.32), 0.45);
-        vec3 scatter = (sky_amb + sun_col * sh * phase * 1.15 * vol_str) * density;
+        float phase = min(0.68 * hg_vol(dot(rd, L), 0.62) + 0.32 * hg_vol(dot(rd, L), 0.12), (weather == 3) ? 0.68 : 1.45);
+        vec3 sky_amb = textureLod(irrad_cube, vec3(0.0, 1.0, 0.0), 0.0).rgb * 0.18;
+        if (weather == 3) sky_amb = mix(sky_amb, vec3(0.14, 0.20, 0.26), 0.52);
+        float shaft_gain = (weather == 3) ? 0.68 : 1.15;
+        vec3 scatter = (sky_amb + sun_col * sh * phase * shaft_gain * vol_str) * density;
 
-        // Dynamic local lights & volumetric spotlight cones (crisp headlights without milky camera washout!)
+        // Dynamic local lights & crisp volumetric spotlight beams (rally headlights cutting through mist!)
         int lcount = min(int(light_info.x + 0.5), 64);
         int spot_sh_idx = int(light_info.y + 0.5);
-        float loc_dens = max(density * 0.75, 0.0014 * vol_str * ((weather == 5) ? 0.0 : 1.0)) * smoothstep(1.4, 5.2, z_lin);
+        float loc_dens = max(density * 0.95, 0.0022 * vol_str * ((weather == 5) ? 0.0 : 1.0)) * smoothstep(1.2, 4.6, z_lin);
         for (int i = 0; i < lcount; i++) {
             vec4 l_pr = light_data[i * 3 + 0];
             vec4 l_ck = light_data[i * 3 + 1];
@@ -602,14 +668,14 @@ let FROXEL_INJECT_CS = """
             vec3 to_p = wpos - l_pr.xyz;
             float d = length(to_p);
             float rad = max(l_pr.w, 1.0);
-            if (d < 0.45 || d >= rad) continue;
+            if (d < 1.05 || d >= rad) continue;
             vec3 ld = to_p / d;
-            float att = pow(1.0 - d / rad, 2.0) / (1.0 + d * d * 0.14);
+            float att = pow(1.0 - d / rad, 2.2) / (1.0 + d * d * 0.22);
             float l_sh = 1.0;
             if (l_ck.w > 1.5) {
                 float c_dot = dot(ld, normalize(l_dc.xyz));
-                float cone = smoothstep(l_dc.w, min(0.992, l_dc.w + 0.12), c_dot);
-                att *= cone * cone;
+                float cone = smoothstep(l_dc.w, min(0.997, l_dc.w + 0.065), c_dot);
+                att *= pow(cone, 4.2);
                 if (att > 0.001 && i == spot_sh_idx) {
                     vec4 sp = spot_vp * vec4(wpos, 1.0);
                     if (sp.w > 0.05) {
@@ -622,9 +688,11 @@ let FROXEL_INJECT_CS = """
                 }
             }
             if (att * l_sh > 0.0005) {
-                float lp = min(0.55 * hg_vol(dot(rd, -ld), 0.50) + 0.45 * 0.09, 0.55);
-                vec3 ls = l_ck.rgb * att * l_sh * lp * loc_dens * 0.58;
-                scatter += ls / (1.0 + max(max(ls.r, ls.g), ls.b) * 0.65);
+                // Controlled directional volumetric mist shaft (zero low-res milky grey blob in front of bumper!)
+                float lp = min(0.65 * hg_vol(dot(rd, -ld), 0.48) + 0.35 * 0.08, 0.44);
+                float spot_boost = (l_ck.w > 1.5) ? 4.2 : 2.8;
+                vec3 ls = l_ck.rgb * att * l_sh * lp * loc_dens * spot_boost * smoothstep(0.10, 0.70, vol_str);
+                scatter += ls / (1.0 + max(max(ls.r, ls.g), ls.b) * 0.95);
             }
         }
 

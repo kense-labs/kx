@@ -747,12 +747,12 @@ fn build_classical_fountain(out: geometry::MeshData&, radius: f32 = 2.35) {
     geometry::compute_tangents(out);
 }
 
-// 11. Delicate Crystal-Clear Parabolic Fountain Water Streams + Fine Sparkling Mist (ZERO chunky grey tubes or blobs!)
+// 11. Continuous Glistening Parabolic Fountain Water Jets + Aerated Impact Splash Crowns (ZERO sub-pixel dashed lines!)
 fn build_water_arcs(out: geometry::MeshData&, upper_r: f32 = 0.94, upper_y: f32 = 2.10, lower_y: f32 = 0.58, strands: i64 = 8) {
     geometry::clear(out);
     let sn = clamp(strands, 4, 16);
-    let segs: i64 = 16;
-    let ring_n: i64 = 8;
+    let segs: i64 = 20;
+    let ring_n: i64 = 10;
 
     for s in sn {
         let ang = (s as f32 / sn) * TAU;
@@ -761,16 +761,16 @@ fn build_water_arcs(out: geometry::MeshData&, upper_r: f32 = 0.94, upper_y: f32 
         let base = out.verts.len as u32;
         for k in segs + 1 {
             let t = k as f32 / segs;
-            let r_pos = upper_r + 0.04 + t * 0.34;
-            let y_pos = upper_y + 0.06 * t - (upper_y - lower_y + 0.06) * t * t;
+            let r_pos = upper_r + 0.04 + t * 0.36;
+            let y_pos = upper_y + 0.07 * t - (upper_y - lower_y + 0.07) * t * t;
             let center = float3 { radial.x * r_pos, y_pos, radial.z * r_pos };
-            let dr = 0.34;
-            let dy = 0.06 - 2.0 * (upper_y - lower_y + 0.06) * t;
+            let dr = 0.36;
+            let dy = 0.07 - 2.0 * (upper_y - lower_y + 0.07) * t;
             let fwd = safe_norm(float3 { radial.x * dr, dy, radial.z * dr }, float3 { 0.0, -1.0, 0.0 });
             let n_out = safe_norm(cross(tang, fwd), radial);
-            // Sparkling dynamic parabolic water ribbon with lively organic flow-pulse modulation!
-            let ripple = 0.0042 * sin(t * 34.0 + s * 1.7) + 0.0024 * cos(t * 58.0 - s * 2.3);
-            let tube_r = max(0.0065, 0.0098 + t * 0.0068 + ripple);
+            // Full-bodied continuous sunlit parabolic water stream widening into aerated spray toward impact!
+            let ripple = 0.0045 * sin(t * 28.0 + s * 1.7) + 0.0025 * cos(t * 48.0 - s * 2.3);
+            let tube_r = max(0.018, 0.024 + t * 0.022 + ripple);
             for j in ring_n + 1 {
                 let u = j as f32 / ring_n;
                 let th = u * TAU;
@@ -795,52 +795,37 @@ fn build_water_arcs(out: geometry::MeshData&, upper_r: f32 = 0.94, upper_y: f32 
                 push_quad(out, a, d, c, b);
             }
         }
-        // Fine airborne glittering water droplet spray along the entire arc + airy splash beads at pool impact!
-        let ix = radial.x * (upper_r + 0.38);
-        let iz = radial.z * (upper_r + 0.38);
-        var drop = geometry::MeshData { .. };
-        geometry::build_uv_sphere(drop, float3 { 0.015, 0.015, 0.015 }, 5, 7);
-        for d in 14 {
-            let td = 0.16 + (d as f32 / 14.0) * 0.78;
-            let r_d = upper_r + 0.04 + td * 0.34;
-            let y_d = upper_y + 0.06 * td - (upper_y - lower_y + 0.06) * td * td;
-            let j_t = (((d * 41 + s * 17) % 11) as f32 - 5.0) * 0.009;
-            let j_r = (((d * 23 + s * 19) % 9) as f32 - 4.0) * 0.009;
-            let ds_a = 0.45 + ((d * 31 + s * 7) % 8) * 0.08;
-            let dp = float3 { radial.x * (r_d + j_r) + tang.x * j_t, y_d, radial.z * (r_d + j_r) + tang.z * j_t };
-            geometry::append_transformed(out, drop, dp, float3 { ds_a * 0.9, ds_a * 1.35, ds_a * 0.9 });
-        }
-        for d in 9 {
-            let da = (d / 9.0) * TAU + s * 0.7;
-            let dr_d = 0.04 + ((d * 37 + s * 13) % 10) * 0.014;
-            let dh = 0.02 + ((d * 19 + s * 7) % 10) * 0.012;
-            let ds = 0.55 + ((d * 29 + s * 11) % 10) * 0.07;
-            geometry::append_transformed(out, drop,
-                float3 { ix + cos(da) * dr_d, lower_y + dh, iz + sin(da) * dr_d },
-                float3 { ds * 1.1, ds * 0.85, ds * 1.1 });
-        }
+        // Sculpted aerated white splash crown & spray skirt right where each stream impacts the basin!
+        let ix = radial.x * (upper_r + 0.40);
+        let iz = radial.z * (upper_r + 0.40);
+        var crown = geometry::MeshData { .. };
+        let cr: f32[5] = [0.028, 0.085, 0.145, 0.175, 0.060];
+        let cy: f32[5] = [0.00,  0.03,  0.09,  0.04,  0.00];
+        geometry::build_lathe(crown, cr[..], cy[..], 12);
+        for vi in crown.verts.len { crown.verts[vi].color = [252, 255, 255, 255]; }
+        geometry::append_transformed(out, crown, float3 { ix, lower_y - 0.01, iz });
     }
 
-    // Slender sparkling central vertical plume + 10 delicate upper arching spray streams!
+    // Full-bodied shimmering central top plume + 10 continuous arching upper streams!
     var plume_core = geometry::MeshData { .. };
-    geometry::build_cylinder(plume_core, 0.022, 0.032, 0.28, 10, 0.010);
-    geometry::append_transformed(out, plume_core, float3 { 0.0, 2.94, 0.0 });
+    geometry::build_cylinder(plume_core, 0.038, 0.068, 0.34, 12, 0.012);
+    geometry::append_transformed(out, plume_core, float3 { 0.0, 2.96, 0.0 });
     let top_sn: i64 = 10;
     for s in top_sn {
         let ang = (s as f32 / top_sn) * TAU + 0.35;
         let radial = float3 { cos(ang), 0.0, sin(ang) };
         let tang = float3 { -sin(ang), 0.0, cos(ang) };
         let base = out.verts.len as u32;
-        for k in 12 + 1 {
-            let t = k as f32 / 12.0;
-            let r_pos = 0.015 + t * 0.54;
+        for k in 14 + 1 {
+            let t = k as f32 / 14.0;
+            let r_pos = 0.02 + t * 0.56;
             let y_pos = 2.74 + 1.55 * t - 2.22 * t * t;
             let center = float3 { radial.x * r_pos, y_pos, radial.z * r_pos };
-            let dr = 0.54;
+            let dr = 0.56;
             let dy = 1.55 - 4.44 * t;
             let fwd = safe_norm(float3 { radial.x * dr, dy, radial.z * dr }, float3 { 0.0, 1.0, 0.0 });
             let n_out = safe_norm(cross(tang, fwd), radial);
-            let tube_r = 0.0095 + 0.005 * t;
+            let tube_r = 0.018 + 0.014 * t;
             for j in ring_n + 1 {
                 let u = j as f32 / ring_n;
                 let th = u * TAU;
@@ -856,7 +841,7 @@ fn build_water_arcs(out: geometry::MeshData&, upper_r: f32 = 0.94, upper_y: f32 
             }
         }
         let stride = (ring_n + 1) as u32;
-        for k in 12 {
+        for k in 14 {
             for j in ring_n {
                 let a = base + (k as u32) * stride + (j as u32);
                 let b = a + 1;
@@ -942,8 +927,8 @@ fn build_cafe_bistro(out: geometry::MeshData&) {
 fn build_planter_pot(out: geometry::MeshData&, radius: f32 = 0.36, height: f32 = 0.52) {
     let r = max(0.12, radius);
     let h = max(0.18, height);
-    let pr: f32[12] = [0.0, r * 0.60, r * 0.66, r * 0.90, r * 0.98, r * 1.12, r * 1.14, r * 1.06, r * 0.90, r * 0.86, r * 0.84, 0.0];
-    let py: f32[12] = [0.0, 0.0, h * 0.14, h * 0.58, h * 0.82, h * 0.86, h * 0.96, h, h, h * 0.88, h * 0.86, h * 0.86];
+    let pr: f32[12] = [0.0, r * 0.60, r * 0.68, r * 0.90, r * 0.97, r * 1.04, r * 1.06, r * 1.01, r * 0.90, r * 0.86, r * 0.84, 0.0];
+    let py: f32[12] = [0.0, 0.0, h * 0.14, h * 0.58, h * 0.80, h * 0.86, h * 0.95, h, h, h * 0.88, h * 0.86, h * 0.86];
     geometry::build_lathe(out, pr[..], py[..], 32);
     for i in out.verts.len {
         let p = out.verts[i].pos;
@@ -1000,49 +985,55 @@ fn build_guardrail(out: geometry::MeshData&, length: f32 = 4.5) {
 // 15. WRC Rally Car Interior: Tubular Roll Cage + Twin Bolstered Bucket Seats + Dashboard + 3-Spoke Steering Wheel!
 fn build_car_interior(out: geometry::MeshData&) {
     geometry::clear(out);
-    // Tubular steel roll cage matching lowered/widened WRC greenhouse (main hoop, A-pillar bars, overhead X-brace, side bars!)
+    // Slim padded matte-anthracite FIA steel roll cage (subtly tucked inside tinted greenhouse — zero thick grey pipes!)
     let cg_start = out.verts.len;
     for sgn_i in 2 {
         let sx: f32 = if sgn_i == 0 { -1.0 } else { 1.0 };
-        geometry::push_branch_tube(out, float3 { sx * 0.62, 0.44, -0.58 }, float3 { sx * 0.56, 1.225, -0.56 }, 0.023, 0.023, 8, 0.90, 0.95);
-        geometry::push_branch_tube(out, float3 { sx * 0.56, 1.225, -0.56 }, float3 { sx * 0.56, 1.215,  0.54 }, 0.021, 0.021, 8, 0.90, 0.95);
-        geometry::push_branch_tube(out, float3 { sx * 0.56, 1.215,  0.54 }, float3 { sx * 0.72, 0.78,   0.92 }, 0.021, 0.021, 8, 0.90, 0.95);
-        geometry::push_branch_tube(out, float3 { sx * 0.56, 1.205, -0.58 }, float3 { sx * 0.50, 0.72,  -1.22 }, 0.021, 0.021, 8, 0.85, 0.90);
-        geometry::push_branch_tube(out, float3 { sx * 0.68, 0.56,   0.46 }, float3 { sx * 0.62, 0.84,  -0.54 }, 0.020, 0.020, 8, 0.80, 0.85);
+        geometry::push_branch_tube(out, float3 { sx * 0.62, 0.44, -0.58 }, float3 { sx * 0.56, 1.225, -0.56 }, 0.015, 0.015, 8, 0.72, 0.80);
+        geometry::push_branch_tube(out, float3 { sx * 0.56, 1.225, -0.56 }, float3 { sx * 0.56, 1.215,  0.54 }, 0.014, 0.014, 8, 0.72, 0.80);
+        geometry::push_branch_tube(out, float3 { sx * 0.56, 1.215,  0.54 }, float3 { sx * 0.72, 0.78,   0.92 }, 0.014, 0.014, 8, 0.72, 0.80);
+        geometry::push_branch_tube(out, float3 { sx * 0.56, 1.205, -0.58 }, float3 { sx * 0.50, 0.72,  -1.22 }, 0.014, 0.014, 8, 0.68, 0.76);
+        geometry::push_branch_tube(out, float3 { sx * 0.68, 0.56,   0.46 }, float3 { sx * 0.62, 0.84,  -0.54 }, 0.014, 0.014, 8, 0.65, 0.72);
     }
-    geometry::push_branch_tube(out, float3 { -0.56, 1.225, -0.56 }, float3 { 0.56, 1.225, -0.56 }, 0.023, 0.023, 8, 0.95, 0.95);
-    geometry::push_branch_tube(out, float3 { -0.56, 1.215,  0.54 }, float3 { 0.56, 1.215,  0.54 }, 0.021, 0.021, 8, 0.95, 0.95);
-    geometry::push_branch_tube(out, float3 { -0.56, 1.205, -0.56 }, float3 { 0.56, 0.56,  -0.56 }, 0.020, 0.020, 8, 0.90, 0.90);
-    for vi in cg_start..out.verts.len { out.verts[vi].color = [170, 176, 186, 245]; } // Sleek brushed-steel roll cage visible subtly through tinted glass!
+    geometry::push_branch_tube(out, float3 { -0.56, 1.225, -0.56 }, float3 { 0.56, 1.225, -0.56 }, 0.015, 0.015, 8, 0.76, 0.76);
+    geometry::push_branch_tube(out, float3 { -0.56, 1.215,  0.54 }, float3 { 0.56, 1.215,  0.54 }, 0.014, 0.014, 8, 0.76, 0.76);
+    geometry::push_branch_tube(out, float3 { -0.56, 1.205, -0.56 }, float3 { 0.56, 0.56,  -0.56 }, 0.014, 0.014, 8, 0.72, 0.72);
+    for vi in cg_start..out.verts.len { out.verts[vi].color = [46, 48, 54, 235]; }
 
-    // Twin sleek contoured matte-charcoal racing bucket seats + WRC driver & co-driver racing helmets (visible through translucent curved glass!)
+    // Twin sculpted carbon bucket seats + realistic FIA dark-carbon racing helmets with chin-bar, iridium visor & HANS collar!
     var s_back = geometry::MeshData { .. };
-    geometry::build_bevel_box(s_back, float3 { 0.18, 0.26, 0.055 }, 0.025, 2);
-    for i in s_back.verts.len { s_back.verts[i].color = [28, 28, 32, 220]; }
+    geometry::build_bevel_box(s_back, float3 { 0.18, 0.28, 0.055 }, 0.025, 2);
+    for i in s_back.verts.len { s_back.verts[i].color = [22, 22, 26, 220]; }
     var s_head = geometry::MeshData { .. };
-    geometry::build_uv_sphere(s_head, float3 { 0.11, 0.090, 0.065 }, 10, 12);
-    for i in s_head.verts.len { s_head.verts[i].color = [34, 34, 38, 225]; }
+    geometry::build_bevel_box(s_head, float3 { 0.145, 0.095, 0.068 }, 0.028, 2);
+    for i in s_head.verts.len { s_head.verts[i].color = [26, 26, 30, 225]; }
     var helm = geometry::MeshData { .. };
-    geometry::build_uv_sphere(helm, float3 { 0.114, 0.122, 0.126 }, 14, 18);
+    geometry::build_uv_sphere(helm, float3 { 0.104, 0.112, 0.128 }, 14, 18);
     for i in helm.verts.len {
         let p = helm.verts[i].pos;
-        if p.z > 0.062 && p.y > -0.02 && p.y < 0.052 {
-            helm.verts[i].color = [18, 22, 28, 255]; // Smoked glossy motorsport visor!
-        } else if abs(p.x) < 0.026 && p.y > 0.02 {
-            helm.verts[i].color = [196, 26, 22, 255]; // Crimson WRC racing stripe across helmet crown!
+        if p.z > 0.055 && p.y > -0.022 && p.y < 0.044 {
+            helm.verts[i].color = [14, 18, 26, 255]; // Dark iridium wrap-around visor!
+        } else if p.y < -0.022 && p.z > 0.03 {
+            helm.verts[i].color = [28, 30, 34, 245]; // Sculpted dark matte carbon chin bar & mic boom!
+        } else if abs(p.x) < 0.022 && p.y > 0.02 {
+            helm.verts[i].color = [176, 22, 18, 255]; // Crimson motorsport crown stripe!
         } else {
-            helm.verts[i].color = [238, 240, 244, 255]; // Gloss-white carbon FIA helmet shell!
+            helm.verts[i].color = [44, 46, 52, 250]; // Matte exposed carbon FIA helmet shell (no bald white balls!)
         }
     }
+    var hans = geometry::MeshData { .. };
+    geometry::build_torus(hans, 0.092, 0.020, 14, 8);
+    for i in hans.verts.len { hans.verts[i].color = [24, 24, 28, 240]; }
     var torso = geometry::MeshData { .. };
     geometry::build_bevel_box(torso, float3 { 0.16, 0.20, 0.09 }, 0.055, 2);
-    for i in torso.verts.len { torso.verts[i].color = [36, 38, 46, 235]; } // Dark Nomex race suit + red harness straps!
+    for i in torso.verts.len { torso.verts[i].color = [28, 30, 36, 235]; }
     for sgn_i in 2 {
         let sx: f32 = if sgn_i == 0 { -0.34 } else { 0.34 };
         geometry::append_transformed(out, s_back, float3 { sx, 0.75, -0.40 });
         geometry::append_transformed(out, s_head, float3 { sx, 1.02, -0.42 });
-        geometry::append_transformed(out, torso,  float3 { sx, 0.77, -0.26 });
-        let hy: f32 = if sgn_i == 1 { 1.055 } else { 1.025 };
+        geometry::append_transformed(out, torso,  float3 { sx, 0.76, -0.26 });
+        geometry::append_transformed(out, hans,   float3 { sx, 0.92, -0.24 });
+        let hy: f32 = if sgn_i == 1 { 1.035 } else { 1.010 };
         geometry::append_transformed(out, helm,   float3 { sx, hy,   -0.22 });
     }
 
@@ -1238,22 +1229,33 @@ fn build_critter(out: geometry::MeshData&) {
     geometry::append_transformed(out, tuft_c, float3 {  0.006, 1.324, 0.058 });
     append_rotated(out, tuft_c, float3 {  0.050, 1.300, 0.062 }, t_q2);
 
-    // Layered expressive dark glossy eyes + dual Pixar catchlights + sculpted arched eyebrows + gracefully curved tapered whiskers!
-    var eye = geometry::MeshData { .. };
-    geometry::build_uv_sphere(eye, float3 { 0.056, 0.064, 0.048 }, 12, 16);
-    for i in eye.verts.len { eye.verts[i].color = [18, 16, 20, 255]; }
+    // Layered expressive glossy eyes (warm amber-hazel iris + deep glossy pupil + recessed plush upper eyelid rim!)
+    var iris = geometry::MeshData { .. };
+    geometry::build_uv_sphere(iris, float3 { 0.056, 0.064, 0.048 }, 12, 16);
+    for i in iris.verts.len {
+        let p = iris.verts[i].pos;
+        let r_p = sqrt(p.x * p.x + p.y * p.y);
+        if p.z > 0.015 && r_p < 0.036 {
+            iris.verts[i].color = [12, 10, 14, 255]; // Deep obsidian pupil
+        } else if p.z > 0.010 && r_p < 0.052 {
+            iris.verts[i].color = [96, 52, 22, 255]; // Warm chestnut-amber iris ring
+        } else {
+            iris.verts[i].color = [242, 238, 230, 250];
+        }
+    }
     var glint = geometry::MeshData { .. };
-    geometry::build_uv_sphere(glint, float3 { 0.017, 0.017, 0.012 }, 8, 10);
+    geometry::build_uv_sphere(glint, float3 { 0.011, 0.011, 0.008 }, 8, 10);
     for i in glint.verts.len { glint.verts[i].color = [255, 255, 255, 255]; }
-    var glint2 = geometry::MeshData { .. };
-    geometry::build_uv_sphere(glint2, float3 { 0.008, 0.008, 0.008 }, 6, 8);
-    for i in glint2.verts.len { glint2.verts[i].color = [252, 238, 210, 255]; }
     let br_s = out.verts.len;
     for sgn_i in 2 {
         let sx: f32 = if sgn_i == 0 { -1.0 } else { 1.0 };
-        geometry::append_transformed(out, eye,    float3 { sx * 0.125, 1.07, 0.275 });
-        geometry::append_transformed(out, glint,  float3 { sx * 0.125 + 0.018, 1.092, 0.318 });
-        geometry::append_transformed(out, glint2, float3 { sx * 0.125 - 0.016, 1.050, 0.316 });
+        geometry::append_transformed(out, iris,   float3 { sx * 0.125, 1.07, 0.270 });
+        geometry::append_transformed(out, glint,  float3 { sx * 0.125 + 0.014, 1.088, 0.314 });
+        // Recessed upper eyelid brow crease grounding eyes organically into the plush head!
+        let lid_a = out.verts.len;
+        geometry::push_branch_tube(out, float3 { sx * 0.074, 1.108, 0.288 }, float3 { sx * 0.126, 1.132, 0.296 }, 0.015, 0.016, 7, 0.72, 0.76);
+        geometry::push_branch_tube(out, float3 { sx * 0.126, 1.132, 0.296 }, float3 { sx * 0.178, 1.102, 0.278 }, 0.016, 0.013, 7, 0.76, 0.72);
+        for vi in lid_a..out.verts.len { out.verts[vi].color = [178, 114, 68, 230]; }
         // Expressive cheerful arched eyebrows!
         let br_a = out.verts.len;
         geometry::push_branch_tube(out, float3 { sx * 0.072, 1.158, 0.285 }, float3 { sx * 0.130, 1.176, 0.280 }, 0.014, 0.013, 7, 0.96, 0.98);
@@ -1472,25 +1474,68 @@ fn build_shopfront(out: geometry::MeshData&, half_w: f32 = 1.45, height: f32 = 2
     geometry::append_transformed(out, hdl, float3 { -0.09, 1.08, 0.06 });
     geometry::append_transformed(out, hdl, float3 {  0.09, 1.08, 0.06 });
 
-    // Sloped striped terracotta-and-cream canvas café awning mounted cleanly BELOW signboard & balconies!
+    // Gracefully catenary-draped scalloped striped canvas café awning (real fabric sag between stripes + scalloped valance!)
     let stripes: i64 = 9;
     let sw = (hw * 1.04) / stripes;
-    let aw_a: f32 = 0.21;
-    let q_aw = float4 { sin(aw_a), 0.0, 0.0, cos(aw_a) };
-    var st_box = geometry::MeshData { .. };
-    geometry::build_bevel_box(st_box, float3 { sw * 0.98, 0.024, 0.62 }, 0.008, 1);
-    var val_b = geometry::MeshData { .. };
-    geometry::build_bevel_box(val_b, float3 { sw * 0.94, 0.12, 0.018 }, 0.008, 1);
+    let z_segs: i64 = 6;
     for si in stripes {
-        let sx = -(hw * 1.04) + sw + si * (sw * 2.0);
+        let x0 = -(hw * 1.04) + si * (sw * 2.0);
+        let x1 = x0 + sw * 2.0;
         let is_red = (si % 2) == 0;
-        let rc: u8 = if is_red { 188 } else { 246 };
-        let gc: u8 = if is_red {  44 } else { 236 };
-        let bc: u8 = if is_red {  36 } else { 216 };
-        for vi in st_box.verts.len { st_box.verts[vi].color = [rc, gc, bc, 248]; }
-        for vi in val_b.verts.len  { val_b.verts[vi].color  = [rc, gc, bc, 248]; }
-        append_rotated(out, st_box, float3 { sx, h - 0.16, 0.62 }, q_aw);
-        geometry::append_transformed(out, val_b, float3 { sx, h - 0.52, 1.18 });
+        let rc: u8 = if is_red { 176 } else { 240 };
+        let gc: u8 = if is_red {  44 } else { 228 };
+        let bc: u8 = if is_red {  36 } else { 206 };
+        let rc_in: u8 = if is_red { 112 } else { 164 };
+        let gc_in: u8 = if is_red {  28 } else { 154 };
+        let bc_in: u8 = if is_red {  24 } else { 138 };
+        let base_t = out.verts.len as u32;
+        for kz in z_segs + 1 {
+            let tz = kz as f32 / z_segs;
+            let z_p = 0.04 + tz * 1.18;
+            // Subtle realistic cloth catenary droop along slope + micro-ripple between fabric panels!
+            let sag = sin(tz * PI) * 0.048;
+            let y_p = (h - 0.04) - tz * 0.44 - sag;
+            let n_top = safe_norm(float3 { 0.0, 0.92, 0.38 }, float3 { 0.0, 1.0, 0.0 });
+            let n_bot = float3 { 0.0, -0.92, -0.38 };
+            let ao_z: u8 = ao_u8(0.76 + 0.24 * tz);
+            // Left seam, sagged center, right seam for natural horizontal cloth pillowing across every stripe!
+            let xm = 0.5 * (x0 + x1);
+            let mid_sag = 0.014 * sin(tz * PI);
+            out.verts.push(geometry::MeshVertex { pos: float3 { x0, y_p, z_p }, normal: n_top, uv: float2 { 0.0, tz }, color: [rc, gc, bc, ao_z], .. });
+            out.verts.push(geometry::MeshVertex { pos: float3 { xm, y_p - mid_sag, z_p }, normal: n_top, uv: float2 { 0.5, tz }, color: [rc, gc, bc, ao_z], .. });
+            out.verts.push(geometry::MeshVertex { pos: float3 { x1, y_p, z_p }, normal: n_top, uv: float2 { 1.0, tz }, color: [rc, gc, bc, ao_z], .. });
+            out.verts.push(geometry::MeshVertex { pos: float3 { x0, y_p - 0.012, z_p }, normal: n_bot, uv: float2 { 0.0, tz }, color: [rc_in, gc_in, bc_in, 190], .. });
+            out.verts.push(geometry::MeshVertex { pos: float3 { xm, y_p - mid_sag - 0.012, z_p }, normal: n_bot, uv: float2 { 0.5, tz }, color: [rc_in, gc_in, bc_in, 190], .. });
+            out.verts.push(geometry::MeshVertex { pos: float3 { x1, y_p - 0.012, z_p }, normal: n_bot, uv: float2 { 1.0, tz }, color: [rc_in, gc_in, bc_in, 190], .. });
+        }
+        for kz in z_segs {
+            let a = base_t + (kz as u32) * 6;
+            let b = a + 6;
+            push_quad(out, a + 0, b + 0, b + 1, a + 1);
+            push_quad(out, a + 1, b + 1, b + 2, a + 2);
+            push_quad(out, a + 3, a + 4, b + 4, b + 3);
+            push_quad(out, a + 4, a + 5, b + 5, b + 4);
+        }
+        // Rounded scalloped hanging canvas valance tab along front awning lip (front + separate -Z back face)!
+        let vb = out.verts.len as u32;
+        let y_top = h - 0.48;
+        let y_bot = h - 0.68;
+        let y_mid = h - 0.62;
+        let xm = 0.5 * (x0 + x1);
+        let z_f = 1.22;
+        out.verts.push(geometry::MeshVertex { pos: float3 { x0, y_top, z_f }, normal: float3 { 0.0, 0.0, 1.0 }, uv: float2 { 0.0, 0.0 }, color: [rc, gc, bc, 248], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { x1, y_top, z_f }, normal: float3 { 0.0, 0.0, 1.0 }, uv: float2 { 1.0, 0.0 }, color: [rc, gc, bc, 248], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { x1, y_mid, z_f }, normal: float3 { 0.0, 0.0, 1.0 }, uv: float2 { 1.0, 0.7 }, color: [rc, gc, bc, 242], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { xm, y_bot, z_f }, normal: float3 { 0.0, 0.0, 1.0 }, uv: float2 { 0.5, 1.0 }, color: [rc, gc, bc, 238], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { x0, y_mid, z_f }, normal: float3 { 0.0, 0.0, 1.0 }, uv: float2 { 0.0, 0.7 }, color: [rc, gc, bc, 242], .. });
+        out.indices.append([vb, vb + 4, vb + 3, vb, vb + 3, vb + 2, vb, vb + 2, vb + 1]);
+        let vbk = out.verts.len as u32;
+        out.verts.push(geometry::MeshVertex { pos: float3 { x0, y_top, z_f - 0.008 }, normal: float3 { 0.0, 0.0, -1.0 }, uv: float2 { 0.0, 0.0 }, color: [rc_in, gc_in, bc_in, 210], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { x1, y_top, z_f - 0.008 }, normal: float3 { 0.0, 0.0, -1.0 }, uv: float2 { 1.0, 0.0 }, color: [rc_in, gc_in, bc_in, 210], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { x1, y_mid, z_f - 0.008 }, normal: float3 { 0.0, 0.0, -1.0 }, uv: float2 { 1.0, 0.7 }, color: [rc_in, gc_in, bc_in, 200], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { xm, y_bot, z_f - 0.008 }, normal: float3 { 0.0, 0.0, -1.0 }, uv: float2 { 0.5, 1.0 }, color: [rc_in, gc_in, bc_in, 195], .. });
+        out.verts.push(geometry::MeshVertex { pos: float3 { x0, y_mid, z_f - 0.008 }, normal: float3 { 0.0, 0.0, -1.0 }, uv: float2 { 0.0, 0.7 }, color: [rc_in, gc_in, bc_in, 200], .. });
+        out.indices.append([vbk, vbk + 3, vbk + 4, vbk, vbk + 2, vbk + 3, vbk, vbk + 1, vbk + 2]);
     }
     let strut_s = out.verts.len;
     geometry::push_branch_tube(out, float3 { -hw + 0.08, h - 0.86, 0.06 }, float3 { -hw + 0.08, h - 0.42, 1.14 }, 0.016, 0.016, 6, 0.70, 0.70);
@@ -1699,19 +1744,32 @@ fn build_produce_crate(out: geometry::MeshData&, half_w: f32 = 0.34) {
     for i in bot.verts.len { bot.verts[i].color = [128, 96, 62, 200]; }
     geometry::append_transformed(out, bot, float3 { 0.0, 0.03, 0.0 });
 
-    // Piled vibrant Mediterranean oranges & sunny Amalfi lemons seated cleanly inside the crate top rim (zero clipping when stacked!)
+    // Organically jumbled Sicilian blood oranges, bright tangerines, Amalfi lemons & fresh green citrus leaves!
     var fruit = geometry::MeshData { .. };
-    geometry::build_uv_sphere(fruit, float3 { 0.064, 0.060, 0.064 }, 8, 10);
-    for fi in 14 {
-        let fx = -hw * 0.56 + ((fi % 4) / 3.0) * (hw * 1.12);
-        let fz = -hw * 0.52 + ((fi / 4) / 3.0) * (hw * 1.04);
-        let fy = hh * 1.44 + (if (fi % 3) == 0 { 0.045 } else { 0.0 });
-        let is_lemon = (fi % 3) == 1;
-        let rc: u8 = if is_lemon { 248 } else { 244 };
-        let gc: u8 = if is_lemon { 216 } else { 122 };
-        let bc: u8 = if is_lemon {  42 } else {  26 };
-        for vi in fruit.verts.len { fruit.verts[vi].color = [rc, gc, bc, 252]; }
-        geometry::append_transformed(out, fruit, float3 { fx, fy, fz });
+    geometry::build_uv_sphere(fruit, float3 { 0.062, 0.056, 0.062 }, 8, 10);
+    var leaf_c = geometry::MeshData { .. };
+    geometry::build_bevel_box(leaf_c, float3 { 0.042, 0.005, 0.018 }, 0.003, 1);
+    for i in leaf_c.verts.len { leaf_c.verts[i].color = [46, 118, 38, 245]; }
+    var fseed = hash_u32(7321);
+    for fi in 16 {
+        let jx = (rand01(fseed) - 0.5) * 0.07;
+        let jz = (rand01(fseed) - 0.5) * 0.07;
+        let fx = clamp(-hw * 0.58 + ((fi % 4) / 3.0) * (hw * 1.16) + jx, -hw * 0.68, hw * 0.68);
+        let fz = clamp(-hw * 0.54 + ((fi / 4) / 3.0) * (hw * 1.08) + jz, -hw * 0.64, hw * 0.64);
+        let fy = hh * 1.38 + rand01(fseed) * 0.085;
+        let sc = 0.84 + rand01(fseed) * 0.34;
+        let kind = fi % 4;
+        let rc: u8 = if kind == 0 { 226 } else if kind == 1 { 246 } else if kind == 2 { 242 } else { 196 };
+        let gc: u8 = if kind == 0 {  88 } else if kind == 1 { 214 } else if kind == 2 { 134 } else {  56 };
+        let bc: u8 = if kind == 0 {  22 } else if kind == 1 {  44 } else if kind == 2 {  24 } else {  26 };
+        let sy = if kind == 1 { sc * 0.88 } else { sc * 0.96 };
+        let sx = if kind == 1 { sc * 1.18 } else { sc };
+        for vi in fruit.verts.len { fruit.verts[vi].color = [rc, gc, bc, 250]; }
+        geometry::append_transformed(out, fruit, float3 { fx, fy, fz }, float3 { sx, sy, sc });
+        if (fi % 3) == 0 {
+            let la = rand01(fseed) * 3.14;
+            append_rotated(out, leaf_c, float3 { fx + 0.025, fy + 0.048, fz }, float4 { 0.14, sin(la), 0.0, cos(la) });
+        }
     }
     geometry::compute_tangents(out);
 }

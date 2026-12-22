@@ -890,6 +890,7 @@ fn main() {
     out_dir.append("build/voyager_out");
     var report_path: u8[>..] = [];
     var inspect_path: u8[>..] = [];
+    var hud_snap_path: u8[>..] = [];
     var aovs_arg: u8[>..] = [];
     aovs_arg.append("beauty");
     var headless = false;
@@ -913,6 +914,7 @@ fn main() {
             if argv[a] == "--out-dir" { out_dir.clear(); out_dir.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--report" { report_path.clear(); report_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--inspect" { inspect_path.clear(); inspect_path.append(argv[a + 1]); a += 2; continue; }
+            if argv[a] == "--hud-snap" { hud_snap_path.clear(); hud_snap_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--aovs" { aovs_arg.clear(); aovs_arg.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--width" {
                 let v, ok = parse_int(argv[a + 1]);
@@ -1155,6 +1157,32 @@ fn main() {
             var ijs: u8[>..] = [];
             world_runtime::inspect_camera_json(rt, world, gfx3d, icam, true, ijs);
             let _ = asset_io::save_text(inspect_path, ijs);
+        }
+        if hud_snap_path.len > 0 {
+            sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
+            var shud = studio_hud::State { .. };
+            studio_hud::init(shud);
+            defer studio_hud::shutdown(shud);
+            if world.nodes.len > 1 { shud.selected_node = 1; }
+            studio_hud::toast(shud, "KX Voyager Studio 7.0  |  Live SceneTree & PBR Inspector Ready");
+            let icam = if cam_only >= 0 { cam_only } else { 0 };
+            var fc = false; var wm = false; var pp = false; var ap = true;
+            var dm: i32 = render3d::DEBUG_PBR;
+            gfx3d.has_history = false;
+            for fi in warmup_frames {
+                if !gfx::frame() { break; }
+                world_runtime::render_camera(rt, world, gfx3d, tf, vfx, icam, sim_t, 1.0 / 60.0, dm);
+                if fi + 2 >= warmup_frames {
+                    let _ = studio_hud::draw(shud, world, rt, tree, tw_runner, nav_map, nav_agents, undo_hist,
+                                             gfx3d, 60.0, icam, fc, wm, pp, ap, dm, 1.0 / 60.0);
+                }
+                sim_t += 1.0 / 60.0;
+            }
+            gfx::flush();
+            if gfx::screenshot(hud_snap_path) {
+                rendered += 1;
+                print("rendered ", hud_snap_path);
+            }
         }
         print("ok kx_world headless: title=\"", world.title[..world.title_len],
               "\" nodes=", rt.total_nodes, " tris=", rt.total_tris,

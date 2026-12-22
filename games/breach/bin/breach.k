@@ -120,6 +120,7 @@ fn main() {
     var before_path: u8[>..] = [];
     var mid_path:    u8[>..] = [];
     var after_path:  u8[>..] = [];
+    var hud_snap:    u8[>..] = [];
     var connect_host: u8[>..] = [];
     var connect_port: i32 = 18766;
     var client_id: i64 = (clock_ns() % 899999) + 100000;
@@ -166,6 +167,7 @@ fn main() {
             if argv[a] == "--before" { before_path.clear(); before_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--mid"    { mid_path.clear();    mid_path.append(argv[a + 1]);    a += 2; continue; }
             if argv[a] == "--after"  { after_path.clear();  after_path.append(argv[a + 1]);  a += 2; continue; }
+            if argv[a] == "--hud-snap" { hud_snap.clear();  hud_snap.append(argv[a + 1]);    a += 2; continue; }
         }
         a += 1;
     }
@@ -218,7 +220,7 @@ fn main() {
     // Watchtower Bunker interior acoustic reverb zone (auto-warms & deepens reverb inside concrete walls!)
     let _ = audio_mix::add_reverb_zone(mix, float3 { 0.0, 2.0, 0.0 }, 8.5, 0.52, 3400.0);
     render3d::upload_materials(gfx3d, mat_lib);
-    if !smoke { hud::init(ui_state); }
+    if !smoke || hud_snap.len > 0 { hud::init(ui_state); }
     defer hud::shutdown(ui_state);
     if connect_host.len > 0 {
         if sync_client::connect(sync, connect_host, connect_port, client_id) {
@@ -550,7 +552,7 @@ fn main() {
         });
         let ps = profiler::summarize(prof);
 
-        if !smoke {
+        if !smoke || (hud_snap.len > 0 && frame_idx >= 9 && frame_idx <= 10) {
             let aim = physics3d::raycast(phys, cam_pos, fwd, 140.0);
             var aim_hp: i64 = 100;
             var aim_dist: f32 = 0.0;
@@ -697,6 +699,12 @@ fn main() {
         }
 
         if smoke && frame_idx == 10 {
+            if hud_snap.len > 0 {
+                gfx::flush();
+                assert(gfx::screenshot(hud_snap));
+                print("rendered ", hud_snap);
+                if before_path.len == 0 && after_path.len == 0 { break; }
+            }
             if before_path.len > 0 { assert(gfx::screenshot(before_path)); }
             before_sample = gfx::read_pixels(gfx::screen());
         }

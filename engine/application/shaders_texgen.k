@@ -180,12 +180,12 @@ let TEXGEN_FS = """
                     float n_f = fract(slant_coord);
                     float rnd = h12(vec2(n_idx, fi * 7.3 + n_side * 2.1));
                     float clump = 0.55 + 0.45 * sin(u_al * 32.0 + fi * 4.3);
-                    float n_len = (0.042 + 0.068 * rnd) * clump * sin(clamp(u_n, 0.0, 1.0) * PI * 0.90 + 0.16);
+                    float n_len = (0.038 + 0.064 * rnd) * clump * sin(clamp(u_n, 0.0, 1.0) * PI * 0.90 + 0.16);
                     float dist_v = abs(v_pr);
                     if (dist_v < n_len) {
                         float tip_taper = 1.0 - (dist_v / max(n_len, 0.001));
-                        float n_w = mix(0.16, 0.44, tip_taper);
-                        float nd = 1.0 - smoothstep(n_w * 0.25, n_w, abs(n_f - 0.5));
+                        float n_w = mix(0.11, 0.34, tip_taper);
+                        float nd = 1.0 - smoothstep(n_w * 0.22, n_w, abs(n_f - 0.5));
                         if (nd > 0.05) {
                             float nh = (0.48 + 0.52 * (1.0 - abs(n_f - 0.5) * 2.0)) * (0.58 + 0.42 * tip_taper);
                             if (nd > alpha * 0.90) {
@@ -295,21 +295,21 @@ let TEXGEN_FS = """
         return vec4(alpha, height, is_leaf, cvar);
     }
 
-    // --- SET 3: High-Res 1024^2 Fine Crushed-Granite Wet Asphalt Aggregate + Crisp Hairline Tar Cracks ---
+    // --- SET 3: High-Res 1024^2 Crisp Crushed-Granite Wet Asphalt Aggregate + Hairline Tar Cracks ---
     vec4 eval_asphalt(vec2 uv) {
-        vec3 v_agg1  = tile_voronoi(uv, 48.0, 0.94);
-        vec3 v_agg2  = tile_voronoi(uv, 112.0, 0.95);
+        vec3 v_agg1  = tile_voronoi(uv, 44.0, 0.94);
+        vec3 v_agg2  = tile_voronoi(uv, 104.0, 0.95);
         float macro_dip = tile_fbm(uv, 4.0);
         float micro_var = tile_fbm(uv + vec2(0.19, 0.41), 16.0);
         float grit = tile_noise(uv, 256.0);
         // Authentic organic hairline tar cracks (Metal-safe ascending smoothstep!)
         float seam_f = abs(tile_fbm(uv + vec2(0.27, -0.14), 6.0) - 0.5);
-        float crack = (1.0 - smoothstep(0.002, 0.013, seam_f)) * smoothstep(0.50, 0.72, micro_var);
-        // Fine dense mineral pebble grit (NO giant embossed reptile bumps!)
-        float pebble_h = clamp(1.0 - v_agg1.y * 0.86, 0.0, 1.0) * 0.38
-                       + clamp(1.0 - v_agg2.y * 0.90, 0.0, 1.0) * 0.36
-                       + grit * 0.26;
-        float h = clamp(macro_dip * 0.34 + pebble_h * 0.66 - crack * 0.24, 0.0, 1.0);
+        float crack = (1.0 - smoothstep(0.002, 0.014, seam_f)) * smoothstep(0.46, 0.70, micro_var);
+        // Distinct sharp crushed-mineral aggregate facets for crisp grazing specular & visible micro-normals!
+        float stone1 = smoothstep(0.08, 0.78, 1.0 - v_agg1.y * 0.92);
+        float stone2 = smoothstep(0.06, 0.80, 1.0 - v_agg2.y * 0.94);
+        float pebble_h = clamp(stone1 * 0.46 + stone2 * 0.34 + grit * 0.20, 0.0, 1.0);
+        float h = clamp(macro_dip * 0.22 + pebble_h * 0.78 - crack * 0.34, 0.0, 1.0);
         return vec4(h, pebble_h, crack, v_agg1.z);
     }
 
@@ -407,7 +407,7 @@ let TEXGEN_FS = """
             float hx1 = sample_set_height(set_id, v_uv + vec2(e, 0.0));
             float hy0 = sample_set_height(set_id, v_uv - vec2(0.0, e));
             float hy1 = sample_set_height(set_id, v_uv + vec2(0.0, e));
-            float scale = (set_id <= 2) ? 2.6 : ((set_id == 6) ? 1.8 : 4.2);
+            float scale = (set_id <= 2) ? 3.2 : ((set_id == 3) ? 7.4 : ((set_id == 6) ? 2.6 : 5.4));
             vec3 n = normalize(vec3((hx0 - hx1) * scale, (hy0 - hy1) * scale, 1.0));
             out_col = vec4(n * 0.5 + 0.5, 1.0);
             return;
@@ -415,44 +415,48 @@ let TEXGEN_FS = """
 
         if (set_id == 0) {
             vec4 d = eval_pine_frond(v_uv);
-            vec3 twig = vec3(0.11, 0.072, 0.045);
-            // Deep cool Pacific Northwest Douglas-fir / boreal spruce emerald (zero warm yellow-olive wash!)
-            vec3 deep_n = vec3(0.010, 0.045, 0.032);
-            vec3 tip_n  = vec3(0.032, 0.098, 0.062);
-            vec3 col = mix(twig, mix(deep_n, tip_n, d.w), d.z);
+            vec3 twig = vec3(0.085, 0.056, 0.036);
+            // Deep cool Pacific Northwest Douglas-fir / boreal spruce emerald (dilate needle RGB into empty alpha -> ZERO brown/white mip halos!)
+            vec3 deep_n = vec3(0.009, 0.042, 0.028);
+            vec3 tip_n  = vec3(0.028, 0.092, 0.056);
+            vec3 needle_c = mix(deep_n, tip_n, d.w);
+            float is_solid_twig = step(0.18, d.x) * (1.0 - d.z);
+            vec3 col = mix(needle_c, twig, is_solid_twig);
             // Output sRGB-encoded color for RGBA8 storage (PBR_FS decodes pow 2.2!)
             if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
             float ao = clamp(0.42 + 0.58 * d.y, 0.0, 1.0);
-            float rough = mix(0.88, 0.56 + (1.0 - d.w) * 0.24, d.z);
+            float rough = mix(0.88, 0.62 + (1.0 - d.w) * 0.22, d.z);
             float sss = d.z * (0.35 + 0.65 * d.w);
             out_col = vec4(ao, rough, sss, d.y);
             return;
         }
         if (set_id == 1) {
             vec4 d = eval_oak_spray(v_uv);
-            vec3 twig = vec3(0.11, 0.075, 0.048);
-            // Authentic Tuscan Mediterranean olive canopy: deep evergreen shadow core -> silvery sage-green sunlit leaf faces!
+            vec3 twig = vec3(0.095, 0.065, 0.042);
+            // Authentic Tuscan Mediterranean olive canopy (dilate leaf RGB into empty alpha -> ZERO mip fringe!)
             vec3 deep_l = vec3(0.036, 0.088, 0.038);
             vec3 sun_l  = vec3(0.165, 0.245, 0.115);
-            vec3 col = mix(twig, mix(deep_l, sun_l, d.w), d.z);
+            vec3 leaf_c = mix(deep_l, sun_l, d.w);
+            vec3 col = mix(leaf_c, twig, step(0.18, d.x) * (1.0 - d.z));
             if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
             float ao = clamp(0.24 + 0.76 * d.y, 0.0, 1.0);
-            float rough = mix(0.86, 0.48 + (1.0 - d.w) * 0.28, d.z);
+            float rough = mix(0.86, 0.54 + (1.0 - d.w) * 0.24, d.z);
             float sss = d.z * (0.48 + 0.52 * d.w);
             out_col = vec4(ao, rough, sss, d.y);
             return;
         }
         if (set_id == 2) {
             vec4 d = eval_fern_frond(v_uv);
-            vec3 stem = vec3(0.065, 0.115, 0.036);
-            // Rich Pacific Northwest dewy sword-fern: deep mossy emerald inner pinnae -> sunlit translucent forest tips (zero flat lime!)
-            vec3 base_f = vec3(0.032, 0.112, 0.032);
-            vec3 tip_f  = vec3(0.135, 0.265, 0.068);
-            vec3 col = mix(stem, mix(base_f, tip_f, d.w), d.z);
+            vec3 stem = vec3(0.045, 0.088, 0.026);
+            // Rich deep Pacific Northwest velvety sword-fern (botanical matte roughness, zero wet-plastic glare or mip halo!)
+            vec3 base_f = vec3(0.015, 0.060, 0.017);
+            vec3 tip_f  = vec3(0.048, 0.120, 0.032);
+            vec3 fern_c = mix(base_f, tip_f, d.w);
+            vec3 col = mix(fern_c, stem, step(0.18, d.x) * (1.0 - d.z));
             if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
             float ao = clamp(0.32 + 0.68 * d.y, 0.0, 1.0);
-            float rough = mix(0.70, 0.34 + (1.0 - d.w) * 0.24, d.z);
-            float sss = d.z * (0.62 + 0.38 * d.w);
+            float rough = mix(0.80, 0.58 + (1.0 - d.w) * 0.22, d.z);
+            float sss = d.z * (0.58 + 0.36 * d.w);
             out_col = vec4(ao, rough, sss, d.y);
             return;
         }
