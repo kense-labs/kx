@@ -34,6 +34,24 @@ struct FlashLight {
     life:      f32    = 0.35,
 }
 
+// Glass-local metres relative to the driver's neutral eye. Each bead stores
+// (x, y, radius, age). CPU sweep tests and the GPU use this same array.
+let WIPER_BASE: f32 = -0.219;
+let WIPER_INNER: f32 = 0.075;
+let WIPER_OUTER: f32 = 0.516;
+let WIPER_HALF: f32 = 0.006;
+struct Windshield {
+    beads: float4[64] = [float4 { 0.0, 0.0, 0.0, 0.0 }; 64],
+    count: i64 = 0,
+    hits: i64 = 0,
+    wiped: i64 = 0,
+    drained: i64 = 0,
+    angle: f32 = -1.39,
+    phase: f32 = 0.0,
+    reversing: bool = false,
+    seed: u64 = 20261220 ^ 0x51460315,
+}
+
 root struct Pool {
     items:          Particle[>..] = [],
     lights:         FlashLight[4] = [FlashLight { .. }; 4],
@@ -41,25 +59,101 @@ root struct Pool {
     trauma:         f32           = 0.0,
     exposure_flash: f32           = 0.0,
     seed:           u64           = 20261220,
+    weather_seed:   u64           = 20261220 ^ 0x31415926,
+    audio_seed:     u64           = 20261220 ^ 0x27182818,
+    glass:          Windshield    = Windshield { .. },
 }
 
-fn reset(p: Pool&) {
+fn reset(p: Pool&, seed: u64 = 20261220) {
     p.items.clear();
     for i in MAX_LIGHTS { p.lights[i] = FlashLight { .. }; }
     p.next_light = 0;
     p.trauma = 0.0;
     p.exposure_flash = 0.0;
+    p.seed = seed;
+    p.weather_seed = seed ^ 0x31415926;
+    p.audio_seed = seed ^ 0x27182818;
+    p.glass = Windshield { seed: seed ^ 0x51460315, .. };
 }
 
-fn next_u32(p: Pool&) -> u32 {
+fn advance(seed: u64&) -> u32 {
     // Deterministic xorshift64*
-    var x = p.seed;
+    var x = seed;
     if x == 0 { x = 88172645463325252; }
     x ^= x >> 12;
     x ^= x << 25;
     x ^= x >> 27;
-    p.seed = x;
+    seed = x;
     return ((x * 2685821657736338717) >> 32) as u32;
+}
+
+fn next_u32(p: Pool&) -> u32 {
+    return advance(p.seed);
+}
+
+// Separate streams let weather edits preserve particle paths and audio pitch.
+fn weather_random(p: Pool&) -> f32 {
+    return (advance(p.weather_seed) & 16777215) as f32 / 16777215.0;
+}
+
+fn audio_random(p: Pool&) -> f32 {
+    return (advance(p.audio_seed) & 16777215) as f32 / 16777215.0;
+}
+
+fn glass_random(g: Windshield&) -> f32 {
+    return (advance(g.seed) & 16777215) as f32 / 16777215.0;
+}
+
+// Use the entire swept angle, including the width of the blade. Testing just
+// the final blade segment would skip beads near its tip at high angular speed.
+fn swept(bead: float4, a: f32, b: f32) -> bool {
+    let y = bead.y - WIPER_BASE;
+    let distance = sqrt(bead.x * bead.x + y * y);
+    if distance < WIPER_INNER - bead.z || distance > WIPER_OUTER + bead.z { return false; }
+    let margin = asin(clamp((WIPER_HALF + bead.z) / distance, 0.0, 1.0));
+    let theta = atan2(bead.x, y);
+    return theta >= min(a, b) - margin && theta <= max(a, b) + margin;
+}
+
+// Returns this tick's new impact for the mixer. No second audio RNG draw.
+fn step_glass(g: Windshield&, dt: f32, rain: bool) -> float4 {
+    let none = float4 { 0.0, 0.0, 0.0, 0.0 };
+    g.reversing = false;
+    if dt <= 0.0 { return none; }
+    if !rain {
+        g.drained += g.count;
+        g.count = 0;
+        g.phase = 0.0;
+        g.angle = -1.39;
+        return none;
+    }
+    let last = g.angle;
+    let prev = g.phase;
+    g.phase += dt * 4.8;
+    if g.phase >= 6.2831853 { g.phase -= 6.2831853; }
+    g.reversing = g.phase < prev || (prev < 3.14159265 && g.phase >= 3.14159265);
+    g.angle = -1.39 * cos(g.phase);
+    var kept: i64 = 0;
+    for i in g.count {
+        var b = g.beads[i];
+        b.w += dt;
+        b.y -= dt * (0.006 + b.z * b.z * 850.0) * min(1.0, b.w * 4.0);
+        if b.y <= -0.21 || b.w > 1.2 { g.drained += 1; continue; }
+        if swept(b, last, g.angle) { g.wiped += 1; continue; }
+        g.beads[kept] = b;
+        kept += 1;
+    }
+    g.count = kept;
+    if kept == g.beads.len { return none; }
+    let x = glass_random(g) * 0.96 - 0.48;
+    let y = glass_random(g) * 0.49 - 0.20;
+    let r = 0.0018 + glass_random(g) * 0.0054;
+    let hit = float4 { x, y, r, 0.0 };
+    if swept(hit, g.angle, g.angle) { return none; }
+    g.beads[g.count] = hit;
+    g.count += 1;
+    g.hits += 1;
+    return hit;
 }
 
 fn randf(p: Pool&, lo: f32, hi: f32) -> f32 {
@@ -216,7 +310,7 @@ fn emit_chip(p: Pool&, point: float3, normal: float3) {
 }
 
 fn emit_collapse_dust(p: Pool&, point: float3, intensity: f32) {
-    let count = clamp((intensity * 1.5) as i64, 1, 3);
+    let count = clamp(floor(intensity * 1.5) as i64, 1, 3);
     for i in count {
         var dir = rand_dir(p);
         dir.y = abs(dir.y) * 0.5 + 0.15;

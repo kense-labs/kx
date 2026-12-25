@@ -1,0 +1,12 @@
+{"op": "scan", "ray": "eye", "width": 128, "height": 96, "rgb": true, "crop": [0, 34, 100, 22]}
+{"op": "step", "ticks": 30}
+{"op": "scan", "ray": "eye", "width": 128, "height": 96, "rgb": true, "crop": [48, 34, 30, 22]}
+{"op": "step", "ticks": 54}
+{"op": "scan", "ray": "eye", "width": 128, "height": 96, "rgb": true, "crop": [52, 34, 30, 22]}
+{"op": "step", "ticks": 54}
+{"op": "scan", "ray": "eye", "width": 128, "height": 96, "rgb": true, "crop": [60, 34, 30, 22]}
+{"op": "step", "ticks": 9}
+{"op": "scan", "ray": "eye", "width": 128, "height": 96, "rgb": true, "crop": [68, 34, 30, 22]}
+{"op": "step", "ticks": 5}
+{"op": "step", "ticks": 62, "set": {"push": 1.04}}
+{"op": "step", "ticks": 1550, "set": {"push": 0}}

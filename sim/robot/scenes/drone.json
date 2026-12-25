@@ -1,0 +1,15 @@
+{
+  "version":1, "name":"drone", "eye":[3.5,2.9,4.3], "look":[0,1.1,0],
+  "bodies":[
+    {"id":"floor","pos":[0,-0.1,0],"half":[4,0.1,4]},
+    {"id":"frame","pos":[0,0.1,0],"half":[0.25,0.05,0.25],"density":40,"dynamic":true,"rgb":[244,154,27]}
+  ],
+  "drives":[
+    {"id":"fl","type":"thrust","a":"frame","anchor":[-0.22,0,-0.22],"axis":[0,1,0],"high":5},
+    {"id":"fr","type":"thrust","a":"frame","anchor":[0.22,0,-0.22],"axis":[0,1,0],"high":5},
+    {"id":"rl","type":"thrust","a":"frame","anchor":[-0.22,0,0.22],"axis":[0,1,0],"high":5},
+    {"id":"rr","type":"thrust","a":"frame","anchor":[0.22,0,0.22],"axis":[0,1,0],"high":5}
+  ],
+  "rays":[{"id":"altimeter","link":"frame","start":[0,-0.05,0],"axis":[0,-1,0],"range":20}],
+  "goal":{"link":"frame","point":[0,1.6,0],"radius":0.05,"max_speed":0.05,"hold":120}
+}

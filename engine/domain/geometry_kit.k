@@ -354,7 +354,7 @@ fn build_cornice_house(out: geometry::MeshData&, half_w: f32, half_h: f32, half_
     var quoin = geometry::MeshData { .. };
     geometry::build_bevel_box(quoin, float3 { 0.12, 0.14, 0.12 }, 0.014, 1);
     for i in quoin.verts.len { quoin.verts[i].color = [218, 212, 204, 240]; }
-    let levels = clamp((half_h * 2.0 / 0.56) as i64, 4, 14);
+    let levels = clamp(floor(half_h * 2.0 / 0.56) as i64, 4, 14);
     for lv in levels {
         let qy = -half_h + 0.96 + lv * 0.48;
         if qy > half_h - 0.28 { break; }
@@ -507,14 +507,14 @@ fn build_detailed_roof(out: geometry::MeshData&, half_w: f32, height: f32, half_
     let ab_x: f32 =  (PI * 0.5 - ang_z + 0.11);
     let q_f = float4 { sin(af_x * 0.5), 0.0, 0.0, cos(af_x * 0.5) };
     let q_b = float4 { sin(ab_x * 0.5), 0.0, 0.0, cos(ab_x * 0.5) };
-    let tiers_z: i64 = clamp((sl_z / 0.44) as i64, 4, 8);
+    let tiers_z: i64 = clamp(floor(sl_z / 0.44) as i64, 4, 8);
     let hl_z = (sl_z / tiers_z) * 0.58;
     var tile_z = geometry::MeshData { .. };
     geometry::build_cylinder(tile_z, 0.106, 0.082, hl_z, 8, 0.012);
     for ti in tiers_z {
         let f_t = (ti + 0.5) / tiers_z;
         let span_x = hw * (1.0 - f_t) + rx * f_t - 0.14;
-        let cols_x = clamp(((span_x * 2.0) / 0.29) as i64 + 1, 2, 24);
+        let cols_x = clamp(floor((span_x * 2.0) / 0.29) as i64 + 1, 2, 24);
         let yt = h * f_t + nf.y * 0.092;
         let zt = hd * (1.0 - f_t) + nf.z * 0.092;
         for ci in cols_x {
@@ -540,7 +540,7 @@ fn build_detailed_roof(out: geometry::MeshData&, half_w: f32, height: f32, half_
     let ar_z: f32 =  (PI * 0.5 - ang_x + 0.11);
     let q_l = float4 { 0.0, 0.0, sin(al_z * 0.5), cos(al_z * 0.5) };
     let q_r = float4 { 0.0, 0.0, sin(ar_z * 0.5), cos(ar_z * 0.5) };
-    let tiers_x: i64 = clamp((sl_x / 0.44) as i64, 4, 8);
+    let tiers_x: i64 = clamp(floor(sl_x / 0.44) as i64, 4, 8);
     let hl_x = (sl_x / tiers_x) * 0.58;
     var tile_x = geometry::MeshData { .. };
     geometry::build_cylinder(tile_x, 0.106, 0.082, hl_x, 8, 0.012);
@@ -548,7 +548,7 @@ fn build_detailed_roof(out: geometry::MeshData&, half_w: f32, height: f32, half_
         let f_t = (ti + 0.5) / tiers_x;
         let span_z = hd * (1.0 - f_t) - 0.14;
         if span_z < 0.06 { continue; }
-        let cols_z = clamp(((span_z * 2.0) / 0.29) as i64 + 1, 2, 24);
+        let cols_z = clamp(floor((span_z * 2.0) / 0.29) as i64 + 1, 2, 24);
         let yt = h * f_t + nr.y * 0.092;
         let xt = hw * (1.0 - f_t) + rx * f_t + nr.x * 0.092;
         for ci in cols_z {
@@ -592,7 +592,7 @@ fn build_detailed_roof(out: geometry::MeshData&, half_w: f32, height: f32, half_
     var rafter = geometry::MeshData { .. };
     geometry::build_bevel_box(rafter, float3 { 0.24, 0.052, 0.044 }, 0.012, 1);
     for i in rafter.verts.len { rafter.verts[i].color = [112, 78, 52, 220]; }
-    let raf_n = clamp((hd * 2.0 / 0.56) as i64, 4, 14);
+    let raf_n = clamp(floor(hd * 2.0 / 0.56) as i64, 4, 14);
     for k in raf_n {
         let z = -hd + 0.24 + (k as f32 / max(1, raf_n - 1)) * (hd * 2.0 - 0.48);
         geometry::append_transformed(out, rafter, float3 { -hw + 0.18, -0.10, z });

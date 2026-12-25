@@ -4,7 +4,105 @@
 
 KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 与对标寒霜（Frostbite）的 3D 游戏引擎。纯领域层通过 [KRun](https://github.com/kense-labs/krun) 执行确定性固定步长模拟；3D 运行时集成了 Box3D 多线程刚体破坏、实时可形变弹坑地形、`JOINT_WHEEL` 装甲载具、多通道 SDL3 GPU 渲染器（CSM + PBR + SSAO + Bloom/ACES + 16k GPU 计算粒子）、射线遮挡 HDR 空间音频，以及可交互展示游戏 **`KX Breach`（破壁靶场）**（`games/breach`）。
 
-[构建与测试](#构建引擎) · [KX Breach 3D 展示](#kx-breach-3d-展示) · [形式化验证](#形式化验证) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
+[机器人仿真](#robot-use-机器人仿真) · [构建与测试](#构建引擎) · [KX Breach 3D 展示](#kx-breach-3d-展示) · [形式化验证](#形式化验证) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
+
+## Robot Use 机器人仿真
+
+**[把 Agent 接入 KX Voyager V7](docs/agent-mcp.md)**。运行 `make agent` 构建，再用 `python3 -B tools/kx_mcp.py` 启动本地 MCP。11 个机器人工具和 40 个世界工具共用一个连接。用 `robot_use` 执行任务，或通过 `robot_step` 以 120 Hz 操作电机。回放核验后可把当前姿态加载到 [V7 世界](docs/voyager.md)中观察。只需 CPU 时加 `--robot-only`。
+
+[统一操作入口](docs/robot-use.md)覆盖全部 34 个预设。运行 `python3 tools/robot_use.py --list` 可查看中英文指令、可选参数和单位。试试 `k task use -- roller '移到目标并停稳' --out build/first-run`。七种机器使用同样的两路匿名控制，策略从相机画面中测量位移，再决定采用位置、速度或加速度控制。
+
+[先试提再搬运](docs/guard.md)。夹爪先在原地试提 20 毫米，滑落时逐级加力，仍夹不稳就停止。可让机器把先前搬过的工件逐件送回，也可用已知工况校准闭爪速度。
+
+[看示范摆工件](docs/arrange.md)。同一句指令、同一张开局图，换几组示范就能让双指龙门机按长度排、配对颜色或两两交换。Agent 可以主动挑选下一次示范，借一个空位解开循环，每放一件都重新拍照。
+
+[插销推动手柄](docs/fixture.md)使用直角滑台、斜轴滑台和旋转伸缩臂。Agent 先试探三路匿名电机，再用相机和接触反馈确定手柄能向哪里移动。相同起点和终点可以配不同导轨，另有卡死对照和逐步回放验收。
+
+[摆正并轻放](docs/landing.md)让四种夹爪机器把工件放上不同高度的托盘。运行 `python3 tools/robot_use.py dual_arm '把工件摆正并轻放' --out build/seat`。控制器从深度图估算下放距离，感到托盘接住工件后分段减力，回放会检查每一步接触和松爪。
+
+[双臂主动观察](docs/active-view.md)使用夹持间隙、两处关节角和深度图估计遮挡，选择新的相机位置并复查倾斜工件。运行 `python3 tools/robot_use.py dual_arm '换视角检查工件并取出关门' --out build/inspect`。手册中可生成有挡板的测试工位。
+
+[拟合机器的运动响应](docs/fit-motion.md)可以把上一回合的试动观测用于三个新目标。`--fit-motion` 先做视觉校准，搭配 `--learn-from` 可用历史观测补足另一方向。遇到外形相似的小特征，控制器会主动试动，再核对局部深度差。新增[三轴极坐标检测臂](docs/novel-holdout.md)。
+
+[换线后的经验复用](docs/retarget.md)支持三到八路匿名位置伺服。让四轴印章台、五轴分度台或七轴轨道臂完成一次任务，改变接线顺序和方向后，Agent 会重新试动、核对旧经验，再决定是否复用。默认自适应策略复测后仍看不到运动，就会停止发出动作。
+
+[多站示范](docs/sequence.md)让 Agent 按顺序对齐工具，回访旧位置时利用之前的试动结果，伺服零点突变后再看图修正。用 `python3 tools/robot_station.py tower --path 3 --seed 130800 --out build/tower` 生成一台立柱臂。把生成的模型和参考图交给 `按示范依次对齐工具`，引擎逐站检查是否停稳。
+
+[纯深度模仿](docs/geometry.md)可以对齐没有标志的扳头、直角驱动器和 C 形量规。在 `bench`、`lathe` 或 `mill` 工位使用 `按深度图对齐工具`。还可用[示范制题工具](docs/teach-depth.md)从物理回放生成验收目标和三幅深度图。
+
+[三维位姿控制](docs/pose.md)可生成两种六轴工位。只给出匿名电机与参考照片，策略会选择相机、试动，再根据图像调整工具的位置和朝向。可用 `--demonstration` 从另一段实际仿真中拍摄目标姿态。
+
+[机械臂](docs/probe.md)能通过试动与测距学习关节响应，换目标后复用标定，遇到电机反接会重新标定。龙门吊在搬运前先扫描障碍高度。
+
+可让 Agent 使用仓库里的 [`$kx-robot-use`](.agents/skills/kx-robot-use/SKILL.md)，也可直接通过标准输入输出控制。引擎、模型解析、协议和渲染使用 K，Python 标准库用于示例控制器、URDF 转换和黑盒测试。构建使用 K 0.9.0、CMake、本机 C/C++ 编译器和 Make。默认仿真无需打开图形设备。
+
+```sh
+k install --locked
+make robot
+./build/kx robot list
+./build/kx robot demo weigh --require-held
+work=$(mktemp -d build/agent.XXXXXX)
+python3 tools/robot_use.py spherical '移到目标并停稳' --out "$work/aim"
+python3 tools/robot_use_verify.py "$work/aim"
+python3 tools/robot_motion.py crane --delay 8 --kick .34 --seed 71 --out "$work/crane"
+python3 tools/robot_motion_decisions.py "$work/crane"
+python3 tools/robot_rhythm.py keys --wiring 7 --out "$work/keys"
+python3 tools/robot_rhythm_decisions.py "$work/keys"
+python3 tools/robot_grip.py 近盘 --condition slick --out "$work/grip"
+python3 tools/robot_grip_decisions.py "$work/grip"
+python3 tools/robot_task.py scara '先按红键，再把蓝色圆片推到绿色目标区，最后按金键' \
+    --post crossing --seed 3 --out "$work/route"
+python3 tools/robot_task.py belt_cell '把中间的积木送到收集槽' --seed 4 --out "$work/belt"
+python3 tools/robot_practice.py polar --out "$work/practice" --noise-mm 5 --dropout .1 \
+    -- python3 sim/robot/examples/panel_policy.py red blue gold green --attempts 1
+python3 tools/robot_agent.py weigh --out "$work/sort" --noise-mm 2 --dropout .05 \
+    -- python3 sim/robot/examples/weigh_policy.py
+./build/kx robot demo dual_arm --require-held
+python3 sim/robot/examples/dual_arm.py
+python3 sim/robot/examples/inertial.py
+./build/kx robot demo printer_cell --require-held
+python3 sim/robot/examples/printer_cell.py --seed 42 --noise-mm 2 --dropout .05
+./build/kx robot plan arm --goal -1.9 1.25 0
+./build/kx robot demo walker --require-held
+python3 sim/robot/examples/unload.py --dx .14 --dz -.1
+./build/kx robot demo gantry --require-success
+./build/kx robot demo gantry --view --visual parcel sim/robot/assets/parcel.gltf
+python3 sim/robot/examples/park.py
+python3 sim/robot/examples/recover.py
+python3 sim/robot/examples/pick.py --episodes 100 --seed 0
+make robot-test
+make robot-verify
+```
+
+[同一个控制器](docs/transfer.md)能试动正交滑台、斜交滑台、旋转伸缩臂和双转臂，利用[基站测距](docs/ranges.md)学习水平驱动与掌心位置的关系。换接线后可复核旧经验，换位置和角度后可从测距图重新找到[实体槽](docs/socket-tray.md)。运行 `./build/kx robot demo fit --studio --view` 看装配，或用 `python3 tools/robot_transfer.py scara 近盘 --wiring 7 --socket 17 --out build/fit-run` 在新目录重新决策。
+
+[自适应夹持](docs/grip.md)让双指夹爪在相机位置改变后重新定位，先试提 30 毫米，打滑时根据实测受力加力复试。放置时等托盘接住工件才松指。引擎逐步检查两指承受的载荷。用 `./build/kx robot demo grip --view --studio` 看固定回放，或运行上面的 Python 命令重新决策。
+
+传送带持续运行时，[视觉分拣](docs/belt-policy.md)从俯视图中选取指定颜色或位置的工件，估计带速并控制侧向推杆。机械臂在[推送途中](docs/watch.md)也能用[局部扫描](docs/crop.md)发现障碍移动，暂停再绕行。用 `./build/kx robot demo belt_cell --studio --view` 或 `./build/kx robot demo watch --studio --view` 看两段记录。
+
+五种桌面机构都支持 [`--discover` 现场辨识](docs/discovery.md)，包括[斜交滑台](docs/skew.md)和[直滑台摆臂](docs/compass.md)。第二轮可加 `--wiring 7 --load FIRST/experience.json`，反转三个驱动方向后重新验证经验。用 `python3 tools/robot_decisions.py EPISODE` 可在没有 KX 的情况下[复核策略决策](docs/decisions.md)。原有三套冻结标定仍可使用。
+
+按左右、远近选键和推片时，用 [`--depth`](docs/depth-table.md) 让相机只测距。`--variant` [改变形状和布局](docs/workshop.md)，`--paint` 可单独换色。用 `tools/robot_teach.py` [把一组动作命名为「交叉送料」](docs/teaching.md)，示例只用两种布局下的示范观测 `observations.jsonl`，还可用人工反馈纠正。用 `--lesson` 按名字执行，`--expect` 单独指定评分目标。
+
+用[中英文短指令](docs/instructions.md)让机械臂连续按键、推送圆片、回到原位。[绕障推送](docs/route.md)可使用现场辨识的参数，也可沿用按键面板上学到的冻结标定。首次观察后立柱受冲量移动，控制器再次测量并改道。引擎逐步检查[碰撞与重复触键](docs/contact-pairs.md)。用 `./build/kx robot demo route --studio --view` 看固定回放。
+
+让[同一个控制器](docs/panel.md)操作直线滑轨、旋转伸缩臂和 SCARA 机械臂。策略从[颜色与深度](docs/rgbd.md)找到按键，试探电机，学习压头位置随关节目标变化的规律。`robot_practice.py` 在每次尝试后重建仿真，带着[上轮学到的运动模型](docs/practice.md)继续练习。`./build/kx robot demo scara --studio --view` 可观看预录演示。
+
+[传感器闭环控制](docs/motion.md)用同一套程序操作双轴球台、起重机和零重力推进舱。提供一张目标图像，控制器会先试动电机，再根据 RGB-D 图像预测载荷运动。也可以用 `--sensor ranges` 改用测距读数。试试改变[电机延迟](docs/delay.md)或冲量，观察它如何重新停稳。
+
+[定时练习](docs/rhythm.md)让同一个控制器从失败中辨认[八键键盘、八工位压机](docs/keyboard.md)和[四路悬锤](docs/chimes.md)的接线与延迟。可以用 `--imitate` 读取另一台机器的开关示范，用 `--respond` 接受快慢反馈，也能[合成实测琴音](docs/music.md)。引擎按每个[物理开关](docs/switches.md)闭合、断开的时刻独立评分。
+
+[有界验收测试](docs/robot-verify.md)使用两件刚体的 8192 条运动序列，核对阶段顺序、持续达标、回放和重置。
+
+试试[称重分拣](docs/weigh.md)。夹爪通过无标签深度图定位工件，再用[腕部六轴力传感器](docs/wrench.md)称重。运行 `python3 sim/robot/examples/weigh.py --masses 1.32 .58`，观察外形不变的两件工件如何交换目的地。可以接入[自己的策略进程](docs/robot-agent.md)，也可以用 `./build/kx robot demo weigh --studio --view` 观看[内置演示](docs/studio.md)。
+
+[双臂取件与纠偏](docs/dual-arm.md)。工件在空中受扰时，夹爪用掌下测距发现偏转，另一条机械臂移动深度相机，主臂据此转腕并调整落点。运行 `python3 sim/robot/examples/dual_arm.py --impulse 0` 可对比无扰动时的动作。[无人机抗扰](docs/imu.md)演示如何用六轴 IMU 和测距恢复悬停。
+
+[基础打印舱](docs/printer-cell.md)使用单个夹爪。`demo` 播放固定动作。Python 示例根据本次无标签深度测量估计倾角，检查双指受力，在空中扶正后送出舱门，最后放稳并关门。
+
+34 个内置预设涵盖差速车停车、机械臂到位、龙门机搬运、传送带分拣、四点推力悬停、四足起身与[行走](docs/walker.md)、[吸盘取件](docs/printer.md)、[双指旋正](docs/gripper.md)、[空中扶正](docs/righting.md)、打印舱综合作业、双臂取件、称重分拣、五种机构的按键任务、绕障推送、动态避障、视觉分拣、夹持装配、定时按压、滚珠平衡、吊载防摆、多向推进、双滑轨、平面及球面五杆和摩擦轮速度台。用 `robot plan` 让引擎试算并回放验证动作。用 JSON 修改结构、负载和目标，以 120 Hz 固定步长求解刚体，读取关节、接触、机载视角和距离扫描，再录制动作复跑。这里使用简化碰撞几何，未提供实体硬件驱动。
+
+[中文操作指南](docs/robot.zh-CN.md) · [完整协议与模型参数](docs/robot.md) · [URDF 支持范围](docs/urdf.md)
 
 ## 构建引擎
 
@@ -13,13 +111,19 @@ KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 与�
 ```sh
 git clone https://github.com/kense-labs/kx.git
 cd kx
+k install --locked
 make                # 构建无头 KRun engine_tests
 make test           # 模块边界 + KRun 引擎测试 + relay + breach 端到端、反僵尸/泄漏与 GPU 冒烟测试
-make leak-test      # GPU/物理/音频/UI/子进程句柄压测 + 进程 RSS 与零僵尸门禁（`k task leaks`）
-make verify         # 一键复现 TLA+/TLC 与 CBMC 形式化证明
+make native-test     # 无需 KRun 的原生测试
+make native-gpu-test # SDL3 GPU 和双进程回环验证
+make leak-test       # 进程、资源回收与 RSS 稳定性
 ```
 
+本机验证使用 K 0.9.0、Zig 0.14.1 和 KRun 2.2.0。macOS arm64 上某些优化后的 Linux 客体会异常退出，因此 Makefile 通过 `-Xclang -disable-llvm-passes` 跳过客体的 LLVM 中间代码优化，保留 K 和机器码优化。V7 引擎测试客体单独使用 C 编译选项 `-O0 -falign-functions=64 -fsanitize=undefined -fsanitize-trap=undefined`，触发未定义行为检测时直接中止。同时在本机开启调试检查执行同一组测试。这可能影响客体速度，原生 3D 引擎不受此设置影响。
+
 ## KX Breach 3D 展示
+
+使用 [`$kx-scene-author`](.agents/skills/kx-scene-author/SKILL.md) 可让 Agent 导出蓝图、按 UID 修改对象、对照焊点和未选对象，再渲染修改前后的画面。
 
 `games/breach` 是完全用纯 K 编写的寒霜风格 3D 破坏沙盒 MVP：
 
@@ -31,14 +135,15 @@ make breach-server                       # 启动由 KRun 内核裁决的局域�
 k task dev -- --connect 127.0.0.1 18766  # 1-2 个客户端实时接入局域网房间
 ```
 
-- **结构破坏、钢筋 Voronoi 与地形形变**：Box3D SI 标定焊接断裂、确定性 3D Voronoi 破碎（`fracture.k`）驱动带外露钢筋的凸包多面体碎片、弹坑余火与上升火星、油桶链式引爆以及带停机坪 `"H"` 标线的 48×48 实时弹坑高度场形变。
-- **资产、GPU 骨骼蒙皮、视锥剔除与世界分区**：纯 K glTF 2.0 与二进制 `.glb` 解析器（`gltf.k`）、骨骼层级与双骨解析 IK（`skeleton.k`）驱动全部 4 种武器的光滑胶囊五指战术手套 GPU 蒙皮（`SKIN_VS`）、热重载 `.kmat` 材质库（`materials.k`）、6 平面 Gribb-Hartmann 视锥剔除与滞后 LOD（`culling.k`），以及 64m×64m World Partition 网格流式加载与 f64→f32 浮动原点重定位（`world_stream.k`）。
-- **载具、FrostEd v2 与联机网络**：支持自由相机、FPS 步行（`F`）与四轮 `JOINT_WHEEL` 装甲战车（`V`），内置 FrostEd v2 编辑器（`F2`：3D 青色放置预览 Gizmo、Undo/Redo 撤回栈、`.kxscene` 存取、`.kmat` 实时热重载）、60 帧滚动 Pass 性能分析器（`profiler.k`）、画质分档（`Low/Med/High/Ultra`）、`F9` 一键快照反馈、KRun 裁决局域网联机，以及 24 字节二进制 UDP 客户端预测与权威和解（`net_udp.k` + `udp_transport.k`）。
+- **结构与地形**。焊接结构断裂后，按原物体的局部坐标、撞击位置和材料分级切分箱体或圆柱带。碎片继承颜色、材质和动量。可形变区域使用高度场进行碰撞检测。
+- **驾驶与天气**。按 `V` 驾驶，按 `C` 切换驾驶舱，按 `L` 切换天气。执行 `make crossing-test` 可比较晴天和暴雨下各 20 秒的驾驶轨迹。[轮地遥测和雨刷验证](docs/vehicle.md)
+- **场景与资产**。按 `F2` 编辑场景，用 `make build/scene` 构建离线编辑器。工具按 UID 定位方块并保存到新文件。草木与岩石按分区装卸，动态物理场景仍常驻。一个场景最多可将 16 个 glTF/GLB 按 UID 绑定到不同刚体，分别设置偏移和缩放。首个模型可以播放动画，其余模型保持初始姿势并随刚体运动。[场景编辑](docs/scene.md) · [资产格式](docs/gltf.md)
+- **联机**。HTTP 局域网继续使用 KRun 裁决。本机双进程可选 UDP 模式，传递位置和有序事件，各自模拟刚体。[联机范围和验收](docs/network.md)
 - **渲染、SSR、体积聚光、实时 GI、贴花、TAA 与 HDR 音频**：2 级 2048² Vogel-PCF 级联阴影、`RGBA16F` 13 材质三平面 PBR + Kaplanyan 高光抗锯齿 + 数据驱动材质 SSBO、64 盏动态光源 SSBO（爆炸、弹坑余火、RPG 尾焰、IFV 双大灯聚光、黄昏/暴雨探照灯）、实时 108 探针 3D 辐照度网格 GI（`DEBUG_GI`）、128 个持久化世界空间贴花（`DEBUG_DECALS`）、Halton(2,3) 抖动 TAA（`prev_view_proj` 重投影 + 3×3 YCoCg 钳制）、24 步湿面水洼屏幕空间反射（SSR）、8 采样屏幕空间接触阴影、3D 体积聚光光锥与 32 采样平滑丁达尔光柱、黄金/暴雨/黄昏天气预设（`L`）、16 采样 IGN SSAO、Bloom + FXAA + CAS + ACES、16k GPU 计算粒子以及峡谷早反射遮挡寒霜 HDR 音频。
 
 ## 形式化验证
 
-运行 `make verify` 可零修改复现全部冻结的 [TLA+/TLC](specs/tla) 证明（`DestructionChain`、`DestructionSync`、`ResourceLifecycle`、`UdpReconciliation`——4 份规约、8 组配置、15 条安全不变量，最高 1,797 万状态探索）以及针对未修改 K 生成 C 代码的 [CBMC](bmc) 有界模型检测（`terrain::cell_index`、`mesh_obj::parse_face_index`、`net_sync::parse_i64_field`、`net_sync::valid_event`、`gltf::parse_u32_token`、`net_udp::decode_header`、`gltf::parse_glb_header`、`culling::select_lod`），全部 23/23 个定向变异体 100% 拦截、46/46 覆盖点 100% 触达且零逃生舱门。架构检查（`tools/architecture.k`）还在编译前静态禁止在 `engine/infrastructure/transport.k` 之外调用裸 `proc_spawn*`，保证所有子进程受控并被回收。详见 [verification/README.md](verification/README.md)。
+[上游验证报告](verification/README.md)覆盖七个 TLA+ 规范和 13 条 CBMC 规则。`make verify` 运行[当前版本检查](verification/current-v7.md)，核对源文件、重跑模型并验证当前生成的 C。`make verify-frozen` 保留旧入口，合并版与 `9f513e2` 冻结文件有差异。[早期独立检查](verification/independent-checks.md)与[模型审查](verification/anchor-review.md)基于 V7 之前的分支。[机器人合约](docs/robot-contracts.md)单独检查指定前置条件下的计时和检查点函数。
 
 ## 第一个系统
 

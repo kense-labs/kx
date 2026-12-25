@@ -685,7 +685,7 @@ fn build_organic_tree_trunk(out: MeshData&, height: f32 = 6.5, base_r: f32 = 0.2
     for dl in 6 {
         let dt = 0.22 + (dl as f32 / 6.0) * 0.26;
         let seg_f = dt * levels;
-        let si = clamp(seg_f as i64, 0, levels - 1);
+        let si = clamp(floor(seg_f) as i64, 0, levels - 1);
         let frac = seg_f - si;
         let orig = pts[si] + (pts[si + 1] - pts[si]) * float3 { frac, frac, frac };
         let ang = dl * 2.39996 + 1.15 + (rand01(seed) - 0.5) * 0.35;
@@ -698,7 +698,7 @@ fn build_organic_tree_trunk(out: MeshData&, height: f32 = 6.5, base_r: f32 = 0.2
     for b in 7 {
         let bt = 0.50 + (b as f32 / 7.0) * 0.36;
         let seg_f = bt * levels;
-        let si = clamp(seg_f as i64, 0, levels - 1);
+        let si = clamp(floor(seg_f) as i64, 0, levels - 1);
         let frac = seg_f - si;
         let orig = pts[si] + (pts[si + 1] - pts[si]) * float3 { frac, frac, frac };
         let ang = b * 2.39996 + rand01(seed) * 0.35; // Golden angle phyllotaxis!

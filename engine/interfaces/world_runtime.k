@@ -1291,11 +1291,10 @@ fn scene_tree_json(tree: const scene_tree::Tree&, out_js: u8[>..]&) {
                "\",\"parent\":", nd.parent, ",\"depth\":", nd.depth,
                ",\"rid\":", nd.rid, ",\"groups\":", nd.group_count,
                ",\"can_process\":", if scene_tree::can_process(tree, scene_tree::NodeId { slot: i as i32, gen: nd.gen }) { "true" } else { "false" },
-               ",\"pos\":[");
-        append_f2(out_js, nd.global.pos.x); out_js.push(',');
-        append_f2(out_js, nd.global.pos.y); out_js.push(',');
-        append_f2(out_js, nd.global.pos.z);
-        out_js.append("]}");
+               ",\"pos\":");
+        // Use the same millimetre precision as serialized world transforms.
+        world_ir::fmt_v3(out_js, nd.global.pos);
+        out_js.push('}');
     }
     out_js.append("]}");
 }

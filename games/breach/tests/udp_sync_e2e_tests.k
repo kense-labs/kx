@@ -123,10 +123,49 @@ fn main() {
     var rh = net_udp::Header { .. };
     var rst = net_udp::EntityState { .. };
     assert(net_udp::decode_snapshot(rx, rh, rst));
+    pred.ack_bits = 15;
     assert(net_udp::reconcile(pred, rst));
     assert(pred.state.epoch == 2);
     assert(pred.pending.len == 0);
     assert(pred.state.pos_x_mm == 0 && pred.state.pos_z_mm == 0);
+
+    // Sequence numbers are local to the epoch. Verify the very next
+    // command on the wire, including a join after a non-zero authority ACK.
+    assert(pred.next_seq == 1 && pred.last_ack == 0 && pred.ack_bits == 0);
+    let first = net_udp::predict_input(pred, -1400, 30, 0);
+    assert(first.seq == 1 && first.tick == 1);
+    net_udp::encode_input(pred.state.epoch, pred.last_ack, pred.ack_bits, first, pkt);
+    assert(udp_transport::send(cli_sock, pkt, "127.0.0.1", srv_sock.port));
+    assert(udp_transport::recv(srv_sock, rx, peer, peer_port, 100));
+    var restarted = net_udp::InputCmd { .. };
+    assert(net_udp::decode_input(rx, rh, restarted));
+    assert(rh.epoch == 2 && restarted.seq == 1 && restarted.move_x == -1400);
+    let joined = net_udp::EntityState { epoch: 3, tick: 150, ack_seq: 27, .. };
+    assert(net_udp::reconcile(pred, joined));
+    assert(pred.pending.len == 0 && pred.last_ack == 27 && pred.next_seq == 28);
+    let after_join = net_udp::predict_input(pred, -300, 200, 0);
+    assert(after_join.seq == 28 && after_join.tick == 151);
+    assert(!net_udp::reconcile(pred, rst));
+    assert(net_udp::reconcile(pred, joined));
+    assert(pred.pending.len == 1 && pred.next_seq == 29 && pred.state.tick == 151);
+
+    // A wire sequence of zero is invalid. Exhaustion must leave prediction
+    // and the last pending input intact until a newer epoch arrives.
+    var last = net_udp::EntityState { epoch: 4, tick: 11, ack_seq: 4294967294, .. };
+    assert(net_udp::reconcile(pred, last));
+    let final_cmd = net_udp::predict_input(pred, 0, -200, 0);
+    assert(final_cmd.seq == 4294967295 && pred.next_seq == 0);
+    let exhausted = net_udp::predict_input(pred, 1, 2, 3);
+    assert(exhausted.seq == 0 && pred.pending.len == 1 && pred.state.tick == 12);
+    last.epoch = 5;
+    last.ack_seq = 4294967295;
+    assert(net_udp::reconcile(pred, last));
+    assert(pred.next_seq == 0 && pred.pending.len == 0);
+    last.epoch = 6;
+    last.ack_seq = 0;
+    assert(net_udp::reconcile(pred, last));
+    assert(pred.next_seq == 1);
+    print("ok epoch sequence restart, late join, stale snapshots and sequence exhaustion");
 
     // Explicit close check (defer is idempotent)
     udp_transport::close(cli_sock);

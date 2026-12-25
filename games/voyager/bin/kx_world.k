@@ -200,6 +200,14 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
                    sim_t: f32&, out_js: u8[>..]&) -> bool {
     out_js.clear();
     var s_buf: u8[>..] = [];
+    if op_name == "render_sequence" || op_name == "render" || op_name == "render_view" ||
+       op_name == "inspect" || op_name == "inspect_camera" || op_name == "frame_nodes" {
+        let camera = world_ir::prop_f32(line, a0, a1, "camera", 0.0);
+        if camera < 0 || camera >= world.cameras.len || camera != round(camera) {
+            out_js.append("{\"ok\":false,\"error\":\"invalid_camera\"}");
+            return true;
+        }
+    }
     if op_name == "quit" {
         out_js.append("{\"ok\":true,\"op\":\"quit\"}");
         return false;
@@ -210,6 +218,7 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
         let ph = world_ir::prop_bool(line, a0, a1, "physics", false) || world_ir::prop_f32(line, a0, a1, "physics", 0.0) > 0.5;
         if pk >= 0 && world_ir::read_str_val(line, pk, a1, s_buf) &&
            world_runtime::load_world_file(rt, world, mat_lib, s_buf, gfx3d, phys, dest, tf, vfx, ph) {
+            undo_redo::clear(undo_hist);
             sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
             gfx3d.has_history = false;
             format(out_js, "{\"ok\":true,\"op\":\"load\",\"nodes\":", rt.total_nodes,
@@ -225,6 +234,7 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
         var w0: i64 = -1; var w1: i64 = -1;
         if wk >= 0 { w0, w1 = world_ir::match_bracket(line, wk, a1, '{', '}'); }
         if w0 >= 0 && world_runtime::load_world_text(rt, world, mat_lib, line[w0..w1], gfx3d, phys, dest, tf, vfx, ph) {
+            undo_redo::clear(undo_hist);
             sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
             gfx3d.has_history = false;
             format(out_js, "{\"ok\":true,\"op\":\"load_inline\",\"nodes\":", rt.total_nodes,
@@ -239,8 +249,11 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
         let ph = world_ir::prop_bool(line, a0, a1, "physics", rt.phys_links.len > 0) || world_ir::prop_f32(line, a0, a1, "physics", 0.0) > 0.5;
         var p0: i64 = a0; var p1: i64 = a1;
         if pk >= 0 { p0, p1 = world_ir::match_bracket(line, pk, a1, '{', '}'); }
+        // History entries address node slots. Removal may shift every later slot.
+        let removes_nodes = p0 >= 0 && world_ir::find_prop(line, p0, p1, "remove_nodes") >= 0;
         if p0 >= 0 && world_ir::apply_patch(line[p0..p1], world) &&
            world_runtime::rebuild_gpu_scene(rt, world, mat_lib, gfx3d, phys, dest, tf, vfx, ph) {
+            if removes_nodes { undo_redo::clear(undo_hist); }
             sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, false);
             gfx3d.has_history = false;
             format(out_js, "{\"ok\":true,\"op\":\"patch\",\"nodes\":", rt.total_nodes,
@@ -266,16 +279,23 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
         var old_p = float3 { 0.0, 0.0, 0.0 };
         var old_r = float3 { 0.0, 0.0, 0.0 };
         var old_s = float3 { 1.0, 1.0, 1.0 };
+        let idk = world_ir::find_prop(line, a0, a1, "id");
+        if idk < 0 || !world_ir::read_str_val(line, idk, a1, s_buf) || s_buf.len == 0 || s_buf.len > 32 {
+            out_js.append("{\"ok\":false,\"error\":\"invalid_node_id\"}");
+            return true;
+        }
+        prev_ni = find_world_node_idx(world, s_buf);
         if op_name == "update_node" {
-            let idk = world_ir::find_prop(line, a0, a1, "id");
-            if idk >= 0 && world_ir::read_str_val(line, idk, a1, s_buf) {
-                prev_ni = find_world_node_idx(world, s_buf);
-                if prev_ni >= 0 {
-                    old_p = world.nodes[prev_ni].pos;
-                    old_r = world.nodes[prev_ni].rot_deg;
-                    old_s = world.nodes[prev_ni].scale;
-                }
+            if prev_ni < 0 {
+                out_js.append("{\"ok\":false,\"error\":\"unknown_node\"}");
+                return true;
             }
+            old_p = world.nodes[prev_ni].pos;
+            old_r = world.nodes[prev_ni].rot_deg;
+            old_s = world.nodes[prev_ni].scale;
+        } else if prev_ni >= 0 {
+            out_js.append("{\"ok\":false,\"error\":\"duplicate_node\"}");
+            return true;
         }
         var wrap: u8[>..] = [];
         wrap.append("{\"nodes\":[");
@@ -301,12 +321,17 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
     } else if op_name == "delete_node" {
         let idk = world_ir::find_prop(line, a0, a1, "id");
         if idk >= 0 && world_ir::read_str_val(line, idk, a1, s_buf) && s_buf.len > 0 {
+            if find_world_node_idx(world, s_buf) < 0 {
+                out_js.append("{\"ok\":false,\"error\":\"unknown_node\"}");
+                return true;
+            }
             var wrap: u8[>..] = [];
             wrap.append("{\"remove_nodes\":[\"");
             append_json_escaped(wrap, s_buf);
             wrap.append("\"]}");
             if world_ir::apply_patch(wrap, world) &&
                world_runtime::rebuild_gpu_scene(rt, world, mat_lib, gfx3d, phys, dest, tf, vfx, rt.phys_links.len > 0) {
+                undo_redo::clear(undo_hist);
                 sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, false);
                 gfx3d.has_history = false;
                 format(out_js, "{\"ok\":true,\"op\":\"delete_node\",\"nodes\":", rt.total_nodes, "}");
@@ -474,7 +499,11 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
         let ak = world_ir::find_prop(line, a0, a1, "aov");
         if ak >= 0 && world_ir::read_str_val(line, ak, a1, s_buf) {
             let parsed = aov_mode_from_name(s_buf);
-            if parsed >= 0 { dm = parsed; }
+            if parsed < 0 {
+                out_js.append("{\"ok\":false,\"error\":\"invalid_aov\"}");
+                return true;
+            }
+            dm = parsed;
         }
         let ok_k = world_ir::find_prop(line, a0, a1, "out");
         if rt.compiled && ok_k >= 0 && world_ir::read_str_val(line, ok_k, a1, s_buf) {
@@ -882,7 +911,7 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
     return true;
 }
 
-fn main() {
+fn run_world_cli() -> i64 {
     var world_path: u8[>..] = [];
     world_path.append("games/voyager/scenes/wet_forest_rally.kxworld");
     var patch_path: u8[>..] = [];
@@ -905,6 +934,13 @@ fn main() {
     let argv = args();
     var a: i64 = 1;
     while a < argv.len {
+        if argv[a] == "--help" || argv[a] == "-h" {
+            print("Usage: kx_world [--world FILE.kxworld] [--patch FILE] [--render-all | --headless | --session | --mcp]");
+            print("Default: interactive studio. --session uses NDJSON. --mcp uses JSON-RPC over stdio.");
+            print("Render: --out-dir DIR --report FILE --inspect FILE --hud-snap FILE --aovs beauty,normal,gtao,ssgi,ssr");
+            print("Options: --width 320..3840 --height 180..2160 --camera INDEX --warmup 1..120 --sim-frames 0..600");
+            return 0;
+        }
         if argv[a] == "--headless" || argv[a] == "--render-all" { headless = true; a += 1; continue; }
         if argv[a] == "--session" { session_mode = true; headless = true; a += 1; continue; }
         if argv[a] == "--mcp" { mcp_mode = true; headless = true; a += 1; continue; }
@@ -918,42 +954,62 @@ fn main() {
             if argv[a] == "--aovs" { aovs_arg.clear(); aovs_arg.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--width" {
                 let v, ok = parse_int(argv[a + 1]);
-                if ok && v >= 320 && v <= 3840 { width = v; }
+                if ok && v >= 320 && v <= 3840 { width = v; } else {
+                    write_stderr(str("kx_world: invalid value for ", argv[a], ". Try --help.\n"));
+                    return 2;
+                }
                 a += 2; continue;
             }
             if argv[a] == "--height" {
                 let v, ok = parse_int(argv[a + 1]);
-                if ok && v >= 180 && v <= 2160 { height = v; }
+                if ok && v >= 180 && v <= 2160 { height = v; } else {
+                    write_stderr(str("kx_world: invalid value for ", argv[a], ". Try --help.\n"));
+                    return 2;
+                }
                 a += 2; continue;
             }
             if argv[a] == "--warmup" {
                 let v, ok = parse_int(argv[a + 1]);
-                if ok && v >= 1 && v <= 120 { warmup_frames = v; }
+                if ok && v >= 1 && v <= 120 { warmup_frames = v; } else {
+                    write_stderr(str("kx_world: invalid value for ", argv[a], ". Try --help.\n"));
+                    return 2;
+                }
                 a += 2; continue;
             }
             if argv[a] == "--sim-frames" {
                 let v, ok = parse_int(argv[a + 1]);
-                if ok && v >= 0 && v <= 600 { sim_frames = v; }
+                if ok && v >= 0 && v <= 600 { sim_frames = v; } else {
+                    write_stderr(str("kx_world: invalid value for ", argv[a], ". Try --help.\n"));
+                    return 2;
+                }
                 a += 2; continue;
             }
             if argv[a] == "--camera" {
                 let v, ok = parse_int(argv[a + 1]);
-                if ok && v >= 0 { cam_only = v; }
+                if ok && v >= 0 { cam_only = v; } else {
+                    write_stderr(str("kx_world: invalid value for ", argv[a], ". Try --help.\n"));
+                    return 2;
+                }
                 a += 2; continue;
             }
         }
-        a += 1;
+        write_stderr(str("kx_world: unknown option or missing value for ", argv[a], ". Try --help.\n"));
+        return 2;
+    }
+    if mcp_mode && session_mode {
+        write_stderr("kx_world: choose one stdio protocol.\n");
+        return 2;
     }
 
     if headless {
         guard gfx::open_headless(width, height, 0) else {
             write_stderr(str("kx_world headless error: ", gfx::error(), "\n"));
-            return;
+            return 1;
         }
     } else {
         guard gfx::open("KX Voyager — Universal LLM 3D World Engine", 1440, 900, gfx::WINDOW_RESIZABLE) else {
             write_stderr(str("kx_world window error: ", gfx::error(), "\n"));
-            return;
+            return 1;
         }
     }
     defer gfx::close();
@@ -1034,7 +1090,7 @@ fn main() {
             print(resp);
             flush_stdout();
         }
-        return;
+        return 0;
     }
 
     // --- Persistent NDJSON LLM RPC Session Mode (boots GPU+IBL ONCE -> <25ms per edit/inspect/render!) ---
@@ -1063,25 +1119,34 @@ fn main() {
             flush_stdout();
             if !keep { break; }
         }
-        return;
+        return 0;
     }
 
     let need_phys = !headless || sim_frames > 0;
     if !world_runtime::load_world_file(rt, world, mat_lib, world_path, gfx3d, phys, dest, tf, vfx, need_phys) {
         write_stderr(str("kx_world: failed to load world ", world_path, "\n"));
-        return;
+        return 1;
     }
 
     // Optional incremental LLM patch applied on top of base world!
     if patch_path.len > 0 {
         var ptxt: u8[>..] = [];
-        if asset_io::load_bytes(patch_path, ptxt) && world_ir::apply_patch(ptxt, world) {
-            let _ = world_runtime::rebuild_gpu_scene(rt, world, mat_lib, gfx3d, phys, dest, tf, vfx, need_phys);
+        if !asset_io::load_bytes(patch_path, ptxt) || !world_ir::apply_patch(ptxt, world) ||
+           !world_runtime::rebuild_gpu_scene(rt, world, mat_lib, gfx3d, phys, dest, tf, vfx, need_phys) {
+            write_stderr(str("kx_world: failed to apply patch ", patch_path, "\n"));
+            return 1;
         }
     }
 
     if headless {
-        let _ = asset_io::ensure_dir(out_dir);
+        if world.cameras.len == 0 || cam_only >= world.cameras.len {
+            write_stderr("kx_world: camera index out of range.\n");
+            return 2;
+        }
+        if !asset_io::ensure_dir(out_dir) {
+            write_stderr(str("kx_world: cannot create output directory ", out_dir, "\n"));
+            return 1;
+        }
         for sf in sim_frames {
             world_runtime::step_physics(rt, phys, dest, 1.0 / 60.0);
         }
@@ -1103,16 +1168,16 @@ fn main() {
                     aov_starts.push(aov_names_buf.len);
                     aov_lens.push(tok.len);
                     aov_names_buf.append(tok);
+                } else {
+                    write_stderr(str("kx_world: unknown AOV ", tok, "\n"));
+                    return 2;
                 }
+            } else {
+                write_stderr("kx_world: empty AOV name.\n");
+                return 2;
             }
             pi = pe + 1;
         }
-        if aov_modes.len == 0 {
-            aov_modes.push(render3d::DEBUG_PBR);
-            aov_starts.push(0); aov_lens.push(6);
-            aov_names_buf.append("beauty");
-        }
-
         var rendered: i64 = 0;
         var sim_t: f32 = 1.2;
         for ci in world.cameras.len {
@@ -1127,38 +1192,41 @@ fn main() {
                 if ai == 0 { gfx3d.has_history = false; }
                 let frames = if dm == render3d::DEBUG_PBR { warmup_frames } else { 4 };
                 for f in frames {
-                    if !gfx::frame() { break; }
+                    if !gfx::frame() { write_stderr("kx_world: lost frame.\n"); return 1; }
                     world_runtime::render_camera(rt, world, gfx3d, tf, vfx, ci, sim_t, 1.0 / 60.0, dm);
                     sim_t += 1.0 / 60.0;
                 }
                 gfx::flush();
                 var path: u8[>..] = [];
                 format(path, out_dir, "/", cname, "_", aname, ".png");
-                if gfx::screenshot(path) {
-                    rendered += 1;
-                    print("rendered ", path);
+                if !gfx::screenshot(path) {
+                    write_stderr(str("kx_world: failed to write ", path, "\n"));
+                    return 1;
                 }
+                rendered += 1;
+                print("rendered ", path);
             }
         }
 
-        if report_path.len > 0 {
-            let _ = world_runtime::write_report(rt, world, gfx3d, report_path, rendered);
-        }
         if inspect_path.len > 0 {
             let icam = if cam_only >= 0 { cam_only } else { 0 };
             // Ensure pixel luminance/clipping metrics always sample the Beauty (DEBUG_PBR) frame!
             gfx3d.has_history = false;
             for _fi in 4 {
-                if !gfx::frame() { break; }
+                if !gfx::frame() { write_stderr("kx_world: lost frame.\n"); return 1; }
                 world_runtime::render_camera(rt, world, gfx3d, tf, vfx, icam, sim_t, 1.0 / 60.0, render3d::DEBUG_PBR);
                 sim_t += 1.0 / 60.0;
             }
             gfx::flush();
             var ijs: u8[>..] = [];
             world_runtime::inspect_camera_json(rt, world, gfx3d, icam, true, ijs);
-            let _ = asset_io::save_text(inspect_path, ijs);
+            if !asset_io::save_text(inspect_path, ijs) {
+                write_stderr(str("kx_world: failed to write ", inspect_path, "\n"));
+                return 1;
+            }
         }
         if hud_snap_path.len > 0 {
+            undo_redo::clear(undo_hist);
             sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
             var shud = studio_hud::State { .. };
             studio_hud::init(shud);
@@ -1170,7 +1238,7 @@ fn main() {
             var dm: i32 = render3d::DEBUG_PBR;
             gfx3d.has_history = false;
             for fi in warmup_frames {
-                if !gfx::frame() { break; }
+                if !gfx::frame() { write_stderr("kx_world: lost frame.\n"); return 1; }
                 world_runtime::render_camera(rt, world, gfx3d, tf, vfx, icam, sim_t, 1.0 / 60.0, dm);
                 if fi + 2 >= warmup_frames {
                     let _ = studio_hud::draw(shud, world, rt, tree, tw_runner, nav_map, nav_agents, undo_hist,
@@ -1179,19 +1247,26 @@ fn main() {
                 sim_t += 1.0 / 60.0;
             }
             gfx::flush();
-            if gfx::screenshot(hud_snap_path) {
-                rendered += 1;
-                print("rendered ", hud_snap_path);
+            if !gfx::screenshot(hud_snap_path) {
+                write_stderr(str("kx_world: failed to write ", hud_snap_path, "\n"));
+                return 1;
             }
+            rendered += 1;
+            print("rendered ", hud_snap_path);
+        }
+        if report_path.len > 0 && !world_runtime::write_report(rt, world, gfx3d, report_path, rendered) {
+            write_stderr(str("kx_world: failed to write ", report_path, "\n"));
+            return 1;
         }
         print("ok kx_world headless: title=\"", world.title[..world.title_len],
               "\" nodes=", rt.total_nodes, " tris=", rt.total_tris,
               " batches=", rt.batches.len, " lights=", rt.lights.len,
               " images=", rendered);
-        return;
+        return 0;
     }
 
     // --- Interactive Live-Reload Studio Mode (Godot-style SceneTree + Inspector + InputMap + CharacterBody3D) ---
+    undo_redo::clear(undo_hist);
     sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
     var shud = studio_hud::State { .. };
     studio_hud::init(shud);
@@ -1242,6 +1317,7 @@ fn main() {
             if dg != last_digest && dg != 0 {
                 last_digest = dg;
                 if world_runtime::load_world_file(rt, world, mat_lib, world_path, gfx3d, phys, dest, tf, vfx, true) {
+                    undo_redo::clear(undo_hist);
                     sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
                     gfx3d.has_history = false;
                     studio_hud::toast(shud, str("Hot-reloaded ", world_path, " (", rt.total_nodes, " nodes)"));
@@ -1252,6 +1328,7 @@ fn main() {
         let ui_busy = studio_hud::wants_input(shud);
         if gfx::key_pressed("R") && !ui_busy {
             if world_runtime::load_world_file(rt, world, mat_lib, world_path, gfx3d, phys, dest, tf, vfx, true) {
+                undo_redo::clear(undo_hist);
                 sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
                 gfx3d.has_history = false;
                 studio_hud::toast(shud, "Reloaded world");
@@ -1419,6 +1496,7 @@ fn main() {
         }
         if hact.reload_world {
             if world_runtime::load_world_file(rt, world, mat_lib, world_path, gfx3d, phys, dest, tf, vfx, true) {
+                undo_redo::clear(undo_hist);
                 sync_godot_state(rt, world, tree, tw_runner, nav_map, nav_agents, true);
                 gfx3d.has_history = false;
                 studio_hud::toast(shud, "Reloaded world");
@@ -1486,4 +1564,10 @@ fn main() {
             }
         }
     }
+    return 0;
+}
+
+fn main() {
+    let status = run_world_cli();
+    if status != 0 { exit(status); }
 }

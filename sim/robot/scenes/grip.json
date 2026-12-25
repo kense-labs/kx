@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "name": "grip",
+  "eye": [2.45,2.7,4.35],
+  "look": [0,1.15,0],
+  "bodies": [
+    {"id":"floor","pos":[0,-0.1,0],"half":[3,0.1,2],"rgb":[52,70,91]},
+    {"id":"plate","pos":[-1,0.22,0],"half":[0.64,0.03,0.58],"rgb":[180,196,204]},
+    {"id":"tray","pos":[1,0.22,0.36],"half":[0.56,0.03,0.48],"rgb":[30,165,176]},
+    {"id":"plate_base","pos":[-1,0.095,0],"half":[0.6,0.095,0.53],"rgb":[35,52,76]},
+    {"id":"tray_base","pos":[1,0.095,0.36],"half":[0.51,0.095,0.43],"rgb":[35,52,76]},
+    {"id":"rim","pos":[1,0.272,0.36],"rgb":[242,178,48],"shapes":[{"pos":[-0.51,0,0],"half":[0.023,0.022,0.43]},{"pos":[0.51,0,0],"half":[0.023,0.022,0.43]},{"pos":[0,0,-0.407],"half":[0.487,0.022,0.023]},{"pos":[0,0,0.407],"half":[0.487,0.022,0.023]}]},
+    {"id":"barrier","pos":[0,0.28,0],"half":[0.075,0.28,0.64],"rgb":[29,48,66]},
+    {"id":"barrier_cap","pos":[0,0.58,0],"half":[0.08,0.02,0.64],"rgb":[250,183,31]},
+    {"id":"rail","pos":[0,2.49,0],"rgb":[86,113,149],"shapes":[{"pos":[0,0,0],"half":[2.14,0.08,0.15]},{"pos":[-2,-1.285,0],"half":[0.085,1.125,0.12]},{"pos":[2,-1.285,0],"half":[0.085,1.125,0.12]},{"pos":[-2,-2.45,0],"half":[0.18,0.04,0.38]},{"pos":[2,-2.45,0],"half":[0.18,0.04,0.38]},{"pos":[-2,-0.12,0],"half":[0.085,0.04,0.12]},{"pos":[2,-0.12,0],"half":[0.085,0.04,0.12]}]},
+    {"id":"bridge","pos":[-0.4,2.315,0],"half":[0.15,0.08,0.62],"dynamic":true,"density":65,"rgb":[252,173,48]},
+    {"id":"sled","pos":[-0.4,2.14,0],"half":[0.135,0.085,0.14],"dynamic":true,"density":220,"rgb":[40,100,160]},
+    {"id":"spindle","pos":[-0.4,1.55,0],"dynamic":true,"density":140,"rgb":[118,149,175],"shapes":[{"radius":0.086,"height":0.16}]},
+    {"id":"palm","pos":[-0.4,1.34,0],"half":[0.14,0.055,0.297],"dynamic":true,"density":120,"rgb":[246,143,29]},
+    {"id":"finger1","pos":[-0.4,1.14,-0.218],"friction":1.15,"half":[0.128,0.14,0.03],"dynamic":true,"density":180,"rgb":[41,65,83]},
+    {"id":"finger2","pos":[-0.4,1.14,0.218],"friction":1.15,"half":[0.128,0.14,0.03],"dynamic":true,"density":180,"rgb":[41,65,83]},
+    {"id":"piece","pos":[-0.9885177586218594,0.34493905974057626,-0.03492088160272776],"friction":0.10044614399136523,"quat":[0,-0.42242128806018414,0,0.9063996113158781],"dynamic":true,"density":121.73758952311086,"rgb":[235,91,34],"shapes":[{"pos":[0,0,0],"half":[0.1864523304902318,0.09093905974057624,0.07863736365267808]}]},
+    {"id":"reference0","pos":[-1.48,0.305,-0.413],"radius":0.055,"rgb":[45,176,176]},
+    {"id":"reference1","pos":[-0.52,0.315,-0.413],"radius":0.065,"rgb":[45,176,176]},
+    {"id":"reference2","pos":[-0.52,0.325,0.413],"radius":0.075,"rgb":[45,176,176]},
+    {"id":"reference3","pos":[-1.48,0.335,0.413],"radius":0.085,"rgb":[45,176,176]}
+  ],
+  "drives": [
+    {"id":"x","type":"slide","a":"rail","b":"bridge","axis":[1,0,0],"anchor":[-0.4,2.315,0],"low":-1,"high":1.7,"rate":1.0,"effort":480},
+    {"id":"z","type":"slide","a":"bridge","b":"sled","axis":[0,0,1],"anchor":[-0.4,2.14,0],"low":-0.45,"high":0.45,"rate":0.8,"effort":360},
+    {"id":"lower","type":"slide","a":"sled","b":"spindle","axis":[0,-1,0],"anchor":[-0.4,1.55,0],"low":0,"high":0.84,"rate":0.64,"effort":260},
+    {"id":"yaw","type":"hinge","a":"spindle","b":"palm","anchor":[-0.4,1.43,0],"axis":[0,1,0],"low":-1.45,"high":1.45,"rate":1.2,"effort":35},
+    {"id":"jaw1","type":"slide","a":"palm","b":"finger1","axis":[0,0,1],"anchor":[-0.4,1.14,-0.218],"low":0,"high":0.15,"rate":0.13,"effort":40},
+    {"id":"jaw2","type":"slide","a":"palm","b":"finger2","axis":[0,0,-1],"anchor":[-0.4,1.14,0.218],"low":0,"high":0.15,"rate":0.13,"effort":40}
+  ],
+  "rays": [
+    {"id":"top","link":"floor","start":[-1.070466894066735,1.9622377686988606,0.054336410294347354],"axis":[-0.004209010620499578,-0.9994950884923276,-0.031493686816731495],"range":3.4},
+    {"id":"gap","link":"palm","start":[0,-0.06,0],"axis":[0,-1,0],"range":1.6}
+  ],
+  "tactile": ["finger1","finger2"],
+  "checkpoints": [
+    {"link":"piece","up":[0,1,0],"angle_tolerance":0.11,"max_speed":0.12,"hold":6,"exclusive":true,"id":"pinch","point":[-0.9885177586218594,0.34493905974057626,-0.03492088160272776],"radius":0.065,"contact":["finger1","finger2","plate"]},
+    {"link":"piece","up":[0,1,0],"angle_tolerance":0.11,"max_speed":0.12,"hold":6,"exclusive":true,"id":"lift","point":[-0.9885177586218594,1.06,-0.03492088160272776],"radius":0.166,"contact":["finger1","finger2"],"contact_until":"dock"},
+    {"link":"piece","up":[0,1,0],"angle_tolerance":0.11,"max_speed":0.12,"hold":6,"exclusive":false,"id":"dock","point":[1.0,0.3709390597405763,0.36],"radius":0.066,"contact":["finger1","finger2"],"contact_until":"land"},
+    {"link":"piece","point":[1.0,0.34093905974057626,0.36],"radius":0.043,"up":[0,1,0],"angle_tolerance":0.065,"max_speed":0.04,"max_angular_speed":0.11,"id":"land","contact":"tray","hold":3,"contact_until":"placed"},
+    {"link":"piece","point":[1.0,0.34093905974057626,0.36],"radius":0.043,"up":[0,1,0],"angle_tolerance":0.065,"max_speed":0.04,"max_angular_speed":0.11,"id":"placed","contact":"tray","exclusive":true,"hold":24,"maintain":true}
+  ],
+  "goal": {"link":"piece","point":[1.0,0.34093905974057626,0.36],"radius":0.043,"up":[0,1,0],"angle_tolerance":0.065,"max_speed":0.04,"max_angular_speed":0.11,"hold":90},
+  "wrench_sensors": [
+    {"id":"wrist","drive":"yaw"}
+  ],
+  "avoid_pairs": [
+    ["piece","floor"],
+    ["piece","barrier"],
+    ["piece","barrier_cap"],
+    ["piece","rim"],
+    ["piece","reference0"],
+    ["piece","reference1"],
+    ["piece","reference2"],
+    ["piece","reference3"],
+    ["finger1","floor"],
+    ["finger1","barrier"],
+    ["finger1","barrier_cap"],
+    ["finger1","rim"],
+    ["finger1","reference0"],
+    ["finger1","reference1"],
+    ["finger1","reference2"],
+    ["finger1","reference3"],
+    ["finger2","floor"],
+    ["finger2","barrier"],
+    ["finger2","barrier_cap"],
+    ["finger2","rim"],
+    ["finger2","reference0"],
+    ["finger2","reference1"],
+    ["finger2","reference2"],
+    ["finger2","reference3"],
+    ["finger1","plate"],
+    ["finger1","tray"],
+    ["finger2","plate"],
+    ["finger2","tray"],
+    ["palm","piece"],
+    {"pair":["finger1","piece"],"except":["pinch","lift","dock","land","placed"]},
+    {"pair":["finger2","piece"],"except":["pinch","lift","dock","land","placed"]}
+  ],
+  "touch_pairs": [
+    ["finger1","piece"],
+    ["finger2","piece"],
+    ["piece","tray"],
+    ["piece","plate"]
+  ],
+  "load_limits": [
+    {"link":"finger1","window":12,"max_mean":40.0},
+    {"link":"finger2","window":12,"max_mean":40.0}
+  ]
+}

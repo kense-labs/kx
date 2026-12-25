@@ -17,17 +17,20 @@ let SFX_RUBBLE:    i64 = 3;
 let SFX_C4_PLANT:  i64 = 4;
 let SFX_AMBIENCE:  i64 = 5;
 let SFX_RPG_FIRE:  i64 = 6;
-let SFX_COUNT:     i64 = 7;
+let SFX_DROP:      i64 = 7;
+let SFX_WIPER:     i64 = 8;
+let SFX_COUNT:     i64 = 9;
 let MAX_SLOTS:     i64 = 32;
 
 struct ActiveVoice {
     voice:   audio::Voice      = audio::Voice { 0 },
     source:  audio_hdr::Source = audio_hdr::Source { .. },
     bus_idx: i64               = audio_bus::BUS_SFX,
+    pitch:   f32               = 1.0,
 }
 
 struct Mixer {
-    sounds:            audio::Sound[7]           = [audio::Sound { 0 }; 7],
+    sounds:            audio::Sound[9]           = [audio::Sound { 0 }; 9],
     slots:             ActiveVoice[32]           = [ActiveVoice { .. }; 32],
     hdr:               audio_hdr::Engine         = audio_hdr::Engine { .. },
     bus_rack:          audio_bus::Rack           = audio_bus::Rack { .. },
@@ -39,6 +42,8 @@ struct Mixer {
     opened:            bool                      = false,
     muted:             bool                      = false,
     rng_state:         u64                       = 987654321,
+    drops_played:      i64                       = 0,
+    wipes_played:      i64                       = 0,
 }
 
 fn add_reverb_zone(m: Mixer&, center: float3, radius: f32, reverb_wet: f32 = 0.45, lp_cutoff_hz: f32 = 4200.0) -> i64 {
@@ -193,11 +198,35 @@ fn smoothstep_env(t: f32, e0: f32, e1: f32) -> f32 {
     return x * x * (3.0 - 2.0 * x);
 }
 
+fn synth_glass(m: Mixer&, wiper: bool) -> audio::Sound {
+    let n = if wiper { RATE / 7 } else { RATE / 20 };
+    var buf: f32[>..] = [];
+    buf.resize(n, 0.0);
+    var lp: f32 = 0.0;
+    for i in n {
+        let t = i as f32 / RATE;
+        let noise = white_noise(m);
+        lp += (noise - lp) * 0.13;
+        if wiper {
+            let rubber = sin(6.2831853 * t * (320.0 - 570.0 * t));
+            buf[i] = (lp * 0.28 + rubber * 0.045) * sin(3.14159265 * t * RATE / n);
+        } else {
+            // Initial impact followed by a short, higher-frequency glass ring.
+            let ring = sin(6.2831853 * 1950.0 * t) + 0.45 * sin(6.2831853 * 3170.0 * t);
+            buf[i] = (noise - lp) * 0.22 * exp(-t * 430.0) + ring * 0.07 * exp(-t * 125.0);
+        }
+    }
+    return audio::create_sound(buf, RATE, 1);
+}
+
 fn init(m: Mixer&, offline: bool = false) -> bool {
     if m.opened { return true; }
     let ok = if offline { audio::open_offline(RATE) } else { audio::open(RATE) };
     if !ok { return false; }
     m.opened = true;
+    m.rng_state = 987654321;
+    m.drops_played = 0;
+    m.wipes_played = 0;
     audio_hdr::reset(m.hdr);
     audio_bus::init_defaults(m.bus_rack);
     m.sounds[SFX_EXPLOSION] = synth_explosion(m);
@@ -207,13 +236,21 @@ fn init(m: Mixer&, offline: bool = false) -> bool {
     m.sounds[SFX_C4_PLANT]  = synth_c4_plant(m);
     m.sounds[SFX_AMBIENCE]  = synth_ambience(m);
     m.sounds[SFX_RPG_FIRE]  = synth_rpg_fire(m);
+    m.sounds[SFX_DROP]      = synth_glass(m, false);
+    m.sounds[SFX_WIPER]     = synth_glass(m, true);
+
+    for sound in m.sounds {
+        if sound.id == 0 { close(m); return false; }
+    }
 
     // Start low-level battlefield wind bed (56 dB) routed to Ambience bus to demonstrate HDR ducking & bus routing.
-    let v = audio::play(m.sounds[SFX_AMBIENCE], 0.15, 0.0, 1.0, true);
+    let v = audio::play(m.sounds[SFX_AMBIENCE], if m.muted { 0.0 } else { 0.15 }, 0.0, 1.0, true);
+    if v.id == 0 { close(m); return false; }
     m.slots[0] = ActiveVoice {
         voice: v,
         source: audio_hdr::Source { loudness_db: 56.0, ref_dist: 1.0, spatial: false, active: true, .. },
         bus_idx: audio_bus::BUS_AMB,
+        ..
     };
     m.amb_slot = 0;
     return true;
@@ -231,6 +268,11 @@ fn close(m: Mixer&) {
     audio::close();
     m.opened = false;
     m.amb_slot = -1;
+    // Zones belong to a scene. A reopened device must not inherit the
+    // previous room or run out of zone slots after repeated scene loads.
+    m.reverb_zone_count = 0;
+    m.active_reverb_wet = 0.0;
+    m.active_lp_hz = 18000.0;
     for i in MAX_SLOTS { m.slots[i] = ActiveVoice { .. }; }
 }
 
@@ -259,6 +301,8 @@ fn trigger(m: Mixer&, kind: i64, pos: float3, loudness_db: f32, ref_dist: f32,
     let bg = audio_bus::effective_gain(m.bus_rack, bus_id);
     let v = audio::play(m.sounds[kind], if m.muted { 0.0 } else { clamp(0.6 * bg, 0.0, 1.0) }, 0.0, clamp(pitch, 0.4, 2.2), false);
     if v.id == 0 { return; }
+    if kind == SFX_DROP { m.drops_played += 1; }
+    if kind == SFX_WIPER { m.wipes_played += 1; }
     m.slots[free_idx] = ActiveVoice {
         voice: v,
         source: audio_hdr::Source {
@@ -266,6 +310,7 @@ fn trigger(m: Mixer&, kind: i64, pos: float3, loudness_db: f32, ref_dist: f32,
             occlusion_db: occlusion_db, spatial: spatial, active: true,
         },
         bus_idx: bus_id,
+        pitch: clamp(pitch, 0.4, 2.2),
     };
 }
 
@@ -291,7 +336,7 @@ fn update(m: Mixer&, dt: f32, listener_pos: float3, listener_right: float3) {
         let bg = audio_bus::effective_gain(m.bus_rack, bidx);
         let zone_atten = 1.0 - zwet * 0.12;
         let vol = if m.muted { 0.0 } else { clamp(res[i].gain * 0.85 * bg * zone_atten, 0.0, 1.0) };
-        let _ = audio::set_voice(m.slots[i].voice, vol, res[i].pan, 1.0);
+        let _ = audio::set_voice(m.slots[i].voice, vol, res[i].pan, m.slots[i].pitch);
         if bidx >= 0 && bidx < 16 && vol > bus_pk[bidx] { bus_pk[bidx] = vol; }
         if vol > bus_pk[audio_bus::BUS_MASTER] { bus_pk[audio_bus::BUS_MASTER] = vol; }
     }

@@ -1,5 +1,5 @@
 // Pure-K Binary UDP Packet Codec & Client-Side Prediction / Server Reconciliation (KRun-safe).
-// Fixed 24-byte little-endian binary header with selective-ACK 32-bit mask, strictly bounds-
+// Fixed 24-byte little-endian binary header with 20-bit ACK mask field, strictly bounds-
 // and overflow-checked for arbitrary untrusted datagrams (verified by CBMC Rule R6 & TLA+).
 namespace net_udp;
 
@@ -132,8 +132,8 @@ fn encode_input(epoch: u32, ack: u32, ack_bits: u32, cmd: InputCmd, out: u8[>..]
         epoch: epoch, seq: cmd.seq, ack: ack, ack_bits: ack_bits, payload: 16,
     }, out);
     push_u32_le(out, cmd.tick);
-    push_u32_le(out, cmd.move_x as u32);
-    push_u32_le(out, cmd.move_z as u32);
+    push_u32_le(out, cmd.move_x as! u32);
+    push_u32_le(out, cmd.move_z as! u32);
     push_u32_le(out, cmd.buttons);
 }
 
@@ -141,8 +141,8 @@ fn decode_input(buf: const u8[:], hdr: Header&, cmd: InputCmd&) -> bool {
     let h, ok = decode_header(buf);
     if !ok || h.kind != PKT_INPUT || h.payload != 16 { return false; }
     hdr = h;
-    let raw_mx = read_u32_le(buf, 28) as i32;
-    let raw_mz = read_u32_le(buf, 32) as i32;
+    let raw_mx = read_u32_le(buf, 28) as! i32;
+    let raw_mz = read_u32_le(buf, 32) as! i32;
     cmd = InputCmd {
         seq: h.seq,
         tick: read_u32_le(buf, 24),
@@ -161,10 +161,10 @@ fn encode_snapshot(seq: u32, ack: u32, ack_bits: u32, st: EntityState, out: u8[>
     }, out);
     push_u32_le(out, st.tick);
     push_u32_le(out, st.ack_seq);
-    push_u32_le(out, st.pos_x_mm as u32);
-    push_u32_le(out, st.pos_z_mm as u32);
-    push_u32_le(out, st.vel_x_mm as u32);
-    push_u32_le(out, st.vel_z_mm as u32);
+    push_u32_le(out, st.pos_x_mm as! u32);
+    push_u32_le(out, st.pos_z_mm as! u32);
+    push_u32_le(out, st.vel_x_mm as! u32);
+    push_u32_le(out, st.vel_z_mm as! u32);
     push_u64_le(out, st.digest);
 }
 
@@ -176,10 +176,10 @@ fn decode_snapshot(buf: const u8[:], hdr: Header&, st: EntityState&) -> bool {
         tick: read_u32_le(buf, 24),
         ack_seq: read_u32_le(buf, 28),
         epoch: h.epoch,
-        pos_x_mm: read_u32_le(buf, 32) as i32,
-        pos_z_mm: read_u32_le(buf, 36) as i32,
-        vel_x_mm: read_u32_le(buf, 40) as i32,
-        vel_z_mm: read_u32_le(buf, 44) as i32,
+        pos_x_mm: read_u32_le(buf, 32) as! i32,
+        pos_z_mm: read_u32_le(buf, 36) as! i32,
+        vel_x_mm: read_u32_le(buf, 40) as! i32,
+        vel_z_mm: read_u32_le(buf, 44) as! i32,
         digest: read_u64_le(buf, 48),
     };
     return true;
@@ -197,14 +197,22 @@ fn step_entity(st: EntityState&, cmd: InputCmd) {
     st.tick += 1;
     // Update running FNV-1a state digest
     var h: u64 = if st.digest == 0 { 14695981039346656037 } else { st.digest };
-    h = (h ^ (st.pos_x_mm as u64)) * 1099511628211;
-    h = (h ^ (st.pos_z_mm as u64)) * 1099511628211;
+    h = (h ^ (st.pos_x_mm as! u64)) * 1099511628211;
+    h = (h ^ (st.pos_z_mm as! u64)) * 1099511628211;
     h = (h ^ cmd.buttons) * 1099511628211;
     st.digest = h;
 }
 
+// Wire sequences start at one. Zero denotes local exhaustion until the next
+// epoch, never a packet sequence. Clients must skip sending an empty result.
+fn successor(seq: u32) -> u32 {
+    if seq == 4294967295 { return 0; }
+    return seq + 1;
+}
+
 // Client-side prediction: record input in bounded ring buffer and step local state immediately.
 fn predict_input(p: Predictor&, move_x: i32, move_z: i32, buttons: u32) -> InputCmd {
+    if p.next_seq == 0 { return InputCmd { .. }; }
     let cmd = InputCmd {
         seq: p.next_seq,
         tick: p.state.tick + 1,
@@ -212,7 +220,7 @@ fn predict_input(p: Predictor&, move_x: i32, move_z: i32, buttons: u32) -> Input
         move_z: clamp(move_z, -20000, 20000),
         buttons: buttons,
     };
-    p.next_seq += 1;
+    p.next_seq = successor(p.next_seq);
     if p.pending.len >= MAX_PENDING {
         for i in 1..p.pending.len { p.pending[i - 1] = p.pending[i]; }
         p.pending.resize(p.pending.len - 1, InputCmd { .. });
@@ -230,6 +238,8 @@ fn reconcile(p: Predictor&, auth: EntityState) -> bool {
         // Epoch reset discards stale pending inputs cleanly.
         p.state = auth;
         p.pending.clear();
+        p.next_seq = successor(auth.ack_seq);
+        p.ack_bits = 0;
         p.last_ack = auth.ack_seq;
         p.reconciles += 1;
         return true;

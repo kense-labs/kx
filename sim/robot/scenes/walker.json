@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "name": "walker",
+  "eye": [1.72,1.24,2.58],
+  "look": [0.75,0.39,0],
+  "bodies": [
+    {"id":"floor","pos":[0.75,-0.1,0],"half":[3,0.1,2],"friction":1},
+    {"id":"trunk","pos":[0,0.405,0],"half":[0.465,0.08,0.235],"density":115,"dynamic":true,"rgb":[236,145,43]},
+    {"id":"fl_thigh","pos":[0.5875,0.405,-0.3],"half":[0.1575,0.047,0.045],"density":230,"dynamic":true,"rgb":[35,136,143]},
+    {"id":"fl_shin","pos":[0.745,0.2375,-0.3],"half":[0.04,0.1675,0.04],"density":250,"dynamic":true,"rgb":[182,194,199]},
+    {"id":"fl_foot","pos":[0.745,0.07,-0.3],"radius":0.066,"density":355,"dynamic":true,"rgb":[36,48,58],"friction":0.9},
+    {"id":"fr_thigh","pos":[0.5875,0.405,0.3],"half":[0.1575,0.047,0.045],"density":230,"dynamic":true,"rgb":[35,136,143]},
+    {"id":"fr_shin","pos":[0.745,0.2375,0.3],"half":[0.04,0.1675,0.04],"density":250,"dynamic":true,"rgb":[182,194,199]},
+    {"id":"fr_foot","pos":[0.745,0.07,0.3],"radius":0.066,"density":355,"dynamic":true,"rgb":[36,48,58],"friction":0.9},
+    {"id":"rl_thigh","pos":[-0.5875,0.405,-0.3],"half":[0.1575,0.047,0.045],"density":230,"dynamic":true,"rgb":[35,136,143]},
+    {"id":"rl_shin","pos":[-0.745,0.2375,-0.3],"half":[0.04,0.1675,0.04],"density":250,"dynamic":true,"rgb":[182,194,199]},
+    {"id":"rl_foot","pos":[-0.745,0.07,-0.3],"radius":0.066,"density":355,"dynamic":true,"rgb":[36,48,58],"friction":0.9},
+    {"id":"rr_thigh","pos":[-0.5875,0.405,0.3],"half":[0.1575,0.047,0.045],"density":230,"dynamic":true,"rgb":[35,136,143]},
+    {"id":"rr_shin","pos":[-0.745,0.2375,0.3],"half":[0.04,0.1675,0.04],"density":250,"dynamic":true,"rgb":[182,194,199]},
+    {"id":"rr_foot","pos":[-0.745,0.07,0.3],"radius":0.066,"density":355,"dynamic":true,"rgb":[36,48,58],"friction":0.9}
+  ],
+  "drives": [
+    {"id":"fl_hip","a":"trunk","b":"fl_thigh","type":"hinge","anchor":[0.43,0.405,-0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"fl_knee","a":"fl_thigh","b":"fl_shin","type":"hinge","anchor":[0.745,0.405,-0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"fl_ankle","type":"weld","a":"fl_shin","b":"fl_foot"},
+    {"id":"fr_hip","a":"trunk","b":"fr_thigh","type":"hinge","anchor":[0.43,0.405,0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"fr_knee","a":"fr_thigh","b":"fr_shin","type":"hinge","anchor":[0.745,0.405,0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"fr_ankle","type":"weld","a":"fr_shin","b":"fr_foot"},
+    {"id":"rl_hip","a":"trunk","b":"rl_thigh","type":"hinge","anchor":[-0.43,0.405,-0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"rl_knee","a":"rl_thigh","b":"rl_shin","type":"hinge","anchor":[-0.745,0.405,-0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"rl_ankle","type":"weld","a":"rl_shin","b":"rl_foot"},
+    {"id":"rr_hip","a":"trunk","b":"rr_thigh","type":"hinge","anchor":[-0.43,0.405,0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"rr_knee","a":"rr_thigh","b":"rr_shin","type":"hinge","anchor":[-0.745,0.405,0.3],"axis":[0,0,1],"low":-1.8,"high":1.8,"rate":4.5,"effort":55},
+    {"id":"rr_ankle","type":"weld","a":"rr_shin","b":"rr_foot"}
+  ],
+  "rays": [{"id":"clearance","link":"trunk","start":[0,-0.09,0],"axis":[0,-1,0],"range":2}],
+  "goal": {"link":"trunk","point":[1.5,0.61,0],"radius":0.09,"max_speed":0.04,"hold":120}
+}

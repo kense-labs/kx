@@ -23,6 +23,7 @@ import gfx;
 import engine.domain.particles;
 import engine.domain.terrain;
 import engine.domain.mesh_obj;
+import engine.domain.gltf;
 import engine.domain.materials;
 import engine.domain.skeleton;
 import engine.domain.culling;
@@ -66,6 +67,9 @@ let MAT_TAG_FOLIAGE:    u8 = 144;
 let MAT_TAG_GUNWOOD:    u8 = 160;
 let MAT_TAG_CORRUGATED: u8 = 176;
 let MAT_TAG_ROCK:       u8 = 192;
+let MAT_TAG_PBR:        u8 = 208; // Explicit factors and mesh normals, no procedural surface.
+let MAT_TAG_IMPORTED:   u8 = MAT_TAG_PBR;
+let MAT_TAG_GRID:       u8 = 240; // Half-metre grid in the local XZ plane.
 
 let WEATHER_GOLDEN:     i32 = 0;
 let WEATHER_STORM:      i32 = 1;
@@ -81,6 +85,10 @@ let TONE_ACES:          i32 = 2;
 let SHADOW_SIZE:        i64 = 2048;
 let SPOT_SHADOW_SIZE:   i64 = 1024;
 let MAX_INSTANCES:      i64 = 8192;
+let MAX_CYLINDERS: i64 = 1024;
+let MAX_SPHERES:   i64 = 256;
+let MAX_MODELS:    i64 = 16;
+let DEFAULT_NEAR:  f32 = 0.12;
 let MAX_PART_INST:      i64 = 4096;
 let GPU_PARTICLES:      i64 = 16384;
 let FROXEL_X:           i32 = 96;
@@ -179,6 +187,9 @@ struct GpuParticle {
 // High-level Voyager scene rendering parameters (used by both Breach & World Runtime!)
 struct RenderSettings {
     fov_deg:         f32    = 55.0,
+    near_plane:      f32    = DEFAULT_NEAR,
+    camera_up:       float3 = float3 { 0.0, 1.0, 0.0 },
+    hidden_model:    i64    = -1,
     sun_elevation:   f32    = 0.42,
     sun_azimuth:     f32    = -1.58,
     sun_intensity:   f32    = 1.0,
@@ -350,11 +361,42 @@ struct PostUBO {
     params:      float4,
     screen_info: float4,
     grade_cfg:   float4,
+    cam_fwd:     float4,
+    cam_right:   float4,
+    cam_up:      float4,
+    eye_pos:     float4,
+    glass_origin: float4,
+    glass_x:      float4,
+    glass_y:      float4,
+    beads:        float4[64],
 }
 
 // --- Renderer State ---
 
+// A slot owns its geometry. All rigid models share a packed instance stream
+// so moving an articulated robot takes a single upload per frame.
+struct ModelSlot {
+    vb: gfx::Buffer = gfx::Buffer { 0 },
+    ib: gfx::Buffer = gfx::Buffer { 0 },
+    first: i64 = 0,
+    count: i64 = 0,
+    radius: f32 = 0,
+}
+
 root struct Renderer3D {
+    glass_origin:    float4               = float4 { 0.0, 0.0, 0.0, 0.0 },
+    glass_x:         float4               = float4 { 1.0, 0.0, 0.0, 0.0 },
+    glass_y:         float4               = float4 { 0.0, 1.0, 0.0, 0.0 },
+    asset_vb:        gfx::Buffer          = gfx::Buffer { 0 },
+    asset_ib:        gfx::Buffer          = gfx::Buffer { 0 },
+    asset_instances: gfx::Buffer          = gfx::Buffer { 0 },
+    asset_draws:     gltf::DrawRange[>..] = [],
+    asset_parts:     BoxInstance[>..]     = [],
+    models:          ModelSlot[>..]       = [],
+    model_instances: gfx::Buffer          = gfx::Buffer { 0 },
+    model_draws:     gltf::DrawRange[>..] = [],
+    model_parts:     BoxInstance[>..]     = [],
+    models_dirty:    bool                 = false,
     // Built-in upgraded beveled & organic primitive meshes
     cube_vb:         gfx::Buffer          = gfx::Buffer { 0 },
     cube_ib:         gfx::Buffer          = gfx::Buffer { 0 },
@@ -362,6 +404,9 @@ root struct Renderer3D {
     cyl_vb:          gfx::Buffer          = gfx::Buffer { 0 },
     cyl_ib:          gfx::Buffer          = gfx::Buffer { 0 },
     cyl_indices:     i64                  = 0,
+    sphere_indices:  i64                  = 0,
+    sphere_inst_offset: i64               = 0,
+    bevel_indices:   i64                  = 0,
     cone_vb:         gfx::Buffer          = gfx::Buffer { 0 },
     cone_ib:         gfx::Buffer          = gfx::Buffer { 0 },
     cone_indices:    i64                  = 0,
@@ -529,6 +574,7 @@ root struct Renderer3D {
     last_shadow_culled: i64                  = 0,
     cull_boxes:      BoxInstance[>..]     = [],
     cull_cyls:       BoxInstance[>..]     = [],
+    cull_spheres:    BoxInstance[>..]     = [],
     cull_cones:      BoxInstance[>..]     = [],
     cull_shards:     BoxInstance[>..]     = [],
     cull_pines:      BoxInstance[>..]     = [],
@@ -564,10 +610,113 @@ fn build_cube(verts: Vertex[>..]&, indices: u16[>..]&) {
     convert_mesh_to_simple(m, verts, indices);
 }
 
-fn build_cylinder(verts: Vertex[>..]&, indices: u16[>..]&) {
+fn build_beveled_cylinder(verts: Vertex[>..]&, indices: u16[>..]&) {
     var m = geometry::MeshData { .. };
     geometry::build_cylinder(m, 1.0, 1.0, 1.0, 24, 0.045);
     convert_mesh_to_simple(m, verts, indices);
+}
+
+// Exact mechanical silhouettes for close-up robot views. World views
+// retain the chamfered primitive meshes above.
+fn build_exact_cube(verts: Vertex[>..]&, indices: u16[>..]&) {
+    let axes: float3[3] = [
+        float3 { 1.0, 0.0, 0.0 },
+        float3 { 0.0, 1.0, 0.0 },
+        float3 { 0.0, 0.0, 1.0 },
+    ];
+    for f in 6 {
+        let sign: f32 = if f % 2 == 0 { 1.0 } else { -1.0 };
+        let n = axes[f / 2] * float3 { sign, sign, sign };
+        let u = axes[(f / 2 + 1) % 3] * float3 { sign, sign, sign };
+        let v = cross(n, u);
+        let base = verts.len as u16;
+        let corners: float2[4] = [
+            float2 { -1.0, -1.0 }, float2 {  1.0, -1.0 },
+            float2 {  1.0,  1.0 }, float2 { -1.0,  1.0 },
+        ];
+        for c in corners {
+            verts.push(Vertex {
+                pos: n + u * float3 { c.x, c.x, c.x } + v * float3 { c.y, c.y, c.y },
+                normal: n,
+            });
+        }
+        indices.append([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+}
+
+fn build_cylinder(verts: Vertex[>..]&, indices: u16[>..]&) {
+    let segs: i64 = 32; // Match the default physics cylinder hull.
+    let two_pi: f32 = 6.2831853;
+    for i in segs {
+        let a0 = i * two_pi / segs;
+        let a1 = (i + 1) * two_pi / segs;
+        let c0 = cos(a0); let s0 = sin(a0);
+        let c1 = cos(a1); let s1 = sin(a1);
+        let base = verts.len as u16;
+        verts.push(Vertex { pos: float3 { c0, -1.0, s0 }, normal: float3 { c0, 0.0, s0 } });
+        verts.push(Vertex { pos: float3 { c1, -1.0, s1 }, normal: float3 { c1, 0.0, s1 } });
+        verts.push(Vertex { pos: float3 { c1,  1.0, s1 }, normal: float3 { c1, 0.0, s1 } });
+        verts.push(Vertex { pos: float3 { c0,  1.0, s0 }, normal: float3 { c0, 0.0, s0 } });
+        indices.append([base, base + 2, base + 1, base, base + 3, base + 2]);
+    }
+    let top_c = verts.len as u16;
+    verts.push(Vertex { pos: float3 { 0.0, 1.0, 0.0 }, normal: float3 { 0.0, 1.0, 0.0 } });
+    for i in segs {
+        let a = i * two_pi / segs;
+        verts.push(Vertex { pos: float3 { cos(a), 1.0, sin(a) }, normal: float3 { 0.0, 1.0, 0.0 } });
+    }
+    for i in segs {
+        let v1 = top_c + 1 + i as u16;
+        let v2 = top_c + 1 + ((i + 1) % segs) as u16;
+        indices.append([top_c, v2, v1]);
+    }
+    let bot_c = verts.len as u16;
+    verts.push(Vertex { pos: float3 { 0.0, -1.0, 0.0 }, normal: float3 { 0.0, -1.0, 0.0 } });
+    for i in segs {
+        let a = i * two_pi / segs;
+        verts.push(Vertex { pos: float3 { cos(a), -1.0, sin(a) }, normal: float3 { 0.0, -1.0, 0.0 } });
+    }
+    for i in segs {
+        let v1 = bot_c + 1 + i as u16;
+        let v2 = bot_c + 1 + ((i + 1) % segs) as u16;
+        indices.append([bot_c, v1, v2]);
+    }
+}
+
+// Unit UV sphere, with one vertex per pole and a shared meridian seam.
+// Indices are absolute so this mesh can follow the cylinder in the same buffers.
+fn build_sphere(verts: Vertex[>..]&, indices: u16[>..]&) {
+    let segments: i64 = 32;
+    let stacks: i64 = 16;
+    let pi: f32 = 3.14159265;
+    let top = verts.len as u16;
+    let up = float3 { 0, 1, 0 };
+    verts.push(Vertex { pos: up, normal: up });
+    for j in 1..stacks {
+        let phi = j * pi / stacks;
+        let r = sin(phi);
+        let y = cos(phi);
+        for i in segments {
+            let theta = i * (2.0 * pi) / segments;
+            let n = float3 { r*cos(theta), y, r*sin(theta) };
+            verts.push(Vertex { pos: n, normal: n });
+        }
+    }
+    let bottom = verts.len as u16;
+    verts.push(Vertex { pos: -up, normal: -up });
+    let stride = segments as u16;
+    for i in segments {
+        let current = i as u16;
+        let next = ((i + 1) % segments) as u16;
+        indices.append([top, top + 1 + next, top + 1 + current]);
+        for j in 0..(stacks - 2) {
+            let ring = top + 1 + (j * segments) as u16;
+            let a = ring + current;
+            let b = ring + next;
+            indices.append([a, b, a + stride, b, b + stride, a + stride]);
+        }
+        indices.append([bottom, bottom - stride + current, bottom - stride + next]);
+    }
 }
 
 fn build_cone(verts: Vertex[>..]&, indices: u16[>..]&) {
@@ -1091,7 +1240,7 @@ fn queue_gpu_burst(r: Renderer3D&, origin: float3, power: f32) {
     r.pending_burst = true;
     r.burst_origin = origin;
     r.burst_speed = clamp(power * 0.10, 6.5, 16.0);
-    r.burst_count = clamp((power * 1.7) as i64, 70, 210);
+    r.burst_count = trunc(clamp(power * 1.7, 70.0, 210.0)) as i64;
 }
 
 fn add_decal(r: Renderer3D&, pos: float3, normal: float3, radius: f32, kind: i32) {
@@ -1135,8 +1284,240 @@ fn upload_bones(r: Renderer3D&, mats: const skeleton::Mat4[:]) {
     r.skin_draw_ready = true;
 }
 
+fn unload_asset(r: Renderer3D&) {
+    release_buf(r.asset_vb);
+    release_buf(r.asset_ib);
+    release_buf(r.asset_instances);
+    r.asset_draws.clear();
+    r.asset_parts.clear();
+}
+
+// The existing instance stream expects gamma-encoded RGB bytes. glTF supplies linear RGB.
+fn tint_byte(x: f32) -> u8 {
+    let gamma: f32 = 1.0 / 2.2;
+    return round(pow(x, gamma) * 255.0) as u8;
+}
+
+struct MeshUpload {
+    vb: gfx::Buffer = gfx::Buffer { 0 },
+    ib: gfx::Buffer = gfx::Buffer { 0 },
+    instances: gfx::Buffer = gfx::Buffer { 0 },
+    radius: f32 = 0,
+}
+
+// The shared primitive and shadow pipelines read two packed float3 fields.
+// SurfaceVertex also stores UVs for the textured MeshInstance path.
+fn bake_positions(asset: const gltf::Asset&, verts: Vertex[>..]&, indices: u32[>..]&,
+                  ranges: gltf::DrawRange[>..]&) -> bool {
+    var surface: gltf::SurfaceVertex[>..] = [];
+    if !gltf::bake(asset, surface, indices, ranges) { return false; }
+    for v in surface { verts.push(Vertex { pos: v.pos, normal: v.normal }); }
+    return true;
+}
+
+// Bake one mesh and append its material records to an instance stream. Commit
+// only after allocating all three buffers, leaving any live mesh intact on error.
+fn prepare_mesh(asset: const gltf::Asset&, origin: float3, scale: f32,
+                ranges: gltf::DrawRange[>..]&, instances: BoxInstance[>..]&, out: MeshUpload&) -> bool {
+    if !gltf::finite3(origin) || !gltf::finite(scale) || scale <= 0.0 { return false; }
+    var verts: Vertex[>..] = [];
+    var idx: u32[>..] = [];
+    if !bake_positions(asset, verts, idx, ranges) { return false; }
+    var extent2: f32 = 0;
+    for v in verts { extent2 = max(extent2,dot(v.pos,v.pos)); }
+    out.radius = sqrt(extent2) * scale;
+    if !gltf::finite(out.radius) { return false; }
+    for part in ranges {
+        let m = if part.material >= 0 { asset.materials[part.material] } else { gltf::MaterialInfo { .. } };
+        let c = m.base_color;
+        instances.push(BoxInstance {
+            position: origin, half: float3 { scale, scale, scale },
+            rotation: float4 { 0.0, 0.0, 0.0, 1.0 },
+            color: [tint_byte(c.x), tint_byte(c.y), tint_byte(c.z), MAT_TAG_IMPORTED],
+            material: float4 { m.roughness, m.metallic, 0.0, 0.0 },
+        });
+    }
+    out.vb = gfx::vertex_buffer(bytes_of(verts));
+    out.ib = gfx::index_buffer(bytes_of(idx));
+    out.instances = gfx::vertex_buffer(bytes_of(instances));
+    if out.vb.id == 0 || out.ib.id == 0 || out.instances.id == 0 {
+        release_buf(out.vb); release_buf(out.ib); release_buf(out.instances);
+        return false;
+    }
+    return true;
+}
+
+fn upload_asset(r: Renderer3D&, asset: const gltf::Asset&, origin: float3, scale: f32) -> bool {
+    var ranges: gltf::DrawRange[>..] = [];
+    var instances: BoxInstance[>..] = [];
+    var mesh = MeshUpload { .. };
+    if !r.ready || !prepare_mesh(asset,origin,scale,ranges,instances,mesh) { return false; }
+    unload_asset(r);
+    r.asset_vb = mesh.vb; r.asset_ib = mesh.ib; r.asset_instances = mesh.instances;
+    r.asset_draws.append(ranges[..]);
+    r.asset_parts.append(instances[..]);
+    return true;
+}
+
+fn load_asset(r: Renderer3D&, bytes: const u8[:], origin: float3, scale: f32) -> bool {
+    var a = gltf::Asset { .. };
+    return gltf::parse_asset(bytes, a) && upload_asset(r, a, origin, scale);
+}
+
+fn set_mesh_pose(parts: BoxInstance[:], origin: float3, rotation: float4) -> bool {
+    if parts.len == 0 || !gltf::finite3(origin) { return false; }
+    let q = rotation;
+    let norm = sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
+    if !gltf::finite(norm) || norm < 0.00001 { return false; }
+    let unit = float4 { q.x / norm, q.y / norm, q.z / norm, q.w / norm };
+    for i in parts.len {
+        parts[i].position = origin;
+        parts[i].rotation = unit;
+    }
+    return true;
+}
+
+// Absolute world pose of the imported scene. Keep each draw's scale and material,
+// and update only the instance stream shared by the color and shadow passes.
+fn pose_asset(r: Renderer3D&, origin: float3, rotation: float4) -> bool {
+    if !r.ready || !set_mesh_pose(r.asset_parts,origin,rotation) { return false; }
+    return gfx::update_buffer(r.asset_instances, bytes_of(r.asset_parts));
+}
+
+fn unload_models(r: Renderer3D&) {
+    for i in r.models.len {
+        release_buf(r.models[i].vb);
+        release_buf(r.models[i].ib);
+    }
+    release_buf(r.model_instances);
+    r.models.clear();
+    r.model_draws.clear();
+    r.model_parts.clear();
+    r.models_dirty = false;
+}
+
+// Slot IDs never move. Only compact the streams that are indexed by draw.
+fn unload_model(r: Renderer3D&, slot: i64) {
+    if slot < 0 || slot >= r.models.len || r.models[slot].count == 0 { return; }
+    let old = r.models[slot];
+    if old.count == r.model_parts.len { unload_models(r); return; }
+    release_buf(r.models[slot].vb);
+    release_buf(r.models[slot].ib);
+    r.models[slot] = ModelSlot { .. };
+    let keep = r.model_parts.len - old.count;
+    for i in old.first..keep {
+        r.model_draws[i] = r.model_draws[i + old.count];
+        r.model_parts[i] = r.model_parts[i + old.count];
+    }
+    r.model_draws.resize(keep, default<gltf::DrawRange>());
+    r.model_parts.resize(keep, default<BoxInstance>());
+    for i in r.models.len {
+        if r.models[i].first > old.first { r.models[i].first -= old.count; }
+    }
+    r.models_dirty = true;
+}
+
+// Build the replacement completely before touching the live slot. A structural
+// change only copies the small material/pose records of the other models.
+fn load_model(r: Renderer3D&, slot: i64, bytes: const u8[:], origin: float3, scale: f32 = 1.0) -> bool {
+    if !r.ready || slot < 0 || slot >= MAX_MODELS { return false; }
+    var asset = gltf::Asset { .. };
+    if !gltf::parse_asset(bytes,asset) { return false; }
+    let old = if slot < r.models.len { r.models[slot] } else { ModelSlot { .. } };
+    var instances: BoxInstance[>..] = [];
+    instances.append(r.model_parts[..old.first]);
+    instances.append(r.model_parts[old.first + old.count..]);
+    var ranges: gltf::DrawRange[>..] = [];
+    var mesh = MeshUpload { .. };
+    if !prepare_mesh(asset,origin,scale,ranges,instances,mesh) { return false; }
+    unload_model(r,slot);
+    release_buf(r.model_instances);
+    r.model_instances = mesh.instances;
+    if r.models.len == 0 { r.models.resize(MAX_MODELS, ModelSlot { .. }); }
+    r.models[slot] = ModelSlot {
+        vb: mesh.vb, ib: mesh.ib, first: r.model_draws.len, count: ranges.len, radius: mesh.radius,
+    };
+    r.model_draws.append(ranges[..]);
+    r.model_parts.clear();
+    r.model_parts.append(instances[..]);
+    r.models_dirty = false;
+    return true;
+}
+
+// Stage an absolute rigid pose. render() flushes all staged slots together
+// before the first shadow cascade, including changes made by unload_model().
+fn pose_model(r: Renderer3D&, slot: i64, origin: float3, rotation: float4) -> bool {
+    if !r.ready || slot < 0 || slot >= r.models.len { return false; }
+    let model = r.models[slot];
+    if !set_mesh_pose(r.model_parts[model.first..model.first+model.count],origin,rotation) { return false; }
+    r.models_dirty = true;
+    return true;
+}
+
+fn flush_models(r: Renderer3D&) -> bool {
+    if !r.models_dirty { return true; }
+    if !gfx::update_buffer(r.model_instances,bytes_of(r.model_parts)) { return false; }
+    r.models_dirty = false;
+    return true;
+}
+
+// Call after upload_asset for that same asset. Preserve buffer handles, including
+// the material/placement stream. Animated scale can reverse triangle winding.
+fn animate_asset(r: Renderer3D&, a: gltf::Asset&, clip: i64, seconds: f32, looping: bool = true) -> bool {
+    if !r.ready || r.asset_draws.len == 0 || !gltf::sample_animation(a, clip, seconds, looping) { return false; }
+    var verts: Vertex[>..] = [];
+    var idx: u32[>..] = [];
+    var ranges: gltf::DrawRange[>..] = [];
+    if !bake_positions(a, verts, idx, ranges) || ranges.len != r.asset_draws.len { return false; }
+    if gfx::buffer_size(r.asset_vb) != bytes_of(verts).len || gfx::buffer_size(r.asset_ib) != bytes_of(idx).len { return false; }
+    for part, i in ranges {
+        let old = r.asset_draws[i];
+        if old.start != part.start || old.count != part.count || old.material != part.material { return false; }
+    }
+    return gfx::update_buffer(r.asset_vb, bytes_of(verts)) && gfx::update_buffer(r.asset_ib, bytes_of(idx));
+}
+
+fn draw_asset(r: const Renderer3D&) {
+    if r.asset_draws.len == 0 { return; }
+    gfx::bind_vertex_buffer(0, r.asset_vb, 0);
+    gfx::bind_vertex_buffer(1, r.asset_instances, 0);
+    gfx::bind_index_buffer(r.asset_ib, 4);
+    for part, i in r.asset_draws {
+        gfx::draw_indexed(part.count, 1, part.start, 0, i);
+    }
+}
+
+fn draw_models(r: const Renderer3D&, frust: const culling::Frustum&, shadow: bool, hidden: i64 = -1) -> i64 {
+    if r.model_draws.len == 0 { return 0; }
+    var draws: i64 = 0;
+    gfx::bind_vertex_buffer(1,r.model_instances,0);
+    for model, slot in r.models {
+        if model.count == 0 || slot == hidden { continue; }
+        let center = r.model_parts[model.first].position;
+        if !shadow && !culling::sphere_visible(frust,center,model.radius) { continue; }
+        gfx::bind_vertex_buffer(0,model.vb,0);
+        gfx::bind_index_buffer(model.ib,4);
+        // All opaque parts share one rigid transform. Draw the contiguous
+        // index buffer once per shadow cascade, including off-camera casters.
+        if shadow {
+            let last = r.model_draws[model.first + model.count - 1];
+            gfx::draw_indexed(last.start + last.count,1,0,0,model.first);
+            draws += 1;
+            continue;
+        }
+        for i in model.first..(model.first + model.count) {
+            let part = r.model_draws[i];
+            gfx::draw_indexed(part.count,1,part.start,0,i);
+        }
+        draws += model.count;
+    }
+    return draws;
+}
+
 fn shutdown(r: Renderer3D&) {
     clear_custom_meshes(r);
+    unload_asset(r);
+    unload_models(r);
 
     release_buf(r.cube_vb);       release_buf(r.cube_ib);
     release_buf(r.cyl_vb);        release_buf(r.cyl_ib);
@@ -1220,7 +1601,29 @@ fn shutdown(r: Renderer3D&) {
     r.decals_cpu.clear();
     r.cull_meshes.clear();
     r.cull_batches.clear();
+    // Scene-local data must not survive a shutdown followed by a new init.
+    r.decal_cursor = 0;
+    r.gpu_cursor = 0;
+    r.pending_burst = false;
+    r.burst_count = 0;
+    r.prev_vp = gfx::mat4_identity;
+    r.prev_jitter = float2 { 0.0, 0.0 };
+    r.taa_frame = 0;
+    r.hist_flip = false;
     r.has_history = false;
+    r.last_draw_calls = 0;
+    r.last_lights = 0;
+    r.last_drawn = 0;
+    r.last_culled = 0;
+    r.last_shadow_culled = 0;
+    r.cull_boxes.clear();  r.cull_cyls.clear();   r.cull_spheres.clear();
+    r.cull_cones.clear();  r.cull_shards.clear(); r.cull_pines.clear();
+    r.cull_grass.clear();  r.cull_rocks.clear();
+    r.sphere_indices = 0;
+    r.sphere_inst_offset = 0;
+    r.bevel_indices = 0;
+    r.glass_origin.w = 0.0;
+    r.glass_x.w = 0.0;
     r.breach_pine_id = -1;
     r.ibl_baked = false;
     r.probe_captured = false;
@@ -1232,6 +1635,14 @@ fn shutdown(r: Renderer3D&) {
 
 fn live_handles(r: const Renderer3D&) -> i64 {
     var n: i64 = 0;
+    if r.asset_vb.id != 0 { n += 1; }
+    if r.asset_ib.id != 0 { n += 1; }
+    if r.asset_instances.id != 0 { n += 1; }
+    if r.model_instances.id != 0 { n += 1; }
+    for model in r.models {
+        if model.vb.id != 0 { n += 1; }
+        if model.ib.id != 0 { n += 1; }
+    }
     for i in MAX_CUSTOM_MESHES {
         if r.custom_meshes[i].vb.id != 0 { n += 1; }
         if r.custom_meshes[i].ib.id != 0 { n += 1; }
@@ -1311,10 +1722,10 @@ fn live_handles(r: const Renderer3D&) -> i64 {
 // Bake Real 6-Face 3D Scene Reflection Probe (Sky + Live 3D Trees/Buildings/Props/Terrain -> env_cube)
 // + Diffuse Irradiance Cubemap + 5-Mip GGX PMREM Specular Prefilter Cubemap!
 fn bake_ibl_or_probe(r: Renderer3D&, sun: float3, cfg: RenderSettings, time_sec: f32,
-                     box_n: i64, cyl_n: i64, cone_n: i64, pine_n: i64, rock_n: i64,
+                     box_n: i64, cyl_n: i64, sphere_n: i64, cone_n: i64, pine_n: i64, rock_n: i64,
                      mesh_batches: const MeshDrawBatch[:]) {
     let probe_moved = length(cfg.probe_pos - r.probe_pos_cache) > 0.35;
-    let want_probe = cfg.use_scene_probe && (mesh_batches.len > 0 || box_n > 0);
+    let want_probe = cfg.use_scene_probe && (mesh_batches.len > 0 || box_n > 0 || sphere_n > 0 || r.asset_draws.len > 0 || r.model_draws.len > 0);
     let changed = !r.ibl_baked
                || (want_probe && (!r.probe_captured || probe_moved))
                || r.ibl_weather != cfg.weather
@@ -1368,7 +1779,8 @@ fn bake_ibl_or_probe(r: Renderer3D&, sun: float3, cfg: RenderSettings, time_sec:
                     gfx::draw_indexed(cm.index_count, b.count, 0, 0, b.start);
                 }
             }
-            if box_n > 0 || cyl_n > 0 || cone_n > 0 || pine_n > 0 || rock_n > 0 {
+            if box_n > 0 || cyl_n > 0 || sphere_n > 0 || cone_n > 0 || pine_n > 0 || rock_n > 0
+                || r.asset_draws.len > 0 || r.model_draws.len > 0 {
                 gfx::bind(r.probe_box_pipe);
                 gfx::bind_texture(gfx::FRAGMENT, 0, r.tex_array,   r.linear_repeat);
                 gfx::bind_texture(gfx::FRAGMENT, 1, r.decal_array, r.decal_sampler);
@@ -1379,10 +1791,10 @@ fn bake_ibl_or_probe(r: Renderer3D&, sun: float3, cfg: RenderSettings, time_sec:
                     gfx::bind_vertex_buffer(0, r.cube_vb, 0); gfx::bind_vertex_buffer(1, r.inst_vb, 0);
                     gfx::bind_index_buffer(r.cube_ib, 2); gfx::draw_indexed_instanced(r.cube_indices, box_n);
                 }
-                if cyl_n > 0 {
-                    gfx::bind_vertex_buffer(0, r.cyl_vb, 0); gfx::bind_vertex_buffer(1, r.cyl_inst_vb, 0);
-                    gfx::bind_index_buffer(r.cyl_ib, 2); gfx::draw_indexed_instanced(r.cyl_indices, cyl_n);
-                }
+                draw_asset(r);
+                let face_frustum = culling::extract_frustum(fvp.c0, fvp.c1, fvp.c2, fvp.c3);
+                let _ = draw_models(r, face_frustum, false, cfg.hidden_model);
+                let _ = draw_round(r, cyl_n, sphere_n);
                 if cone_n > 0 {
                     gfx::bind_vertex_buffer(0, r.cone_vb, 0); gfx::bind_vertex_buffer(1, r.cone_inst_vb, 0);
                     gfx::bind_index_buffer(r.cone_ib, 2); gfx::draw_indexed_instanced(r.cone_indices, cone_n);
@@ -1454,24 +1866,47 @@ fn bake_ibl_or_probe(r: Renderer3D&, sun: float3, cfg: RenderSettings, time_sec:
     r.ibl_clouds = cfg.cloud_coverage;
 }
 
-fn init(r: Renderer3D&) {
-    if r.ready { shutdown(r); }
-
-    // Built-in upgraded beveled & organic meshes
+// One allocation for all the round meshes, with absolute indices.
+// The physical cylinder follows the 32-sided hull and uses flat caps.
+// The world renderer also appends the original chamfered mesh.
+fn init_shapes(r: Renderer3D&, exact: bool) {
     var verts: Vertex[>..] = [];
     var indices: u16[>..] = [];
-    build_cube(verts, indices);
+    if exact { build_exact_cube(verts, indices); }
+    else { build_cube(verts, indices); }
     r.cube_vb = gfx::vertex_buffer(bytes_of(verts));
     r.cube_ib = gfx::index_buffer(bytes_of(indices));
     r.cube_indices = indices.len;
 
     verts.clear(); indices.clear();
     build_cylinder(verts, indices);
+    r.cyl_indices = indices.len;
+    build_sphere(verts, indices);
+    r.sphere_indices = indices.len - r.cyl_indices;
+    r.bevel_indices = 0;
+    if !exact {
+        var bevel: Vertex[>..] = [];
+        var tris: u16[>..] = [];
+        build_beveled_cylinder(bevel, tris);
+        for i in tris { indices.push(i + verts.len as u16); }
+        verts.append(bevel[..]);
+        r.bevel_indices = tris.len;
+    }
     r.cyl_vb = gfx::vertex_buffer(bytes_of(verts));
     r.cyl_ib = gfx::index_buffer(bytes_of(indices));
-    r.cyl_indices = indices.len;
+    let empty: u8[>..] = [];
+    let one_box: BoxInstance[1] = [default<BoxInstance>()];
+    let ibytes = bytes_of(one_box).len;
+    r.inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, MAX_INSTANCES * ibytes, empty);
+    r.sphere_inst_offset = MAX_CYLINDERS * ibytes;
+    r.cyl_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, (MAX_CYLINDERS + MAX_SPHERES) * ibytes, empty);
+}
 
-    verts.clear(); indices.clear();
+fn init(r: Renderer3D&) {
+    if r.ready { shutdown(r); }
+    init_shapes(r, false);
+    var verts: Vertex[>..] = [];
+    var indices: u16[>..] = [];
     build_cone(verts, indices);
     r.cone_vb = gfx::vertex_buffer(bytes_of(verts));
     r.cone_ib = gfx::index_buffer(bytes_of(indices));
@@ -1504,8 +1939,6 @@ fn init(r: Renderer3D&) {
     let one_box: BoxInstance[1] = [default<BoxInstance>()];
     let empty: u8[>..] = [];
     let ibytes = bytes_of(one_box).len;
-    r.inst_vb       = gfx::buffer(gfx::BUFFER_VERTEX, MAX_INSTANCES * ibytes, empty);
-    r.cyl_inst_vb   = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
     r.cone_inst_vb  = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
     r.shard_inst_vb = gfx::buffer(gfx::BUFFER_VERTEX, 1024 * ibytes, empty);
     r.pine_inst_vb  = gfx::buffer(gfx::BUFFER_VERTEX, 512 * ibytes, empty);
@@ -1801,12 +2234,13 @@ fn halton(idx: i64, base: i64) -> f32 {
 }
 
 fn filter_frustum(f: const culling::Frustum&, src: const BoxInstance[:], cap: i64,
-                  dst: BoxInstance[>..]&, culled: i64&) -> i64 {
+                  dst: BoxInstance[>..]&, culled: i64&, sphere: bool = false) -> i64 {
     dst.clear();
     let lim = min(src.len, cap);
     for i in lim {
         let inst = src[i];
-        let rad = length(inst.half) * 1.18;
+        let h = inst.half;
+        let rad = if sphere { max(abs(h.x), max(abs(h.y), abs(h.z))) } else { length(h) * 1.18 };
         if culling::sphere_visible(f, inst.position, rad) {
             dst.push(inst);
         } else {
@@ -1886,8 +2320,29 @@ fn make_snapped_cascade(sun: float3, focus: float3, extent: f32, z_half: f32) ->
     return gfx::mul(ortho_m, lv0);
 }
 
+// Use identical mesh ranges for the shadow cascades and the color pass.
+fn draw_round(r: const Renderer3D&, cylinders: i64, spheres: i64) -> i64 {
+    if cylinders == 0 && spheres == 0 { return 0; }
+    gfx::bind_vertex_buffer(0, r.cyl_vb, 0);
+    gfx::bind_index_buffer(r.cyl_ib, 2);
+    var calls: i64 = 0;
+    if cylinders > 0 {
+        gfx::bind_vertex_buffer(1, r.cyl_inst_vb, 0);
+        if r.bevel_indices > 0 {
+            gfx::draw_indexed(r.bevel_indices, cylinders, r.cyl_indices + r.sphere_indices, 0, 0);
+        } else { gfx::draw_indexed_instanced(r.cyl_indices, cylinders); }
+        calls += 1;
+    }
+    if spheres > 0 {
+        gfx::bind_vertex_buffer(1, r.cyl_inst_vb, r.sphere_inst_offset);
+        gfx::draw_indexed(r.sphere_indices, spheres, r.cyl_indices, 0, 0);
+        calls += 1;
+    }
+    return calls;
+}
+
 fn draw_shadow_pass(r: Renderer3D&, target: gfx::Texture, vp: gfx::mat4, env_time: float4,
-                    box_n: i64, cyl_n: i64, cone_n: i64, shard_n: i64, pine_n: i64, rock_n: i64,
+                    box_n: i64, cyl_n: i64, sphere_n: i64, cone_n: i64, shard_n: i64, pine_n: i64, rock_n: i64,
                     mesh_batches: const MeshDrawBatch[:], draw_terrain: bool) {
     gfx::begin_pass(gfx::PassDesc { depth: target });
     gfx::uniforms(gfx::VERTEX, 0, ShadowPassUBO { shadow_vp: vp, env_time: env_time });
@@ -1896,10 +2351,9 @@ fn draw_shadow_pass(r: Renderer3D&, target: gfx::Texture, vp: gfx::mat4, env_tim
         gfx::bind_vertex_buffer(0, r.cube_vb, 0); gfx::bind_vertex_buffer(1, r.inst_vb, 0);
         gfx::bind_index_buffer(r.cube_ib, 2); gfx::draw_indexed_instanced(r.cube_indices, box_n);
     }
-    if cyl_n > 0 {
-        gfx::bind_vertex_buffer(0, r.cyl_vb, 0); gfx::bind_vertex_buffer(1, r.cyl_inst_vb, 0);
-        gfx::bind_index_buffer(r.cyl_ib, 2); gfx::draw_indexed_instanced(r.cyl_indices, cyl_n);
-    }
+    draw_asset(r);
+    let _ = draw_models(r, default<culling::Frustum>(), true);
+    let _ = draw_round(r, cyl_n, sphere_n);
     if cone_n > 0 {
         gfx::bind_vertex_buffer(0, r.cone_vb, 0); gfx::bind_vertex_buffer(1, r.cone_inst_vb, 0);
         gfx::bind_index_buffer(r.cone_ib, 2); gfx::draw_indexed_instanced(r.cone_indices, cone_n);
@@ -1955,6 +2409,16 @@ fn draw_shadow_pass(r: Renderer3D&, target: gfx::Texture, vp: gfx::mat4, env_tim
 }
 
 // Unified Voyager Full-Pipeline Render Entry Point (supports BOTH Breach & Arbitrary `.kxworld` Scenes!)
+struct CameraProjection { view: gfx::mat4, proj: gfx::mat4 }
+
+fn camera_projection(eye: float3, target: float3, up: float3, fov: f32,
+                     aspect: f32, near_z: f32, far_z: f32) -> CameraProjection {
+    return CameraProjection {
+        view: gfx::look_at(eye, target, up),
+        proj: gfx::perspective(fov, aspect, near_z, far_z),
+    };
+}
+
 fn render_frame(r: Renderer3D&,
                 boxes: const BoxInstance[:], cylinders: const BoxInstance[:],
                 cones: const BoxInstance[:], shards: const BoxInstance[:],
@@ -1962,15 +2426,17 @@ fn render_frame(r: Renderer3D&,
                 mesh_insts: const MeshInstance[:], mesh_batches: const MeshDrawBatch[:],
                 tf: terrain::Field&, pool: const particles::Pool&,
                 eye: float3, target: float3, time_sec: f32, dt: f32,
-                extra_lights: const GpuLight[:], cfg: RenderSettings) {
+                extra_lights: const GpuLight[:], cfg: RenderSettings,
+                spheres: const BoxInstance[:] = []) {
     let sz = gfx::screen_size();
-    if sz.x < 1 || sz.y < 1 || !r.ready { return; }
+    if sz.x < 1 || sz.y < 1 || !r.ready || !flush_models(r) { return; }
     ensure_targets(r, sz.x, sz.y);
     if cfg.draw_terrain { upload_terrain(r, tf); }
     step_gpu_particles(r, dt, time_sec);
 
     let box_count   = min(boxes.len, MAX_INSTANCES);
-    let cyl_count   = min(cylinders.len, 1024);
+    let cyl_count   = min(cylinders.len, MAX_CYLINDERS);
+    let sphere_count = min(spheres.len, MAX_SPHERES);
     let cone_count  = min(cones.len, 1024);
     let shard_count = min(shards.len, 1024);
     let pine_count  = min(pines.len, 512);
@@ -1980,6 +2446,7 @@ fn render_frame(r: Renderer3D&,
 
     if box_count > 0   { gfx::update_buffer(r.inst_vb,       bytes_of(boxes[..box_count])); }
     if cyl_count > 0   { gfx::update_buffer(r.cyl_inst_vb,   bytes_of(cylinders[..cyl_count])); }
+    if sphere_count > 0 { gfx::update_buffer(r.cyl_inst_vb, r.sphere_inst_offset, bytes_of(spheres[..sphere_count])); }
     if cone_count > 0  { gfx::update_buffer(r.cone_inst_vb,  bytes_of(cones[..cone_count])); }
     if shard_count > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(shards[..shard_count])); }
     if pine_count > 0  { gfx::update_buffer(r.pine_inst_vb,  bytes_of(pines[..pine_count])); }
@@ -1988,12 +2455,13 @@ fn render_frame(r: Renderer3D&,
     if minst_count > 0 { gfx::update_buffer(r.mesh_inst_vb,  bytes_of(mesh_insts[..minst_count])); }
 
     let aspect = sz.x as f32 / sz.y;
-    let up = float3 { 0.0, 1.0, 0.0 };
+    let up = cfg.camera_up;
     let fov = clamp(cfg.fov_deg, 18.0, 110.0) * 0.0174532925;
-    let near_z: f32 = 0.12;
+    let near_z = clamp(cfg.near_plane, 0.001, 1.0);
     let far_z:  f32 = 280.0;
-    let view = gfx::look_at(eye, target, up);
-    let proj_raw = gfx::perspective(fov, aspect, near_z, far_z);
+    let camera = camera_projection(eye, target, up, fov, aspect, near_z, far_z);
+    let view = camera.view;
+    let proj_raw = camera.proj;
     let view_proj_unjit = gfx::mul(proj_raw, view);
     var proj = proj_raw;
     let use_taa = cfg.taa_enabled && cfg.debug_mode == DEBUG_PBR && cfg.quality_tier >= 2;
@@ -2013,7 +2481,7 @@ fn render_frame(r: Renderer3D&,
     let sun = normalize(float3 { cos(elev) * cos(cfg.sun_azimuth), sin(elev), cos(elev) * sin(cfg.sun_azimuth) });
 
     // Pass 0: Real 6-Face 3D Scene Local Reflection Probe + Irradiance + 5-Mip PMREM!
-    bake_ibl_or_probe(r, sun, cfg, time_sec, box_count, cyl_count, cone_count, pine_count, rock_count, mesh_batches);
+    bake_ibl_or_probe(r, sun, cfg, time_sec, box_count, cyl_count, sphere_count, cone_count, pine_count, rock_count, mesh_batches);
 
     // Build 3 Texel-Snapped CSM Cascades centered near camera view frustum!
     let fwd = normalize(target - eye);
@@ -2093,17 +2561,17 @@ fn render_frame(r: Renderer3D&,
     if mesh_batches.len > 0 && minst_count > 0 {
         let cf0 = culling::extract_frustum(vp0.c0, vp0.c1, vp0.c2, vp0.c3);
         let _ = cull_mesh_batches_into(r, cf0, eye, mesh_insts, minst_count, mesh_batches, true, 3.5, sh_culled);
-        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
         let cf1 = culling::extract_frustum(vp1.c0, vp1.c1, vp1.c2, vp1.c3);
         let _ = cull_mesh_batches_into(r, cf1, eye, mesh_insts, minst_count, mesh_batches, true, 3.5, sh_culled);
-        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
         let cf2 = culling::extract_frustum(vp2.c0, vp2.c1, vp2.c2, vp2.c3);
         let _ = cull_mesh_batches_into(r, cf2, eye, mesh_insts, minst_count, mesh_batches, true, 4.5, sh_culled);
-        draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
     } else {
-        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
-        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
-        draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
     }
 
     // Pass 1d: Primary Local Shadow-Casting Spotlight (1024^2 perspective shadow map!)
@@ -2119,9 +2587,9 @@ fn render_frame(r: Renderer3D&,
         if mesh_batches.len > 0 && minst_count > 0 {
             let sf = culling::extract_frustum(spot_vp.c0, spot_vp.c1, spot_vp.c2, spot_vp.c3);
             let _ = cull_mesh_batches_into(r, sf, eye, mesh_insts, minst_count, mesh_batches, true, 2.0, sh_culled);
-            draw_shadow_pass(r, r.spot_shadow, spot_vp, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
+            draw_shadow_pass(r, r.spot_shadow, spot_vp, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
         } else {
-            draw_shadow_pass(r, r.spot_shadow, spot_vp, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
+            draw_shadow_pass(r, r.spot_shadow, spot_vp, env_t, box_count, cyl_count, sphere_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
         }
     }
     r.last_shadow_culled = sh_culled;
@@ -2130,7 +2598,8 @@ fn render_frame(r: Renderer3D&,
     let frust = culling::extract_frustum(view_proj_unjit.c0, view_proj_unjit.c1, view_proj_unjit.c2, view_proj_unjit.c3);
     var culled_n: i64 = 0;
     let vis_boxes  = filter_frustum(frust, boxes,     MAX_INSTANCES, r.cull_boxes,  culled_n);
-    let vis_cyls   = filter_frustum(frust, cylinders, 1024,          r.cull_cyls,   culled_n);
+    let vis_cyls   = filter_frustum(frust, cylinders, MAX_CYLINDERS, r.cull_cyls, culled_n);
+    let vis_spheres = filter_frustum(frust, spheres, MAX_SPHERES, r.cull_spheres, culled_n, true);
     let vis_cones  = filter_frustum(frust, cones,     1024,          r.cull_cones,  culled_n);
     let vis_shards = filter_frustum(frust, shards,    1024,          r.cull_shards, culled_n);
     let vis_pines  = filter_frustum(frust, pines,     512,           r.cull_pines,  culled_n);
@@ -2138,6 +2607,7 @@ fn render_frame(r: Renderer3D&,
     let vis_rocks  = filter_frustum(frust, rocks,     256,           r.cull_rocks,  culled_n);
     if vis_boxes  > 0 { gfx::update_buffer(r.inst_vb,       bytes_of(r.cull_boxes)); }
     if vis_cyls   > 0 { gfx::update_buffer(r.cyl_inst_vb,   bytes_of(r.cull_cyls)); }
+    if vis_spheres > 0 { gfx::update_buffer(r.cyl_inst_vb, r.sphere_inst_offset, bytes_of(r.cull_spheres)); }
     if vis_cones  > 0 { gfx::update_buffer(r.cone_inst_vb,  bytes_of(r.cull_cones)); }
     if vis_shards > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(r.cull_shards)); }
     if vis_pines  > 0 { gfx::update_buffer(r.pine_inst_vb,  bytes_of(r.cull_pines)); }
@@ -2147,7 +2617,7 @@ fn render_frame(r: Renderer3D&,
     // Godot RenderingServer-style per-instance 6-plane Gribb-Hartmann frustum + VisibilityRange + LOD culling!
     let vis_meshes = cull_mesh_batches_into(r, frust, eye, mesh_insts, minst_count, mesh_batches, false, 0.35, culled_n);
     r.last_culled = culled_n;
-    r.last_drawn  = vis_boxes + vis_cyls + vis_cones + vis_shards + vis_pines + vis_grass + vis_rocks + vis_meshes;
+    r.last_drawn  = vis_boxes + vis_cyls + vis_spheres + vis_cones + vis_shards + vis_pines + vis_grass + vis_rocks + vis_meshes;
 
     let cam_r = normalize(cross(fwd, up));
     let cam_u = cross(cam_r, fwd);
@@ -2211,11 +2681,11 @@ fn render_frame(r: Renderer3D&,
         gfx::bind_index_buffer(r.cube_ib, 2); gfx::draw_indexed_instanced(r.cube_indices, vis_boxes);
         draws += 1;
     }
-    if vis_cyls > 0 {
-        gfx::bind_vertex_buffer(0, r.cyl_vb, 0); gfx::bind_vertex_buffer(1, r.cyl_inst_vb, 0);
-        gfx::bind_index_buffer(r.cyl_ib, 2); gfx::draw_indexed_instanced(r.cyl_indices, vis_cyls);
-        draws += 1;
-    }
+    draw_asset(r);
+    let model_draws = draw_models(r, frust, false, cfg.hidden_model);
+    draws += r.asset_draws.len + model_draws + draw_round(r, vis_cyls, vis_spheres);
+    r.last_drawn += r.asset_draws.len + model_draws;
+    r.last_culled += r.model_draws.len - model_draws;
     if vis_cones > 0 {
         gfx::bind_vertex_buffer(0, r.cone_vb, 0); gfx::bind_vertex_buffer(1, r.cone_inst_vb, 0);
         gfx::bind_index_buffer(r.cone_ib, 2); gfx::draw_indexed_instanced(r.cone_indices, vis_cones);
@@ -2790,10 +3260,19 @@ fn render_frame(r: Renderer3D&,
     gfx::bind(r.tonemap_pipe);
     gfx::bind_texture(gfx::FRAGMENT, 0, post_hdr,     r.linear_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 1, r.bloom_up_0, r.linear_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 2, r.hdr_depth,  r.nearest_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, PostUBO {
         params:      float4 { exp_val, bloom_str, pool.exposure_flash + cfg.lightning * 0.45, cfg.debug_mode },
         screen_info: float4 { 1.0 / sz.x, 1.0 / sz.y, cfg.weather, time_sec },
         grade_cfg:   float4 { cfg.tonemapper, 0.14, 0.11, 0.0 },
+        cam_fwd:   float4 { fwd.x, fwd.y, fwd.z, tan_hf },
+        cam_right: float4 { cam_r.x, cam_r.y, cam_r.z, aspect },
+        cam_up:    float4 { cam_u.x, cam_u.y, cam_u.z, 0.0 },
+        eye_pos:   float4 { eye.x, eye.y, eye.z, near_z },
+        glass_origin: r.glass_origin,
+        glass_x:      r.glass_x,
+        glass_y:      r.glass_y,
+        beads:        pool.glass.beads,
     });
     gfx::draw(3);
     gfx::end_pass();
@@ -2808,7 +3287,10 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
           debug_mode: i32, time_sec: f32, dt: f32,
           weather: i32 = 0, lightning: f32 = 0.0,
           extra_lights: const GpuLight[:] = [],
-          taa_enabled: bool = true, quality_tier: i32 = 3) {
+          taa_enabled: bool = true, quality_tier: i32 = 3,
+          camera_up: float3 = float3 { 0, 1, 0 }, fov: f32 = 0.95993109,
+          spheres: const BoxInstance[:] = [], studio_backdrop: bool = false,
+          near_plane: f32 = DEFAULT_NEAR, hidden_model: i64 = -1) {
     // Append corner floodlights for Storm / Dusk as before
     var all_lights: GpuLight[>..] = [];
     for el in extra_lights { all_lights.push(el); }
@@ -2828,7 +3310,7 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
         }
     }
 
-    let azim: f32 = if weather == WEATHER_DUSK { -1.85 } else { -1.58 };
+    let azim: f32 = if studio_backdrop { 2.65 } else if weather == WEATHER_DUSK { -1.85 } else { -1.58 };
     let fog_d: f32 = if weather == WEATHER_STORM { 0.0028 } else if weather == WEATHER_DUSK { 0.0020 } else { 0.0014 };
     let wet_v: f32 = if weather == WEATHER_STORM { 0.85 } else if weather == WEATHER_DUSK { 0.25 } else { 0.0 };
     let wind_v: f32 = if weather == WEATHER_STORM { 1.45 } else { 0.35 };
@@ -2873,7 +3355,10 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
     }
     let use_cutout_pines = pine_batch.len > 0;
     let cfg = RenderSettings {
-        fov_deg: 55.0,
+        fov_deg: fov / 0.0174532925,
+        near_plane: near_plane,
+        camera_up: camera_up,
+        hidden_model: hidden_model,
         sun_elevation: sun_elevation,
         sun_azimuth: azim,
         sun_intensity: 1.0,
@@ -2888,17 +3373,18 @@ fn render(r: Renderer3D&, boxes: const BoxInstance[:],
         gi_strength: 1.0,
         ssr_strength: 1.0,
         bloom_strength: 0.24,
-        weather: weather,
+        weather: if studio_backdrop { WEATHER_STUDIO } else { weather },
         lightning: lightning,
         debug_mode: debug_mode,
         taa_enabled: taa_enabled,
         quality_tier: quality_tier,
-        draw_terrain: true,
-        draw_mountains: true,
+        draw_terrain: !studio_backdrop,
+        draw_mountains: !studio_backdrop,
+        use_scene_probe: !studio_backdrop,
         ..
     };
     render_frame(r, boxes, cylinders, cones, shards,
                  if use_cutout_pines { empty_pines[..] } else { pines }, grass, rocks,
                  pine_minst[..], pine_batch[..], tf, pool, eye, target,
-                 time_sec, dt, all_lights[..], cfg);
+                 time_sec, dt, all_lights[..], cfg, spheres);
 }

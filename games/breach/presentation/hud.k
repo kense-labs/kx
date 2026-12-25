@@ -9,8 +9,11 @@ import os;
 import gfx;
 import ui;
 import engine.domain.destruction;
+import engine.domain.gltf;
 import engine.application.render3d;
 import games.breach.domain.scenarios;
+import games.breach.interfaces.scene_assets;
+import games.breach.interfaces.scene_visual;
 
 let MODE_FLY:     i64 = 0;
 let MODE_WALK:    i64 = 1;
@@ -31,11 +34,16 @@ struct Telemetry {
     hdr_db:        f32  = 52.0,
     integrity_pct: i64  = 100,
     aim_hit:       bool = false,
+    aim_uid:       i64  = 0,
+    visual_count:  i64  = 0,
+    aim_bound:     bool = false,
     aim_dist:      f32  = 0.0,
     aim_hp_pct:    i64  = 100,
     cam_yaw:       f32  = 0.0,
     recoil:        f32  = 0.0,
     net_connected: bool = false,
+    net_udp:       bool = false,
+    net_ready:     bool = false,
     net_seat:      i64  = 0,
     net_epoch:     i64  = 0,
     net_seq:       i64  = 0,
@@ -44,6 +52,8 @@ struct Telemetry {
     active_lights: i64  = 0,
     decals:        i64  = 0,
     stream_cells:  i64  = 0,
+    resident_props: i64 = 0,
+    submitted_props: i64 = 0,
     render_ms:     f32  = 0.0,
     frame_p95_ms:  f32  = 16.6,
     drawn_inst:    i64  = 0,
@@ -63,6 +73,9 @@ struct Actions {
     export_feedback:  bool = false,
     save_scene:       bool = false,
     load_scene:       bool = false,
+    bind_visual:      bool = false,
+    inspect_visual:   bool = false,
+    remove_visual:    bool = false,
     undo_requested:   bool = false,
     redo_requested:   bool = false,
     reload_materials: bool = false,
@@ -75,6 +88,11 @@ root struct State {
     editor_mode:    bool        = false,
     editor_mat:     i64         = 0,
     editor_weld:    bool        = true,
+    editing_file:   bool        = false,
+    visual_buf:     u8[241]     = [0; 241],
+    visual_len:     i64         = 0,
+    visual_scale:   f32         = 1.0,
+    visual_offset:  float3      = float3 { 0.0, 0.0, 0.0 },
     control_mode:   i64         = 0, // 0=Fly, 1=FPS Walk, 2=Vehicle
     scenario:       i64         = 0,
     weapon:         i64         = 1,
@@ -304,6 +322,70 @@ fn compass_label(yaw: f32) -> u8[>..] {
     return str(dirs[idx], " ", deg, " deg");
 }
 
+// Camera and lighting live in the editor during play. Snapshots retain the
+// initial vehicle transform and effect seed, not transient physics state.
+fn capture_scene(h: const State&, bp: scenarios::Blueprint&, cam_pos: float3, cam_yaw: f32, cam_pitch: f32) {
+    bp.cam_pos = cam_pos;
+    bp.cam_yaw = cam_yaw;
+    bp.cam_pitch = cam_pitch;
+    bp.weather = h.weather;
+    bp.sun_elev = h.sun_elev;
+    bp.weld_strength = h.weld_strength;
+}
+
+fn sync_visual(h: State&, v: scenarios::Visual) {
+    h.visual_len = v.file.len;
+    copy_from(h.visual_buf[..h.visual_len], v.file[..]);
+    h.visual_scale = v.scale;
+    h.visual_offset = v.offset;
+}
+
+fn edit_visual(h: State&, slot: scene_visual::State&, model: gltf::Asset&, renderer: render3d::Renderer3D&, bp: scenarios::Blueprint&,
+               file: const u8[:], history: scenarios::History&, target: i64, remove: bool) -> bool {
+    var v = scenarios::Visual { .. };
+    if remove {
+        v.uid = if target == 0 && bp.visuals.len == 1 { bp.visuals[0].uid } else { target };
+        if scenarios::visual_index(bp,v.uid) < 0 { return false; }
+    } else {
+        if target <= 0 || h.visual_len < 1 || h.visual_len > 240 { return false; }
+        v.uid = target;
+        v.scale = h.visual_scale;
+        v.offset = h.visual_offset;
+        v.file.append(h.visual_buf[..h.visual_len]);
+    }
+    if !scene_visual::change(slot, model, renderer, bp, file, history, v) { return false; }
+    sync_visual(h,if remove { scenarios::first_visual(bp) } else { v });
+    return true;
+}
+
+fn save_blueprint(bp: const scenarios::Blueprint&, file: const u8[:]) -> bool {
+    if !make_dir(scene_assets::directory(file)) || !scene_assets::all_available(file,bp) { return false; }
+    var data: u8[>..] = [];
+    scenarios::serialize(bp, data);
+    return write_file_atomic(file, data);
+}
+
+fn load_blueprint(slot: scene_visual::State&, model: gltf::Asset&, renderer: render3d::Renderer3D&, bp: scenarios::Blueprint&,
+                  file: const u8[:], initial_scene: u8[>..]&) -> bool {
+    var data: u8[>..] = [];
+    if stat_kind(file, false) != 1 || stat_size(file, false) > scenarios::MAX_SCENE_BYTES || !read_file(file, data)
+       || !scene_visual::reload(slot, model, renderer, bp, file, data) { return false; }
+    initial_scene.clear();
+    initial_scene.append(data);
+    return true;
+}
+
+fn restore_scene(h: State&, bp: const scenarios::Blueprint&, cam_pos: float3&, cam_yaw: f32&, cam_pitch: f32&) {
+    sync_visual(h,scenarios::first_visual(bp));
+    h.scenario = bp.id;
+    h.weather = bp.weather;
+    h.sun_elev = bp.sun_elev;
+    h.weld_strength = bp.weld_strength;
+    cam_pos = bp.cam_pos;
+    cam_yaw = bp.cam_yaw;
+    cam_pitch = bp.cam_pitch;
+}
+
 fn weather_label(w: i32) -> const u8[:] {
     match w {
         1 => "Storm",
@@ -330,7 +412,10 @@ fn save_feedback(h: State&, t: const Telemetry&) {
     format(line, "{\"ts_ms\":", ts,
            ",\"scenario\":\"", scenarios::name(h.scenario), "\"",
            ",\"fps\":", round(t.fps) as i64,
-           ",\"phys_ms\":", round(t.phys_ms * 100.0) as i64,
+           ",\"phys_ms\":", round(t.phys_ms * 100.0) / 100.0,
+           ",\"frame_p95_ms\":", round(t.frame_p95_ms * 100.0) / 100.0,
+           ",\"resident_props\":", t.resident_props,
+           ",\"submitted_props\":", t.submitted_props,
            ",\"bodies\":", t.total_bodies,
            ",\"broken_welds\":", t.total_welds - t.intact_welds,
            ",\"craters\":", t.craters,
@@ -362,6 +447,7 @@ fn mode_label(m: i64) -> const u8[:] {
 
 fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
     var act = Actions { .. };
+    h.editing_file = false;
     if h.ctx.id == 0 { return act; }
     if h.feedback_timer > 0.0 { h.feedback_timer = max(0.0, h.feedback_timer - dt); }
     if h.hit_timer > 0.0 { h.hit_timer = max(0.0, h.hit_timer - dt); }
@@ -399,7 +485,9 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
         }
         ui::stroke_rect(h.ctx, pb_r, 3.0, 1.0, ui::rgba(72, 92, 122, 165));
         ui::layout_row_dynamic(h.ctx, 16.0, 1);
-        let lan_tag: u8[>..] = if t.net_connected { str("  [LAN S", t.net_seat, "]") } else { "" };
+        let lan_tag: u8[>..] = if t.net_udp && !t.net_ready { " [UDP waiting]" }
+            else if t.net_udp { str(" [UDP S", t.net_seat, "]") }
+            else if t.net_connected { str(" [LAN S", t.net_seat, "]") } else { "" };
         ui::label_colored(h.ctx, str("Integrity ", t.integrity_pct, "%  |  Welds ", t.intact_welds, "/",
                                      t.total_welds, "  |  Craters ", t.craters, "  |  Score ", h.score_total,
                                      "  |  ", mode_label(h.control_mode),
@@ -464,7 +552,7 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
         if h.feedback_timer > 0.0 && h.feedback_msg.len > 0 {
             ui::label_colored(h.ctx, h.feedback_msg, ui::TEXT_CENTERED, c_cyan);
         } else {
-            ui::label_colored(h.ctx, "WASD Move  |  LMB Fire  |  1-4 Weapon  |  G C4  |  V Tank  |  F Walk  |  L Weather  |  F2 Editor  |  T Slow-Mo  |  R Reset  |  Tab HUD",
+            ui::label_colored(h.ctx, "WASD Move | LMB Fire | 1-4 Guns | G C4 | V Tank | C Cockpit | F Walk | L Weather | F2 Edit | T Slow | R Reset | Tab HUD | F9 Feedback",
                               ui::TEXT_CENTERED, c_muted);
         }
     }
@@ -477,16 +565,22 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
         let pflags = ui::WINDOW_BORDER | ui::WINDOW_TITLE | ui::WINDOW_MOVABLE;
         if ui::begin(h.ctx, "KX Tactical Inspector [Tab]", ui::rect(win_w - pw - 10.0, 78.0, pw, ph), pflags) {
             ui::layout_row_dynamic(h.ctx, 16.0, 2);
-            ui::label_colored(h.ctx, str("FPS ", round(t.fps) as i64, "  (p95 ", round(t.frame_p95_ms * 10.0) as i64 / 10, "ms)"), ui::TEXT_LEFT, c_good);
+            let p95 = round(t.frame_p95_ms * 10.0) as i64;
+            ui::label_colored(h.ctx, str("FPS ", round(t.fps) as i64, "  p95 ", p95 / 10, ".", p95 % 10, "ms"), ui::TEXT_LEFT, c_good);
             ui::label_colored(h.ctx, str("Draws ", t.draw_calls, "  L:", t.active_lights), ui::TEXT_RIGHT, c_muted);
             let pms10 = round(t.phys_ms * 10.0) as i64;
             ui::label_colored(h.ctx, str("Box3D ", pms10 / 10, ".", pms10 % 10, "ms (", t.workers, "T)"), ui::TEXT_LEFT, c_muted);
             ui::label_colored(h.ctx, str("Bodies ", t.awake_bodies, "/", t.total_bodies), ui::TEXT_RIGHT, c_muted);
             ui::label_colored(h.ctx, str("Vis ", t.drawn_inst, " (-", t.culled_inst, ")  Dec:", t.decals), ui::TEXT_LEFT, c_muted);
             ui::label_colored(h.ctx, str("HDR ", round(t.hdr_db) as i64, "dB"), ui::TEXT_RIGHT, c_cyan);
+            let render = round(t.render_ms * 10.0) as i64;
+            ui::label_colored(h.ctx, str("Render ", render / 10, ".", render % 10, "ms"), ui::TEXT_LEFT, c_muted);
+            ui::label_colored(h.ctx, str("Cells ", t.stream_cells), ui::TEXT_RIGHT, c_muted);
+            ui::layout_row_dynamic(h.ctx, 16.0, 1);
+            ui::label_colored(h.ctx, str("Scenery after LOD  ", t.submitted_props, "/", t.resident_props), ui::TEXT_LEFT, c_muted);
             if t.net_connected {
                 ui::layout_row_dynamic(h.ctx, 16.0, 1);
-                ui::label_colored(h.ctx, str("LAN Seat ", t.net_seat, " Ep ", t.net_epoch,
+                ui::label_colored(h.ctx, str(if t.net_udp { "UDP Seat " } else { "LAN Seat " }, t.net_seat, " Ep ", t.net_epoch,
                                              " Seq ", t.net_seq, " #", (t.net_digest % 1000000) as i64), ui::TEXT_LEFT, c_warn);
             }
 
@@ -519,6 +613,23 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
                     if ui::button_label(h.ctx, "Save Scene") { act.save_scene = true; }
                     if ui::button_label(h.ctx, "Load Scene") { act.load_scene = true; }
                     ui::layout_row_dynamic(h.ctx, 22.0, 1);
+                    ui::label(h.ctx, str("Aim UID ",t.aim_uid,if t.aim_bound { " bound" } else { "" },
+                                         "   Models ",t.visual_count,"/16"),ui::TEXT_LEFT);
+                    ui::layout_row_dynamic(h.ctx, 22.0, 2);
+                    ui::label(h.ctx, "Local .glb / .gltf", ui::TEXT_LEFT);
+                    if ui::button_label(h.ctx,"Read Aim") { act.inspect_visual = true; }
+                    ui::layout_row_dynamic(h.ctx, 20.0, 1);
+                    let flags = ui::edit_string(h.ctx, ui::EDIT_SIMPLE, h.visual_buf[..], h.visual_len, ui::FILTER_ASCII);
+                    h.editing_file = (flags & ui::EDIT_ACTIVE) != 0;
+                    let _ = ui::property_float(h.ctx, "Scale", 0.001, h.visual_scale, 1000.0, 0.05, 0.01);
+                    ui::layout_row_dynamic(h.ctx, 22.0, 3);
+                    let _ = ui::property_float(h.ctx, "X", -1000.0, h.visual_offset.x, 1000.0, 0.05, 0.01);
+                    let _ = ui::property_float(h.ctx, "Y", -1000.0, h.visual_offset.y, 1000.0, 0.05, 0.01);
+                    let _ = ui::property_float(h.ctx, "Z", -1000.0, h.visual_offset.z, 1000.0, 0.05, 0.01);
+                    ui::layout_row_dynamic(h.ctx, 22.0, 2);
+                    if ui::button_label(h.ctx, "Bind to Aim") { act.bind_visual = true; }
+                    if ui::button_label(h.ctx, "Remove at Aim") { act.remove_visual = true; }
+                    ui::layout_row_dynamic(h.ctx, 22.0, 1);
                     if ui::button_label(h.ctx, "Hot-Reload .kmat") { act.reload_materials = true; }
                 } else {
                     ui::layout_row_dynamic(h.ctx, 20.0, 4);
@@ -535,11 +646,12 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
                 let _ = ui::property_float(h.ctx, "Blast Power:", 50.0, h.blast_power, 260.0, 5.0, 1.0);
                 let _ = ui::property_float(h.ctx, "Weld Str:", 0.3, h.weld_strength, 2.5, 0.05, 0.01);
                 let _ = ui::property_float(h.ctx, "Time Scale:", 0.1, h.time_scale, 1.5, 0.05, 0.01);
-                let _ = ui::property_float(h.ctx, "Sun Elev:", 0.18, h.sun_elev, 1.4, 0.02, 0.005);
+                let _ = ui::property_float(h.ctx, "Sun Elev:", 0.0, h.sun_elev, 1.5707964, 0.02, 0.005);
                 ui::layout_row_dynamic(h.ctx, 20.0, 3);
-                if ui::select_label(h.ctx, "Golden", ui::TEXT_CENTERED, h.weather == render3d::WEATHER_GOLDEN) { h.weather = render3d::WEATHER_GOLDEN; h.sun_elev = 0.42; }
-                if ui::select_label(h.ctx, "Storm",  ui::TEXT_CENTERED, h.weather == render3d::WEATHER_STORM)  { h.weather = render3d::WEATHER_STORM;  h.sun_elev = 0.55; }
-                if ui::select_label(h.ctx, "Dusk",   ui::TEXT_CENTERED, h.weather == render3d::WEATHER_DUSK)   { h.weather = render3d::WEATHER_DUSK;   h.sun_elev = 0.16; }
+                // A selected tab stays true each frame. Keep the edited sun angle until the preset changes.
+                if ui::select_label(h.ctx, "Golden", ui::TEXT_CENTERED, h.weather == render3d::WEATHER_GOLDEN) && h.weather != render3d::WEATHER_GOLDEN { h.weather = render3d::WEATHER_GOLDEN; h.sun_elev = 0.42; }
+                if ui::select_label(h.ctx, "Storm",  ui::TEXT_CENTERED, h.weather == render3d::WEATHER_STORM) && h.weather != render3d::WEATHER_STORM { h.weather = render3d::WEATHER_STORM;  h.sun_elev = 0.55; }
+                if ui::select_label(h.ctx, "Dusk",   ui::TEXT_CENTERED, h.weather == render3d::WEATHER_DUSK) && h.weather != render3d::WEATHER_DUSK { h.weather = render3d::WEATHER_DUSK;   h.sun_elev = 0.16; }
                 ui::tree_pop(h.ctx);
             }
 
@@ -561,6 +673,11 @@ fn draw(h: State&, t: const Telemetry&, dt: f32) -> Actions {
                 if ui::select_label(h.ctx, "SSAO",  ui::TEXT_CENTERED, h.debug_mode == render3d::DEBUG_SSAO) { h.debug_mode = render3d::DEBUG_SSAO; }
                 if ui::select_label(h.ctx, "GI",    ui::TEXT_CENTERED, h.debug_mode == render3d::DEBUG_GI) { h.debug_mode = render3d::DEBUG_GI; }
                 if ui::select_label(h.ctx, "Decal", ui::TEXT_CENTERED, h.debug_mode == render3d::DEBUG_DECALS) { h.debug_mode = render3d::DEBUG_DECALS; }
+                ui::layout_row_dynamic(h.ctx, 20.0, 4);
+                if ui::select_label(h.ctx, "R/M", ui::TEXT_CENTERED, h.debug_mode == render3d::DEBUG_ROUGH_METAL) { h.debug_mode = render3d::DEBUG_ROUGH_METAL; }
+                if ui::select_label(h.ctx, "SSR", ui::TEXT_CENTERED, h.debug_mode == render3d::DEBUG_SSR) { h.debug_mode = render3d::DEBUG_SSR; }
+                if ui::select_label(h.ctx, "Vol", ui::TEXT_CENTERED, h.debug_mode == render3d::DEBUG_VOLUMETRIC) { h.debug_mode = render3d::DEBUG_VOLUMETRIC; }
+                if ui::select_label(h.ctx, "Depth", ui::TEXT_CENTERED, h.debug_mode == render3d::DEBUG_DEPTH) { h.debug_mode = render3d::DEBUG_DEPTH; }
                 ui::tree_pop(h.ctx);
             }
 

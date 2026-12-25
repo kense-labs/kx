@@ -37,7 +37,7 @@ root struct Log {
 }
 
 fn fnv_mix(h: u64, v: i64) -> u64 {
-    let x = v as u64;
+    let x = v as! u64;
     var out = h;
     for b in 8 {
         let byte = (x >> (b * 8)) & 255;

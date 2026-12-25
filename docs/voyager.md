@@ -1,5 +1,7 @@
 # KX Voyager V7 — Universal LLM 3D World & Formally Verified Godot-Aligned Engine
 
+[Robot Use over MCP](agent-mcp.md) connects the 40 world tools to 11 robot tools. Use `make agent` and `python3 -B tools/kx_mcp.py` for both sets.
+
 KX Voyager upgrades KX's pure-K 3D engine (`klang >= 0.8.5` + `k-gfx` SDL3 GPU + `k-physics` Box3D) into an open, deterministic, formally verified Voyager-class 3D world-building and Godot-aligned game runtime (`SceneTree` lifecycle/`%UniqueName`/`call_group`/`Area3D` layers, `UndoRedo` ring history, `PackedScene`, `Tween` + `BlendSpace1D/2D` + Event Tracks, `InputMap`, `CharacterBody3D` moving platforms, Multi-Layer `NavigationServer3D` + `NavLink3D` + live `NavObstacle3D` + RVO2, `AudioBus` DSP + `ReverbZone`, 6-plane frustum + CSM cascade culling + Multi-LOD `VisibilityRange` + Light importance sorting) usable by **any LLM** via **Native Pure-K MCP v7.0.0 (40 tools)**.
 
 ## Architecture (First-Principles Rendering & Authoring Pipeline)

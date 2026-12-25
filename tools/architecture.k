@@ -16,6 +16,7 @@ fn starts(s: const u8[:], prefix: const u8[:]) -> bool {
 fn context(name: const u8[:]) -> const u8[:] {
     if starts(name, "engine.") { return "engine."; }
     if starts(name, "fixtures.relay.") { return "fixtures.relay."; }
+    if starts(name, "sim.robot.") { return "sim.robot."; }
     if starts(name, "games.breach.") { return "games.breach."; }
     if starts(name, "games.voyager.") { return "games.voyager."; }
     return "";
@@ -38,18 +39,21 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
     let a = layer(source);
     if a == 0 { return false; }
     if target == "std" || target == "math" || target == "vec" { return true; }
+    if source == "engine.domain.gltf" && (target == "json" || target == "binary") { return true; }
+    if target == "json" && (a == ENTRY || starts(source, "sim.robot.interfaces.")) { return true; }
     if target == "gfx" || target == "ui" || target == "gfx.ui" || target == "gfx.audio" || target == "physics" {
         // Pure domain layers stay strictly native-free for KRun determinism.
         if a == DOMAIN { return false; }
         if a == PRESENTATION || a == ENTRY || a == INFRASTRUCTURE { return true; }
         if source == "engine.application.render3d" { return target == "gfx"; }
-        if source == "engine.application.physics3d" { return target == "physics"; }
+        if source == "engine.application.physics3d" || source == "engine.application.robotics" || source == "sim.robot.interfaces.protocol" { return target == "physics"; }
         if source == "engine.application.audio_mix" { return target == "gfx.audio"; }
         if source == "engine.interfaces.engine3d" || source == "engine.interfaces.world_runtime" { return target == "gfx" || target == "physics"; }
         return false;
     }
     if target == "net" || target == "os" {
         return a == INFRASTRUCTURE || a == ENTRY
+            || (source == "games.breach.interfaces.scene_assets" && target == "os")
             || source == "games.breach.presentation.hud"
             || source == "games.breach.interfaces.sync_client";
     }
@@ -58,6 +62,7 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
     if context(source) != context(target) && !starts(target, "engine.") { return false; }
     if a == ENTRY || b == DOMAIN || a == b { return true; }
     if a == PRESENTATION { return b == APPLICATION || b == INTERFACES; }
+    if source == "games.breach.interfaces.udp_room" && target == "engine.infrastructure.udp_transport" { return true; }
     if a == INTERFACES { return b == APPLICATION || target == "engine.infrastructure.transport" || target == "engine.infrastructure.asset_io"; }
     return false;
 }
@@ -240,10 +245,18 @@ fn self_test() {
     assert(!allowed("games.breach.bin.breach", "fixtures.relay.domain.grid"));
     assert(allowed("engine.application.render3d", "gfx"));
     assert(allowed("engine.application.physics3d", "physics"));
+    assert(allowed("engine.application.robotics", "physics"));
+    assert(allowed("sim.robot.interfaces.model", "json"));
+    assert(!allowed("engine.domain.machine", "physics"));
+    assert(!allowed("sim.robot.interfaces.model", "games.breach.domain.scenarios"));
     assert(allowed("engine.application.audio_mix", "gfx.audio"));
     assert(allowed("games.breach.presentation.hud", "ui"));
     assert(allowed("games.breach.interfaces.sync_client", "net"));
+    assert(allowed("games.breach.interfaces.scene_assets", "os"));
+    assert(!allowed("games.breach.interfaces.scene_assets", "net"));
     assert(allowed("games.breach.interfaces.sync_client", "engine.domain.net_sync"));
+    assert(allowed("games.breach.interfaces.udp_room", "engine.infrastructure.udp_transport"));
+    assert(!allowed("games.breach.domain.scenarios", "engine.infrastructure.udp_transport"));
     assert(!allowed("fixtures.relay.application.relay", "fixtures.relay.bin.relay"));
     assert(allowed("fixtures.relay.application.relay", "engine.application.app"));
     assert(allowed("fixtures.relay.interfaces.observation", "engine.infrastructure.transport"));

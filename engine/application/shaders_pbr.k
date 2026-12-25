@@ -287,7 +287,7 @@ let BOX_PBR_VS = """
     void main() {
         vec3 world = i_position + rotate_q(i_rotation, a_pos * i_half);
         int mat_id = int(floor(i_color.a * 255.0 / 16.0 + 0.5));
-        if (mat_id >= 15) mat_id = 0;
+        if (mat_id > 15) mat_id = 0;
         if (mat_id == 9) {
             float h_w = clamp((a_pos.y + 0.95) * 0.5, 0.0, 1.0);
             float ph = env_time.x * (1.8 + env_time.y * 1.4) + i_position.x * 0.31 + i_position.z * 0.27;
@@ -941,6 +941,23 @@ let PBR_FS = """
         vec3 albedo = base * m_ar.rgb;
         vec3 baked_ts_nrm = vec3(0.0, 0.0, 1.0);
         bool use_baked_nrm = false;
+
+        bool direct_pbr = !is_custom && (mat_id == 13 || mat_id == 15);
+        if (direct_pbr) {
+            proc_id = -1;
+            albedo = base;
+            bump_str = clearcoat = sheen = sss_str = 0.0;
+            emissive_hdr = base * emissive_scalar * 6.0;
+            m_tex.xyz = vec3(-1.0);
+            if (mat_id == 15 && v_local.y > 0.999) {
+                vec2 uv = v_obj_pos.xz * 2.0;
+                vec2 fw = max(fwidth(uv), vec2(0.00001));
+                vec2 delta = abs(fract(uv + 0.5) - 0.5);
+                vec2 line = (1.0 - smoothstep(vec2(0.0), fw, delta))
+                          * (1.0 - smoothstep(vec2(0.08), vec2(0.32), fw));
+                albedo = mix(albedo, vec3(0.48, 0.65, 0.78), 0.37 * max(line.x, line.y));
+            }
+        }
 
         // Optional Real PBR Texture Array & Custom 512x512 Typography/Decal Canvas Sampling (4x mip-0 supersampled -> print-sharp at any distance!)
         if (m_tex.x >= 100.0) {
@@ -1751,6 +1768,13 @@ let PBR_FS = """
             bump_str = 0.068 + damage * 0.09;
         }
 
+        // Breach palette overrides are relative to the original procedural
+        // surface. MeshInstance materials keep their UV scale and wear.
+        if (!is_custom && mat_id <= 12) {
+            rough = clamp(rough + (m_ar.w - m_mb.z), 0.04, 1.0);
+            metal = clamp(metal + (m_mb.x - m_mb.w), 0.0, 1.0);
+        }
+
         // World-space Decal Projection (bullet craters, blast scorch, oil stains)
         int dcount = min(int(decal_info.x + 0.5), 128);
         float decal_vis = 0.0;
@@ -2169,6 +2193,11 @@ let PROBE_FS = """
 
         vec3 base = pow(clamp(v_color.rgb, vec3(0.0), vec3(1.0)), vec3(2.2));
         vec3 albedo = base * m_ar.rgb;
+        if (v_uv_matid.w < 0.5 && (mat_id == 13 || mat_id == 15)) {
+            albedo = base;
+            proc_id = -1;
+            m_tex.x = -1.0;
+        }
 
         if (proc_id >= 32 && proc_id <= 34) {
             float base_l = (proc_id == 32) ? 0.0 : ((proc_id == 33) ? 3.0 : 6.0);

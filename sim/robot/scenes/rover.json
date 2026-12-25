@@ -1,0 +1,24 @@
+{
+  "version": 1, "name": "rover", "eye": [4.4, 3.1, 4.8], "look": [0, 0.3, 0],
+  "bodies": [
+    {"id":"floor","pos":[0,-0.1,0],"half":[5,0.1,5],"friction":1.1},
+    {"id":"wall","pos":[0,0.45,-3],"half":[1.5,0.45,0.1],"rgb":[232,137,56]},
+    {"id":"base","pos":[0,0.36,1.6],"half":[0.32,0.12,0.48],"dynamic":true,"rgb":[234,168,40]},
+    {"id":"wheel_l","pos":[-0.41,0.22,1.5],"radius":0.22,"dynamic":true,"friction":1.3,"rgb":[43,50,60]},
+    {"id":"wheel_r","pos":[0.41,0.22,1.5],"radius":0.22,"dynamic":true,"friction":1.3,"rgb":[43,50,60]},
+    {"id":"caster","pos":[0,0.13,1.98],"radius":0.13,"dynamic":true,"friction":0.01},
+    {"id":"lidar","pos":[0,0.53,1.26],"half":[0.12,0.05,0.08],"dynamic":true,"rgb":[30,208,218]}
+  ],
+  "drives": [
+    {"id":"left","type":"spin","a":"base","b":"wheel_l","anchor":[-0.41,0.22,1.5],"axis":[-1,0,0],"rate":15,"effort":14},
+    {"id":"right","type":"spin","a":"base","b":"wheel_r","anchor":[0.41,0.22,1.5],"axis":[-1,0,0],"rate":15,"effort":14},
+    {"id":"caster_mount","type":"weld","a":"base","b":"caster"},
+    {"id":"lidar_mount","type":"weld","a":"base","b":"lidar"}
+  ],
+  "rays":[
+    {"id":"front","link":"lidar","start":[0,0,-0.1],"axis":[0,0,-1],"range":8},
+    {"id":"left","link":"lidar","start":[-0.12,0,-0.1],"axis":[-0.4,0,-1],"range":8},
+    {"id":"right","link":"lidar","start":[0.12,0,-0.1],"axis":[0.4,0,-1],"range":8}
+  ],
+  "goal":{"link":"base","point":[0,0.36,-1.5],"radius":0.22,"max_speed":0.10,"hold":24}
+}

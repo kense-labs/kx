@@ -297,22 +297,47 @@ root struct World {
     valid:    bool              = false,
 }
 
+// Names come from JSON string spans. Truncate only between complete UTF-8
+// characters and escapes so a long label cannot invalidate the next reply.
+fn text_prefix(src: const u8[:], capacity: i64) -> i64 {
+    if src.len <= capacity { return src.len; }
+    var i: i64 = 0;
+    while i < capacity {
+        var next = i + 1;
+        if src[i] == '\\' {
+            next = if src[i + 1] == 'u' { i + 6 } else { i + 2 };
+            // A high surrogate and the following low surrogate encode one character.
+            if next == i + 6 && next <= capacity && (src[i + 2] == 'd' || src[i + 2] == 'D') {
+                let d = src[i + 3];
+                if d == '8' || d == '9' || d == 'a' || d == 'A' || d == 'b' || d == 'B' {
+                    next += 6;
+                }
+            }
+        } else {
+            while next <= capacity && (src[next] & 192) == 128 { next += 1; }
+        }
+        if next > capacity { break; }
+        i = next;
+    }
+    return i;
+}
+
 fn copy_name32(src: const u8[:], dst: u8[32]&) -> i64 {
-    let n = min(src.len, 32);
+    let n = text_prefix(src, 32);
     for i in n { dst[i] = src[i]; }
     for i in n..32 { dst[i] = 0; }
     return n;
 }
 
 fn copy_name64(src: const u8[:], dst: u8[64]&) -> i64 {
-    let n = min(src.len, 64);
+    let n = text_prefix(src, 64);
     for i in n { dst[i] = src[i]; }
     for i in n..64 { dst[i] = 0; }
     return n;
 }
 
 fn copy_path128(src: const u8[:], dst: u8[128]&) -> i64 {
-    let n = min(src.len, 128);
+    let n = text_prefix(src, 128);
     for i in n { dst[i] = src[i]; }
     for i in n..128 { dst[i] = 0; }
     return n;
@@ -355,6 +380,13 @@ fn skip_ws(src: const u8[:], pos: i64&, lim: i64) {
     }
 }
 
+// An even number of backslashes before a quote ends a JSON string.
+fn unescaped(src: const u8[:], quote: i64) -> bool {
+    var start = quote;
+    while start > 0 && src[start - 1] == '\\' { start -= 1; }
+    return (quote - start) % 2 == 0;
+}
+
 fn match_bracket(src: const u8[:], start: i64, lim: i64, open_c: u8, close_c: u8) -> i64, i64 {
     var i = start;
     while i < lim && src[i] != open_c { i += 1; }
@@ -364,7 +396,7 @@ fn match_bracket(src: const u8[:], start: i64, lim: i64, open_c: u8, close_c: u8
     var in_str = false;
     while i < lim {
         let c = src[i];
-        if c == '"' && (i == 0 || src[i - 1] != '\\') { in_str = !in_str; }
+        if c == '"' && unescaped(src, i) { in_str = !in_str; }
         else if !in_str {
             if c == open_c { depth += 1; }
             else if c == close_c {
@@ -388,7 +420,7 @@ fn find_prop(src: const u8[:], obj_start: i64, obj_end: i64, key: const u8[:]) -
             let s0 = i + 1;
             var j = s0;
             while j < obj_end - 1 {
-                if src[j] == '"' && src[j - 1] != '\\' { break; }
+                if src[j] == '"' && unescaped(src, j) { break; }
                 j += 1;
             }
             let s1 = j;
@@ -415,7 +447,7 @@ fn read_str_val(src: const u8[:], pos: i64, lim: i64, out: u8[>..]&) -> bool {
     if pos < 0 || pos >= lim || src[pos] != '"' { return false; }
     var i = pos + 1;
     while i < lim {
-        if src[i] == '"' && src[i - 1] != '\\' {
+        if src[i] == '"' && unescaped(src, i) {
             out.append(src[pos + 1..i]);
             return true;
         }
@@ -429,26 +461,18 @@ fn read_f32_val(src: const u8[:], pos: i64&, lim: i64) -> f32, bool {
         pos += 1;
     }
     if pos >= lim { return 0.0, false; }
-    var neg = false;
-    if src[pos] == '-' { neg = true; pos += 1; }
-    var iv: i64 = 0;
-    var fv: f32 = 0.0;
-    var sc: f32 = 0.1;
-    var digs: i64 = 0;
-    while pos < lim && src[pos] >= '0' && src[pos] <= '9' {
-        if iv < 100000000 { iv = iv * 10 + (src[pos] - '0'); }
-        digs += 1; pos += 1;
-    }
-    if pos < lim && src[pos] == '.' {
+    // Consume the entire number including a signed exponent. Stopping at
+    // the exponent would misalign all subsequent components of a vector.
+    let start = pos;
+    while pos < lim {
+        let c = src[pos];
+        if !((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') { break; }
         pos += 1;
-        while pos < lim && src[pos] >= '0' && src[pos] <= '9' {
-            fv += (src[pos] - '0') * sc;
-            sc *= 0.1; digs += 1; pos += 1;
-        }
     }
-    if digs == 0 { return 0.0, false; }
-    let v: f32 = iv + fv;
-    return if neg { -v } else { v }, true;
+    if pos == start { return 0.0, false; }
+    let v, ok = parse_flt(src[start..pos]);
+    if !ok || !is_finite(v) || abs(v) > 1e9 { return 0.0, false; }
+    return v as f32, true;
 }
 
 fn prop_f32(src: const u8[:], o0: i64, o1: i64, key: const u8[:], def_v: f32) -> f32 {
@@ -495,13 +519,14 @@ fn prop_tint(src: const u8[:], o0: i64, o1: i64, key: const u8[:], def_v: u8[4])
     let g, ok1 = read_f32_val(src, p, o1);
     let b, ok2 = read_f32_val(src, p, o1);
     if !(ok0 && ok1 && ok2) { return def_v; }
-    // Accept either [0..1] normalized floats or [0..255] integer bytes!
-    let sc: f32 = if r <= 1.0 && g <= 1.0 && b <= 1.0 { 255.0 } else { 1.0 };
+    // RGB and optional alpha are in the same range, normalized or byte.
+    let a, has_alpha = read_f32_val(src, p, o1);
+    let sc: f32 = if r <= 1.0 && g <= 1.0 && b <= 1.0 && (!has_alpha || a <= 1.0) { 255.0 } else { 1.0 };
     return [
         clamp(round(r * sc) as i64, 0, 255) as u8,
         clamp(round(g * sc) as i64, 0, 255) as u8,
         clamp(round(b * sc) as i64, 0, 255) as u8,
-        255,
+        if has_alpha { clamp(round(a * sc) as i64, 0, 255) as u8 } else { 255 },
     ];
 }
 
@@ -510,7 +535,7 @@ fn next_array_obj(src: const u8[:], scan: i64&, arr_end: i64) -> i64, i64 {
     var in_str = false;
     while i < arr_end {
         let c = src[i];
-        if c == '"' && (i == 0 || src[i - 1] != '\\') { in_str = !in_str; }
+        if c == '"' && unescaped(src, i) { in_str = !in_str; }
         else if !in_str && c == '{' {
             let s0, s1 = match_bracket(src, i, arr_end, '{', '}');
             if s0 >= 0 {
@@ -908,7 +933,7 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
                             rem_lens.push(nl);
                         }
                         pos += 1;
-                        while pos < a1 && !(src[pos] == '"' && src[pos - 1] != '\\') { pos += 1; }
+                        while pos < a1 && !(src[pos] == '"' && unescaped(src, pos)) { pos += 1; }
                     }
                     pos += 1;
                 }
@@ -1445,6 +1470,21 @@ fn fmt_v3(out: u8[>..]&, v: float3) {
     out.push('['); fmt_f3(out, v.x); out.push(','); fmt_f3(out, v.y); out.push(','); fmt_f3(out, v.z); out.push(']');
 }
 
+// Geometry needs round-trippable floats, including sub-millimetre offsets.
+// The fixed three-decimal formatter is for compact inspection results.
+fn write_vec3(out: u8[>..]&, v: float3) {
+    format(out, "[", v.x, ",", v.y, ",", v.z, "]");
+}
+
+fn write_color(out: u8[>..]&, c: u8[4]) {
+    // Avoid ambiguity with normalized [0..1] colors in prop_tint.
+    if c[0] <= 1 && c[1] <= 1 && c[2] <= 1 && c[3] <= 1 {
+        format(out, "[", c[0] / 255.0, ",", c[1] / 255.0, ",", c[2] / 255.0, ",", c[3] / 255.0, "]");
+    } else {
+        format(out, "[", c[0], ",", c[1], ",", c[2], ",", c[3], "]");
+    }
+}
+
 // Export live patched `World` cleanly back to portable `.kxworld` JSON!
 fn serialize_world_json(w: const World&, out: u8[>..]&) {
     out.clear();
@@ -1467,16 +1507,17 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
     out.append(", \"gi_strength\": "); fmt_f3(out, w.env.gi_strength);
     out.append(", \"ssr_strength\": "); fmt_f3(out, w.env.ssr_strength);
     out.append(", \"bloom_strength\": "); fmt_f3(out, w.env.bloom_strength);
-    out.append(", \"ambient_tint\": "); fmt_v3(out, w.env.ambient_tint);
-    out.append(", \"probe_pos\": "); fmt_v3(out, w.env.probe_pos);
+    out.append(", \"ambient_tint\": "); write_vec3(out, w.env.ambient_tint);
+    out.append(", \"probe_pos\": "); write_vec3(out, w.env.probe_pos);
     out.append(", \"probe_exclude_r\": "); fmt_f3(out, w.env.probe_exclude_r);
+    format(out, ", \"use_scene_probe\": ", if w.env.use_scene_probe { "true" } else { "false" });
     format(out, ", \"use_terrain\": ", if w.env.use_terrain { "true" } else { "false" }, "\n  },\n  \"cameras\": [\n");
     for i in w.cameras.len {
         let c = w.cameras[i];
         if i > 0 { out.append(",\n"); }
         out.append("    {\"name\":\""); out.append(c.name[..c.name_len]);
-        out.append("\",\"pos\":"); fmt_v3(out, c.pos);
-        out.append(",\"target\":"); fmt_v3(out, c.target);
+        out.append("\",\"pos\":"); write_vec3(out, c.pos);
+        out.append(",\"target\":"); write_vec3(out, c.target);
         out.append(",\"fov\":"); fmt_f3(out, c.fov_deg);
         out.append(",\"focal_dist\":"); fmt_f3(out, c.focal_dist);
         out.append(",\"f_stop\":"); fmt_f3(out, c.f_stop);
@@ -1490,10 +1531,10 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         out.append("\",\"preset\":\""); out.append(tx.preset[..tx.preset_len]);
         out.append("\",\"title\":\""); out.append(tx.title[..tx.title_len]);
         out.append("\",\"subtitle\":\""); out.append(tx.subtitle[..tx.sub_len]);
-        format(out, "\",\"bg_color\":[", tx.bg_color[0], ",", tx.bg_color[1], ",", tx.bg_color[2], ",", tx.bg_color[3],
-               "],\"accent\":[", tx.accent[0], ",", tx.accent[1], ",", tx.accent[2], ",", tx.accent[3],
-               "],\"text_color\":[", tx.text_color[0], ",", tx.text_color[1], ",", tx.text_color[2], ",", tx.text_color[3],
-               "],\"weathering\":");
+        out.append("\",\"bg_color\":"); write_color(out, tx.bg_color);
+        out.append(",\"accent\":"); write_color(out, tx.accent);
+        out.append(",\"text_color\":"); write_color(out, tx.text_color);
+        out.append(",\"weathering\":");
         fmt_f3(out, tx.weathering);
         format(out, ",\"seed\":", tx.seed, "}");
     }
@@ -1502,7 +1543,7 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         let m = w.mats[i];
         if i > 0 { out.append(",\n"); }
         out.append("    {\"name\":\""); out.append(m.name[..m.name_len]);
-        out.append("\",\"base_color\":"); fmt_v3(out, m.base_color);
+        out.append("\",\"base_color\":"); write_vec3(out, m.base_color);
         out.append(",\"roughness\":"); fmt_f3(out, m.roughness);
         out.append(",\"metallic\":"); fmt_f3(out, m.metallic);
         out.append(",\"clearcoat\":"); fmt_f3(out, m.clearcoat);
@@ -1510,7 +1551,7 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         out.append(",\"sss\":"); fmt_f3(out, m.sss);
         out.append(",\"sheen\":"); fmt_f3(out, m.sheen);
         out.append(",\"bump\":"); fmt_f3(out, m.bump);
-        out.append(",\"emissive\":"); fmt_v3(out, m.emissive);
+        out.append(",\"emissive\":"); write_vec3(out, m.emissive);
         out.append(",\"transmission\":"); fmt_f3(out, m.transmission);
         out.append(",\"ior\":"); fmt_f3(out, m.ior);
         out.append(",\"procedural\":\""); out.append(proc_name_from_id(m.proc_id)); out.append("\"");
@@ -1524,7 +1565,7 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         out.append("    {\"name\":\""); out.append(ms.name[..ms.name_len]);
         out.append("\",\"kind\":\""); out.append(mesh_kind_name(ms.kind));
         if ms.path_len > 0 { out.append("\",\"path\":\""); out.append(ms.path[..ms.path_len]); }
-        out.append("\",\"size\":"); fmt_v3(out, ms.size);
+        out.append("\",\"size\":"); write_vec3(out, ms.size);
         out.append(",\"p0\":"); fmt_f3(out, ms.p0);
         out.append(",\"p1\":"); fmt_f3(out, ms.p1);
         out.append(",\"p2\":"); fmt_f3(out, ms.p2);
@@ -1544,12 +1585,15 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         if nd.parent_len > 0 { out.append("\"parent\":\""); out.append(nd.parent[..nd.parent_len]); out.append("\","); }
         out.append("\"mesh\":\""); out.append(nd.mesh[..nd.mesh_len]);
         out.append("\",\"material\":\""); out.append(nd.material[..nd.mat_len]);
-        out.append("\",\"pos\":"); fmt_v3(out, nd.pos);
-        out.append(",\"rot\":"); fmt_v3(out, nd.rot_deg);
-        out.append(",\"scale\":"); fmt_v3(out, nd.scale);
+        out.append("\",\"pos\":"); write_vec3(out, nd.pos);
+        out.append(",\"rot\":"); write_vec3(out, nd.rot_deg);
+        out.append(",\"scale\":"); write_vec3(out, nd.scale);
+        out.append(",\"tint\":"); write_color(out, nd.tint);
         if nd.physics == PHYS_STATIC { out.append(",\"physics\":\"static\""); }
         else if nd.physics == PHYS_DYNAMIC { out.append(",\"physics\":\"dynamic\""); }
         else if nd.physics == PHYS_DESTRUCTIBLE { out.append(",\"physics\":\"destructible\""); }
+        else { out.append(",\"physics\":\"none\""); }
+        if nd.mass != 1.0 { format(out, ",\"mass\":", nd.mass); }
         if !nd.cast_shadow { out.append(",\"cast_shadow\":false"); }
         if nd.group_len > 0 { out.append(",\"group\":\""); out.append(nd.group[..nd.group_len]); out.push('"'); }
         if nd.process_mode == scene_tree::PROCESS_PAUSABLE { out.append(",\"process_mode\":\"pausable\""); }
@@ -1579,6 +1623,7 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         out.append(",\"hill_amp\":"); fmt_f3(out, sc.hill_amp);
         out.append(",\"hill_freq\":"); fmt_f3(out, sc.hill_freq);
         out.append(",\"y_offset\":"); fmt_f3(out, sc.y_offset);
+        out.append(",\"tint\":"); write_color(out, sc.tint);
         out.push('}');
     }
     out.append("\n  ],\n  \"lights\": [\n");
@@ -1586,9 +1631,9 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         let lt = w.lights[i];
         if i > 0 { out.append(",\n"); }
         out.append("    {\"kind\":\""); out.append(if lt.kind == 2 { "spot" } else { "point" });
-        out.append("\",\"pos\":"); fmt_v3(out, lt.pos);
-        out.append(",\"dir\":"); fmt_v3(out, lt.dir);
-        out.append(",\"color\":"); fmt_v3(out, lt.color);
+        out.append("\",\"pos\":"); write_vec3(out, lt.pos);
+        out.append(",\"dir\":"); write_vec3(out, lt.dir);
+        out.append(",\"color\":"); write_vec3(out, lt.color);
         out.append(",\"intensity\":"); fmt_f3(out, lt.intensity);
         out.append(",\"range\":"); fmt_f3(out, lt.range);
         out.append(",\"cone_deg\":"); fmt_f3(out, lt.cone_deg);
@@ -1605,7 +1650,7 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
                    else { "spin" };
         out.append("    {\"target\":\""); out.append(an.target[..an.target_len]);
         out.append("\",\"kind\":\""); out.append(kstr);
-        out.append("\",\"axis\":"); fmt_v3(out, an.axis);
+        out.append("\",\"axis\":"); write_vec3(out, an.axis);
         out.append(",\"amp\":"); fmt_f3(out, an.amp);
         out.append(",\"speed\":"); fmt_f3(out, an.speed);
         out.append(",\"phase\":"); fmt_f3(out, an.phase);
@@ -1621,7 +1666,7 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
                        else { "pos" };
             out.append("    {\"target\":\""); out.append(tw.target[..tw.target_len]);
             out.append("\",\"prop\":\""); out.append(pstr);
-            out.append("\",\"to\":"); fmt_v3(out, tw.to_val);
+            out.append("\",\"to\":"); write_vec3(out, tw.to_val);
             out.append(",\"duration\":"); fmt_f3(out, tw.duration);
             out.append(",\"delay\":"); fmt_f3(out, tw.delay);
             format(out, ",\"loops\":", tw.loops, ",\"ping_pong\":", if tw.ping_pong { "true" } else { "false" },

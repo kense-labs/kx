@@ -1,0 +1,20 @@
+{
+  "version":1, "name":"gantry", "eye":[3.8,2.8,5.5], "look":[0,1.1,0],
+  "bodies":[
+    {"id":"floor","pos":[0,-0.1,0],"half":[4,0.1,3]},
+    {"id":"pier_l","pos":[-2,1.3,0],"half":[0.12,1.3,0.24],"rgb":[48,70,98]},
+    {"id":"pier_r","pos":[2,1.3,0],"half":[0.12,1.3,0.24],"rgb":[48,70,98]},
+    {"id":"rail","pos":[0,2.75,0],"half":[2.2,0.15,0.17],"rgb":[245,165,32]},
+    {"id":"carriage","pos":[-1,2.45,0],"half":[0.24,0.14,0.25],"dynamic":true,"rgb":[39,139,169]},
+    {"id":"cup","pos":[-1,1.52,0],"half":[0.17,0.1,0.17],"dynamic":true,"rgb":[22,195,200]},
+    {"id":"parcel","pos":[-1,0.21,0],"half":[0.2,0.2,0.2],"dynamic":true,"rgb":[247,112,31]},
+    {"id":"stop","pos":[0,0.24,0],"half":[0.12,0.24,0.6],"rgb":[203,70,42]}
+  ],
+  "drives":[
+    {"id":"rail_x","type":"slide","a":"rail","b":"carriage","anchor":[-1,2.5,0],"axis":[1,0,0],"low":-0.5,"high":2.5,"rate":1.5,"effort":420},
+    {"id":"lift","type":"slide","a":"carriage","b":"cup","anchor":[-1,1.52,0],"axis":[0,-1,0],"low":-0.2,"high":1.15,"rate":0.85,"effort":160},
+    {"id":"grip","type":"suction","a":"cup","b":"parcel"}
+  ],
+  "rays":[{"id":"gap","link":"cup","start":[0,-0.1,0],"axis":[0,-1,0],"range":3}],
+  "goal":{"link":"parcel","point":[1,0.2,0],"radius":0.12,"max_speed":0.08,"hold":30,"released":true}
+}

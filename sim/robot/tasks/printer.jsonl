@@ -1,0 +1,13 @@
+{"op":"step","ticks":240,"set":{"open":1.95,"inspect":0.48}}
+{"op":"scan","ray":"profile","width":63,"height":31}
+{"op":"step","ticks":272,"set":{"rail_x":-2.0001,"rail_z":-0.2002}}
+{"op":"scan","ray":"gap","width":33,"height":21}
+{"op":"step","ticks":138,"set":{"lower":0.4758}}
+{"op":"step","ticks":18,"set":{"grip":1}}
+{"op":"step","ticks":150,"set":{"lower":0}}
+{"op":"step","ticks":222,"set":{"rail_x":-1.0}}
+{"op":"step","ticks":224,"set":{"rail_x":0.0,"rail_z":0.35}}
+{"op":"step","ticks":138,"set":{"lower":0.4498}}
+{"op":"step","ticks":90,"set":{"grip":0}}
+{"op":"step","ticks":132,"set":{"lower":0}}
+{"op":"step","ticks":360,"set":{"open":0,"inspect":0}}
