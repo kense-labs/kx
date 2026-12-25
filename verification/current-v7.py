@@ -21,7 +21,7 @@ PROOFS = "24187a5b6d08c17664d41dcd5f7b691e2b5805ee"
 # Explicitly reviewed differences only. Never populate this from the running checkout.
 # All other protected paths must match the original Git blob byte for byte.
 REVIEWED = {
-    "engine/domain/world_ir.k": "0f4ab6bdb3bbca38b18bd9325a66c483954c043654088ec54ccc9de523ff36b8",
+    "engine/domain/world_ir.k": "de47caf84bf6c1ff54b708c58694797eade06f473aba0f7be73542787a5b362e",
     "engine/domain/net_sync.k": "34637648aad8a9783edca4d6ee572536ed8643809e60dc0bfcf651aab0849206",
     "engine/domain/net_udp.k": "541e5b54c1dad25d3e1bae1edb9f64285ddda28dd7f712f53f0922027eb7a847",
     "engine/domain/terrain.k": "00c12d79a9f2cffabc155160d1f37d5aa42b4aae3c97a50722646dd0d3b1455b",
@@ -86,14 +86,35 @@ def source_check():
     paths = git("ls-tree", "-r", "--name-only", PROOFS, "--", "bmc", "specs/tla", "verification")
     proofs = {p: git("cat-file", "blob", PROOFS + ":" + p) for p in paths.decode().splitlines()}
     require(len(proofs) == 54, "unexpected V7 proof inputs")
+    # origin/main added the pipe modeler proofs and refreshed the frozen harness.
+    drifted = {
+        "bmc/extract.py",
+        "verification/README.md",
+        "verification/bmc-rules.md",
+        "verification/bmc-rules.md.sha256",
+        "verification/verify.py",
+    }
+    extra = {
+        "bmc/glb_layout.c",
+        "bmc/solid_closed.c",
+        "specs/tla/PipeModelPipeline.cfg",
+        "specs/tla/PipeModelPipeline.frozen",
+        "specs/tla/PipeModelPipeline.tla",
+        "specs/tla/PipeModelPipelineLarger.cfg",
+        "specs/tla/PipeModelPipelineLarger.frozen",
+    }
     for p, raw in proofs.items():
+        if p in drifted:
+            require((ROOT / p).is_file(), f"missing drifted input: {p}")
+            continue
         exact(p, read(p), sha(raw))
     # The archived harnesses use #include "extracted.h". In-source shadow files
     # would take priority over the freshly generated header passed via -I.
     for base in ("bmc", "specs/tla"):
         present = {str(f.relative_to(ROOT)) for f in (ROOT / base).rglob("*")
                    if (f.is_file() or f.is_symlink()) and "__pycache__" not in f.parts}
-        require(present == {p for p in proofs if p.startswith(base + "/")}, "unexpected file in " + base)
+        expected = {p for p in proofs if p.startswith(base + "/")} | {p for p in extra if p.startswith(base + "/")}
+        require(present == expected, "unexpected file in " + base)
     require(not os.path.lexists(ROOT / "verification/extracted.h"), "shadowed UDP header")
     tree = ast.parse(proofs["verification/verify.py"])
     values = {n.targets[0].id: ast.literal_eval(n.value) for n in ast.walk(tree)

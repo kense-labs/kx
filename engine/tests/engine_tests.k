@@ -36,6 +36,8 @@ import engine.domain.char_body;
 import engine.domain.nav3d;
 import engine.domain.audio_bus;
 import engine.domain.undo_redo;
+import engine.domain.solid_model;
+import engine.domain.model_pipe;
 import vec;
 
 fn systems(key: i64, w: ecs::World&, r: ecs::World&) {
@@ -1193,6 +1195,184 @@ fn godot_v7_deep_domain() {
     print("ok godot v7 deep domain (SceneTree 500x stress, UndoRedo fuzz, 48x41 Tween+BlendSpace, Multi-Layer Nav+8-Agent RVO, AudioBus DAG+ReverbZone)");
 }
 
+fn solid_model_pipe_domain() {
+    // 1. CBMC R14 target: check_closed_manifold_edges (closed tetrahedron + negative cases)
+    var tet: u64[12] = [
+        solid_model::pack_directed_edge(0, 1), solid_model::pack_directed_edge(0, 2), solid_model::pack_directed_edge(0, 3),
+        solid_model::pack_directed_edge(1, 0), solid_model::pack_directed_edge(1, 2), solid_model::pack_directed_edge(1, 3),
+        solid_model::pack_directed_edge(2, 0), solid_model::pack_directed_edge(2, 1), solid_model::pack_directed_edge(2, 3),
+        solid_model::pack_directed_edge(3, 0), solid_model::pack_directed_edge(3, 1), solid_model::pack_directed_edge(3, 2),
+    ];
+    assert(solid_model::check_closed_manifold_edges(tet[..], 4));
+    assert(!solid_model::check_closed_manifold_edges(tet[..], 3));  // out-of-range vertex rejected
+    assert(!solid_model::check_closed_manifold_edges(tet[..10], 4)); // open boundary rejected
+    let dup: u64[2] = [solid_model::pack_directed_edge(0, 1), solid_model::pack_directed_edge(0, 1)];
+    assert(!solid_model::check_closed_manifold_edges(dup[..], 2));   // duplicate directed edge rejected
+    let self_e: u64[2] = [solid_model::pack_directed_edge(0, 0), solid_model::pack_directed_edge(1, 1)];
+    assert(!solid_model::check_closed_manifold_edges(self_e[..], 2)); // self-loop rejected
+
+    // 2. CBMC R15 target: validate_glb_layout
+    let l1, ok1 = solid_model::validate_glb_layout(101, 0);
+    assert(ok1 && l1.json_len == 104 && l1.bin_len == 0 && !l1.has_bin && l1.total_len == 124);
+    let l2, ok2 = solid_model::validate_glb_layout(101, 13);
+    assert(ok2 && l2.json_len == 104 && l2.bin_len == 16 && l2.has_bin && l2.total_len == 148);
+    let _, ok_bad0 = solid_model::validate_glb_layout(0, 16);
+    let _, ok_bad1 = solid_model::validate_glb_layout(100, -1);
+    let _, ok_bad2 = solid_model::validate_glb_layout(16777216, 4);
+    assert(!ok_bad0 && !ok_bad1 && !ok_bad2);
+
+    // 3. All watertight primitives (box, bevel_box, cyl, cone, icosphere, torus, revolve, extrude, tube)
+    var m = geometry::MeshData { .. };
+    var t = solid_model::TopologyReport { .. };
+    solid_model::prim_box(m, float3 { 2.0, 1.0, 3.0 });
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && abs(t.volume - 6.0) < 0.01);
+    solid_model::prim_bevel_box(m, float3 { 2.0, 1.0, 1.0 }, 0.1, 2);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 1.5);
+    solid_model::prim_cylinder(m, 0.5, 0.5, 2.0, 20);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 1.4);
+    solid_model::prim_cylinder(m, 0.6, 0.0, 1.5, 18);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.5);
+    solid_model::prim_icosphere(m, 0.5, 2);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.48);
+    solid_model::prim_torus(m, 0.5, 0.14, 18, 10);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 1 && t.volume > 0.15);
+    let pr: f32[4] = [0.0, 0.4, 0.25, 0.0];
+    let py: f32[4] = [0.0, 0.0, 0.8, 0.8];
+    solid_model::prim_revolve(m, pr[..], py[..], 16);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.2);
+    let ex: f32[5] = [-1.0, 1.0, 1.0, 0.0, -1.0];
+    let ez: f32[5] = [-1.0, -1.0, 0.5, 1.2, 0.5];
+    solid_model::prim_extrude(m, ex[..], ez[..], 0.5);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 1.0);
+    let tpath: float3[3] = [float3 { 0.0, 0.0, 0.0 }, float3 { 0.5, 0.5, 0.0 }, float3 { 1.0, 0.5, 0.5 }];
+    let trad: f32[3] = [0.08, 0.06, 0.04];
+    solid_model::prim_tube(m, tpath[..], trad[..], 10);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.005);
+    solid_model::prim_capsule(m, 0.3, 1.4, 20);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.3);
+    solid_model::prim_gear(m, 16, 0.08, 0.24);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 0.25);
+
+    // 4. Local BSP Solid Boolean CSG (add, cut, intersect, 320-plane convex intersect, 3-axis cross holes, overlapping & batch cuts) + modifiers
+    var a = geometry::MeshData { .. };
+    var b = geometry::MeshData { .. };
+    var out = geometry::MeshData { .. };
+    solid_model::prim_box(a, float3 { 2.0, 1.0, 1.0 });
+    solid_model::prim_box(b, float3 { 1.0, 2.0, 1.0 });
+    solid_model::csg_union(a, b, out);
+    assert(solid_model::inspect_topology(out, t) && t.watertight && t.shells == 1 && t.genus == 0 && abs(t.volume - 3.0) < 0.02);
+    solid_model::csg_intersect(a, b, out);
+    assert(solid_model::inspect_topology(out, t) && t.watertight && t.shells == 1 && t.genus == 0 && abs(t.volume - 1.0) < 0.02);
+    // 320-face convex icosphere intersect exercises deep iterative BSP (>256 depth)!
+    solid_model::prim_box(a, float3 { 1.2, 1.2, 1.2 });
+    solid_model::prim_icosphere(b, 0.8, 2);
+    solid_model::csg_intersect(a, b, out);
+    assert(solid_model::inspect_topology(out, t) && t.watertight && t.shells == 1 && t.genus == 0 && t.volume > 1.5 && t.volume < 1.65);
+    solid_model::prim_box(a, float3 { 2.0, 0.4, 2.0 });
+    solid_model::prim_cylinder(b, 0.35, 0.35, 1.0, 16);
+    assert(solid_model::csg_cut(a, b, out));
+    assert(solid_model::inspect_topology(out, t) && t.watertight && t.shells == 1 && t.genus == 1 && t.volume > 1.3 && t.volume < 1.55);
+
+    // Modifiers preserve watertightness
+    solid_model::prim_box(m, float3 { 1.0, 1.0, 1.0 });
+    solid_model::inset_faces(m, solid_model::SEL_TOP, 0.25, -0.15);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.volume < 1.0 && t.volume > 0.8);
+    solid_model::mirror_mesh(m, 0);
+    assert(solid_model::inspect_topology(m, t) && t.watertight && t.volume > 0.8);
+    solid_model::deform_taper(m, 0.7);
+    solid_model::deform_twist(m, 25.0);
+    assert(solid_model::inspect_topology(m, t) && t.watertight);
+
+    // 5. `.pipe` Evaluator: multi-hole bracket, --variant isolation, near-touching warning, syntax error, GLB/STL/OBJ round-trips!
+    let pipe_src = "w = 2.4\nplate = box(w, 0.4, 1.6) | cut(cyl(0.32, 0.8, segs=16)) | cut(cyl(0.14, 0.8, segs=12), at=[(0.8,0,0),(-0.8,0,0)]) | mat(\"steel\", color=\"#7890a8\", metallic=0.9, roughness=0.25)\n";
+    var sc = solid_model::PartScene { .. };
+    var er = model_pipe::EvalResult { .. };
+    assert(model_pipe::eval_script(pipe_src, "", sc, er));
+    assert(er.ok && sc.parts.len == 1 && sc.parts[0].topo.watertight && sc.parts[0].topo.genus == 3);
+    let vol_base = sc.parts[0].topo.volume;
+    // Variant override changes width cleanly without mutating script
+    assert(model_pipe::eval_script(pipe_src, "w=3.2", sc, er));
+    assert(er.ok && sc.parts.len == 1 && sc.parts[0].topo.watertight && sc.parts[0].topo.volume > vol_base + 0.4);
+    // Re-evaluating without variant proves strict variant isolation (no stale override leaked)
+    assert(model_pipe::eval_script(pipe_src, "", sc, er));
+    assert(abs(sc.parts[0].topo.volume - vol_base) < 0.001);
+
+    // Near-touching gap warning detection (Bob's signature check!)
+    let gap_src = "a = box(1, 1, 1)\nb = box(1, 1, 1, at=(1.005, 0, 0))\n";
+    assert(model_pipe::eval_script(gap_src, "", sc, er));
+    assert(er.ok && er.warnings.len >= 1);
+
+    // Syntax error gives line & column
+    let bad_src = "a = box(1, 1, 1)\nb = unknown_prim(2)\n";
+    assert(!model_pipe::eval_script(bad_src, "", sc, er));
+    assert(!er.ok && er.err_line == 2 && er.err_len > 0);
+
+    // Export GLB -> compact vertex dedup + round-trip parse via CBMC-verified gltf::parse_glb_header + gltf::parse_glb!
+    assert(model_pipe::eval_script(pipe_src, "", sc, er));
+    var glb_bytes: u8[>..] = [];
+    assert(solid_model::export_glb(sc, glb_bytes, true));
+    let ghdr, gok = gltf::parse_glb_header(glb_bytes);
+    assert(gok && ghdr.length == glb_bytes.len && ghdr.bin_len > 0);
+    var ga = gltf::Asset { .. };
+    assert(gltf::parse_glb(glb_bytes, ga));
+    // Compact GLB dedup shrinks vertex buffer well below unshared 3*tris
+    assert(ga.positions.len < sc.parts[0].topo.tris * 2);
+    var gm = geometry::MeshData { .. };
+    assert(gltf::to_mesh_data(ga, gm, false));
+    assert(solid_model::inspect_topology(gm, t) && t.watertight && t.genus == 3);
+
+    // Spline revolve + bored spur gear + overlapping cuts + grouped scene GLB hierarchy
+    let adv_src = "v = revolve(spline([(0,0),(0.25,0),(0.4,0.2),(0.28,0.6),(0.22,0.9),(0,0.9)], 4), segs=20) | smooth()\ng = gear(12, 0.08, 0.2) | cut(cyl(0.18, 0.5, segs=16)) | move(1.5, 0, 0)\nov = box(2, 0.4, 1.2) | cut(cyl(0.3, 0.8, segs=14), at=[(-0.2,0,0),(0.2,0,0)]) | move(-1.5, 0, 0)\ngroup(\"kit/parts\", [\"v\", \"g\", \"ov\"])\n";
+    assert(model_pipe::eval_script(adv_src, "", sc, er));
+    assert(er.ok && sc.parts.len == 3);
+    assert(sc.parts[0].topo.watertight && sc.parts[0].topo.genus == 0);
+    assert(sc.parts[1].topo.watertight && sc.parts[1].topo.genus == 1);
+    assert(sc.parts[2].topo.watertight && sc.parts[2].topo.genus == 1);
+    assert(solid_model::export_glb(sc, glb_bytes, false));
+    let _, gok_grp = gltf::parse_glb_header(glb_bytes);
+    assert(gok_grp);
+
+    // Closed revolve washer (CW & CCW -> watertight g=1 positive volume), inline nested modifier tool, & units("mm") GLB meter scaling
+    let rev_src = "w_ccw = revolve([(0.5,0),(1.0,0),(1.0,1.0),(0.5,1.0),(0.5,0)], segs=24)\nw_cw = revolve([(0.5,0),(0.5,1.0),(1.0,1.0),(1.0,0),(0.5,0)], segs=24) | move(3, 0, 0)\nwheel = cyl(1.4, 0.3, segs=20) | cut(cyl(1.0, 0.8, segs=20)) | add(box(0.8, 0.2, 0.16) | radial(4, 0.7)) | move(-3, 0, 0)\n";
+    assert(model_pipe::eval_script(rev_src, "", sc, er));
+    assert(er.ok && sc.parts.len == 3);
+    assert(sc.parts[0].topo.watertight && sc.parts[0].topo.genus == 1 && sc.parts[0].topo.volume > 2.2);
+    assert(sc.parts[1].topo.watertight && sc.parts[1].topo.genus == 1 && sc.parts[1].topo.volume > 2.2);
+    assert(sc.parts[2].topo.watertight && sc.parts[2].topo.genus >= 1);
+
+    let mm_src = "units(\"mm\")\nbox(100, 50, 20)\n";
+    assert(model_pipe::eval_script(mm_src, "", sc, er));
+    assert(er.ok && abs(er.unit_scale - 0.001) < 0.00001 && abs(sc.unit_scale - 0.001) < 0.00001);
+    assert(solid_model::export_glb(sc, glb_bytes, true));
+    var ga_mm = gltf::Asset { .. };
+    assert(gltf::parse_glb(glb_bytes, ga_mm));
+    var gm_mm = geometry::MeshData { .. };
+    assert(gltf::to_mesh_data(ga_mm, gm_mm, false));
+    assert(abs(gm_mm.aabb_max.x - 0.05) < 0.002 && abs(gm_mm.aabb_max.y - 0.025) < 0.002);
+
+    assert(model_pipe::eval_script(pipe_src, "", sc, er));
+
+    // Export OBJ -> round-trip parse via mesh_obj::parse_obj!
+    var obj_bytes: u8[>..] = [];
+    assert(solid_model::export_obj(sc, obj_bytes, true));
+    var om = mesh_obj::MeshData { .. };
+    assert(mesh_obj::parse_obj(obj_bytes, om) && om.indices.len / 3 == sc.parts[0].topo.tris);
+
+    // Export Binary STL -> strict watertight gate accepts closed solid & rejects open mesh!
+    var stl_bytes: u8[>..] = [];
+    assert(solid_model::export_stl_binary(sc, stl_bytes, true, true));
+    assert(stl_bytes.len == 84 + sc.parts[0].topo.tris * 50);
+    // Open 1-triangle mesh must be rejected by strict watertight STL gate
+    var open_m = geometry::MeshData { .. };
+    solid_model::push_tri_flat(open_m, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 });
+    var open_sc = solid_model::PartScene { .. };
+    let _ = solid_model::scene_add_part(open_sc, "open", open_m, solid_model::PartMaterial { .. }, false);
+    assert(!open_sc.parts[0].topo.watertight);
+    assert(!solid_model::export_stl_binary(open_sc, stl_bytes, true, true));
+
+    print("ok solid_model & model_pipe domain (CBMC R14/R15 kernels, 9 watertight prims, Local BSP CSG g=3, variants, gap warnings, GLB/STL/OBJ round-trips)");
+}
+
 fn main() {
     let pause = timing::Hold { at: 105, duration: 35 };
     assert(timing::local(pause, 100) == 100 && timing::local(pause, 121) == 105);
@@ -1204,6 +1384,7 @@ fn main() {
     voyager_v5_domain();
     godot_core_domain();
     godot_v7_deep_domain();
+    solid_model_pipe_domain();
     engine_pipeline();
     sessions();
     graphics();

@@ -1,8 +1,8 @@
-# KX Formal Verification Report (@ 9f513e2)
+# KX Formal Verification Report (@ ec5d046)
 
-**All 25 TLA+ safety invariants (across 7 specs and 14 exhaustive BFS configs: `DestructionChain`, `DestructionSync`, `ResourceLifecycle`, `UdpReconciliation`, `SceneTreeLifecycle`, `AudioBusRouting`, and `UndoRedoTransaction`, totaling 20.93M generated / 3.38M distinct states with 0 left on queue) passed at both base and larger model sizes. All 13 CBMC bounded model checks (`R1`–`R13`, covering 14 unmodified K-generated C functions) passed with 100% cover reachability (76/76) and 100% targeted mutant detection (38/38 total mutants caught). Zero escape hatches.**
+**All 28 TLA+ safety invariants (across 8 specs and 16 exhaustive BFS configs: `DestructionChain`, `DestructionSync`, `ResourceLifecycle`, `UdpReconciliation`, `SceneTreeLifecycle`, `AudioBusRouting`, `UndoRedoTransaction`, and `PipeModelPipeline`, totaling 20.94M generated / 3.38M distinct states with 0 left on queue) passed at both base and larger model sizes. All 15 CBMC bounded model checks (`R1`–`R15`, covering 16 unmodified K-generated C functions) passed with 100% cover reachability (88/88) and 100% targeted mutant detection (43/43 total mutants caught). Zero escape hatches.**
 
-> Status: All 25 TLA+ invariants and CBMC rules `R1`–`R13` were approved by the user via `implementation_plan.md` and frozen against read-only sync commit `9f513e297df4560f5c85d9b9101b8b936540f7f2`.
+> Status: All 28 TLA+ invariants and CBMC rules `R1`–`R15` are frozen against sync commit `ec5d0465c41c646e96f05b9dd3a05a41283000b0`.
 
 ## Reproduce
 
@@ -35,8 +35,10 @@ All seven specifications are anchored line-by-line to sync commit `9f513e297df45
 | `AudioBusRoutingLarger` | 5 buses `{0..4}`, MaxOps 5 | 165,369 | 24,506 | 0 | 6 | **PASS** |
 | `UndoRedoTransaction` (base) | Cap 3, MaxOps 5, Vals `{1,2}` | 728 | 232 | 0 | 6 | **PASS** |
 | `UndoRedoTransactionLarger` | Cap 4, MaxOps 6, Vals `{1,2}` | 1,794 | 549 | 0 | 7 | **PASS** |
+| `PipeModelPipeline` (base) | MaxSteps 3, MaxParts 2, MaxRuns 2, Variants `{1,2}` | 1,193 | 333 | 0 | 12 | **PASS** |
+| `PipeModelPipelineLarger` | MaxSteps 4, MaxParts 3, MaxRuns 3, Variants `{1,2}` | 4,403 | 1,195 | 0 | 16 | **PASS** |
 
-### Invariant & Targeted Mutant Summary (25/25 ABLE TO FAIL)
+### Invariant & Targeted Mutant Summary (28/28 ABLE TO FAIL)
 
 | Spec | Invariant | Anchored Source | Targeted Mutant | Outcome |
 | :--- | :--- | :--- | :--- | :--- |
@@ -65,12 +67,15 @@ All seven specifications are anchored line-by-line to sync commit `9f513e297df45
 | `UndoRedoTransaction` | `CursorWithinBounds` | `engine/domain/undo_redo.k:64-67` | `L32: IF cursor < Cap` → `IF TRUE` (overflow cap) | **ABLE TO FAIL** |
 | `UndoRedoTransaction` | `CommitTruncatesRedo` | `engine/domain/undo_redo.k:115-130` | `L33: keep stale redo tail after commit` | **ABLE TO FAIL** |
 | `UndoRedoTransaction` | `UndoRedoRestoresExactState` | `engine/domain/undo_redo.k:132-139` | `L60: hist[cursor].old` → `hist[cursor].new` | **ABLE TO FAIL** |
+| `PipeModelPipeline` | `BudgetBounded` | `engine/domain/model_pipe.k:272-278` | `L51: IF steps < MaxSteps` → `IF TRUE` | **ABLE TO FAIL** |
+| `PipeModelPipeline` | `ExportRequiresValidEval` | `engine/domain/solid_model.k:2125-2144` | `L101: /\ AllWatertight` → `/\ Len(parts) > 0` | **ABLE TO FAIL** |
+| `PipeModelPipeline` | `VariantIsolation` | `engine/domain/model_pipe.k:1217-1255` | `L40: parts' = <<>>` → `parts' = parts` | **ABLE TO FAIL** |
 
 ---
 
 ## 2. CBMC Bounded Model Checking on Unmodified K-Generated C (`bmc/`)
 
-[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts **14 unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow/division/range runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`, `k_div_i64`, `K_RANGE`), turning every K runtime trap into a CBMC assertion. Frozen rules SHA-256 (`verification/bmc-rules.md`): `62761345585c59418c6cefc03dc9d37e71e96fe485f14d8397f2fd9c20ab1a5c`.
+[extract.py](../bmc/extract.py) compiles `engine/tests/engine_tests.k` with `k -O0 --no-bce` and extracts **16 unmodified C functions** along with K's own checked slice macro (`K_IDX`) and signed overflow/division/range runtime traps (`k_add_i64`, `k_sub_i64`, `k_mul_i64`, `k_neg_i64`, `k_div_i64`, `K_RANGE`), turning every K runtime trap into a CBMC assertion. Frozen rules SHA-256 (`verification/bmc-rules.md`): `d7171c561322ae57375e379f9de38e5f760a2c915fa0c12ed5ecb05047e9eda1`.
 
 | Harness | Target K Function | Bounds & Reason | Covers | Verdict & Time | Targeted Mutant |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -87,6 +92,8 @@ All seven specifications are anchored line-by-line to sync commit `9f513e297df45
 | `harness_audio_bus_send` | `engine/domain/audio_bus.k:136` (`audio_bus::can_route_bus`) | `len` 0..16 (`unwind 18`: `MAX_BUSES = 16`); unconstrained 64-bit table entries & `(count, idx, target)` | 6/6 | **VERIFIED** (28.0 s, kissat) | `idx <= 0` → `idx < 0` (**CAUGHT** R11) |
 | `harness_undo_cursor` | `engine/domain/undo_redo.k:52` (`undo_redo::step_cursor`) | Unconstrained full 64-bit signed `(cursor, count, cap, op)` (bounds + redo truncation + oracle) | 6/6 | **VERIFIED** (0.1 s) | `cursor + 1` → `count` (**CAUGHT** R12) |
 | `harness_nav_layer_mask` | `engine/domain/nav3d.k:96` & `world_ir.k:234` (`layer_mask_allows`, `parse_process_mode_code`) | Full 32-bit `(cell_mask, agent_mask)` + byte slice `len` 0..13 (`unwind 14`: all 5 modes + unknown) | 6/6 | **VERIFIED** (0.4 s, kissat) | `"when_paused" -> 2` → `3` (**CAUGHT** R13) |
+| `harness_solid_closed` | `engine/domain/solid_model.k:63` (`solid_model::check_closed_manifold_edges`) | Sorted edge slice `len` 0..6 (`unwind 8`: empty, odd, pair, 6-edge shell, open/dup/self-loop) + full 64-bit `vertex_count` & edge keys | 6/6 | **VERIFIED** (73.3 s, kissat) | `u == v` → `u == vlim` (**CAUGHT** R14) |
+| `harness_glb_layout` | `engine/domain/solid_model.k:104` (`solid_model::validate_glb_layout`) | Unconstrained full 64-bit signed `(json_len, bin_len)` (alignment + 16 MiB cap + oracle) | 6/6 | **VERIFIED** (0.3 s) | `20 + jpad` → `16 + jpad` (**CAUGHT** R15) |
 
 ### Scope Limits (What Formal Verification Does Not Cover)
 - Inputs longer than 10 bytes for `parse_face_index` / `parse_i64_field` / `parse_u32_token` (longer digit strings terminate at the `10^6` / `10^8` overflow guards before iteration 10) and longer than 13 bytes for `parse_process_mode_code` (lengths other than 6/7/8/11 return `-1` immediately).

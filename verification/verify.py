@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 
-SYNC = "9f513e297df4560f5c85d9b9101b8b936540f7f2"
+SYNC = "304c2492ba79571555bcf232505ca845514c1f16"
 DMOKA = Path(os.environ.get(
     "DMOKA_SKILLS",
     str(Path.home() / ".gemini/config/plugins/dmoka-skills/skills"),
@@ -44,6 +44,8 @@ def prepare():
         "engine/domain/audio_bus.k",
         "engine/domain/undo_redo.k",
         "engine/domain/world_ir.k",
+        "engine/domain/solid_model.k",
+        "engine/domain/model_pipe.k",
         "engine/infrastructure/transport.k",
         "engine/infrastructure/udp_transport.k",
         "engine/application/render3d.k",
@@ -85,6 +87,8 @@ def verify_tla():
          ["specs/tla/AudioBusRouting.cfg", "specs/tla/AudioBusRoutingLarger.cfg"]),
         ("specs/tla/UndoRedoTransaction.tla",
          ["specs/tla/UndoRedoTransaction.cfg", "specs/tla/UndoRedoTransactionLarger.cfg"]),
+        ("specs/tla/PipeModelPipeline.tla",
+         ["specs/tla/PipeModelPipeline.cfg", "specs/tla/PipeModelPipelineLarger.cfg"]),
     ]
     for spec, cfgs in specs:
         run(TLA / "anchors.sh", spec, "--repo", ".", expect="ANCHORS OK")
@@ -167,6 +171,15 @@ def verify_tla():
         ("specs/tla/UndoRedoTransaction.tla", "specs/tla/UndoRedoTransaction.cfg",
          60, "curState' = hist[cursor].old", "curState' = hist[cursor].new",
          "UndoRedoRestoresExactState"),
+        ("specs/tla/PipeModelPipeline.tla", "specs/tla/PipeModelPipeline.cfg",
+         51, "IF steps < MaxSteps", "IF TRUE",
+         "BudgetBounded"),
+        ("specs/tla/PipeModelPipeline.tla", "specs/tla/PipeModelPipeline.cfg",
+         101, "/\\ AllWatertight", "/\\ Len(parts) > 0",
+         "ExportRequiresValidEval"),
+        ("specs/tla/PipeModelPipeline.tla", "specs/tla/PipeModelPipeline.cfg",
+         40, "parts' = <<>>", "parts' = parts",
+         "VariantIsolation"),
     ]
     for spec, cfg, line, old, new, inv in mutants:
         run(TLA / "able-to-fail.sh", spec, "--config", cfg,
@@ -191,6 +204,8 @@ def verify_bmc():
     audio_send_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/audio_bus_send.c", "--function", "harness_audio_bus_send", "--unwind", "18"]
     undo_cur_cmd = ["cbmc", "-I.bmc", "bmc/undo_cursor.c", "--function", "harness_undo_cursor"]
     nav_mask_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/nav_layer_mask.c", "--function", "harness_nav_layer_mask", "--unwind", "14"]
+    solid_closed_cmd = ["cbmc", *sat_args, "-I.bmc", "bmc/solid_closed.c", "--function", "harness_solid_closed", "--unwind", "8"]
+    glb_layout_cmd = ["cbmc", "-I.bmc", "bmc/glb_layout.c", "--function", "harness_glb_layout"]
 
     harnesses = [
         ("terrain_index", "5/5", ["cbmc", "-I.bmc", "bmc/terrain_index.c", "--function", "harness_terrain_index"]),
@@ -206,6 +221,8 @@ def verify_bmc():
         ("audio_bus_send", "6/6", audio_send_cmd),
         ("undo_cursor", "6/6", undo_cur_cmd),
         ("nav_layer_mask", "6/6", nav_mask_cmd),
+        ("solid_closed", "6/6", solid_closed_cmd),
+        ("glb_layout", "6/6", glb_layout_cmd),
     ]
     for name, cov, cmd in harnesses:
         out = run(check, f".bmc/{name}.log", *cmd, expect="VERIFIED")
@@ -263,6 +280,12 @@ def verify_bmc():
         (find_line("t31 = 2;"),
          "t31 = 2;", "t31 = 3;",
          "R13: nav3d layer_mask_allows and world_ir parse_process_mode_code oracle equivalence", nav_mask_cmd),
+        (find_line("(u_g)) == (k_u64)(v_g)"),
+         "== (k_u64)(v_g)", "== (k_u64)(vlim_g)",
+         "R14: solid_model check_closed_manifold_edges oracle equivalence", solid_closed_cmd),
+        (find_line("k_add_i64((k_i64)(20), jpad_g,"),
+         "(k_i64)(20), jpad_g,", "(k_i64)(16), jpad_g,",
+         "R15: solid_model validate_glb_layout full 64-bit alignment and oracle equivalence", glb_layout_cmd),
     ]
     for idx, (ln, old, new, rule, cmd) in enumerate(mutants, 1):
         run(BMC / "plant-mutant.sh", header, str(ln), old, new, "--",

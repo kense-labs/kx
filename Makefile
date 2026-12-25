@@ -14,8 +14,9 @@ ARCH ?= $(if $(filter arm64 aarch64,$(shell uname -m)),aarch64,x86_64)
 # optimized Linux guests. Skip LLVM IR passes in that combination while
 # retaining K and machine code optimization. Override for other runners.
 GUEST_C_OPT ?= -O2 $(if $(filter Darwin-aarch64,$(shell uname -s)-$(ARCH)),-Xclang -disable-llvm-passes)
+GUEST_ARCH_FLAGS := $(if $(filter aarch64,$(ARCH)),-mcpu=generic+reserve_x18,)
 OUT := build/$(ARCH)
-KFLAGS := --stdlib $(CURDIR)
+KFLAGS := --offline --locked --stdlib $(CURDIR)
 CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
@@ -24,10 +25,11 @@ ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
+# Reserve x18 on aarch64 so large binaries never exhaust Knix's Darwin x18 trampoline pool.
 define guest
 	mkdir -p $(OUT)
 	$(K) $(KFLAGS) --standalone -O2 -o $@.c $<
-	$(ZIG) cc -target $(ARCH)-linux-musl -static -fPIE $(GUEST_C_OPT) -DK_STACK_RESERVE=8388608 $@.c -o $@
+	$(ZIG) cc -target $(ARCH)-linux-musl $(GUEST_ARCH_FLAGS) -static -fPIE $(GUEST_C_OPT) -DK_STACK_RESERVE=8388608 $@.c -o $@
 endef
 
 # KRun 2.2.0 on macOS arm64 showed layout-dependent failures for the
@@ -44,7 +46,7 @@ $(OUT)/engine_tests: engine/tests/engine_tests.k $(ENGINE_MODULES) Makefile
 
 engine-test: $(OUT)/engine_tests
 	$(K) run engine/tests/engine_tests.k $(KFLAGS) --debug
-	$(K) run tools/architecture.k -- $(CORE)
+	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE)
 	$(KRUN) run -- $(abspath $<)
 
 # An engine checkout does not need a training fixture or showcase game.
@@ -54,9 +56,11 @@ engine-test: $(OUT)/engine_tests
 -include sim/robot/robot.mk
 
 boundaries:
-	$(K) run tools/architecture.k -- $(CORE) $(RELAY_FILES) $(BREACH_FILES) $(VOYAGER_FILES) $(ROBOT_FILES)
+	$(K) audit
+	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE) $(RELAY_FILES) $(BREACH_FILES) $(VOYAGER_FILES) $(ROBOT_FILES)
 
 check: boundaries
+	$(K) check $(KFLAGS)
 	@set -e; for file in engine/tests/*.k $(RELAY_ENTRY) $(BREACH_ENTRY) $(VOYAGER_ENTRY) $(ROBOT_ENTRY); do $(K) check "$$file" $(KFLAGS); done
 
 .PHONY: native-test native-gpu-test regression-test asset-render-test udp-game-test crossing-test scene-test

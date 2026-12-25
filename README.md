@@ -8,7 +8,7 @@ KX is a deterministic 2D & Voyager-class 3D world/game engine written in pure [K
 
 ## Robot Use
 
-**[Connect an Agent to Voyager V7](docs/agent-mcp.md)** with `make agent` and `python3 -B tools/kx_mcp.py`. The local MCP service exposes 11 robot tools alongside 40 world tools. Use `robot_use` for a task, or control motors at 120 Hz with `robot_step`. Verify the session and load an observation-only snapshot into the V7 renderer. For CPU-only operation append `--robot-only`.
+**[Connect an Agent to Voyager V7](docs/agent-mcp.md)** with `make agent` and `python3 -B tools/kx_mcp.py`. The local MCP service exposes 11 robot tools alongside 44 world tools. Use `robot_use` for a task, or control motors at 120 Hz with `robot_step`. Verify the session and load an observation-only snapshot into the V7 renderer. For CPU-only operation append `--robot-only`.
 
 [One instruction interface](docs/robot-use.md) covers all 34 presets. Run `python3 tools/robot_use.py --list` for bilingual examples, distances and units. Try `k task use -- roller 'move to target and hold' --out build/first-run`. Seven different devices expose the same pair of anonymous controls. The policy probes them and uses camera measurements to choose position, velocity or acceleration feedback.
 
@@ -121,7 +121,7 @@ Tested with K 0.9.0, Zig 0.14.1 and KRun 2.2.0. On macOS arm64 some optimized Li
 
 ## KX Voyager (Universal LLM 3D World & Godot-Aligned Engine)
 
-`games/voyager` provides a declarative `.kxworld` JSON world IR, native Pure-K **MCP v7.0.0** JSON-RPC 2.0 server (`40` tools), incremental LLM patching, `PackedScene` prefab instancing, Godot-aligned `SceneTree` (lifecycle notifications, `%UniqueName`, `Groups`/`call_group`, `Signals`, `ProcessMode`, `Area3D` layers), `UndoRedo` transaction history, 12×4 `Tween` / `BlendSpace1D/2D` / `AnimationTree` state machines, Multi-Layer `NavigationServer3D` (elevated decks, `NavLink3D`, live `NavObstacle3D`, A* + Funnel + RVO2 crowd avoidance), `InputMap`, `CharacterBody3D`, 6-plane frustum + CSM cascade culling + Multi-LOD `VisibilityRange`, `512×512` `tex_canvas` decals, Loop SubD, binary `.glb`/glTF/OBJ & 45 procedural kits, headless multi-camera/multi-AOV rendering, and an interactive Godot-style live-reload Studio (`build/kx_world` with Scene Tree dock, Node3D Inspector, Undo/Redo, and 3D raycast picking). See [docs/voyager.md](docs/voyager.md).
+`games/voyager` provides a declarative `.kxworld` JSON world IR, native Pure-K **MCP v7.0.0** JSON-RPC 2.0 server (`44` tools), Bob/Sculta-compatible native **`.pipe` procedural solid modeler** (`solid_model.k` + `model_pipe.k`: watertight primitives, Local BSP CSG `add`/`cut`/`intersect`, `bevel`/`inset`/`shell`/`mirror`/`taper`/`twist`/`bend`, millisecond watertight/genus/gap checks, `--variant` batching, and native `.glb`/`.stl`/`.obj` export), incremental LLM patching, `PackedScene` prefab instancing, Godot-aligned `SceneTree` (lifecycle notifications, `%UniqueName`, `Groups`/`call_group`, `Signals`, `ProcessMode`, `Area3D` layers), `UndoRedo` transaction history, 12×4 `Tween` / `BlendSpace1D/2D` / `AnimationTree` state machines, Multi-Layer `NavigationServer3D` (elevated decks, `NavLink3D`, live `NavObstacle3D`, A* + Funnel + RVO2 crowd avoidance), `InputMap`, `CharacterBody3D`, 6-plane frustum + CSM cascade culling + Multi-LOD `VisibilityRange`, `512×512` `tex_canvas` decals, Loop SubD, binary `.glb`/glTF/OBJ & 46 procedural kits, headless multi-camera/multi-AOV rendering, and an interactive Godot-style live-reload Studio (`build/kx_world` with Scene Tree dock, Node3D Inspector, Undo/Redo, and 3D raycast picking). See [docs/voyager.md](docs/voyager.md).
 
 ```sh
 make voyager        # Launch interactive live-reload studio on Wet Forest Rally
@@ -151,7 +151,7 @@ k task dev -- --connect 127.0.0.1 18766  # Join live LAN room from 1-2 clients
 
 ## Formal verification
 
-The upstream [verification report](verification/README.md) covers seven TLA+ specifications and 13 CBMC rules. Run `make verify` for the [current V7 checks](verification/current-v7.md) on reviewed sources, archived models and newly generated C. The historical `make verify-frozen` checks for an exact source match with `9f513e2` and rejects these changes. The [earlier independent review](verification/independent-checks.md) and [anchor review](verification/anchor-review.md) refer to the pre-V7 branch. The [robot contracts](docs/robot-contracts.md) cover selected timing and checkpoint functions under explicit preconditions.
+The upstream [verification report](verification/README.md) covers eight TLA+ specifications, including `PipeModelPipeline`, and CBMC rules `R1`–`R15`. Run `make verify` for the [current V7 checks](verification/current-v7.md) on reviewed sources, archived models and newly generated C. The historical `make verify-frozen` keeps the frozen proof entry and rejects the Robot Use source changes. The [earlier independent review](verification/independent-checks.md) and [anchor review](verification/anchor-review.md) refer to the pre-V7 branch. The [robot contracts](docs/robot-contracts.md) cover selected timing and checkpoint functions under explicit preconditions.
 
 ## First system
 

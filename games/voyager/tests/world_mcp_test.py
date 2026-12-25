@@ -43,7 +43,7 @@ class Client:
         live = {t["name"]: t["inputSchema"] for t in self.rpc("tools/list", {})["tools"]}
         documented = json.loads((ROOT / "docs/llm_tool_schema.json").read_bytes())["tools"]
         self.schemas = {t["name"]: t["input_schema"] for t in documented}
-        assert len(self.schemas) == 40
+        assert len(self.schemas) == 44
         for name, schema in self.schemas.items():
             assert live[name] == schema, name
 
@@ -136,6 +136,11 @@ def smoke(call):
     assert scene["textures"][0]["bg_color"] == [240, 220, 200, 128]
     assert call("instantiate_prefab", path="copy.kxworld", prefix="clone", pos=[0, 0, 5])["added"] == 3
     assert call("delete_node", id="label")["nodes"] == 5
+    assert call("pipe_spec")["ok"]
+    assert call("eval_pipe", script="cyl(0.5, 0.4, segs=6)")["ok"]
+    exported = call("export_model", script="cyl(0.5, 0.4, segs=6)", out="pipe.glb")
+    assert exported["ok"] and exported["exported"]
+    assert call("inspect_model", path="pipe.glb")["ok"]
     assert call.called == call.schemas.keys(), call.schemas.keys() - call.called
 
 
@@ -216,7 +221,7 @@ def main():
             assert call.rpc("ping", {}) == {}
             stream.finish()
         native_codec(world, tmp)
-    print("ok world MCP: 40 tools, 8 PNGs, arm export, history, UTF-8 and native JSON numbers")
+    print("ok world MCP: 44 tools, 8 PNGs, arm export, history, UTF-8 and native JSON numbers")
 
 
 if __name__ == "__main__":

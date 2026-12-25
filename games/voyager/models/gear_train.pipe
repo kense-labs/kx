@@ -1,0 +1,19 @@
+# Meshing spur gear pair (16T brass drive gear + 10T steel pinion, pitch distance = m*(z1+z2)/2)
+m = 0.08
+h = 0.24
+z1 = 16
+z2 = 10
+dist = m * (z1 + z2) / 2
+
+drive = gear(z1, m, h)
+  | cut(cyl(0.22, h + 0.4, segs=20))
+  | mat("brass", color="#d4a644", metallic=0.92, roughness=0.24)
+
+pinion = gear(z2, m, h)
+  | rot(0, 180 / z2, 0)
+  | cut(cyl(0.14, h + 0.4, segs=16))
+  | move(dist, 0, 0)
+  | mat("steel", color="#8c9dad", metallic=0.94, roughness=0.28)
+
+group("drivetrain/gears", ["drive", "pinion"])
+camera((1.6, 1.8, 2.2), (0.45, 0, 0), fov=36)

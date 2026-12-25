@@ -8,7 +8,7 @@ KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 与�
 
 ## Robot Use 机器人仿真
 
-**[把 Agent 接入 KX Voyager V7](docs/agent-mcp.md)**。运行 `make agent` 构建，再用 `python3 -B tools/kx_mcp.py` 启动本地 MCP。11 个机器人工具和 40 个世界工具共用一个连接。用 `robot_use` 执行任务，或通过 `robot_step` 以 120 Hz 操作电机。回放核验后可把当前姿态加载到 [V7 世界](docs/voyager.md)中观察。只需 CPU 时加 `--robot-only`。
+**[把 Agent 接入 KX Voyager V7](docs/agent-mcp.md)**。运行 `make agent` 构建，再用 `python3 -B tools/kx_mcp.py` 启动本地 MCP。11 个机器人工具和 44 个世界工具共用一个连接。用 `robot_use` 执行任务，或通过 `robot_step` 以 120 Hz 操作电机。回放核验后可把当前姿态加载到 [V7 世界](docs/voyager.md)中观察。只需 CPU 时加 `--robot-only`。
 
 [统一操作入口](docs/robot-use.md)覆盖全部 34 个预设。运行 `python3 tools/robot_use.py --list` 可查看中英文指令、可选参数和单位。试试 `k task use -- roller '移到目标并停稳' --out build/first-run`。七种机器使用同样的两路匿名控制，策略从相机画面中测量位移，再决定采用位置、速度或加速度控制。
 
@@ -143,7 +143,7 @@ k task dev -- --connect 127.0.0.1 18766  # 1-2 个客户端实时接入局域网
 
 ## 形式化验证
 
-[上游验证报告](verification/README.md)覆盖七个 TLA+ 规范和 13 条 CBMC 规则。`make verify` 运行[当前版本检查](verification/current-v7.md)，核对源文件、重跑模型并验证当前生成的 C。`make verify-frozen` 保留旧入口，合并版与 `9f513e2` 冻结文件有差异。[早期独立检查](verification/independent-checks.md)与[模型审查](verification/anchor-review.md)基于 V7 之前的分支。[机器人合约](docs/robot-contracts.md)单独检查指定前置条件下的计时和检查点函数。
+[上游验证报告](verification/README.md)覆盖八个 TLA+ 规范（含 `PipeModelPipeline`）和 `R1`–`R15` CBMC 规则。`make verify` 运行[当前版本检查](verification/current-v7.md)，核对源文件、重跑模型并验证当前生成的 C。`make verify-frozen` 保留冻结证明入口，并会拒绝 Robot Use 带来的源文件变化。[早期独立检查](verification/independent-checks.md)与[模型审查](verification/anchor-review.md)基于 V7 之前的分支。[机器人合约](docs/robot-contracts.md)单独检查指定前置条件下的计时和检查点函数。
 
 ## 第一个系统
 

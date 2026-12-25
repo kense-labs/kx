@@ -1,6 +1,6 @@
-# Bounded Model Checking Rules (KX @ 4ec3233)
+# Bounded Model Checking Rules (KX @ ec5d046)
 
-Status: approved by user via `implementation_plan.md` (human-approved formal proof obligations R1–R13).
+Status: approved by user via `implementation_plan.md` (human-approved formal proof obligations R1–R15).
 
 ## R1: Terrain Grid Cell Index Safety and Bijection
 - **Target**: `engine/domain/terrain.k:22-25` (`terrain::cell_index`)
@@ -79,3 +79,15 @@ Status: approved by user via `implementation_plan.md` (human-approved formal pro
 - **Source**: Navigation layer 32-bit bitmask overlap (`(cell_mask & agent_mask) != 0`) and Godot `ProcessMode` string parser (`inherit` / `pausable` / `when_paused` / `always` / `disabled` -> `0..4`, else `-1`).
 - **Rule**: For every unconstrained 32-bit pair `(cell_mask, agent_mask)` and every byte slice `s` of length `0..13` (covering empty, all 5 valid mode strings of length `6..11`, and longer strings), neither function triggers a K slice OOB or runtime trap, `layer_mask_allows` obeys commutativity and zero-annihilation, `parse_process_mode_code` outputs strictly in `[-1, 4]`, and both match independent reference oracles.
 - **Assertion**: `__CPROVER_assert(mode_act == mode_exp && (bool)mask_act == mask_exp, "R13: nav3d layer_mask_allows and world_ir parse_process_mode_code oracle equivalence")` + bitmask algebra + output bounds + K slice traps.
+
+## R14: Solid-Model Closed Edge-Manifold (Watertight) Verifier Safety & Oracle Equivalence
+- **Target**: `engine/domain/solid_model.k:63-100` (`solid_model::check_closed_manifold_edges` & `solid_model::flip_directed_edge`)
+- **Source**: Module doc comment ("Pure closed-solid edge-manifold predicate over sorted directed half-edges") and `MAX_SOLID_VERTS = 1000000`.
+- **Rule**: For every symbolic sorted-edge slice `sorted_edges` of length `0..6` (covering empty, odd counts, paired half-edges, closed 2-face shells, open boundary edges, duplicate non-manifold edges, degenerate self-loops `u == v`, and out-of-range vertex IDs) with unconstrained 64-bit packed edge keys and full unconstrained 64-bit signed `vertex_count`, `check_closed_manifold_edges` never triggers a K slice OOB, range-cast, division-by-zero, or signed overflow trap, and returns `true` iff `vertex_count in [1, 1000000]`, `len` is positive even, keys are strictly ascending with valid distinct endpoints `< vertex_count`, and every directed edge `(u -> v)` has its exact reverse `(v -> u)` present.
+- **Assertion**: `__CPROVER_assert((bool)actual == expected, "R14: solid_model check_closed_manifold_edges oracle equivalence")` + bounds invariant + K slice/overflow/range traps.
+
+## R15: GLB 2.0 Export Container Layout & Alignment Safety (Full 64-bit)
+- **Target**: `engine/domain/solid_model.k:104-126` (`solid_model::validate_glb_layout`)
+- **Source**: Module doc comment ("Pure 4-byte-aligned GLB 2.0 container layout & overflow validator") and `GLB_MAX_BYTES = 16777216` (matching `gltf::GLB_MAX_BYTES`).
+- **Rule**: For every unconstrained pair of 64-bit signed integers `(json_len, bin_len)` (full `int64_t` range; no bounds, no assumptions), `validate_glb_layout` never triggers a K signed overflow or narrowing cast trap, enforces 4-byte alignment on JSON/BIN/total lengths and `24 <= total_len <= 16777216` whenever accepted, and matches an independent reference oracle on `ok` and all 4 layout fields.
+- **Assertion**: `__CPROVER_assert(eq, "R15: solid_model validate_glb_layout full 64-bit alignment and oracle equivalence")` + alignment/bounds invariants + K runtime traps.

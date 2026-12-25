@@ -15,6 +15,8 @@ import engine.domain.subd;
 import engine.domain.tex_canvas;
 import engine.domain.gltf;
 import engine.domain.mesh_obj;
+import engine.domain.solid_model;
+import engine.domain.model_pipe;
 import engine.domain.materials;
 import engine.domain.world_ir;
 import engine.domain.scene_tree;
@@ -371,6 +373,21 @@ fn build_mesh_from_spec(ms: const world_ir::MeshSpec&, out: geometry::MeshData&)
         for idx in md.indices { out.indices.push(idx); }
         geometry::compute_tangents(out);
         return true;
+    }
+    if ms.kind == world_ir::MESH_PIPE {
+        var pipe_src: u8[>..] = [];
+        if ms.script_len > 0 {
+            pipe_src.append(ms.script[..ms.script_len]);
+        } else if ms.path_len > 0 {
+            if !asset_io::load_bytes(ms.path[..ms.path_len], pipe_src) { return false; }
+        } else {
+            return false;
+        }
+        var psc = solid_model::PartScene { .. };
+        var pres = model_pipe::EvalResult { .. };
+        if !model_pipe::eval_script(pipe_src, "", psc, pres) { return false; }
+        let merge_all = ms.p2 > 0.5;
+        return model_pipe::extract_result_mesh(psc, out, merge_all);
     }
     return false;
 }
@@ -1325,4 +1342,174 @@ fn path_json(pts: const float3[:], found: bool, out_js: u8[>..]&) {
         out_js.push(']');
     }
     out_js.append("]}");
+}
+
+// Evaluate a Bob-style `.pipe` solid model script and upload every visible part directly into
+// Voyager's OpenPBR GPU renderer with auto-framed studio lighting (zero intermediate files needed).
+fn load_pipe_scene(rt: Runtime&, world: world_ir::World&, mat_lib: materials::Library&,
+                   pipe_src: const u8[:], variant_src: const u8[:],
+                   gfx3d: render3d::Renderer3D&, phys: physics3d::World3D&,
+                   dest: destruction::State&, tf: terrain::Field&, vfx: particles::Pool&,
+                   psc: solid_model::PartScene&, pres: model_pipe::EvalResult&) -> bool {
+    if !model_pipe::eval_script(pipe_src, variant_src, psc, pres) { return false; }
+
+    world_ir::clear_world(world);
+    world.env.preset = world_ir::ENV_STUDIO;
+    world.env.sun_elevation = 0.72;
+    world.env.sun_azimuth = -0.85;
+    world.env.sun_intensity = 1.25;
+    world.env.use_terrain = false;
+    world.env.use_scene_probe = true;
+
+    render3d::clear_custom_meshes(gfx3d);
+    render3d::invalidate_probe(gfx3d);
+    rt.insts.clear();
+    rt.node_links.clear();
+    rt.batches.clear();
+    rt.lights.clear();
+    rt.phys_links.clear();
+    rt.total_tris = 0;
+    rt.total_nodes = 0;
+    rt.floating_nodes = 0;
+    rt.spot_shadow_idx = -1;
+    for ti in 32 { rt.tex_slots[ti] = -1; }
+    for i in 192 { rt.mesh_handles[i] = -1; rt.mesh_tris[i] = 0; }
+
+    materials::init_defaults(mat_lib);
+
+    // Compute combined AABB of all visible parts to auto-frame the studio camera + plinth
+    var any_vis = false;
+    var smin = float3 { 0.0, 0.0, 0.0 };
+    var smax = float3 { 0.0, 0.0, 0.0 };
+    var vis_idx: i64[>..] = [];
+    for pi in psc.parts.len {
+        let p = psc.parts[pi];
+        if p.hidden || p.i_count < 3 { continue; }
+        vis_idx.push(pi);
+        if !any_vis {
+            smin = p.topo.aabb_min;
+            smax = p.topo.aabb_max;
+            any_vis = true;
+        } else {
+            smin = float3 { min(smin.x, p.topo.aabb_min.x), min(smin.y, p.topo.aabb_min.y), min(smin.z, p.topo.aabb_min.z) };
+            smax = float3 { max(smax.x, p.topo.aabb_max.x), max(smax.y, p.topo.aabb_max.y), max(smax.z, p.topo.aabb_max.z) };
+        }
+    }
+    if !any_vis { return false; }
+
+    let ctr = (smin + smax) * float3 { 0.5, 0.5, 0.5 };
+    let ext = smax - smin;
+    let diag = max(0.5, length(ext));
+
+    // Studio camera: honor explicit `camera(...)` directive from script, else 3/4 hero framing
+    var cam = world_ir::CameraSpec { .. };
+    cam.name_len = world_ir::copy_name32("pipe_cam", cam.name);
+    if pres.camera.present {
+        cam.pos = pres.camera.pos;
+        cam.target = pres.camera.target;
+        cam.fov_deg = pres.camera.fov;
+    } else {
+        cam.target = ctr;
+        cam.pos = ctr + float3 { diag * 1.15, diag * 0.72, diag * 1.35 };
+        cam.fov_deg = 38.0;
+    }
+    world.cameras.push(cam);
+    world.env.probe_pos = ctr + float3 { 0.0, ext.y * 0.25, 0.0 };
+    world.env.probe_exclude_r = diag * 0.65;
+
+    // Upload each visible `.pipe` part as a dedicated GPU mesh + OpenPBR material + scene node
+    var tmp = geometry::MeshData { .. };
+    let count = min(vis_idx.len, 190);
+    for slot in count {
+        let pi = vis_idx[slot];
+        let p = psc.parts[pi];
+        var pm = materials::make_principled(
+            p.mat.color, p.mat.roughness, p.mat.metallic, 0.02, materials::PROC_CLEAN_PBR,
+            p.mat.clearcoat, 0.08, 0.0, 0.0, p.mat.emissive, 0.0, 1.5
+        );
+        let gpu_mat = materials::alloc(mat_lib, pm);
+        rt.mat_ids[slot] = gpu_mat;
+        rt.mat_trans[slot] = false;
+        rt.mat_cutout[slot] = false;
+
+        if solid_model::scene_extract_mesh(psc, pi, tmp) {
+            let mh = render3d::register_mesh(gfx3d, tmp);
+            rt.mesh_handles[slot] = mh;
+            rt.mesh_tris[slot] = tmp.indices.len / 3;
+            rt.mesh_aabb_min[slot] = tmp.aabb_min;
+            rt.mesh_aabb_max[slot] = tmp.aabb_max;
+
+            var nd = world_ir::NodeSpec { .. };
+            nd.id_len = world_ir::copy_name32(p.name[..p.name_len], nd.id);
+            nd.cast_shadow = true;
+            world.nodes.push(nd);
+
+            let inst_idx = rt.insts.len;
+            rt.insts.push(render3d::MeshInstance {
+                position: float3 { 0.0, 0.0, 0.0 },
+                scale: float3 { 1.0, 1.0, 1.0 },
+                rotation: float4 { 0.0, 0.0, 0.0, 1.0 },
+                color: [255, 255, 255, 255],
+                mat_flags: float4 { gpu_mat, 0.0, 0.0, 0.0 },
+                prev_pos: float3 { 0.0, 0.0, 0.0 },
+                prev_rot: float4 { 0.0, 0.0, 0.0, 1.0 },
+            });
+            rt.node_links.push(NodeInstLink { node_idx: slot, inst_idx: inst_idx, base_pos: float3 { 0.0, 0.0, 0.0 }, base_rot: float4 { 0.0, 0.0, 0.0, 1.0 } });
+            rt.batches.push(render3d::MeshDrawBatch {
+                mesh_id: mh, start: inst_idx, count: 1,
+                cast_shadow: true, transparent: false, cutout: false,
+                vis_begin: 0.0, vis_end: 0.0, lod_max_tier: 3,
+            });
+            rt.total_tris += rt.mesh_tris[slot];
+            rt.total_nodes += 1;
+        }
+    }
+
+    // Subtle studio floor plinth directly under the model for contact shadows & AO grounding
+    var floor_m = geometry::MeshData { .. };
+    let fl_r = max(4.0, diag * 4.5);
+    geometry::build_bevel_box(floor_m, float3 { fl_r, 0.05, fl_r }, 0.01, 1);
+    let fl_h = render3d::register_mesh(gfx3d, floor_m);
+    let fl_mat = materials::alloc(mat_lib, materials::make_principled(
+        float3 { 0.22, 0.23, 0.25 }, 0.72, 0.0, 0.02, materials::PROC_CLEAN_PBR
+    ));
+    let fl_inst = rt.insts.len;
+    let fl_pos = float3 { ctr.x, smin.y - 0.052, ctr.z };
+    rt.insts.push(render3d::MeshInstance {
+        position: fl_pos,
+        scale: float3 { 1.0, 1.0, 1.0 },
+        rotation: float4 { 0.0, 0.0, 0.0, 1.0 },
+        color: [255, 255, 255, 255],
+        mat_flags: float4 { fl_mat, 0.0, 0.0, 0.0 },
+        prev_pos: fl_pos,
+        prev_rot: float4 { 0.0, 0.0, 0.0, 1.0 },
+    });
+    rt.batches.push(render3d::MeshDrawBatch {
+        mesh_id: fl_h, start: fl_inst, count: 1,
+        cast_shadow: false, transparent: false, cutout: false,
+        vis_begin: 0.0, vis_end: 0.0, lod_max_tier: 3,
+    });
+
+    render3d::upload_materials(gfx3d, mat_lib);
+    // Warm key light + cool fill light for studio product rendering
+    let kpos = ctr + float3 { diag * 1.4, diag * 1.8, diag * 1.1 };
+    let kint = diag * diag * 3.5;
+    rt.lights.push(render3d::GpuLight {
+        pos_rad:    float4 { kpos.x, kpos.y, kpos.z, diag * 6.0 },
+        color_kind: float4 { 1.0 * kint, 0.96 * kint, 0.90 * kint, 1.0 },
+        dir_cone:   float4 { 0.0, -1.0, 0.0, 0.5 },
+    });
+    let fpos = ctr + float3 { -diag * 1.5, diag * 0.9, -diag * 0.8 };
+    let fint = diag * diag * 1.6;
+    rt.lights.push(render3d::GpuLight {
+        pos_rad:    float4 { fpos.x, fpos.y, fpos.z, diag * 6.0 },
+        color_kind: float4 { 0.75 * fint, 0.86 * fint, 1.0 * fint, 1.0 },
+        dir_cone:   float4 { 0.0, -1.0, 0.0, 0.5 },
+    });
+    terrain::init(tf);
+    particles::reset(vfx);
+    let _ = phys;
+    let _ = dest;
+    rt.compiled = true;
+    return rt.total_nodes > 0;
 }

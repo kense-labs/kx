@@ -1,0 +1,16 @@
+# Ceramic coffee mug with smooth interior and attached loop handle (WT=ok, g=1)
+r = 0.42
+h = 0.92
+wall = 0.06
+
+_handle = torus(0.24, 0.048, segs=20, rings=10)
+  | rot(90, 0, 0)
+  | move(r - 0.04, h * 0.5, 0)
+
+mug = cyl(r, h, segs=24, y0=0)
+  | add(_handle)
+  | cut(cyl(r - wall, h, segs=24, y0=wall))
+  | smooth()
+  | mat("ceramic", color="#e8ecee", roughness=0.16, clearcoat=0.85)
+
+camera((1.65, 1.15, 1.85), (0.08, 0.44, 0), fov=34)

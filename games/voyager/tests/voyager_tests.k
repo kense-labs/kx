@@ -13,6 +13,9 @@ import engine.domain.scene_tree;
 import engine.domain.tween;
 import engine.domain.nav3d;
 import engine.domain.undo_redo;
+import engine.domain.solid_model;
+import engine.domain.model_pipe;
+import engine.domain.gltf;
 import engine.domain.destruction;
 import engine.domain.particles;
 import engine.domain.terrain;
@@ -264,7 +267,51 @@ fn main() {
     studio_hud::shutdown(shud);
     assert(studio_hud::live_handles(shud) == 0);
 
-    // 6. Zero-leak verification across repeated hot-reloads + clean shutdown!
+    // 6. Native Bob-Style `.pipe` Solid Modeling E2E: inline + file `.pipe` in `.kxworld`, direct `load_pipe_scene` OpenPBR render & GLB round-trip!
+    let pipe_world = "{\"title\":\"Pipe E2E\",\"environment\":{\"preset\":\"studio\"},\"cameras\":[{\"name\":\"cam\",\"pos\":[2.8,2.2,3.4],\"target\":[0,0,0],\"fov\":40}],\"materials\":[{\"name\":\"steel\",\"base_color\":[0.75,0.80,0.86],\"roughness\":0.25,\"metallic\":0.92,\"procedural\":\"steel\"}],\"meshes\":[{\"name\":\"bracket_file\",\"kind\":\"pipe\",\"path\":\"games/voyager/models/mounting_bracket.pipe\"},{\"name\":\"inline_nut\",\"kind\":\"pipe\",\"script\":\"cyl(0.5, 0.4, segs=6) | cut(cyl(0.2, 0.8, segs=12))\"}],\"nodes\":[{\"id\":\"b1\",\"mesh\":\"bracket_file\",\"material\":\"steel\",\"pos\":[-1.0,0.4,0]},{\"id\":\"n1\",\"mesh\":\"inline_nut\",\"material\":\"steel\",\"pos\":[1.4,0.4,0]}]}";
+    assert(world_runtime::load_world_text(rt, world, mat_lib, pipe_world, gfx3d, phys, dest, tf, vfx, false));
+    assert(rt.total_tris > 1500 && rt.total_nodes == 2);
+    for f in 3 {
+        world_runtime::render_camera(rt, world, gfx3d, tf, vfx, 0, f * 0.016, 0.016, render3d::DEBUG_PBR);
+    }
+    let px_pipe = gfx::read_pixels(gfx::screen());
+    assert(non_black_pixels(px_pipe) > 80000);
+
+    // Direct load_pipe_scene on coffee_mug.pipe -> watertight g=1 -> OpenPBR render -> GLB export round-trip!
+    var mug_src: u8[>..] = [];
+    assert(asset_io::load_bytes("games/voyager/models/coffee_mug.pipe", mug_src));
+    var psc = solid_model::PartScene { .. };
+    var pres = model_pipe::EvalResult { .. };
+    assert(world_runtime::load_pipe_scene(rt, world, mat_lib, mug_src, "", gfx3d, phys, dest, tf, vfx, psc, pres));
+    assert(pres.ok && psc.parts.len >= 1 && psc.parts[psc.parts.len - 1].topo.watertight && psc.parts[psc.parts.len - 1].topo.genus == 1);
+    for f in 3 {
+        world_runtime::render_camera(rt, world, gfx3d, tf, vfx, 0, f * 0.016, 0.016, render3d::DEBUG_PBR);
+    }
+    let px_mug = gfx::read_pixels(gfx::screen());
+    assert(non_black_pixels(px_mug) > 80000);
+    var mug_glb: u8[>..] = [];
+    assert(solid_model::export_glb(psc, mug_glb, true));
+    assert(asset_io::save_text("build/voyager_out/mug_e2e.glb", mug_glb));
+    var ga_mug = gltf::Asset { .. };
+    assert(gltf::parse_glb(mug_glb, ga_mug));
+
+    // Direct load_pipe_scene on multi-part grouped gear_train.pipe -> 2 watertight g=1 gears -> OpenPBR render & grouped --scene GLB!
+    var gear_src: u8[>..] = [];
+    assert(asset_io::load_bytes("games/voyager/models/gear_train.pipe", gear_src));
+    assert(world_runtime::load_pipe_scene(rt, world, mat_lib, gear_src, "", gfx3d, phys, dest, tf, vfx, psc, pres));
+    assert(pres.ok && psc.parts.len == 2 && psc.parts[0].topo.watertight && psc.parts[1].topo.watertight && psc.parts[0].topo.genus == 1 && psc.parts[1].topo.genus == 1);
+    for f in 3 {
+        world_runtime::render_camera(rt, world, gfx3d, tf, vfx, 0, f * 0.016, 0.016, render3d::DEBUG_PBR);
+    }
+    let px_gear = gfx::read_pixels(gfx::screen());
+    assert(non_black_pixels(px_gear) > 80000);
+    var gear_glb: u8[>..] = [];
+    assert(solid_model::export_glb(psc, gear_glb, false));
+    assert(asset_io::save_text("build/voyager_out/gear_train_e2e.glb", gear_glb));
+    var ga_gear = gltf::Asset { .. };
+    assert(gltf::parse_glb(gear_glb, ga_gear));
+
+    // 7. Zero-leak verification across repeated hot-reloads + clean shutdown!
     assert(world_runtime::load_world_text(rt, world, mat_lib, glb_world, gfx3d, phys, dest, tf, vfx, false));
     assert(render3d::live_handles(gfx3d) == base_handles + 2); // Exactly 1 custom mesh (VB+IB)!
 

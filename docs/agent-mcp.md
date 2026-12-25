@@ -12,7 +12,7 @@ make agent
 python3 tools/kx_mcp.py
 ```
 
-最后一行启动 stdio 服务，等待调用方逐行发送 JSON-RPC。也可用 `make mcp` 构建并启动。只需要物理仿真时，用 `make robot` 和 `python3 tools/kx_mcp.py --robot-only`。原生 `./build/kx_world --mcp` 仅提供 40 个世界工具。整合入口提供这 40 个工具和下表的 11 个机器人工具。使用世界工具时才初始化图形设备。
+最后一行启动 stdio 服务，等待调用方逐行发送 JSON-RPC。也可用 `make mcp` 构建并启动。只需要物理仿真时，用 `make robot` 和 `python3 tools/kx_mcp.py --robot-only`。原生 `./build/kx_world --mcp` 仅提供 44 个世界工具。整合入口提供这 44 个工具和下表的 11 个机器人工具。使用世界工具时才初始化图形设备。
 
 下面是支持 `mcpServers` 配置的客户端示例。将脚本路径替换为本机绝对路径。使用 `python3 -c 'from pathlib import Path; print(Path("tools/kx_mcp.py").resolve())'` 可从仓库根目录获取。服务会自行定位两个二进制文件。
 

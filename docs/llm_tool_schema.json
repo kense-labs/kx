@@ -1,23 +1,41 @@
 {
   "name": "kx-voyager",
   "version": "7.0.0",
-  "description": "Universal Pure-K LLM 3D World & Formally Verified Godot-Aligned Game Engine supporting native MCP JSON-RPC 2.0 over stdio (`./build/kx_world --mcp`, 40 tools) and NDJSON (`./build/kx_world --session`). Boots GPU, 1024^2 PBR texture compiler, 512^2 live typography decal canvas, 6-face real-scene reflection probe, SceneTree/Groups/Signals/ProcessMode/Area3D, UndoRedo, Tweens/AnimationTree, PackedScene prefabs, Multi-Layer NavigationServer3D + NavLink3D + NavObstacle3D + RVO2, and AudioBus DSP once for sub-25ms closed-loop authoring.",
+  "description": "Universal Pure-K LLM 3D World & Formally Verified Godot-Aligned Game Engine supporting native MCP JSON-RPC 2.0 over stdio (`./build/kx_world --mcp`, 44 tools) and NDJSON (`./build/kx_world --session`). Boots GPU, 1024^2 PBR texture compiler, 512^2 live typography decal canvas, 6-face real-scene reflection probe, SceneTree/Groups/Signals/ProcessMode/Area3D, UndoRedo, Tweens/AnimationTree, PackedScene prefabs, Multi-Layer NavigationServer3D + NavLink3D + NavObstacle3D + RVO2, and AudioBus DSP once for sub-25ms closed-loop authoring.",
   "mcpServers": {
     "kx-voyager": {
       "command": "./build/kx_world",
-      "args": ["--mcp", "--width", "1280", "--height", "720"]
+      "args": [
+        "--mcp",
+        "--width",
+        "1280",
+        "--height",
+        "720"
+      ]
     }
   },
   "ndjson_session": {
     "command": "./build/kx_world",
-    "args": ["--session", "--width", "1280", "--height", "720"],
-    "ready_event": { "ok": true, "event": "ready" }
+    "args": [
+      "--session",
+      "--width",
+      "1280",
+      "--height",
+      "720"
+    ],
+    "ready_event": {
+      "ok": true,
+      "event": "ready"
+    }
   },
   "tools": [
     {
       "name": "catalog",
       "description": "List all 45 built-in mesh kits, 9 typography/canvas texture presets, 5 animation kinds, 35 procedural OpenPBR materials, 6 environment presets, 3 filmic tonemappers, 12 diagnostic AOVs, and 14 Godot-aligned runtime subsystems.",
-      "input_schema": { "type": "object", "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "load_world",
@@ -25,10 +43,19 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "path": { "type": "string", "description": "Path to .kxworld file" },
-          "physics": { "type": "number", "description": "1 to enable Box3D rigid-body physics, 0 otherwise", "default": 0 }
+          "path": {
+            "type": "string",
+            "description": "Path to .kxworld file"
+          },
+          "physics": {
+            "type": "number",
+            "description": "1 to enable Box3D rigid-body physics, 0 otherwise",
+            "default": 0
+          }
         },
-        "required": ["path"]
+        "required": [
+          "path"
+        ]
       }
     },
     {
@@ -37,10 +64,18 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "world": { "type": "object", "description": "Complete .kxworld scene object" },
-          "physics": { "type": "number", "default": 0 }
+          "world": {
+            "type": "object",
+            "description": "Complete .kxworld scene object"
+          },
+          "physics": {
+            "type": "number",
+            "default": 0
+          }
         },
-        "required": ["world"]
+        "required": [
+          "world"
+        ]
       }
     },
     {
@@ -49,10 +84,18 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "patch": { "type": "object", "description": "Partial .kxworld patch object" },
-          "physics": { "type": "number", "default": 0 }
+          "patch": {
+            "type": "object",
+            "description": "Partial .kxworld patch object"
+          },
+          "physics": {
+            "type": "number",
+            "default": 0
+          }
         },
-        "required": ["patch"]
+        "required": [
+          "patch"
+        ]
       }
     },
     {
@@ -61,17 +104,66 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "preset": { "type": "string", "enum": ["eu_plate", "rally_door", "rally_banner", "rally_chevron", "cafe_sign", "shop_sign", "street_plaque", "container_stencil", "custom"] },
-          "title": { "type": "string" },
-          "subtitle": { "type": "string" },
-          "bg_color": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
-          "accent": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
-          "text_color": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
-          "weathering": { "type": "number", "default": 0.08 },
-          "seed": { "type": "integer", "default": 1337 }
+          "name": {
+            "type": "string"
+          },
+          "preset": {
+            "type": "string",
+            "enum": [
+              "eu_plate",
+              "rally_door",
+              "rally_banner",
+              "rally_chevron",
+              "cafe_sign",
+              "shop_sign",
+              "street_plaque",
+              "container_stencil",
+              "custom"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "bg_color": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "accent": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "text_color": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "weathering": {
+            "type": "number",
+            "default": 0.08
+          },
+          "seed": {
+            "type": "integer",
+            "default": 1337
+          }
         },
-        "required": ["name", "preset"]
+        "required": [
+          "name",
+          "preset"
+        ]
       }
     },
     {
@@ -80,20 +172,79 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
-          "parent": { "type": "string" },
-          "mesh": { "type": "string" },
-          "material": { "type": "string" },
-          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "physics": { "type": "string", "enum": ["none", "static", "dynamic", "destructible"] },
-          "group": { "type": "string", "description": "Optional comma-separated Godot SceneTree group tags" },
-          "process_mode": { "type": "string", "enum": ["inherit", "pausable", "when_paused", "always", "disabled"] },
-          "area_radius": { "type": "number", "description": "Optional Area3D trigger sphere radius (>0 enables body_entered/exited signals)" },
-          "cast_shadow": { "type": "boolean", "default": true }
+          "id": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "mesh": {
+            "type": "string"
+          },
+          "material": {
+            "type": "string"
+          },
+          "pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "rot": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "scale": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "physics": {
+            "type": "string",
+            "enum": [
+              "none",
+              "static",
+              "dynamic",
+              "destructible"
+            ]
+          },
+          "group": {
+            "type": "string",
+            "description": "Optional comma-separated Godot SceneTree group tags"
+          },
+          "process_mode": {
+            "type": "string",
+            "enum": [
+              "inherit",
+              "pausable",
+              "when_paused",
+              "always",
+              "disabled"
+            ]
+          },
+          "area_radius": {
+            "type": "number",
+            "description": "Optional Area3D trigger sphere radius (>0 enables body_entered/exited signals)"
+          },
+          "cast_shadow": {
+            "type": "boolean",
+            "default": true
+          }
         },
-        "required": ["id", "mesh", "material"]
+        "required": [
+          "id",
+          "mesh",
+          "material"
+        ]
       }
     },
     {
@@ -102,17 +253,58 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
-          "parent": { "type": "string" },
-          "mesh": { "type": "string" },
-          "material": { "type": "string" },
-          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "physics": { "type": "string", "enum": ["none", "static", "dynamic", "destructible"] },
-          "cast_shadow": { "type": "boolean" }
+          "id": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "mesh": {
+            "type": "string"
+          },
+          "material": {
+            "type": "string"
+          },
+          "pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "rot": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "scale": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "physics": {
+            "type": "string",
+            "enum": [
+              "none",
+              "static",
+              "dynamic",
+              "destructible"
+            ]
+          },
+          "cast_shadow": {
+            "type": "boolean"
+          }
         },
-        "required": ["id"]
+        "required": [
+          "id"
+        ]
       }
     },
     {
@@ -121,9 +313,13 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" }
+          "id": {
+            "type": "string"
+          }
         },
-        "required": ["id"]
+        "required": [
+          "id"
+        ]
       }
     },
     {
@@ -132,20 +328,56 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "name": { "type": "string" },
-          "base_color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "roughness": { "type": "number" },
-          "metallic": { "type": "number" },
-          "clearcoat": { "type": "number" },
-          "sss": { "type": "number" },
-          "sheen": { "type": "number" },
-          "emissive": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "transmission": { "type": "number" },
-          "ior": { "type": "number" },
-          "procedural": { "type": "string" },
-          "albedo_tex": { "type": "string" }
+          "name": {
+            "type": "string"
+          },
+          "base_color": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "roughness": {
+            "type": "number"
+          },
+          "metallic": {
+            "type": "number"
+          },
+          "clearcoat": {
+            "type": "number"
+          },
+          "sss": {
+            "type": "number"
+          },
+          "sheen": {
+            "type": "number"
+          },
+          "emissive": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "transmission": {
+            "type": "number"
+          },
+          "ior": {
+            "type": "number"
+          },
+          "procedural": {
+            "type": "string"
+          },
+          "albedo_tex": {
+            "type": "string"
+          }
         },
-        "required": ["name"]
+        "required": [
+          "name"
+        ]
       }
     },
     {
@@ -154,17 +386,57 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "preset": { "type": "string", "enum": ["golden", "storm", "dusk", "wet_forest", "sunny_town", "studio"] },
-          "sun_elevation": { "type": "number" },
-          "sun_azimuth": { "type": "number" },
-          "sun_intensity": { "type": "number" },
-          "fog_density": { "type": "number" },
-          "wetness": { "type": "number" },
-          "wind": { "type": "number" },
-          "exposure_ev": { "type": "number" },
-          "tonemapper": { "type": "string", "enum": ["agx", "pbr_neutral", "aces"] },
-          "probe_pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "probe_exclude_r": { "type": "number" }
+          "preset": {
+            "type": "string",
+            "enum": [
+              "golden",
+              "storm",
+              "dusk",
+              "wet_forest",
+              "sunny_town",
+              "studio"
+            ]
+          },
+          "sun_elevation": {
+            "type": "number"
+          },
+          "sun_azimuth": {
+            "type": "number"
+          },
+          "sun_intensity": {
+            "type": "number"
+          },
+          "fog_density": {
+            "type": "number"
+          },
+          "wetness": {
+            "type": "number"
+          },
+          "wind": {
+            "type": "number"
+          },
+          "exposure_ev": {
+            "type": "number"
+          },
+          "tonemapper": {
+            "type": "string",
+            "enum": [
+              "agx",
+              "pbr_neutral",
+              "aces"
+            ]
+          },
+          "probe_pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "probe_exclude_r": {
+            "type": "number"
+          }
         }
       }
     },
@@ -174,14 +446,44 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "target": { "type": "string" },
-          "kind": { "type": "string", "enum": ["spin", "bob", "sway", "orbit", "wave"], "default": "spin" },
-          "axis": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "amp": { "type": "number", "default": 1.0 },
-          "speed": { "type": "number", "default": 1.0 },
-          "phase": { "type": "number", "default": 0.0 }
+          "target": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "spin",
+              "bob",
+              "sway",
+              "orbit",
+              "wave"
+            ],
+            "default": "spin"
+          },
+          "axis": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "amp": {
+            "type": "number",
+            "default": 1.0
+          },
+          "speed": {
+            "type": "number",
+            "default": 1.0
+          },
+          "phase": {
+            "type": "number",
+            "default": 0.0
+          }
         },
-        "required": ["target"]
+        "required": [
+          "target"
+        ]
       }
     },
     {
@@ -190,8 +492,17 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "exclude_r": { "type": "number" }
+          "pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "exclude_r": {
+            "type": "number"
+          }
         }
       }
     },
@@ -201,17 +512,40 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "origin": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "dir": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "max_dist": { "type": "number", "default": 200.0 }
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "dir": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "max_dist": {
+            "type": "number",
+            "default": 200.0
+          }
         },
-        "required": ["origin", "dir"]
+        "required": [
+          "origin",
+          "dir"
+        ]
       }
     },
     {
       "name": "check_overlaps",
       "description": "Detect unwanted 3D AABB overlaps between unrelated named root nodes for automatic anti-clipping QA.",
-      "input_schema": { "type": "object", "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "snap_to_ground",
@@ -219,7 +553,10 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "description": "Optional root node id; omit to snap all grounded root nodes" }
+          "id": {
+            "type": "string",
+            "description": "Optional root node id; omit to snap all grounded root nodes"
+          }
         }
       }
     },
@@ -229,13 +566,31 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "description": "Target root node id" },
-          "camera": { "type": "integer", "minimum": 0, "default": 0 },
-          "azimuth": { "type": "number", "default": 35.0 },
-          "elevation": { "type": "number", "default": 18.0 },
-          "margin": { "type": "number", "default": 1.35 }
+          "id": {
+            "type": "string",
+            "description": "Target root node id"
+          },
+          "camera": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "azimuth": {
+            "type": "number",
+            "default": 35.0
+          },
+          "elevation": {
+            "type": "number",
+            "default": 18.0
+          },
+          "margin": {
+            "type": "number",
+            "default": 1.35
+          }
         },
-        "required": ["id"]
+        "required": [
+          "id"
+        ]
       }
     },
     {
@@ -244,15 +599,28 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "frames": { "type": "integer", "minimum": 1, "maximum": 600, "default": 10 },
-          "dt": { "type": "number", "minimum": 0.002, "maximum": 0.033, "default": 0.01667 }
+          "frames": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600,
+            "default": 10
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.002,
+            "maximum": 0.033,
+            "default": 0.01667
+          }
         }
       }
     },
     {
       "name": "physics_state",
       "description": "Read back exact live post-physics 3D world positions and quaternion rotations of every dynamic Box3D body.",
-      "input_schema": { "type": "object", "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "render_view",
@@ -260,12 +628,42 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "camera": { "type": "integer", "minimum": 0, "default": 0 },
-          "aov": { "type": "string", "enum": ["beauty", "albedo", "normal", "shadow", "gtao", "ssgi", "ssr", "volumetric", "depth", "rough_metal", "wireframe"], "default": "beauty" },
-          "warmup": { "type": "integer", "minimum": 1, "maximum": 64, "default": 12 },
-          "out": { "type": "string", "description": "Output PNG path" }
+          "camera": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "aov": {
+            "type": "string",
+            "enum": [
+              "beauty",
+              "albedo",
+              "normal",
+              "shadow",
+              "gtao",
+              "ssgi",
+              "ssr",
+              "volumetric",
+              "depth",
+              "rough_metal",
+              "wireframe"
+            ],
+            "default": "beauty"
+          },
+          "warmup": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "default": 12
+          },
+          "out": {
+            "type": "string",
+            "description": "Output PNG path"
+          }
         },
-        "required": ["out"]
+        "required": [
+          "out"
+        ]
       }
     },
     {
@@ -274,13 +672,34 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "camera": { "type": "integer", "minimum": 0, "default": 0 },
-          "frames": { "type": "integer", "minimum": 2, "maximum": 12, "default": 4 },
-          "step_dt": { "type": "number", "minimum": 0.016, "maximum": 2.0, "default": 0.25 },
-          "physics": { "type": "boolean", "default": false },
-          "out_dir": { "type": "string" }
+          "camera": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 12,
+            "default": 4
+          },
+          "step_dt": {
+            "type": "number",
+            "minimum": 0.016,
+            "maximum": 2.0,
+            "default": 0.25
+          },
+          "physics": {
+            "type": "boolean",
+            "default": false
+          },
+          "out_dir": {
+            "type": "string"
+          }
         },
-        "required": ["out_dir"]
+        "required": [
+          "out_dir"
+        ]
       }
     },
     {
@@ -289,7 +708,11 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "camera": { "type": "integer", "minimum": 0, "default": 0 }
+          "camera": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
         }
       }
     },
@@ -299,13 +722,36 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "radius": { "type": "number", "minimum": 1.0, "default": 8.0 },
-          "height": { "type": "number", "default": 2.6 },
-          "views": { "type": "integer", "minimum": 2, "maximum": 16, "default": 6 },
-          "out_dir": { "type": "string" }
+          "target": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 1.0,
+            "default": 8.0
+          },
+          "height": {
+            "type": "number",
+            "default": 2.6
+          },
+          "views": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 16,
+            "default": 6
+          },
+          "out_dir": {
+            "type": "string"
+          }
         },
-        "required": ["out_dir"]
+        "required": [
+          "out_dir"
+        ]
       }
     },
     {
@@ -314,15 +760,23 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "out": { "type": "string", "description": "Output .kxworld JSON path" }
+          "out": {
+            "type": "string",
+            "description": "Output .kxworld JSON path"
+          }
         },
-        "required": ["out"]
+        "required": [
+          "out"
+        ]
       }
     },
     {
       "name": "scene_tree",
       "description": "Inspect the live Godot-style SceneTree hierarchy (generational slots, parent links, depths, RIDs, group counts, ProcessMode status, global transforms, and Area3D count).",
-      "input_schema": { "type": "object", "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "query_group",
@@ -330,9 +784,13 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "group": { "type": "string" }
+          "group": {
+            "type": "string"
+          }
         },
-        "required": ["group"]
+        "required": [
+          "group"
+        ]
       }
     },
     {
@@ -341,9 +799,13 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "paused": { "type": "boolean" }
+          "paused": {
+            "type": "boolean"
+          }
         },
-        "required": ["paused"]
+        "required": [
+          "paused"
+        ]
       }
     },
     {
@@ -352,14 +814,32 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "emitter": { "type": "string" },
-          "signal": { "type": "string" },
-          "connect_target": { "type": "string" },
-          "handler": { "type": "integer", "default": 1 },
-          "arg_i64": { "type": "integer", "default": 0 },
-          "arg_f32": { "type": "number", "default": 0.0 }
+          "emitter": {
+            "type": "string"
+          },
+          "signal": {
+            "type": "string"
+          },
+          "connect_target": {
+            "type": "string"
+          },
+          "handler": {
+            "type": "integer",
+            "default": 1
+          },
+          "arg_i64": {
+            "type": "integer",
+            "default": 0
+          },
+          "arg_f32": {
+            "type": "number",
+            "default": 0.0
+          }
         },
-        "required": ["emitter", "signal"]
+        "required": [
+          "emitter",
+          "signal"
+        ]
       }
     },
     {
@@ -368,19 +848,87 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "target": { "type": "string" },
-          "prop": { "type": "string", "enum": ["pos", "rot", "scale"], "default": "pos" },
-          "from": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "to": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "duration": { "type": "number", "default": 1.0 },
-          "trans": { "type": "string", "enum": ["linear", "sine", "quint", "quart", "quad", "expo", "elastic", "cubic", "circ", "bounce", "back", "spring"], "default": "cubic" },
-          "ease": { "type": "string", "enum": ["in", "out", "in_out", "out_in"], "default": "out" },
-          "delay": { "type": "number", "default": 0.0 },
-          "loops": { "type": "integer", "default": 1 },
-          "ping_pong": { "type": "boolean", "default": false },
-          "parallel": { "type": "boolean", "default": true }
+          "target": {
+            "type": "string"
+          },
+          "prop": {
+            "type": "string",
+            "enum": [
+              "pos",
+              "rot",
+              "scale"
+            ],
+            "default": "pos"
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "duration": {
+            "type": "number",
+            "default": 1.0
+          },
+          "trans": {
+            "type": "string",
+            "enum": [
+              "linear",
+              "sine",
+              "quint",
+              "quart",
+              "quad",
+              "expo",
+              "elastic",
+              "cubic",
+              "circ",
+              "bounce",
+              "back",
+              "spring"
+            ],
+            "default": "cubic"
+          },
+          "ease": {
+            "type": "string",
+            "enum": [
+              "in",
+              "out",
+              "in_out",
+              "out_in"
+            ],
+            "default": "out"
+          },
+          "delay": {
+            "type": "number",
+            "default": 0.0
+          },
+          "loops": {
+            "type": "integer",
+            "default": 1
+          },
+          "ping_pong": {
+            "type": "boolean",
+            "default": false
+          },
+          "parallel": {
+            "type": "boolean",
+            "default": true
+          }
         },
-        "required": ["target", "to"]
+        "required": [
+          "target",
+          "to"
+        ]
       }
     },
     {
@@ -389,9 +937,18 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "cell_size": { "type": "number", "default": 0.40 },
-          "agent_radius": { "type": "number", "default": 0.35 },
-          "half_extent": { "type": "number", "default": 22.0 }
+          "cell_size": {
+            "type": "number",
+            "default": 0.4
+          },
+          "agent_radius": {
+            "type": "number",
+            "default": 0.35
+          },
+          "half_extent": {
+            "type": "number",
+            "default": 22.0
+          }
         }
       }
     },
@@ -401,10 +958,27 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "start": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "goal": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "goal": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
         },
-        "required": ["start", "goal"]
+        "required": [
+          "start",
+          "goal"
+        ]
       }
     },
     {
@@ -413,13 +987,38 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "target": { "type": "string" },
-          "start": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "goal": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "speed": { "type": "number", "default": 3.2 },
-          "radius": { "type": "number", "default": 0.45 }
+          "target": {
+            "type": "string"
+          },
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "goal": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "speed": {
+            "type": "number",
+            "default": 3.2
+          },
+          "radius": {
+            "type": "number",
+            "default": 0.45
+          }
         },
-        "required": ["target", "goal"]
+        "required": [
+          "target",
+          "goal"
+        ]
       }
     },
     {
@@ -428,8 +1027,18 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "steps": { "type": "integer", "minimum": 1, "maximum": 300, "default": 10 },
-          "dt": { "type": "number", "minimum": 0.005, "maximum": 0.2, "default": 0.05 }
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300,
+            "default": 10
+          },
+          "dt": {
+            "type": "number",
+            "minimum": 0.005,
+            "maximum": 0.2,
+            "default": 0.05
+          }
         }
       }
     },
@@ -439,24 +1048,54 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "path": { "type": "string" },
-          "prefix": { "type": "string" },
-          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "scale": { "type": "number", "default": 1.0 }
+          "path": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "rot": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "scale": {
+            "type": "number",
+            "default": 1.0
+          }
         },
-        "required": ["path", "prefix"]
+        "required": [
+          "path",
+          "prefix"
+        ]
       }
     },
     {
       "name": "undo",
       "description": "Revert the most recent recorded node transform mutation via Godot UndoRedo transaction history.",
-      "input_schema": { "type": "object", "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "redo",
       "description": "Re-apply the most recently undone node transform mutation via Godot UndoRedo transaction history.",
-      "input_schema": { "type": "object", "properties": {} }
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "add_nav_link",
@@ -464,17 +1103,63 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "from": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "to": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "from_layer": { "type": "integer", "default": -1 },
-          "to_layer": { "type": "integer", "default": -1 },
-          "bidirectional": { "type": "boolean", "default": true },
-          "cost_mul": { "type": "number", "default": 1.0 },
-          "deck_min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "deck_max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "deck_y": { "type": "number", "default": 3.0 }
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "from_layer": {
+            "type": "integer",
+            "default": -1
+          },
+          "to_layer": {
+            "type": "integer",
+            "default": -1
+          },
+          "bidirectional": {
+            "type": "boolean",
+            "default": true
+          },
+          "cost_mul": {
+            "type": "number",
+            "default": 1.0
+          },
+          "deck_min": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "deck_max": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "deck_y": {
+            "type": "number",
+            "default": 3.0
+          }
         },
-        "required": ["from", "to"]
+        "required": [
+          "from",
+          "to"
+        ]
       }
     },
     {
@@ -483,10 +1168,26 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "center": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "radius": { "type": "number", "default": 1.0 },
-          "layer": { "type": "integer", "default": 0 },
-          "remove_idx": { "type": "integer", "default": -1 }
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "radius": {
+            "type": "number",
+            "default": 1.0
+          },
+          "layer": {
+            "type": "integer",
+            "default": 0
+          },
+          "remove_idx": {
+            "type": "integer",
+            "default": -1
+          }
         }
       }
     },
@@ -496,14 +1197,42 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "target": { "type": "string" },
-          "from_pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "to_pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "duration": { "type": "number", "default": 1.0 },
-          "blend_sec": { "type": "number", "default": 0.25 },
-          "step_dt": { "type": "number", "default": 0.25 }
+          "target": {
+            "type": "string"
+          },
+          "from_pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "to_pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "duration": {
+            "type": "number",
+            "default": 1.0
+          },
+          "blend_sec": {
+            "type": "number",
+            "default": 0.25
+          },
+          "step_dt": {
+            "type": "number",
+            "default": 0.25
+          }
         },
-        "required": ["target", "to_pos"]
+        "required": [
+          "target",
+          "to_pos"
+        ]
       }
     },
     {
@@ -512,10 +1241,22 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "center": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "radius": { "type": "number", "default": 2.0 }
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "radius": {
+            "type": "number",
+            "default": 2.0
+          }
         },
-        "required": ["center"]
+        "required": [
+          "center"
+        ]
       }
     },
     {
@@ -524,14 +1265,120 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "bus": { "type": "string", "default": "SFX" },
-          "volume_db": { "type": "number" },
-          "mute": { "type": "boolean" },
-          "solo": { "type": "boolean" },
-          "send_to": { "type": "string" },
-          "reverb_wet": { "type": "number" },
-          "lp_cutoff_hz": { "type": "number" }
+          "bus": {
+            "type": "string",
+            "default": "SFX"
+          },
+          "volume_db": {
+            "type": "number"
+          },
+          "mute": {
+            "type": "boolean"
+          },
+          "solo": {
+            "type": "boolean"
+          },
+          "send_to": {
+            "type": "string"
+          },
+          "reverb_wet": {
+            "type": "number"
+          },
+          "lp_cutoff_hz": {
+            "type": "number"
+          }
         }
+      }
+    },
+    {
+      "name": "pipe_spec",
+      "description": "Return the concise Bob/Sculta-compatible .pipe procedural solid modeling language reference for AI agents.",
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "eval_pipe",
+      "description": "Evaluate a .pipe solid modeling script from inline text or a local file, with optional variant overrides, export, and OpenPBR render.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "script": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          },
+          "scene": {
+            "type": "boolean",
+            "default": false
+          },
+          "strict_stl": {
+            "type": "boolean",
+            "default": false
+          },
+          "render_out": {
+            "type": "string"
+          },
+          "warmup": {
+            "type": "integer",
+            "default": 10
+          }
+        }
+      }
+    },
+    {
+      "name": "export_model",
+      "description": "Compile a .pipe solid model from inline text or a local file and export .glb, .stl, or .obj.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "script": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          },
+          "scene": {
+            "type": "boolean",
+            "default": false
+          },
+          "strict_stl": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "out"
+        ]
+      }
+    },
+    {
+      "name": "inspect_model",
+      "description": "Inspect a local .glb or .obj model for watertightness, manifold edges, shells, genus, volume, area, and bounds.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
       }
     }
   ]

@@ -80,6 +80,7 @@ let MESH_LATHE:             i32 = 41;
 let MESH_SIGN_BOARD:        i32 = 42;
 let MESH_CURVED_GLASS:      i32 = 43;
 let MESH_SIDE_GLASS:        i32 = 44;
+let MESH_PIPE:              i32 = 45;
 
 // Declarative Animation Channel Kinds
 let ANIM_SPIN:              i32 = 0;
@@ -161,8 +162,10 @@ struct MeshSpec {
     p1:       f32     = 2.0,  // segs / minor_r / overhang / uv_repeat
     p2:         f32     = 0.0,  // conifer flag / hill_freq / thickness
     seed:       u32     = 42,
-    subdivide:  i32     = 0,    // 0..2 Loop subdivision levels for smooth Class-A surfaces!
-    crease_deg: f32     = 60.0,
+    subdivide:  i32      = 0,    // 0..2 Loop subdivision levels for smooth Class-A surfaces!
+    crease_deg: f32      = 60.0,
+    script:     u8[1024] = [0; 1024],
+    script_len: i64      = 0,
 }
 
 struct TextureSpec {
@@ -632,6 +635,7 @@ fn mesh_kind_from_name(s: const u8[:]) -> i32 {
     if s == "sign_board" || s == "sign" || s == "plaque" || s == "plate" || s == "decal_panel" { return MESH_SIGN_BOARD; }
     if s == "curved_glass" || s == "windshield" { return MESH_CURVED_GLASS; }
     if s == "side_glass" { return MESH_SIDE_GLASS; }
+    if s == "pipe" || s == "solid" || s == "bob" { return MESH_PIPE; }
     return MESH_BEVEL_BOX;
 }
 
@@ -829,6 +833,12 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
                 if kk >= 0 && read_str_val(src, kk, o1, sbuf) { ms.kind = mesh_kind_from_name(sbuf); }
                 let pk = find_prop(src, o0, o1, "path");
                 if pk >= 0 && read_str_val(src, pk, o1, sbuf) { ms.path_len = copy_path128(sbuf, ms.path); }
+                let sck = find_prop(src, o0, o1, "script");
+                if sck >= 0 && read_str_val(src, sck, o1, sbuf) {
+                    let slen = min(sbuf.len, 1024);
+                    for si in slen { ms.script[si] = sbuf[si]; }
+                    ms.script_len = slen;
+                }
                 ms.size = prop_vec3(src, o0, o1, "size", ms.size);
                 ms.p0 = prop_f32(src, o0, o1, "p0", ms.p0);
                 ms.p1 = prop_f32(src, o0, o1, "p1", ms.p1);
@@ -1414,6 +1424,7 @@ fn mesh_kind_name(k: i32) -> const u8[:] {
     if k == MESH_SIGN_BOARD { return "sign_board"; }
     if k == MESH_CURVED_GLASS { return "curved_glass"; }
     if k == MESH_SIDE_GLASS { return "side_glass"; }
+    if k == MESH_PIPE { return "pipe"; }
     return "bevel_box";
 }
 

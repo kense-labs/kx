@@ -80,7 +80,7 @@ def connect(args, tmp):
         assert (
             len(tools)
             == len(set(t["name"] for t in tools))
-            == (51 if args.world else 11)
+            == (55 if args.world else 11)
         )
         yield client
         c.deadline = time.monotonic() + 12
@@ -285,7 +285,7 @@ def world(client):
     call("inspect_camera", "invalid_camera", camera=7)
     call("render_view", "invalid_aov", aov="no-such-pass", out="bad.png")
     assert call("scene_tree")["live_nodes"] == again["nodes"]
-    print("ok 51 MCP tools, native world, two views and independent robot time")
+    print("ok 55 MCP tools, native world, two views and independent robot time")
 
 
 def main():
