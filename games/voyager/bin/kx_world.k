@@ -36,7 +36,10 @@ import engine.application.physics3d;
 import engine.application.render3d;
 import engine.infrastructure.asset_io;
 import engine.interfaces.world_runtime;
+import engine.domain.type_registry;
+import engine.domain.ui_control;
 import games.voyager.presentation.studio_hud;
+import games.voyager.presentation.editor_panel;
 
 fn camera_basis(yaw: f32, pitch: f32) -> float3, float3 {
     let cp = cos(pitch);
@@ -57,6 +60,9 @@ fn aov_mode_from_name(name: const u8[:]) -> i32 {
     if name == "ssr"        { return render3d::DEBUG_SSR; }
     if name == "volumetric" || name == "vol" { return render3d::DEBUG_VOLUMETRIC; }
     if name == "depth"      { return render3d::DEBUG_DEPTH; }
+    if name == "lumen_gi"   { return render3d::DEBUG_LUMEN_GI; }
+    if name == "lumen_dfao" { return render3d::DEBUG_LUMEN_DFAO; }
+    if name == "nanite_clusters" { return render3d::DEBUG_NANITE_CLUSTERS; }
     return -1;
 }
 
@@ -1079,6 +1085,7 @@ fn run_world_cli() -> i64 {
     var headless = false;
     var session_mode = false;
     var mcp_mode = false;
+    var editor_mode = false;
     var width: i64 = 1280;
     var height: i64 = 720;
     var warmup_frames: i64 = 16;
@@ -1098,6 +1105,7 @@ fn run_world_cli() -> i64 {
         if argv[a] == "--headless" || argv[a] == "--render-all" { headless = true; a += 1; continue; }
         if argv[a] == "--session" { session_mode = true; headless = true; a += 1; continue; }
         if argv[a] == "--mcp" { mcp_mode = true; headless = true; a += 1; continue; }
+        if argv[a] == "--editor" { editor_mode = true; a += 1; continue; }
         if argv[a] == "--pipe-spec" { pipe_spec_mode = true; a += 1; continue; }
         if argv[a] == "--json" { pipe_json_mode = true; a += 1; continue; }
         if argv[a] == "--scene" { pipe_scene_flag = true; a += 1; continue; }
@@ -1532,6 +1540,14 @@ fn run_world_cli() -> i64 {
     var shud = studio_hud::State { .. };
     studio_hud::init(shud);
     defer studio_hud::shutdown(shud);
+    var ed_reg = type_registry::Registry { .. };
+    var ed_state = editor_panel::EditorState { .. };
+    var ed_ui = ui_control::Tree { .. };
+    if editor_mode {
+        let _ = editor_panel::init(ed_state, gfx3d, ed_reg);
+        let _ = world_runtime::sync_lumen_sdf(rt, world, mat_lib, gfx3d);
+    }
+    defer if editor_mode { editor_panel::shutdown(ed_state, gfx3d); };
 
     var imap = input_map::Map { .. };
     let _ = input_map::add_action(imap, "move_fwd", 0.05);
@@ -1734,8 +1750,27 @@ fn run_world_cli() -> i64 {
             pre_s = world.nodes[pre_sel].scale;
         }
 
-        world_runtime::render_camera(rt, world, gfx3d, tf, vfx, active_cam, time_sec, dt, debug_mode,
-                                     cam_pos, cam_pos + fwd, free_cam || walk_mode, true);
+        if editor_mode {
+            if gfx::key_pressed("F5") {
+                if ed_state.pie_active { let _ = editor_panel::pie_stop(ed_state); phys_play = false; }
+                else { let _ = editor_panel::pie_play(ed_state); phys_play = true; }
+            }
+            let ucfg = world_runtime::Ue5WorldConfig {
+                use_nanite: ed_state.use_nanite,
+                use_lumen: ed_state.use_lumen,
+                use_vsm: ed_state.use_vsm,
+                render_scale: ed_state.render_scale,
+                tsr_sharpness: 0.55, ..
+            };
+            world_runtime::render_camera_ue5(rt, world, gfx3d, tf, vfx, active_cam, time_sec, dt, debug_mode,
+                                             ucfg, cam_pos, cam_pos + fwd, free_cam || walk_mode, true);
+            let esz = gfx::screen_size();
+            editor_panel::record_frame_us(ed_state, round(dt * 1000000.0) as i64);
+            let _ = editor_panel::render_editor_overlay(ed_state, ed_ui, gfx3d, esz.x, esz.y);
+        } else {
+            world_runtime::render_camera(rt, world, gfx3d, tf, vfx, active_cam, time_sec, dt, debug_mode,
+                                         cam_pos, cam_pos + fwd, free_cam || walk_mode, true);
+        }
 
         let hact = studio_hud::draw(shud, world, rt, tree, tw_runner, nav_map, nav_agents, undo_hist,
                                     gfx3d, fps_smooth, active_cam, free_cam, walk_mode,

@@ -34,8 +34,13 @@ import engine.application.shaders_pbr;
 import engine.application.shaders_post;
 import engine.application.shaders_texgen;
 import engine.domain.render_server;
+import engine.domain.material_graph;
+import engine.domain.meshlet;
+import engine.domain.sdf_scene;
+import engine.domain.niagara_fx;
 import engine.application.shaders_cluster;
 import engine.application.shaders_hiz;
+import engine.application.ue5_gpu;
 
 // 12 AOV Diagnostic Debug Views (for artists AND multimodal LLM visual self-critique!)
 let DEBUG_PBR:         i32 = 0;
@@ -50,8 +55,11 @@ let DEBUG_ROUGH_METAL: i32 = 8;
 let DEBUG_SSR:         i32 = 9;
 let DEBUG_VOLUMETRIC:   i32 = 10;
 let DEBUG_DEPTH:        i32 = 11;
-let DEBUG_OBJECT_ID:    i32 = 12; // AI-Native semantic/object ID segmentation AOV
-let DEBUG_DEPTH_METERS: i32 = 13; // AI-Native linear metric depth AOV
+let DEBUG_OBJECT_ID:       i32 = 12; // AI-Native semantic/object ID segmentation AOV
+let DEBUG_DEPTH_METERS:    i32 = 13; // AI-Native linear metric depth AOV
+let DEBUG_LUMEN_GI:        i32 = 14; // Software Lumen Multi-Bounce Diffuse GI AOV
+let DEBUG_LUMEN_DFAO:      i32 = 15; // Software Lumen Distance Field AO AOV
+let DEBUG_NANITE_CLUSTERS: i32 = 16; // Nanite Multi-Instance Cluster Color AOV
 
 let MAX_LIGHTS:        i64 = 1024; // Clustered Forward+ 16x9x24 compute light grid capacity
 let MAX_DECALS:        i64 = 512;
@@ -233,6 +241,13 @@ struct RenderSettings {
     disable_cluster_cull: bool   = false, // true = brute-force light/decal loop (reference verification mode)
     target_subviewport:   i64    = -1,    // >=0 redirects final tonemapped frame into SubViewport slot (PiP/sensor)
     gpu_driven_cull:      bool   = false, // true = GPU compute Frustum+Hi-Z culling -> draw_indexed_indirect (zero CPU readback!)
+    use_nanite:           bool   = false, // true = Multi-Instance 2-Pass Hi-Z Nanite Cluster DAG -> 4-MRT G-Buffer
+    nanite_px_error:      f32    = 1.0,   // Screen-space geometric error threshold (px) for Nanite DAG cut
+    use_lumen:            bool   = false, // true = Multi-Bounce Software Lumen Global SDF GI + Reflections + DFAO
+    use_vsm:              bool   = false, // true = GPU Depth Page-Marked Virtual Shadow Maps (4096^2 cached pool)
+    use_niagara:          bool   = false, // true = GPU Compute Niagara Particles colliding with Lumen SDF -> Indirect Draw
+    render_scale:         f32    = 1.0,   // 0.50..1.0 internal resolution scale for True Sub-Native TSR
+    tsr_sharpness:        f32    = 0.0,   // 0.0..1.0 FidelityFX RCAS contrast-adaptive sharpening in TSR pass
 }
 
 struct TransDrawItem {
@@ -391,7 +406,7 @@ struct DefUBO {
     ambient_cfg: float4,
 }
 
-struct TaaUBO   { screen_px: float4 }
+struct TaaUBO   { screen_px: float4, tsr_cfg: float4 }
 
 struct DofUBO {
     screen_px: float4,
@@ -596,6 +611,18 @@ root struct Renderer3D {
     bloom_up_0:      gfx::Texture         = gfx::Texture { 0 },
     rt_w:            i64                  = 0,
     rt_h:            i64                  = 0,
+    rt_int_w:        i64                  = 0,
+    rt_int_h:        i64                  = 0,
+
+    // Production Unified UE5 Subsystems (lazily allocated only when enabled -> 0 handles overhead when unused!)
+    ue5_nanite:       ue5_gpu::NaniteScenePipe = ue5_gpu::NaniteScenePipe { .. },
+    ue5_lumen:        ue5_gpu::LumenMultiPipe  = ue5_gpu::LumenMultiPipe { .. },
+    ue5_vsm:          ue5_gpu::VsmGpuPipe      = ue5_gpu::VsmGpuPipe { .. },
+    ue5_niagara:      ue5_gpu::NiagaraGpuPipe  = ue5_gpu::NiagaraGpuPipe { .. },
+    ue5_sdf_prims:    sdf_scene::SdfPrim[>..]  = [],
+    ue5_sdf_origin:   float3                   = float3 { -32.0, -4.0, -32.0 },
+    ue5_sdf_vs:       f32                      = 1.0,
+    ue5_niagara_desc: niagara_fx::EmitterDesc  = niagara_fx::EmitterDesc { .. },
 
     // Cached IBL key to skip re-baking cubemaps on steady frames!
     ibl_baked:       bool                 = false,
@@ -1140,9 +1167,12 @@ fn mk_rt(w: i32, h: i32) -> gfx::Texture {
     });
 }
 
-fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
+fn ensure_targets(r: Renderer3D&, w: i64, h: i64, scale: f32 = 1.0) {
     if w < 1 || h < 1 { return; }
-    if r.rt_w == w && r.rt_h == h && r.hdr_direct.id != 0 { return; }
+    let sc = clamp(scale, 0.5, 1.0);
+    let iw_i64 = if sc >= 0.99 { w } else { max(64, round(w * sc) as i64) };
+    let ih_i64 = if sc >= 0.99 { h } else { max(64, round(h * sc) as i64) };
+    if r.rt_w == w && r.rt_h == h && r.rt_int_w == iw_i64 && r.rt_int_h == ih_i64 && r.hdr_direct.id != 0 { return; }
 
     release_tex(r.hdr_direct);
     release_tex(r.gbuf_norm_rough);
@@ -1176,10 +1206,16 @@ fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
 
     r.rt_w = w;
     r.rt_h = h;
+    r.rt_int_w = iw_i64;
+    r.rt_int_h = ih_i64;
     r.has_history = false;
 
     let wi = w as i32;
     let hi = h as i32;
+    let iwi = iw_i64 as i32;
+    let ihi = ih_i64 as i32;
+    let ihw = max(1, iwi / 2);
+    let ihh = max(1, ihi / 2);
     let hw = max(1, wi / 2);
     let hh = max(1, hi / 2);
     let qw = max(1, wi / 4);
@@ -1191,30 +1227,29 @@ fn ensure_targets(r: Renderer3D&, w: i64, h: i64) {
     let w32 = max(1, wi / 32);
     let h32 = max(1, hi / 32);
 
-    r.hdr_direct      = mk_rt(wi, hi);
-    r.gbuf_norm_rough = mk_rt(wi, hi);
-    r.gbuf_alb_metal  = mk_rt(wi, hi);
-    r.gbuf_vel_extra  = mk_rt(wi, hi);
-    r.hdr_depth       = gfx::depth_target(w, h);
-    r.hdr_lit         = mk_rt(wi, hi);
+    r.hdr_direct      = mk_rt(iwi, ihi);
+    r.gbuf_norm_rough = mk_rt(iwi, ihi);
+    r.gbuf_alb_metal  = mk_rt(iwi, ihi);
+    r.gbuf_vel_extra  = mk_rt(iwi, ihi);
+    r.hdr_depth       = gfx::depth_target(iw_i64, ih_i64);
+    r.hdr_lit         = mk_rt(iwi, ihi);
     r.hdr_hist_a      = mk_rt(wi, hi);
     r.hdr_hist_b      = mk_rt(wi, hi);
     r.dof_tex         = mk_rt(wi, hi);
 
-    r.gtao_tex   = mk_rt(hw, hh);
-    r.gtao_tmp   = mk_rt(hw, hh);
-    // Native full-resolution GI & SSR buffers -> pixel-crisp wet puddle reflections & zero half-res silhouette bleed!
-    r.gi_raw     = mk_rt(wi, hi);
-    r.ssr_raw    = mk_rt(wi, hi);
-    r.gi_tmp     = mk_rt(wi, hi);
-    r.ssr_tmp    = mk_rt(wi, hi);
-    r.gi_hist_a  = mk_rt(wi, hi);
-    r.gi_hist_b  = mk_rt(wi, hi);
-    r.ssr_hist_a  = mk_rt(wi, hi);
-    r.ssr_hist_b  = mk_rt(wi, hi);
+    r.gtao_tex   = mk_rt(ihw, ihh);
+    r.gtao_tmp   = mk_rt(ihw, ihh);
+    r.gi_raw     = mk_rt(iwi, ihi);
+    r.ssr_raw    = mk_rt(iwi, ihi);
+    r.gi_tmp     = mk_rt(iwi, ihi);
+    r.ssr_tmp    = mk_rt(iwi, ihi);
+    r.gi_hist_a  = mk_rt(iwi, ihi);
+    r.gi_hist_b  = mk_rt(iwi, ihi);
+    r.ssr_hist_a = mk_rt(iwi, ihi);
+    r.ssr_hist_b = mk_rt(iwi, ihi);
     r.ssr_hdr_pyr = gfx::texture(gfx::TextureDesc {
         format: gfx::RGBA16F, usage: gfx::SAMPLED | gfx::COLOR_TARGET,
-        width: max(1, hw), height: max(1, hh), mips: 5,
+        width: max(1, ihw), height: max(1, ihh), mips: 5,
     });
 
     r.bloom_0    = mk_rt(hw, hh);
@@ -1333,7 +1368,42 @@ fn clear_decals(r: Renderer3D&) {
 
 fn upload_materials(r: Renderer3D&, lib: const materials::Library&) {
     if r.ready && r.mat_buf.id != 0 {
-        gfx::update_buffer(r.mat_buf, bytes_of(lib.entries));
+        gfx::update_buffer(r.mat_buf, 0, bytes_of(lib.entries));
+    }
+}
+
+// Instant zero-stall (<0.05ms) Material Graph Bytecode VM live hot-reload into GPU mat_buf slot (0..31)!
+// Activate on any material by setting `mat.proc_id = 100.0 + vm_slot`.
+fn upload_material_vm(r: Renderer3D&, vm_slot: i64, prog: const material_graph::CompiledProgram&) -> bool {
+    if !r.ready || r.mat_buf.id == 0 || !prog.valid || vm_slot < 0 || vm_slot >= material_graph::MAX_VM_SLOTS {
+        return false;
+    }
+    let byte_off = 1536 * 16 + vm_slot * material_graph::MAX_OPS * 32;
+    return gfx::update_buffer(r.mat_buf, byte_off, bytes_of(prog.ops));
+}
+
+// Configure Multi-Instance Nanite Cluster DAG scene directly inside Renderer3D!
+fn set_nanite_scene(r: Renderer3D&, pool: const meshlet::ClusterDagPool&,
+                    insts: const meshlet::NaniteInstance[:]) -> bool {
+    if !r.ready { return false; }
+    ue5_gpu::nanite_scene_shutdown(r.ue5_nanite);
+    return ue5_gpu::nanite_scene_init(r.ue5_nanite, pool, insts);
+}
+
+// Update Software Lumen Global SDF scene primitives (auto-copied into Renderer3D for live Multi-Bounce GI!).
+fn set_lumen_sdf(r: Renderer3D&, scene: const sdf_scene::Scene&) {
+    r.ue5_sdf_origin = scene.origin;
+    r.ue5_sdf_vs = scene.voxel_size;
+    r.ue5_sdf_prims.clear();
+    r.ue5_sdf_prims.append(scene.prims[..]);
+}
+
+// Configure GPU Compute Niagara Emitter colliding with Software Lumen Global SDF!
+fn set_niagara_emitter(r: Renderer3D&, desc: niagara_fx::EmitterDesc, count: i64 = 4096) {
+    r.ue5_niagara_desc = desc;
+    if r.ready && (!r.ue5_niagara.ready || r.ue5_niagara.count != clamp(count, 64, shaders_niagara::MAX_GPU_PARTICLES)) {
+        ue5_gpu::niagara_gpu_shutdown(r.ue5_niagara);
+        ue5_gpu::niagara_gpu_init(r.ue5_niagara, count);
     }
 }
 
@@ -1682,6 +1752,10 @@ fn shutdown(r: Renderer3D&) {
     clear_subviewports(r);
     unload_asset(r);
     unload_models(r);
+    ue5_gpu::nanite_scene_shutdown(r.ue5_nanite);
+    ue5_gpu::lumen_multi_shutdown(r.ue5_lumen);
+    ue5_gpu::vsm_gpu_shutdown(r.ue5_vsm);
+    ue5_gpu::niagara_gpu_shutdown(r.ue5_niagara);
 
     release_buf(r.cube_vb);       release_buf(r.cube_ib);
     release_buf(r.cyl_vb);        release_buf(r.cyl_ib);
@@ -1805,11 +1879,17 @@ fn shutdown(r: Renderer3D&) {
     r.skin_draw_ready = false;
     r.rt_w = 0;
     r.rt_h = 0;
+    r.rt_int_w = 0;
+    r.rt_int_h = 0;
     r.ready = false;
 }
 
 fn live_handles(r: const Renderer3D&) -> i64 {
     var n: i64 = 0;
+    n += ue5_gpu::nanite_scene_live_handles(r.ue5_nanite);
+    n += ue5_gpu::lumen_multi_live_handles(r.ue5_lumen);
+    n += ue5_gpu::vsm_gpu_live_handles(r.ue5_vsm);
+    n += ue5_gpu::niagara_gpu_live_handles(r.ue5_niagara);
     if r.asset_vb.id != 0 { n += 1; }
     if r.asset_ib.id != 0 { n += 1; }
     if r.asset_instances.id != 0 { n += 1; }
@@ -2174,10 +2254,12 @@ fn init(r: Renderer3D&) {
     zero_gpu.resize(GPU_PARTICLES, default<GpuParticle>());
     r.gpu_part_buf = gfx::buffer(gfx::BUFFER_COMPUTE_WRITE | gfx::BUFFER_STORAGE, bytes_of(zero_gpu));
 
-    // GPU Storage Buffers: 256 OpenPBR Materials, 64 Lights, 128 Decals, 32 Skin Bones
+    // GPU Storage Buffers: 256 OpenPBR Materials (24,576B) + 32 Live Material Graph VM Programs (65,536B)
     var def_mats = materials::Library { .. };
     materials::init_defaults(def_mats);
-    r.mat_buf = gfx::buffer(gfx::BUFFER_STORAGE, bytes_of(def_mats.entries));
+    let mat_vm_bytes: i64 = 1536 * 16 + material_graph::MAX_VM_SLOTS * material_graph::MAX_OPS * 32;
+    r.mat_buf = gfx::buffer(gfx::BUFFER_STORAGE, mat_vm_bytes, empty);
+    let _ = gfx::update_buffer(r.mat_buf, 0, bytes_of(def_mats.entries));
 
     r.lights_cpu.clear();
     r.lights_cpu.resize(MAX_LIGHTS, GpuLight { .. });
@@ -2670,7 +2752,10 @@ fn render_frame(r: Renderer3D&,
                 spheres: const BoxInstance[:] = []) {
     let sz = gfx::screen_size();
     if sz.x < 1 || sz.y < 1 || !r.ready || !flush_models(r) { return; }
-    ensure_targets(r, sz.x, sz.y);
+    let r_scale = clamp(cfg.render_scale, 0.5, 1.0);
+    ensure_targets(r, sz.x, sz.y, r_scale);
+    let int_w = max(1, r.rt_int_w);
+    let int_h = max(1, r.rt_int_h);
     if cfg.draw_terrain { upload_terrain(r, tf); }
     step_gpu_particles(r, dt, time_sec);
 
@@ -2712,9 +2797,10 @@ fn render_frame(r: Renderer3D&,
     let use_taa = sv_id < 0 && cfg.taa_enabled && cfg.debug_mode == DEBUG_PBR && cfg.quality_tier >= 2;
     var curr_jit = float2 { 0.0, 0.0 };
     if use_taa {
-        let j_idx = (r.taa_frame % 8) + 1;
-        curr_jit.x = (halton(j_idx, 2) - 0.5) * (1.25 / sz.x);
-        curr_jit.y = (halton(j_idx, 3) - 0.5) * (1.25 / sz.y);
+        let j_mod: i64 = if r_scale < 0.99 { 16 } else { 8 };
+        let j_idx = (r.taa_frame % j_mod) + 1;
+        curr_jit.x = (halton(j_idx, 2) - 0.5) * (1.25 / int_w);
+        curr_jit.y = (halton(j_idx, 3) - 0.5) * (1.25 / int_h);
         proj.c2.x += curr_jit.x;
         proj.c2.y += curr_jit.y;
     }
@@ -3021,6 +3107,15 @@ fn render_frame(r: Renderer3D&,
         cluster_cfg:  float4 { far_z, cluster_active, 0.0, 0.0 },
     };
 
+    // Pass 1.98: Multi-Instance Nanite Pass 1 (Prev-Frame Hi-Z + Cluster DAG Screen-Error Cut)
+    if cfg.use_nanite && r.ue5_nanite.ready && sv_id < 0 {
+        let hiz_ok = r.hiz_valid && r.hiz_tex.id != 0;
+        ue5_gpu::nanite_scene_cull_pass(r.ue5_nanite, 0, view_proj_unjit, r.hiz_vp,
+                                        if hiz_ok { r.hiz_tex } else { r.csm_c0 },
+                                        shaders_hiz::HIZ_W, shaders_hiz::HIZ_H,
+                                        eye, fov, int_h, cfg.nanite_px_error, hiz_ok);
+    }
+
     // Pass 2: 4-Target MRT Hybrid G-Buffer + Direct Principled BSDF Pass!
     var gpass = gfx::PassDesc { depth: r.hdr_depth, clear_color: true, clear_depth: true };
     gpass.color[0] = r.hdr_direct;
@@ -3175,17 +3270,72 @@ fn render_frame(r: Renderer3D&,
             draws += 1;
         }
     }
+    // 2e: Multi-Instance Nanite Pass 1 Indirect Draw directly into active 4-MRT PBR G-Buffer!
+    if cfg.use_nanite && r.ue5_nanite.ready && sv_id < 0 {
+        let ndbg: f32 = if cfg.debug_mode == DEBUG_NANITE_CLUSTERS { 1.0 } else { 0.0 };
+        ue5_gpu::nanite_scene_draw_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg);
+        draws += 1;
+    }
     gfx::end_pass();
     r.last_draw_calls = draws;
 
-    // Pass 2.5: Build Real 6-Mip GPU R32F Hi-Z Depth Pyramid for next-frame GPU occlusion culling!
+    // Pass 2.5: Build Real 6-Mip GPU R32F Hi-Z Depth Pyramid for next-frame & Pass 2 Nanite occlusion culling!
     if sv_id < 0 && r.hiz_tex.id != 0 && r.hiz_copy_comp.id != 0 && r.hiz_down_comp.id != 0 {
         build_gpu_hiz(r, view_proj_unjit);
     }
 
+    // Pass 2.6: Nanite Pass 2 Disocclusion Recovery (re-test Pass 1 occluded queue against CURRENT Hi-Z -> zero pop-in!)
+    if cfg.use_nanite && r.ue5_nanite.ready && sv_id < 0 && r.hiz_valid && r.hiz_tex.id != 0 {
+        ue5_gpu::nanite_scene_cull_pass(r.ue5_nanite, 1, view_proj_unjit, r.hiz_vp, r.hiz_tex,
+                                        shaders_hiz::HIZ_W, shaders_hiz::HIZ_H,
+                                        eye, fov, int_h, cfg.nanite_px_error, true);
+        var gp2 = gfx::PassDesc { depth: r.hdr_depth, clear_color: false, clear_depth: false };
+        gp2.color[0] = r.hdr_direct;
+        gp2.color[1] = r.gbuf_norm_rough;
+        gp2.color[2] = r.gbuf_alb_metal;
+        gp2.color[3] = r.gbuf_vel_extra;
+        if gfx::begin_pass(gp2) {
+            let ndbg: f32 = if cfg.debug_mode == DEBUG_NANITE_CLUSTERS { 1.0 } else { 0.0 };
+            ue5_gpu::nanite_scene_draw_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg);
+            gfx::end_pass();
+        }
+    }
+
+    // Pass 2.8: Production Virtual Shadow Maps (GPU Depth Page-Marking + Static/Dynamic 4096^2 Page Pool!)
+    if cfg.use_vsm && sv_id < 0 {
+        if !r.ue5_vsm.ready { ue5_gpu::vsm_gpu_init(r.ue5_vsm); }
+        var vsm_vps: gfx::mat4[>..] = [];
+        vsm_vps.push(vp0);
+        for li in min(lcount, 16) {
+            let ll = r.lights_cpu[li];
+            let lp = float3 { ll.pos_rad.x, ll.pos_rad.y, ll.pos_rad.z };
+            let ld_raw = float3 { ll.dir_cone.x, ll.dir_cone.y, ll.dir_cone.z };
+            let ld = if length(ld_raw) > 0.01 { normalize(ld_raw) } else { float3 { 0.0, -1.0, 0.0 } };
+            let lup = if abs(ld.y) > 0.94 { float3 { 0.0, 0.0, 1.0 } } else { float3 { 0.0, 1.0, 0.0 } };
+            let lpr = gfx::perspective(1.4, 1.0, 0.25, max(8.0, ll.pos_rad.w));
+            vsm_vps.push(gfx::mul(lpr, gfx::look_at(lp, lp + ld, lup)));
+        }
+        var vsm_vb = gfx::Buffer { 0 };
+        var vsm_ib = gfx::Buffer { 0 };
+        var vsm_ic: i64 = 0;
+        var vsm_inst_n: i64 = 0;
+        for b in main_batches {
+            if !b.transparent && b.count > 0 && b.mesh_id >= 0 && b.mesh_id < MAX_CUSTOM_MESHES && r.custom_meshes[b.mesh_id].used {
+                vsm_vb = r.custom_meshes[b.mesh_id].vb;
+                vsm_ib = r.custom_meshes[b.mesh_id].ib;
+                vsm_ic = r.custom_meshes[b.mesh_id].index_count;
+                vsm_inst_n = b.count;
+                break;
+            }
+        }
+        let _, _ = ue5_gpu::vsm_gpu_mark_and_update(
+            r.ue5_vsm, r.hdr_depth, int_w, int_h, eye, fwd, cam_r, cam_u, tan_hf, aspect, near_z, far_z,
+            vsm_vps[..], vsm_vb, vsm_ib, r.mesh_inst_vb, vsm_ic, vsm_inst_n);
+    }
+
     // Pass 3a: Half-Res Horizon-Based GTAO + Joint Bilateral Denoise
-    let hw = max(1, r.rt_w / 2) as f32;
-    let hh = max(1, r.rt_h / 2) as f32;
+    let hw = max(1, int_w / 2) as f32;
+    let hh = max(1, int_h / 2) as f32;
     gfx::begin_pass(r.gtao_tex, gfx::Texture { 0 }, float4 { 1.0, 1.0, 1.0, 1.0 });
     if cfg.quality_tier >= 1 {
         gfx::bind(r.gtao_pipe);
@@ -3368,7 +3518,21 @@ fn render_frame(r: Renderer3D&,
         gfx::end_compute();
     }
 
-    // Pass 5: Deferred Physical PMREM IBL + Clearcoat IBL + SSGI + Universal SSR + Contact Shadows + 3D Froxel Fog!
+    // Pass 4.5: Multi-Bounce Software Lumen Global SDF GI + Glossy Reflections + DFAO (replaces SSGI when enabled!)
+    var final_gi_tex  = gi_dst;
+    var final_ssr_tex = ssr_dst;
+    var def_qual: f32 = cfg.quality_tier;
+    if cfg.use_lumen && sv_id < 0 {
+        ue5_gpu::lumen_multi_ensure_size(r.ue5_lumen, max(64, int_w / 2), max(64, int_h / 2));
+        ue5_gpu::lumen_multi_update_and_trace_prims(
+            r.ue5_lumen, r.ue5_sdf_prims[..], r.ue5_sdf_origin, r.ue5_sdf_vs, sun, r.hdr_depth, r.gbuf_norm_rough,
+            eye, fwd, cam_r, cam_u, tan_hf, aspect, near_z, far_z, time_sec, max(0.5, cfg.gi_strength * 1.4));
+        final_gi_tex = r.ue5_lumen.gi_tex;
+        final_ssr_tex = r.ue5_lumen.refl_tex;
+        def_qual = cfg.quality_tier + 10.0; // Signals DEFERRED_LIT_FS to apply Lumen DFAO from gi_s.a!
+    }
+
+    // Pass 5: Deferred Physical PMREM IBL + Clearcoat IBL + Lumen/SSGI + Universal SSR + Contact Shadows + 3D Froxel Fog!
     gfx::begin_pass(r.hdr_lit, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 1.0 });
     gfx::bind(r.deferred_pipe);
     gfx::bind_texture(gfx::FRAGMENT, 0,  r.hdr_direct,      r.nearest_clamp);
@@ -3377,8 +3541,8 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_texture(gfx::FRAGMENT, 3,  r.gbuf_vel_extra,  r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 4,  r.hdr_depth,       r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 5,  r.gtao_tex,        r.linear_clamp);
-    gfx::bind_texture(gfx::FRAGMENT, 6,  gi_dst,            r.linear_clamp);
-    gfx::bind_texture(gfx::FRAGMENT, 7,  ssr_dst,           r.linear_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 6,  final_gi_tex,      r.linear_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 7,  final_ssr_tex,     r.linear_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 8,  r.brdf_lut,        r.linear_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 9,  r.irrad_cube,      r.linear_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 10, r.prefilter_cube,  r.linear_clamp);
@@ -3387,7 +3551,7 @@ fn render_frame(r: Renderer3D&,
         view_proj:   view_proj_unjit,
         cam_fwd:     float4 { fwd.x, fwd.y, fwd.z, tan_hf },
         cam_right:   float4 { cam_r.x, cam_r.y, cam_r.z, aspect },
-        cam_up:      float4 { cam_u.x, cam_u.y, cam_u.z, cfg.quality_tier },
+        cam_up:      float4 { cam_u.x, cam_u.y, cam_u.z, def_qual },
         eye_pos:     float4 { eye.x, eye.y, eye.z, near_z },
         sun_dir:     float4 { sun.x, sun.y, sun.z, cfg.debug_mode },
         env_params:  float4 { cfg.weather, cfg.gi_strength, cfg.ssr_strength, froxel_far },
@@ -3461,7 +3625,8 @@ fn render_frame(r: Renderer3D&,
             gfx::bind_texture(gfx::FRAGMENT, 2, r.gbuf_vel_extra, r.nearest_clamp);
             gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,      r.nearest_clamp);
             gfx::uniforms(gfx::FRAGMENT, 0, TaaUBO {
-                screen_px: float4 { 1.0 / sz.x, 1.0 / sz.y, 0.0, 0.0 },
+                screen_px: float4 { 1.0 / int_w, 1.0 / int_h, 0.0, 0.0 },
+                tsr_cfg:   float4 { 1.0 / sz.x, 1.0 / sz.y, r_scale, 0.0 },
             });
             gfx::draw(3);
             gfx::end_pass();
@@ -3508,7 +3673,7 @@ fn render_frame(r: Renderer3D&,
             gfx::uniforms(gfx::FRAGMENT, 0, TransUBO {
                 eye_pos:   float4 { eye.x, eye.y, eye.z, time_sec },
                 sun_dir:   float4 { sun.x, sun.y, sun.z, near_z },
-                screen_sz: float4 { 1.0 / sz.x, 1.0 / sz.y, far_z, cfg.sun_intensity },
+                screen_sz: float4 { 1.0 / int_w, 1.0 / int_h, far_z, cfg.sun_intensity },
             });
             gfx::bind_vertex_buffer(1, r.mesh_inst_vb, 0);
             for item in r.trans_sort {
@@ -3520,7 +3685,7 @@ fn render_frame(r: Renderer3D&,
         }
 
         let pfrag = PartFragUBO {
-            screen_sz: float4 { 1.0 / sz.x, 1.0 / sz.y, near_z, far_z },
+            screen_sz: float4 { 1.0 / int_w, 1.0 / int_h, near_z, far_z },
             sun_cfg:   float4 { sun.x, sun.y, sun.z, cfg.sun_intensity },
         };
         gfx::bind_vertex_buffer(0, r.part_vb, 0);
@@ -3549,15 +3714,29 @@ fn render_frame(r: Renderer3D&,
         gfx::uniforms(gfx::FRAGMENT, 0, pfrag);
         gfx::bind_storage_buffer(gfx::VERTEX, 0, r.gpu_part_buf);
         gfx::draw_indexed_instanced(6, GPU_PARTICLES);
+        // GPU Compute Niagara Particles (with Lumen SDF Collision) drawn indirectly inside Pass 5.5!
+        if cfg.use_niagara && r.ue5_niagara.ready {
+            ue5_gpu::niagara_gpu_draw_active(r.ue5_niagara, view_proj, cam_r, cam_u,
+                                             r.ue5_niagara_desc.size_start, r.ue5_niagara_desc.size_end);
+        }
         gfx::end_pass();
     }
 
-    // Pass 6a: True Motion-Vector Catmull-Rom TAA Resolve (skip writing main history for AOV or SubViewport passes!)
+    // Step GPU Niagara Compute Simulator for next frame (colliding with live Software Lumen Global SDF!)
+    if cfg.use_niagara && sv_id < 0 {
+        if !r.ue5_niagara.ready { ue5_gpu::niagara_gpu_init(r.ue5_niagara, 4096); }
+        let sdf_tex = if r.ue5_lumen.ready { r.ue5_lumen.sdf_atlas } else { r.csm_c0 };
+        let sdf_vs: f32 = if r.ue5_lumen.ready { r.ue5_sdf_vs } else { 0.0 };
+        ue5_gpu::niagara_gpu_step(r.ue5_niagara, r.ue5_niagara_desc, dt, time_sec,
+                                  sdf_tex, r.ue5_sdf_origin, sdf_vs);
+    }
+
+    // Pass 6a: True Sub-Native TSR / Motion-Vector Catmull-Rom TAA Resolve (int_w x int_h -> 100% native sz.x x sz.y!)
     var post_hdr = r.hdr_lit;
-    if sv_id < 0 && cfg.debug_mode == DEBUG_PBR {
+    if sv_id < 0 && (cfg.debug_mode == DEBUG_PBR || r_scale < 0.99) {
         let dst_hist = if r.hist_flip { r.hdr_hist_b } else { r.hdr_hist_a };
         let src_hist = if r.hist_flip { r.hdr_hist_a } else { r.hdr_hist_b };
-        let taa_active: f32 = if use_taa && r.has_history { 1.0 } else { 0.0 };
+        let taa_active: f32 = if use_taa && r.has_history && cfg.debug_mode == DEBUG_PBR { 1.0 } else { 0.0 };
         gfx::begin_pass(dst_hist, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 1.0 });
         gfx::bind(r.taa_pipe);
         gfx::bind_texture(gfx::FRAGMENT, 0, r.hdr_lit,        r.linear_clamp);
@@ -3565,16 +3744,19 @@ fn render_frame(r: Renderer3D&,
         gfx::bind_texture(gfx::FRAGMENT, 2, r.gbuf_vel_extra, r.nearest_clamp);
         gfx::bind_texture(gfx::FRAGMENT, 3, r.hdr_depth,      r.nearest_clamp);
         gfx::uniforms(gfx::FRAGMENT, 0, TaaUBO {
-            screen_px: float4 { 1.0 / sz.x, 1.0 / sz.y, 0.85, taa_active },
+            screen_px: float4 { 1.0 / int_w, 1.0 / int_h, 0.85, taa_active },
+            tsr_cfg:   float4 { 1.0 / sz.x, 1.0 / sz.y, r_scale, cfg.tsr_sharpness },
         });
         gfx::draw(3);
         gfx::end_pass();
 
-        r.prev_vp = view_proj_unjit;
-        r.prev_jitter = curr_jit;
-        r.has_history = true;
-        r.hist_flip = !r.hist_flip;
-        r.taa_frame += 1;
+        if cfg.debug_mode == DEBUG_PBR {
+            r.prev_vp = view_proj_unjit;
+            r.prev_jitter = curr_jit;
+            r.has_history = true;
+            r.hist_flip = !r.hist_flip;
+            r.taa_frame += 1;
+        }
         post_hdr = dst_hist;
     }
 

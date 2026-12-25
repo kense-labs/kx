@@ -344,3 +344,110 @@ fn build_cluster_dag(src: const geometry::MeshData&, out: ClusterDag&) -> i64 {
     }
     return out.clusters.len;
 }
+
+// --- Multi-Instance Nanite Cluster DAG Pool & 2-Pass Hi-Z Work Queue ---
+
+let MAX_DAG_MESHES:    i64 = 64;
+let MAX_NANITE_INSTS:  i64 = 256;
+let MAX_NANITE_WORK:   i64 = 16384; // Total (instance x cluster) items per frame
+
+// Formal 2-Pass Nanite work item bounds validator (native K SMT target).
+fn valid_work_slot(slot: i64, capacity: i64) -> bool
+    requires capacity >= 0 && capacity <= 16384
+    ensures result == (slot >= 0 && slot < capacity)
+{
+    return slot >= 0 && slot < capacity;
+}
+
+// Formal DAG mesh slot validator (native K SMT target).
+fn valid_dag_mesh(mesh_id: i64, mesh_count: i64) -> bool
+    requires mesh_count >= 0 && mesh_count <= 64
+    ensures result == (mesh_id >= 0 && mesh_id < mesh_count)
+{
+    return mesh_id >= 0 && mesh_id < mesh_count;
+}
+
+struct DagMeshSlice {
+    cluster_start: i64 = 0,
+    cluster_count: i64 = 0,
+    vert_start:    i64 = 0,
+    index_start:   i64 = 0,
+}
+
+// 64-byte GPU-aligned Nanite scene instance (4 x float4).
+struct NaniteInstance {
+    pos_scale:     float4 = float4 { 0.0, 0.0, 0.0, 1.0 }, // xyz: pos, w: uniform scale
+    rot_quat:      float4 = float4 { 0.0, 0.0, 0.0, 1.0 }, // xyzw: unit quaternion
+    prev_pos_mat:  float4 = float4 { 0.0, 0.0, 0.0, 0.0 }, // xyz: prev_pos, w: mat_id
+    dag_meta:      float4 = float4 { 0.0, 0.0, 0.0, 0.0 }, // x: cluster_start, y: cluster_count, z: dag_id, w: flags
+}
+
+// 16-byte GPU work pair binding one instance to one cluster inside the shared pool.
+struct NaniteWorkItem {
+    inst_id:    u32 = 0,
+    cluster_id: u32 = 0,
+    flags:      u32 = 0,
+    extra:      u32 = 0,
+}
+
+root struct ClusterDagPool {
+    meshes:    DagMeshSlice[>..]         = [],
+    clusters:  GpuClusterRec[>..]        = [],
+    verts:     geometry::MeshVertex[>..] = [],
+    indices:   u32[>..]                  = [],
+}
+
+fn pool_clear(p: ClusterDagPool&) {
+    p.meshes.clear();
+    p.clusters.clear();
+    p.verts.clear();
+    p.indices.clear();
+}
+
+// Append a mesh's 4-level Cluster DAG into the shared GPU pool; returns dag_mesh_id or -1.
+fn pool_add_mesh(p: ClusterDagPool&, src: const geometry::MeshData&) -> i64 {
+    if p.meshes.len >= MAX_DAG_MESHES { return -1; }
+    var dag = ClusterDag { .. };
+    let nc = build_cluster_dag(src, dag);
+    if nc <= 0 || p.clusters.len + nc > MAX_DAG_NODES { return -1; }
+    let c_start = p.clusters.len;
+    let v_start = p.verts.len;
+    let i_start = p.indices.len;
+    p.verts.append(dag.verts[..]);
+    let v_off = v_start as u32;
+    for idx in dag.indices { p.indices.push(v_off + idx); }
+    for cl in dag.clusters {
+        var adj = cl;
+        adj.tri_meta.x += i_start;
+        adj.tri_meta.w += v_start;
+        adj.err_bounds.z = p.meshes.len;
+        p.clusters.push(adj);
+    }
+    let mid = p.meshes.len;
+    p.meshes.push(DagMeshSlice {
+        cluster_start: c_start, cluster_count: nc,
+        vert_start: v_start, index_start: i_start,
+    });
+    return mid;
+}
+
+// Expand active Nanite instances into flat (inst_id, cluster_id) GPU work items for 2-Pass Hi-Z culling!
+fn build_work_queue(p: const ClusterDagPool&, insts: const NaniteInstance[:],
+                    out_work: NaniteWorkItem[>..]&) -> i64 {
+    out_work.clear();
+    for ii in min(insts.len, MAX_NANITE_INSTS) {
+        let dag_id = round(insts[ii].dag_meta.z) as i64;
+        if !valid_dag_mesh(dag_id, p.meshes.len) { continue; }
+        let sl = p.meshes[dag_id];
+        for k in sl.cluster_count {
+            if !valid_work_slot(out_work.len, MAX_NANITE_WORK) { return out_work.len; }
+            out_work.push(NaniteWorkItem {
+                inst_id: ii as u32,
+                cluster_id: (sl.cluster_start + k) as u32,
+                flags: 0,
+                extra: 0,
+            });
+        }
+    }
+    return out_work.len;
+}

@@ -4,6 +4,9 @@
 // bit-exact state convergence, epoch-reset cleanup, and zero socket handle leaks.
 import std;
 import engine.domain.net_udp;
+import engine.domain.net_bitstream;
+import engine.domain.net_iris;
+import engine.domain.net_prediction;
 import engine.infrastructure.udp_transport;
 
 fn main() {
@@ -166,6 +169,57 @@ fn main() {
     assert(net_udp::reconcile(pred, last));
     assert(pred.next_seq == 1);
     print("ok epoch sequence restart, late join, stale snapshots and sequence exhaustion");
+
+    // UE5 Iris Bit-Packed Delta Replication + Client Prediction + Server 64-Tick Lag-Comp Rewind over Real UDP!
+    var srv_iris = net_iris::ReplicationState { .. };
+    var cli_iris = net_iris::ReplicationState { .. };
+    assert(net_iris::spawn_obj(srv_iris, 0, 1001, float3 { 12.5, 1.0, -4.25 }, float4 { 0.0, 0.0, 0.0, 1.0 }, 100, 7));
+    assert(net_iris::spawn_obj(srv_iris, 1, 1002, float3 { -3.0, 2.0, 8.0 }, float4 { 0.0, 0.0, 0.0, 1.0 }, 85, 3));
+    var ibw = net_bitstream::BitWriter { .. };
+    let n_packed = net_iris::pack_delta(srv_iris, 0, ibw);
+    let ibytes = net_bitstream::writer_bytes_used(ibw);
+    assert(n_packed == 2 && ibytes > 0 && ibytes < 64);
+    assert(udp_transport::send(srv_sock, ibw.bytes[..ibytes], "127.0.0.1", cli_sock.port));
+    assert(udp_transport::recv(cli_sock, rx, peer, peer_port, 100));
+    var cli_bw = net_bitstream::BitWriter { .. };
+    for bi in min(rx.len, 1400) { cli_bw.bytes[bi] = rx[bi]; }
+    cli_bw.bit_pos = rx.len * 8;
+    assert(net_iris::apply_delta(cli_iris, cli_bw) == 2);
+    assert(abs(cli_iris.objs[0].pos.x - 12.5) < 0.05 && cli_iris.objs[1].health == 85);
+    net_iris::ack_conn(srv_iris, 0);
+    // Single-field health mutation packs in <= 4 bytes; wrap in standard net_udp header envelope over live UDP!
+    net_iris::set_health(srv_iris, 0, 42);
+    assert(net_iris::pack_delta(srv_iris, 0, ibw) == 1);
+    let dbytes = net_bitstream::writer_bytes_used(ibw);
+    assert(dbytes <= 4);
+    var framed: u8[>..] = [];
+    framed.resize(net_udp::HEADER_BYTES + dbytes, 0);
+    for bi in dbytes { framed[net_udp::HEADER_BYTES + bi] = ibw.bytes[bi]; }
+    assert(udp_transport::send(srv_sock, framed[..], "127.0.0.1", cli_sock.port));
+    assert(udp_transport::recv(cli_sock, rx, peer, peer_port, 100));
+    assert(rx.len == net_udp::HEADER_BYTES + dbytes);
+    cli_bw = net_bitstream::BitWriter { .. };
+    for bi in dbytes { cli_bw.bytes[bi] = rx[net_udp::HEADER_BYTES + bi]; }
+    cli_bw.bit_pos = dbytes * 8;
+    assert(net_iris::apply_delta(cli_iris, cli_bw) == 1 && cli_iris.objs[0].health == 42);
+
+    // Server Lag-Compensation 64-Tick Rewind + Client Prediction Reconciliation over live session
+    var cpred = net_prediction::ClientPredictor { .. };
+    var lag_srv = net_prediction::LagCompServer { .. };
+    for t in 1..25 {
+        net_prediction::predict_local(cpred, net_prediction::MoveInput {
+            tick: t, dir: float3 { 1.0, 0.0, 0.0 }, speed: 6.0, dt: 1.0 / 60.0,
+        });
+        let tpos: float3[1] = [float3 { t * 0.2, 1.0, -5.0 }];
+        let trad: f32[1] = [0.65];
+        net_prediction::record_server_tick(lag_srv, t, 1, tpos[..], trad[..]);
+    }
+    let rec_err = net_prediction::reconcile(cpred, 20, float3 { 1.5, 0.0, 0.0 });
+    assert(rec_err > 0.1 && cpred.reconciles == 1);
+    // Shooter with 10-tick RTT shoots where target WAS at tick 14 (x = 2.8, z = -5.0): rewound raycast MUST hit!
+    let hit_id, hit_d = net_prediction::raycast_rewound(lag_srv, 14, float3 { 2.8, 1.0, 0.0 }, float3 { 0.0, 0.0, -1.0 }, 20.0);
+    assert(hit_id == 0 && hit_d > 3.5 && hit_d < 5.5 && lag_srv.rewinds == 1);
+    print("ok UDP Iris delta (", ibytes, "B full / ", dbytes, "B hp-delta) + ClientPrediction + ServerLagComp Rewind");
 
     // Explicit close check (defer is idempotent)
     udp_transport::close(cli_sock);

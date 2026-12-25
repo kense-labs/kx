@@ -26,6 +26,12 @@ import engine.domain.destruction;
 import engine.domain.particles;
 import engine.domain.terrain;
 import engine.domain.culling;
+import engine.domain.sdf_scene;
+import engine.domain.world_stream;
+import engine.domain.fracture;
+import engine.domain.material_graph;
+import engine.domain.meshlet;
+import engine.domain.niagara_fx;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.infrastructure.asset_io;
@@ -612,7 +618,7 @@ fn load_world_file(rt: Runtime&, world: world_ir::World&, mat_lib: materials::Li
 }
 
 fn step_physics(rt: Runtime&, phys: physics3d::World3D&, dest: destruction::State&, dt: f32) {
-    if !rt.compiled || rt.phys_links.len == 0 { return; }
+    if !rt.compiled || (rt.phys_links.len == 0 && phys.bodies.len == 0) { return; }
     physics3d::step(phys, dest, clamp(dt, 0.001, 0.033));
     if phys.bodies.len > 0 {
         phys.transforms.resize(phys.bodies.len, physics::transform_identity);
@@ -714,6 +720,149 @@ fn render_camera(rt: const Runtime&, world: const world_ir::World&, gfx3d: rende
         target_subviewport: target_subviewport, ..
     };
 
+    let empty_b: render3d::BoxInstance[>..] = [];
+    render3d::render_frame(gfx3d, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b,
+                           rt.insts[..], rt.batches[..], tf, vfx, eye, tgt,
+                           time_sec, dt, rt.lights[..], cfg);
+}
+
+// --- Production UE5 Runtime Bridge (Auto-Lumen SDF, f64 LWC Origin Rebasing, Live Chaos Fracture, UE5 Camera) ---
+
+struct Ue5WorldConfig {
+    use_nanite:      bool                     = false,
+    nanite_px_error: f32                      = 1.0,
+    use_lumen:       bool                     = false,
+    use_vsm:         bool                     = false,
+    use_niagara:     bool                     = false,
+    render_scale:    f32                      = 1.0,
+    tsr_sharpness:   f32                      = 0.0,
+    origin_f64:      world_stream::WorldPos64 = world_stream::WorldPos64 { .. },
+}
+
+// Automatically extract every live world node's AABB, linear albedo, and HDR emissive energy into
+// Software Lumen's 64x32x64 Global SDF Clipmap and push it to `render3d`!
+fn sync_lumen_sdf(rt: const Runtime&, world: const world_ir::World&,
+                  mat_lib: const materials::Library&, gfx3d: render3d::Renderer3D&,
+                  focus: float3 = float3 { 0.0, 2.0, 0.0 }, voxel_size: f32 = 0.75) -> i64 {
+    var sc = sdf_scene::Scene { .. };
+    sdf_scene::set_clipmap_center(sc, focus, voxel_size);
+    for ni in world.nodes.len {
+        let bmin, bmax, ok = node_world_aabb(rt, world, ni);
+        if !ok { continue; }
+        let ctr = (bmin + bmax) * float3 { 0.5, 0.5, 0.5 };
+        let half = (bmax - bmin) * float3 { 0.5, 0.5, 0.5 };
+        let mi = find_mat_spec(world, world.nodes[ni].material, world.nodes[ni].mat_len);
+        var alb = float3 { 0.55, 0.55, 0.55 };
+        var em = float3 { 0.0, 0.0, 0.0 };
+        var rough: f32 = 0.6;
+        if mi >= 0 && mi < 192 {
+            let mat_id = clamp(rt.mat_ids[mi], 0, 255);
+            let me = mat_lib.entries[mat_id];
+            alb = float3 { me.albedo_rough.x, me.albedo_rough.y, me.albedo_rough.z };
+            rough = me.albedo_rough.w;
+            em = float3 { me.emissive_trans.x * me.sss_emissive.y,
+                          me.emissive_trans.y * me.sss_emissive.y,
+                          me.emissive_trans.z * me.sss_emissive.y };
+        }
+        let _ = sdf_scene::add_box(sc, ctr, half, alb, em, rough);
+    }
+    render3d::set_lumen_sdf(gfx3d, sc);
+    return sc.prims.len;
+}
+
+// Compute exact double-precision Large World Coordinate (LWC) camera-relative position for any world coordinate
+// (zero f32 jitter even at x = 1,000,000.0 meters from world origin!)
+fn lwc_rebase_instances(rt: Runtime&, base_positions_f64: const world_stream::WorldPos64[:],
+                        new_origin: world_stream::WorldPos64) -> i64 {
+    let n = min(rt.insts.len, base_positions_f64.len);
+    for i in n {
+        let local_p = world_stream::camera_relative_f32(base_positions_f64[i], new_origin);
+        rt.insts[i].prev_pos = local_p;
+        rt.insts[i].position = local_p;
+    }
+    return n;
+}
+
+// Live Chaos Destruction: shatter any world node via deterministic Voronoi/binary partitioning into live Box3D
+// dynamic rigid bodies with outward blast velocity and angular spin!
+fn fracture_node_live(rt: const Runtime&, world: const world_ir::World&,
+                      phys: physics3d::World3D&, dest: destruction::State&,
+                      node_idx: i64, impact_world: float3, blast_speed: f32 = 5.0,
+                      levels: i64 = 2) -> i64 {
+    if node_idx < 0 || node_idx >= world.nodes.len { return 0; }
+    let bmin, bmax, ok = node_world_aabb(rt, world, node_idx);
+    if !ok { return 0; }
+    let ctr = (bmin + bmax) * float3 { 0.5, 0.5, 0.5 };
+    let half = (bmax - bmin) * float3 { 0.5, 0.5, 0.5 };
+    var shards: fracture::CellShard[>..] = [];
+    fracture::subdivide_block(ctr, half, impact_world, blast_speed, (node_idx as u32) * 2654435761 + 1337, shards, levels);
+    var spawned: i64 = 0;
+    for sh in shards {
+        let bi = physics3d::spawn_block(phys, dest, sh.center, sh.half, destruction::MAT_CONCRETE,
+                                        true, false, [185, 180, 172, 255]);
+        if bi >= 0 && bi < phys.bodies.len {
+            let b = phys.bodies[bi];
+            physics::set_linear_velocity(b, sh.velocity + float3 { 0.0, 1.5, 0.0 });
+            spawned += 1;
+        }
+    }
+    return spawned;
+}
+
+// Render a camera through the full unified UE5 pipeline (Nanite + Multi-Bounce Lumen + VSM + GPU Niagara + Sub-Native TSR)!
+fn render_camera_ue5(rt: const Runtime&, world: const world_ir::World&, gfx3d: render3d::Renderer3D&,
+                     tf: terrain::Field&, vfx: const particles::Pool&,
+                     cam_idx: i64, time_sec: f32, dt: f32, debug_mode: i32,
+                     ucfg: Ue5WorldConfig,
+                     override_eye: float3 = float3 { 0.0, 0.0, 0.0 },
+                     override_target: float3 = float3 { 0.0, 0.0, 0.0 },
+                     use_override: bool = false, taa_enabled: bool = true) {
+    if !rt.compiled || world.cameras.len == 0 { return; }
+    let ci = clamp(cam_idx, 0, world.cameras.len - 1);
+    let cam = world.cameras[ci];
+    let eye = if use_override { override_eye } else { cam.pos };
+    let tgt = if use_override { override_target } else { cam.target };
+    let env = world.env;
+
+    let cfg = render3d::RenderSettings {
+        fov_deg:         cam.fov_deg,
+        sun_elevation:   env.sun_elevation,
+        sun_azimuth:     env.sun_azimuth,
+        sun_intensity:   env.sun_intensity,
+        cloud_coverage:  env.cloud_coverage,
+        fog_density:     env.fog_density,
+        fog_height:      env.fog_height,
+        volumetric_str:  env.volumetric_str,
+        wetness:         env.wetness,
+        wind:            env.wind,
+        exposure_ev:     env.exposure_ev,
+        tonemapper:      env.tonemapper,
+        gi_strength:     env.gi_strength,
+        ssr_strength:    env.ssr_strength,
+        bloom_strength:  env.bloom_strength,
+        ambient_tint:    env.ambient_tint,
+        focal_dist:      cam.focal_dist,
+        f_stop:          cam.f_stop,
+        dof_enabled:     cam.dof_enabled,
+        weather:         env.preset,
+        lightning:       0.0,
+        debug_mode:      debug_mode,
+        taa_enabled:     taa_enabled,
+        quality_tier:    3,
+        draw_terrain:    env.use_terrain,
+        draw_mountains:  env.preset != world_ir::ENV_STUDIO,
+        spot_shadow_idx: rt.spot_shadow_idx,
+        use_scene_probe: env.use_scene_probe,
+        probe_pos:       env.probe_pos,
+        probe_exclude_r: env.probe_exclude_r,
+        use_nanite:      ucfg.use_nanite,
+        nanite_px_error: ucfg.nanite_px_error,
+        use_lumen:       ucfg.use_lumen,
+        use_vsm:         ucfg.use_vsm,
+        use_niagara:     ucfg.use_niagara,
+        render_scale:    ucfg.render_scale,
+        tsr_sharpness:   ucfg.tsr_sharpness, ..
+    };
     let empty_b: render3d::BoxInstance[>..] = [];
     render3d::render_frame(gfx3d, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b,
                            rt.insts[..], rt.batches[..], tf, vfx, eye, tgt,

@@ -28,6 +28,9 @@ MUTANTS = [
     ("VirtualTexStream", "uploadsThisFrame < MaxBudget", "uploadsThisFrame <= MaxBudget"),
     ("AudioBusGraph", "voicePlaying' = FALSE", "voicePlaying' = voicePlaying"),
     ("LagCompRewind", "IF req < minT THEN minT", "IF req < minT THEN 0"),
+    ("NaniteTwoPassHiZ", "drawnP2' = occQueue \\cap currVis", "drawnP2' = {}"),
+    ("PieSnapshotLifecycle", "hasSnap' = FALSE", "hasSnap' = TRUE"),
+    ("LwcOriginRebase", "physOrigin' = nextCam", "physOrigin' = physOrigin"),
 ]
 
 def main():

@@ -380,6 +380,25 @@ fn play_metasound(m: Mixer&, bank: audio_metasound::Bank&, patch_id: i64,
     return v;
 }
 
+// Continuous per-frame MetaSound modulation: dynamically updates live voice pitch, gain, wall-occlusion LPF,
+// 8-bus reverb send, and real-time binaural ITD/ILD HRTF azimuth/elevation/distance!
+fn modulate_metasound_voice(m: const Mixer&, bank: audio_metasound::Bank&, v: audio::Voice, patch_id: i64,
+                            src_pos: float3, listener_pos: float3,
+                            listener_fwd: float3, listener_right: float3, listener_up: float3,
+                            mod_val: f32, occlusion_db: f32) -> bool {
+    if !m.opened || v.id == 0 || !audio::playing(v) { return false; }
+    let cmd = audio_metasound::eval_patch(bank, patch_id, src_pos, listener_pos,
+                                          listener_fwd, listener_right, listener_up, mod_val, occlusion_db);
+    if !cmd.valid { return false; }
+    let _ = audio::set_voice(v, if m.muted { 0.0 } else { cmd.gain }, 0.0, cmd.pitch);
+    let _ = audio::set_voice_bus(v, cmd.bus_id, cmd.reverb_send);
+    let _ = audio::set_voice_filter(v, cmd.cutoff_hz);
+    if cmd.hrtf_enabled {
+        let _ = audio::set_voice_hrtf(v, cmd.azimuth_rad, cmd.elevation_rad, cmd.distance_m);
+    }
+    return true;
+}
+
 fn update(m: Mixer&, dt: f32, listener_pos: float3, listener_right: float3) {
     if !m.opened { return; }
     var srcs: audio_hdr::Source[128] = [audio_hdr::Source { .. }; 128];

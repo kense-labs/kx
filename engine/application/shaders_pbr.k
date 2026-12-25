@@ -1002,6 +1002,57 @@ let PBR_FS = """
             metal *= orm.b;
         }
 
+        // --- Pure-K UE5 Live Material Graph Bytecode VM (proc_id 100..131 -> mat_data[1536 + slot*128]) ---
+        if (proc_id >= 100 && proc_id < 132) {
+            int vm_slot = proc_id - 100;
+            int vm_base = 1536 + vm_slot * 128;
+            vec3 vm_r[16];
+            for (int ri = 0; ri < 16; ri++) vm_r[ri] = vec3(0.0);
+            for (int ip = 0; ip < 64; ip++) {
+                vec4 hdr = mat_data[vm_base + ip * 2 + 0];
+                int op = int(hdr.x + 0.5);
+                if (op <= 0) break;
+                vec4 prm = mat_data[vm_base + ip * 2 + 1];
+                int dst = clamp(int(hdr.y + 0.5), 0, 15);
+                int ra  = clamp(int(hdr.z + 0.5), 0, 15);
+                int rb  = clamp(int(hdr.w + 0.5), 0, 15);
+                vec3 a = vm_r[ra];
+                vec3 b = vm_r[rb];
+                if (op == 1)      vm_r[dst] = prm.xyz;
+                else if (op == 2) vm_r[dst] = vec3(uv_tex, 0.0);
+                else if (op == 3) vm_r[dst] = v_world;
+                else if (op == 4) vm_r[dst] = N0;
+                else if (op == 5) vm_r[dst] = vec3(time_sec, sin(time_sec), cos(time_sec));
+                else if (op == 6) {
+                    float f = pow(1.0 - clamp(dot(N0, V), 0.0, 1.0), max(0.5, prm.x));
+                    vm_r[dst] = vec3(f);
+                }
+                else if (op == 7)  vm_r[dst] = a + b;
+                else if (op == 8)  vm_r[dst] = a - b;
+                else if (op == 9)  vm_r[dst] = a * b;
+                else if (op == 10) {
+                    int rc = clamp(int(prm.x + 0.5), 0, 15);
+                    vm_r[dst] = mix(a, b, clamp(vm_r[rc].x, 0.0, 1.0));
+                }
+                else if (op == 11) {
+                    float sc = (abs(prm.x) > 0.0001) ? prm.x : 1.0;
+                    vm_r[dst] = sin(a * sc + prm.y);
+                }
+                else if (op == 12) vm_r[dst] = clamp(a, vec3(0.0), vec3(1.0));
+                else if (op == 13) {
+                    float sc = max(0.01, prm.x);
+                    float nv = 0.5 + 0.5 * sin(a.x * sc * 3.1 + cos(a.y * sc * 2.7 + sin(a.z * sc * 2.3)));
+                    vm_r[dst] = vec3(nv);
+                }
+                else if (op == 14) albedo = clamp(a, vec3(0.0), vec3(1.0));
+                else if (op == 15) rough = clamp(a.x, 0.04, 1.0);
+                else if (op == 16) metal = clamp(a.x, 0.0, 1.0);
+                else if (op == 17) emissive_hdr = max(a, vec3(0.0));
+                else if (op == 18) clearcoat = clamp(a.x, 0.0, 1.0);
+            }
+            bump_str = 0.0;
+        }
+
         // --- Procedural Surface Synthesis (32 Materials covering Military, Nature, Automotive, Towns, Stylized) ---
         if (proc_id == 14) {
             // Battlefield multi-layer terrain (concrete pad, helipad H, muddy road, rolling hills, craters, puddles)

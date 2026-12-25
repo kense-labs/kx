@@ -55,6 +55,7 @@ import engine.domain.resource_db;
 import engine.domain.scene_inherit;
 import engine.domain.render_server;
 import engine.domain.surface_shader;
+import engine.domain.material_graph;
 import engine.domain.task_plan;
 import engine.domain.ui_theme;
 import engine.domain.ui_control;
@@ -2332,7 +2333,45 @@ fn ue5_parity_domain_tests() {
     let gp, _, _ = gizmo::update_drag(gz, float3 { 2.4, 0.0, 5.0 }, float3 { 0.0, 0.0, -1.0 });
     assert(abs(gp.x - 1.5) < 0.01);
 
-    print("ok ue5-parity domain (NaniteDAG, LumenSDF, VSM, NiagaraFX, MotionMatch, Retarget, KTX2/SVT, Iris, LagComp, Gizmo)");
+    // Pure-K Material Graph DAG Compiler + Cycle Rejection + Bytecode VM Reference Evaluator
+    var mg = material_graph::Graph { .. };
+    let mc0 = material_graph::add_node(mg, material_graph::OP_CONST_VEC3, -1, -1, -1, 0.2, 0.4, 0.8);
+    let mc1 = material_graph::add_node(mg, material_graph::OP_CONST_VEC3, -1, -1, -1, 1.0, 0.5, 0.0);
+    let mfr = material_graph::add_node(mg, material_graph::OP_FRESNEL, -1, -1, -1, 2.0, 0.0, 0.0);
+    let mlr = material_graph::add_node(mg, material_graph::OP_LERP, mc0, mc1, mfr);
+    let _ = material_graph::add_node(mg, material_graph::OP_OUT_ALBEDO, mlr);
+    var mprog = material_graph::CompiledProgram { .. };
+    assert(material_graph::compile(mg, mprog) && mprog.valid && mprog.op_count == 5);
+    let meval = material_graph::eval_cpu(mprog, float2 { 0.5, 0.5 }, float3 { 0.0, 1.0, 0.0 },
+                                         float3 { 0.0, 1.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 0.0);
+    assert(abs(meval.albedo.z - 0.8) < 0.01);
+    // Cycle rejection check
+    var cyc = material_graph::Graph { .. };
+    let ca = material_graph::add_node(cyc, material_graph::OP_ADD, 1, -1);
+    let _  = material_graph::add_node(cyc, material_graph::OP_ADD, ca, -1);
+    var bad_prog = material_graph::CompiledProgram { .. };
+    assert(!material_graph::compile(cyc, bad_prog) && !bad_prog.valid);
+
+    // Multi-Instance ClusterDagPool + VSM GPU Bitset + SVT GPU Feedback + LWC Rebase
+    var dpool = meshlet::ClusterDagPool { .. };
+    let dm0 = meshlet::pool_add_mesh(dpool, sp);
+    assert(dm0 == 0 && dpool.clusters.len > 0);
+    var nins: meshlet::NaniteInstance[2] = [
+        meshlet::NaniteInstance { dag_meta: float4 { 0.0, 0.0, 0.0, 0.0 }, .. },
+        meshlet::NaniteInstance { dag_meta: float4 { 0.0, 0.0, 0.0, 0.0 }, .. },
+    ];
+    var work: meshlet::NaniteWorkItem[>..] = [];
+    assert(meshlet::build_work_queue(dpool, nins[..], work) == dpool.clusters.len * 2);
+    var vpool = vsm_pages::Pool { .. };
+    vsm_pages::reset(vpool);
+    var vbits: u32[512] = [0; 512];
+    vbits[0] = 5; // virtual keys 0 and 2 requested
+    var vjobs: vsm_pages::VsmRenderJob[>..] = [];
+    vsm_pages::begin_frame(vpool);
+    assert(vsm_pages::process_gpu_request_bitset(vpool, vbits[..], vjobs) == 2 && vjobs.len == 2);
+    assert(world_stream::needs_origin_rebase(300, 0, 256) && !world_stream::needs_origin_rebase(100, 200, 256));
+
+    print("ok ue5-parity domain (NaniteDAG/Pool, LumenSDF, VSM/Bitset, MaterialVM, NiagaraFX, MotionMatch, Retarget, KTX2/SVT, Iris, LagComp, Gizmo)");
 }
 
 fn main() {

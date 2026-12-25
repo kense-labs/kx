@@ -14,7 +14,15 @@ let SDF_COLS:      i64 = 8;
 let SDF_ROWS:      i64 = 8;
 let SDF_ATLAS_W:   i64 = 512; // 64 * 8
 let SDF_ATLAS_H:   i64 = 256; // 32 * 8
-let SDF_MAX_PRIMS: i64 = 256;
+let SDF_MAX_PRIMS: i64 = 1024;
+let SDF_CLIPMAP_TIERS: i64 = 2; // Tier 0: 0.5m near high-res, Tier 1: 2.0m far world
+
+// Formal dual-tier clipmap validator (native K SMT target).
+fn valid_clipmap_tier(tier: i64) -> bool
+    ensures result == (tier >= 0 && tier < 2)
+{
+    return tier >= 0 && tier < 2;
+}
 
 let PRIM_NONE:         i32 = 0;
 let PRIM_BOX:          i32 = 1;
@@ -72,6 +80,17 @@ fn set_clipmap_center(s: Scene&, center: float3, voxel_size: f32 = 1.0) {
     let oy = floor((center.y - SDF_H * 0.5 * vs) / vs) * vs;
     let oz = floor((center.z - SDF_D * 0.5 * vs) / vs) * vs;
     s.origin = float3 { ox, oy, oz };
+}
+
+// Double-precision LWC-aware clipmap centering (snaps cleanly without f32 drift at large world offsets!).
+fn set_clipmap_center_f64(s: Scene&, world_cx: f64, world_cy: f64, world_cz: f64,
+                          origin_x: f64, origin_y: f64, origin_z: f64, voxel_size: f32 = 1.0) {
+    let local_c = float3 {
+        (world_cx - origin_x) as f32,
+        (world_cy - origin_y) as f32,
+        (world_cz - origin_z) as f32,
+    };
+    set_clipmap_center(s, local_c, voxel_size);
 }
 
 fn add_box(s: Scene&, center: float3, half: float3, albedo: float3,

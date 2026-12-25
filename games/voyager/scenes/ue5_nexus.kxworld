@@ -1,0 +1,90 @@
+{
+  "title": "KX UE5 Nexus — Pure-K Production Parity Showcase (Nanite, Multi-Bounce Lumen, VSM, TSR, Material VM, Niagara, Chaos)",
+  "environment": {
+    "preset": "dusk",
+    "sun_elevation": 0.28,
+    "sun_azimuth": -1.15,
+    "sun_intensity": 1.15,
+    "fog_density": 0.0012,
+    "wetness": 0.22,
+    "wind": 0.35,
+    "exposure_ev": 0.0,
+    "tonemapper": "agx",
+    "gi_strength": 1.4,
+    "ssr_strength": 1.0,
+    "use_terrain": false,
+    "use_scene_probe": true,
+    "probe_pos": [0.0, 2.2, 0.0]
+  },
+  "cameras": [
+    {
+      "name": "hero_nexus",
+      "pos": [0.0, 2.4, 9.5],
+      "target": [0.0, 1.8, -1.5],
+      "fov": 50.0
+    },
+    {
+      "name": "lumen_corridor",
+      "pos": [0.0, 1.8, 3.2],
+      "target": [0.0, 1.6, -4.0],
+      "fov": 54.0
+    }
+  ],
+  "materials": [
+    {
+      "name": "plaza_stone",
+      "base_color": [0.48, 0.48, 0.50],
+      "roughness": 0.32,
+      "metallic": 0.15,
+      "clearcoat": 0.35
+    },
+    {
+      "name": "gallery_concrete",
+      "base_color": [0.68, 0.68, 0.70],
+      "roughness": 0.78,
+      "metallic": 0.0
+    },
+    {
+      "name": "offscreen_emissive_orange",
+      "base_color": [1.0, 0.55, 0.15],
+      "roughness": 0.45,
+      "metallic": 0.0,
+      "emissive": [14.0, 5.2, 0.9]
+    },
+    {
+      "name": "chrome_mirror",
+      "base_color": [0.92, 0.93, 0.95],
+      "roughness": 0.08,
+      "metallic": 0.96
+    },
+    {
+      "name": "destructible_pillar",
+      "base_color": [0.72, 0.70, 0.66],
+      "roughness": 0.72,
+      "metallic": 0.04
+    }
+  ],
+  "meshes": [
+    { "name": "floor_slab", "kind": "bevel_box", "size": [14.0, 0.35, 14.0], "p0": 0.04, "p1": 2 },
+    { "name": "wall_panel", "kind": "bevel_box", "size": [4.5, 2.8, 0.35], "p0": 0.04, "p1": 2 },
+    { "name": "side_wall", "kind": "bevel_box", "size": [0.35, 2.8, 6.0], "p0": 0.04, "p1": 2 },
+    { "name": "pillar_col", "kind": "bevel_box", "size": [0.65, 2.2, 0.65], "p0": 0.05, "p1": 2 },
+    { "name": "mirror_orb", "kind": "sphere", "size": [0.95, 0.95, 0.95], "p1": 24 }
+  ],
+  "nodes": [
+    { "id": "ground_plaza", "mesh": "floor_slab", "material": "plaza_stone", "pos": [0.0, -0.35, 0.0], "physics": "static" },
+    { "id": "back_wall", "mesh": "wall_panel", "material": "gallery_concrete", "pos": [0.0, 2.8, -5.5], "physics": "static" },
+    { "id": "ceiling_slab", "mesh": "floor_slab", "material": "gallery_concrete", "pos": [0.0, 5.6, -1.0], "physics": "static" },
+    { "id": "lumen_emitter_behind", "mesh": "wall_panel", "material": "offscreen_emissive_orange", "pos": [0.0, 2.6, 5.8], "physics": "static" },
+    { "id": "left_wall", "mesh": "side_wall", "material": "gallery_concrete", "pos": [-5.2, 2.8, -0.5], "physics": "static" },
+    { "id": "right_wall", "mesh": "side_wall", "material": "gallery_concrete", "pos": [5.2, 2.8, -0.5], "physics": "static" },
+    { "id": "hero_pillar", "mesh": "pillar_col", "material": "destructible_pillar", "pos": [-2.2, 2.2, -1.5], "physics": "destructible" },
+    { "id": "chrome_sphere", "mesh": "mirror_orb", "material": "chrome_mirror", "pos": [2.2, 1.15, -1.8], "physics": "static" }
+  ],
+  "lights": [
+    { "kind": "spot", "pos": [-3.0, 4.6, 1.5], "dir": [0.2, -0.85, -0.45], "color": [1.0, 0.85, 0.65], "intensity": 38.0, "range": 18.0, "cone_deg": 42.0, "cast_shadow": true },
+    { "kind": "point", "pos": [2.8, 3.8, -1.0], "dir": [0.0, -1.0, 0.0], "color": [0.45, 0.78, 1.0], "intensity": 26.0, "range": 14.0, "cast_shadow": true },
+    { "kind": "point", "pos": [0.0, 4.2, -3.5], "dir": [0.0, -1.0, 0.0], "color": [1.0, 0.62, 0.25], "intensity": 22.0, "range": 14.0, "cast_shadow": true },
+    { "kind": "point", "pos": [-3.2, 3.2, -3.2], "dir": [0.0, -1.0, 0.0], "color": [0.85, 0.45, 1.0], "intensity": 18.0, "range": 12.0, "cast_shadow": true }
+  ]
+}

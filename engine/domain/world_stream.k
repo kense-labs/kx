@@ -26,6 +26,15 @@ fn select_cell_hlod(dist_cells: i64) -> i32
     return HLOD_UNLOADED;
 }
 
+// Formal LWC origin rebase threshold predicate (native K SMT target):
+// Triggers atomic floating-origin rebasing iff horizontal drift exceeds threshold meters.
+fn needs_origin_rebase(abs_dx_m: i64, abs_dz_m: i64, thresh_m: i64) -> bool
+    requires abs_dx_m >= 0 && abs_dz_m >= 0 && thresh_m > 0 && thresh_m <= 10000
+    ensures result == (abs_dx_m > thresh_m || abs_dz_m > thresh_m)
+{
+    return abs_dx_m > thresh_m || abs_dz_m > thresh_m;
+}
+
 struct CellId {
     cx: i64 = 0,
     cz: i64 = 0,

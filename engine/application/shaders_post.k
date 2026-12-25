@@ -572,9 +572,19 @@ let DEFERRED_LIT_FS = """
         vec3 Fms = FssEss * Favg / max(vec3(0.001), 1.0 - Ems * Favg);
         vec3 kD = max(vec3(0.0), 1.0 - FssEss - Fms * Ems) * (1.0 - metal);
 
-        float total_ao = clamp(ao * baked_ao, 0.05, 1.0);
+        // When Software Lumen is active (cam_up.w >= 10.0), `gi_s.a` carries world-space DFAO!
+        bool lumen_active = (cam_up.w >= 10.0);
+        float eff_ao = lumen_active ? (ao * clamp(gi_s.a, 0.15, 1.0)) : ao;
+        float total_ao = clamp(eff_ao * baked_ao, 0.05, 1.0);
         vec3 mb_ao = gtao_multibounce(total_ao, albedo);
         float s_occ = spec_occlusion(NdotV, total_ao, rough);
+
+        if (dbg == 14) {
+            vec3 lg = max(gi_s.rgb, vec3(0.0));
+            out_lit = vec4(lg / (1.0 + lg * 0.65), 1.0);
+            return;
+        } // DEBUG_LUMEN_GI
+        if (dbg == 15) { out_lit = vec4(vec3(clamp(gi_s.a, 0.0, 1.0)), 1.0); return; } // DEBUG_LUMEN_DFAO
 
         // True Radiometric Daylight Sky-to-Sun Ratio (calibrated for full 6-face sky cubemap -> crisp key vs cool shadow!)
         vec3 ibl_n = normalize(mix(N, bent_n, 0.65));
@@ -588,7 +598,7 @@ let DEFERRED_LIT_FS = """
         if (weather == 2) hemi_fill *= 0.35;
         else if (weather == 5) hemi_fill *= 0.25;
         vec3 diff_ibl = (irr + hemi_fill) * albedo * kD * mb_ao;
-        vec3 ssgi_bounce = gi_s.rgb * albedo * kD * env_params.y * 1.65 * pow(total_ao, 1.25);
+        vec3 ssgi_bounce = gi_s.rgb * albedo * kD * env_params.y * (lumen_active ? 1.85 : 1.65) * pow(total_ao, lumen_active ? 0.65 : 1.25);
 
         // Specular PMREM Prefiltered Environment + Universal SSR (crisp wet tarmac & puddles + local probe fallback!)
         float env_sp_sc = (weather == 3) ? 0.56 : ((weather == 4) ? 0.98 : 1.15);
@@ -663,7 +673,8 @@ let TAA_FS = """
     layout(set = 2, binding = 2) uniform sampler2D vel_extra_tex;
     layout(set = 2, binding = 3) uniform sampler2D depth_tex;
     layout(set = 3, binding = 0) uniform TaaUBO {
-        vec4 screen_px; // x: 1/w, y: 1/h, z: blend_alpha, w: enable_flag
+        vec4 screen_px; // x: 1/int_w, y: 1/int_h, z: blend_alpha, w: enable_flag
+        vec4 tsr_cfg;   // x: 1/out_w, y: 1/out_h, z: render_scale (0.5..1.0), w: rcas_sharpness (0..1)
     };
 
     vec3 rgb_to_ycocg(vec3 c) {
@@ -704,16 +715,31 @@ let TAA_FS = """
     }
 
     void main() {
-        vec3 curr = textureLod(curr_tex, v_uv, 0.0).rgb;
-        if (screen_px.w < 0.5) { out_hdr = vec4(curr, 1.0); return; }
+        vec2 int_px = screen_px.xy;
+        vec2 out_px = (tsr_cfg.x > 0.0) ? tsr_cfg.xy : int_px;
+        bool is_upscale = (tsr_cfg.z > 0.01 && tsr_cfg.z < 0.99);
+        vec3 curr = is_upscale ? sample_catmull_rom(curr_tex, v_uv, int_px) : textureLod(curr_tex, v_uv, 0.0).rgb;
+        if (screen_px.w < 0.5) {
+            if (is_upscale && tsr_cfg.w > 0.01) {
+                vec3 n = textureLod(curr_tex, clamp(v_uv + vec2(0.0, -int_px.y), vec2(0.001), vec2(0.999)), 0.0).rgb;
+                vec3 s = textureLod(curr_tex, clamp(v_uv + vec2(0.0,  int_px.y), vec2(0.001), vec2(0.999)), 0.0).rgb;
+                vec3 e = textureLod(curr_tex, clamp(v_uv + vec2( int_px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb;
+                vec3 w = textureLod(curr_tex, clamp(v_uv + vec2(-int_px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb;
+                vec3 mn = min(curr, min(min(n, s), min(e, w)));
+                vec3 mx = max(curr, max(max(n, s), max(e, w)));
+                vec3 avg = (n + s + e + w) * 0.25;
+                curr = clamp(curr + (curr - avg) * clamp(tsr_cfg.w, 0.0, 1.0) * 0.75, mn, mx);
+            }
+            out_hdr = vec4(max(curr, vec3(0.0)), 1.0);
+            return;
+        }
 
-        vec2 px = screen_px.xy;
-        // Pick closest-depth neighbor's velocity for clean foreground silhouette edges!
+        // Pick closest-depth neighbor's velocity at internal resolution for clean foreground silhouette edges!
         vec2 best_uv = v_uv;
         float best_d = textureLod(depth_tex, v_uv, 0.0).r;
         for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -1; dx <= 1; dx++) {
-                vec2 nuv = clamp(v_uv + vec2(float(dx), float(dy)) * px, vec2(0.001), vec2(0.999));
+                vec2 nuv = clamp(v_uv + vec2(float(dx), float(dy)) * int_px, vec2(0.001), vec2(0.999));
                 float nd = textureLod(depth_tex, nuv, 0.0).r;
                 if (nd < best_d) { best_d = nd; best_uv = nuv; }
             }
@@ -721,16 +747,16 @@ let TAA_FS = """
         vec2 vel = textureLod(vel_extra_tex, best_uv, 0.0).xy;
         vec2 prev_uv = v_uv - vel;
         if (prev_uv.x < 0.002 || prev_uv.x > 0.998 || prev_uv.y < 0.002 || prev_uv.y > 0.998) {
-            out_hdr = vec4(curr, 1.0);
+            out_hdr = vec4(max(curr, vec3(0.0)), 1.0);
             return;
         }
 
-        // Karis-tonemapped 3x3 YCoCg variance neighborhood clamp
+        // Karis-tonemapped 3x3 YCoCg variance neighborhood clamp at internal resolution
         vec3 m1 = vec3(0.0);
         vec3 m2 = vec3(0.0);
         for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -1; dx <= 1; dx++) {
-                vec3 s = textureLod(curr_tex, clamp(v_uv + vec2(float(dx), float(dy)) * px, vec2(0.001), vec2(0.999)), 0.0).rgb;
+                vec3 s = textureLod(curr_tex, clamp(v_uv + vec2(float(dx), float(dy)) * int_px, vec2(0.001), vec2(0.999)), 0.0).rgb;
                 vec3 st = rgb_to_ycocg(s / (1.0 + max(max(s.r, s.g), s.b)));
                 m1 += st;
                 m2 += st * st;
@@ -738,18 +764,35 @@ let TAA_FS = """
         }
         m1 /= 9.0;
         vec3 sigma = sqrt(max(vec3(0.0), m2 / 9.0 - m1 * m1));
-        vec3 cmin = m1 - sigma * 1.25;
-        vec3 cmax = m1 + sigma * 1.25;
+        float var_scale = is_upscale ? 1.50 : 1.25;
+        vec3 cmin = m1 - sigma * var_scale;
+        vec3 cmax = m1 + sigma * var_scale;
 
-        vec3 hist = sample_catmull_rom(hist_tex, prev_uv, px);
+        vec3 hist = sample_catmull_rom(hist_tex, prev_uv, out_px);
         vec3 ht = rgb_to_ycocg(hist / (1.0 + max(max(hist.r, hist.g), hist.b)));
         vec3 h_clamped = ycocg_to_rgb(clamp(ht, cmin, cmax));
         vec3 ct = curr / (1.0 + max(max(curr.r, curr.g), curr.b));
 
-        float speed = length(vel / px);
-        float alpha = mix(screen_px.z, 0.58, clamp(speed * 0.08, 0.0, 1.0));
+        // Reactive anti-ghosting for high-HDR emissive sparks/particles + velocity response
+        float luma_c = max(max(curr.r, curr.g), curr.b);
+        float reactive = smoothstep(2.5, 8.0, luma_c) * 0.45;
+        float speed = length(vel / out_px);
+        float base_alpha = is_upscale ? max(screen_px.z, 0.90) : screen_px.z;
+        float alpha = clamp(mix(base_alpha, 0.55, clamp(speed * 0.08 + reactive, 0.0, 1.0)), 0.45, 0.94);
         vec3 res_t = mix(ct, h_clamped, alpha);
         vec3 res = res_t / max(0.001, 1.0 - max(max(res_t.r, res_t.g), res_t.b));
+
+        // Optional FidelityFX RCAS contrast-adaptive sharpening for crisp TSR sub-native upscale!
+        if (tsr_cfg.w > 0.01) {
+            vec3 hn = textureLod(hist_tex, clamp(prev_uv + vec2(0.0, -out_px.y), vec2(0.001), vec2(0.999)), 0.0).rgb;
+            vec3 hs = textureLod(hist_tex, clamp(prev_uv + vec2(0.0,  out_px.y), vec2(0.001), vec2(0.999)), 0.0).rgb;
+            vec3 he = textureLod(hist_tex, clamp(prev_uv + vec2( out_px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb;
+            vec3 hw = textureLod(hist_tex, clamp(prev_uv + vec2(-out_px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).rgb;
+            vec3 rmn = min(res, min(min(hn, hs), min(he, hw)));
+            vec3 rmx = max(res, max(max(hn, hs), max(he, hw)));
+            vec3 ravg = (hn + hs + he + hw) * 0.25;
+            res = clamp(res + (res - ravg) * clamp(tsr_cfg.w, 0.0, 1.0) * 0.55, rmn, rmx);
+        }
         out_hdr = vec4(max(res, vec3(0.0)), 1.0);
     }
 """;

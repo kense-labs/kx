@@ -21,7 +21,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-tla-ai verify-tla-mutants bench mcp-smoke mcp-daemon-test gpu-vnext-test ue5-parity-test agent mcp mcp-test
+.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-tla-ai verify-tla-mutants bench mcp-smoke mcp-daemon-test gpu-vnext-test ue5-parity-test ue5-production-test agent mcp mcp-test
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -161,6 +161,7 @@ verify-k:
 		engine/domain/scene_inherit.k \
 		engine/domain/render_server.k \
 		engine/domain/surface_shader.k \
+		engine/domain/material_graph.k \
 		engine/domain/task_plan.k \
 		engine/domain/world_stream.k \
 		engine/domain/ui_control.k \
@@ -247,7 +248,13 @@ verify-tla-ai:
 		"specs/tla/AudioBusGraph.tla:specs/tla/AudioBusGraph.cfg" \
 		"specs/tla/AudioBusGraph.tla:specs/tla/AudioBusGraphLarger.cfg" \
 		"specs/tla/LagCompRewind.tla:specs/tla/LagCompRewind.cfg" \
-		"specs/tla/LagCompRewind.tla:specs/tla/LagCompRewindLarger.cfg"; do \
+		"specs/tla/LagCompRewind.tla:specs/tla/LagCompRewindLarger.cfg" \
+		"specs/tla/NaniteTwoPassHiZ.tla:specs/tla/NaniteTwoPassHiZ.cfg" \
+		"specs/tla/NaniteTwoPassHiZ.tla:specs/tla/NaniteTwoPassHiZLarger.cfg" \
+		"specs/tla/PieSnapshotLifecycle.tla:specs/tla/PieSnapshotLifecycle.cfg" \
+		"specs/tla/PieSnapshotLifecycle.tla:specs/tla/PieSnapshotLifecycleLarger.cfg" \
+		"specs/tla/LwcOriginRebase.tla:specs/tla/LwcOriginRebase.cfg" \
+		"specs/tla/LwcOriginRebase.tla:specs/tla/LwcOriginRebaseLarger.cfg"; do \
 		spec="$${pair%%:*}"; cfg="$${pair#*:}"; \
 		JAVA="$$JAVA_BIN" TLA2TOOLS_JAR="$$JAR" bash "$$MCD" "$$spec" --config "$$cfg"; \
 	done
@@ -269,6 +276,11 @@ ue5-parity-test:
 	@mkdir -p build
 	$(K) build games/voyager/tests/gpu_ue5_parity_e2e_tests.k $(KFLAGS) -o build/gpu_ue5_parity_e2e_tests
 	./build/gpu_ue5_parity_e2e_tests
+
+ue5-production-test:
+	@mkdir -p build
+	$(K) build games/voyager/tests/ue5_production_e2e_tests.k $(KFLAGS) -o build/ue5_production_e2e_tests
+	./build/ue5_production_e2e_tests
 
 mcp-daemon-test:
 	@mkdir -p build

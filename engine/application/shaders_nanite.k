@@ -287,3 +287,252 @@ let NANITE_VIS_RESOLVE_CS = """
         imageStore(u_out, p, vec4(col, 1.0));
     }
 """;
+
+// ============================================================================
+// Production Multi-Instance + 2-Pass Hi-Z Occlusion Culling + 4-MRT G-Buffer Resolve!
+// ============================================================================
+
+// Pass 1 / Pass 2 Multi-Instance Cluster DAG + 2-Pass Hi-Z Culling:
+//   pass_mode == 0 (Pass 1): tests every (inst, cluster) against PREV-frame Hi-Z -> draws visible, appends occluded to `occ_queue`
+//   pass_mode == 1 (Pass 2): re-tests `occ_queue` against CURRENT-frame Hi-Z -> draws newly disoccluded clusters (zero 1-frame pop-in!)
+let NANITE_MULTI_CULL_CS = """
+    layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+    layout(set = 0, binding = 0) uniform sampler2D u_hiz;
+    layout(set = 0, binding = 1) readonly buffer ClusterList  { vec4 cl_data[]; };   // 4 vec4s/cluster
+    layout(set = 0, binding = 2) readonly buffer InstanceList { vec4 inst_data[]; }; // 4 vec4s/instance
+    layout(set = 0, binding = 3) readonly buffer WorkList     { uvec4 work_in[]; };  // (inst_id, cluster_id, flags, extra)
+    layout(set = 1, binding = 0) buffer HwIndirectCmds        { uint hw_cmds[]; };   // 5 uints/work_slot
+    layout(set = 1, binding = 1) buffer SwWorkQueue           { uint sw_queue[]; };  // [0]=sw_cnt, [1..]=work_idx, [16385]=hw_cnt, [16386]=dag_sel, [16387]=occ_cnt, [16388]=pass2_recovered
+    layout(set = 1, binding = 2) buffer SwIndirectDisp        { uint sw_disp[]; };   // [0]=group_x, [1]=1, [2]=1
+    layout(set = 1, binding = 3) buffer OccQueue              { uint occ_queue[]; }; // occluded work indices for Pass 2
+    layout(set = 2, binding = 0) uniform NaniteMultiCullUBO {
+        mat4 view_proj;
+        mat4 hiz_vp;
+        vec4 planes[6];
+        vec4 eye_proj;   // xyz: eye, w: proj_scale
+        vec4 params;     // x: work_count, y: px_err_thresh, z: sw_px_diam_thresh, w: hiz_enabled
+        vec4 pass_info;  // x: pass_mode (0=Pass1, 1=Pass2), y: hiz_w, z: hiz_h, w: max_work
+    };
+
+    vec3 qrot(vec4 q, vec3 v) {
+        vec3 t = 2.0 * cross(q.xyz, v);
+        return v + q.w * t + cross(q.xyz, t);
+    }
+
+    bool hiz_occluded(vec3 wc, float wr) {
+        if (params.w < 0.5) return false;
+        vec4 c = hiz_vp * vec4(wc, 1.0);
+        if (c.w <= wr + 0.05) return false;
+        vec3 ndc = c.xyz / c.w;
+        vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return false;
+        float r_ndc = clamp((wr * 1.35) / max(c.w, 0.1), 0.002, 0.5);
+        float px_sz = r_ndc * max(pass_info.y, pass_info.z);
+        float mip = clamp(ceil(log2(max(px_sz, 1.0))), 0.0, 5.0);
+        float d0 = textureLod(u_hiz, clamp(uv + vec2(-r_ndc, -r_ndc), 0.0, 1.0), mip).r;
+        float d1 = textureLod(u_hiz, clamp(uv + vec2( r_ndc, -r_ndc), 0.0, 1.0), mip).r;
+        float d2 = textureLod(u_hiz, clamp(uv + vec2(-r_ndc,  r_ndc), 0.0, 1.0), mip).r;
+        float d3 = textureLod(u_hiz, clamp(uv + vec2( r_ndc,  r_ndc), 0.0, 1.0), mip).r;
+        float max_d = max(max(d0, d1), max(d2, d3));
+        // Conservative near-point depth of bounding sphere
+        float near_z = clamp(ndc.z - (wr / max(c.w, 0.1)) * 0.35, 0.0, 1.0);
+        return (near_z > max_d + 0.004) && (max_d < 0.999);
+    }
+
+    void main() {
+        uint tid = gl_GlobalInvocationID.x;
+        bool is_pass2 = (pass_info.x > 0.5);
+        uint count = is_pass2 ? sw_queue[16387u] : uint(params.x + 0.5);
+        if (tid >= count) return;
+
+        uint wid = is_pass2 ? occ_queue[tid] : tid;
+        uvec4 wi = work_in[wid];
+        uint iid = wi.x;
+        uint cid = wi.y;
+
+        vec4 sph  = cl_data[cid * 4u + 0u];
+        vec4 cone = cl_data[cid * 4u + 1u];
+        vec4 meta = cl_data[cid * 4u + 2u];
+        vec4 errs = cl_data[cid * 4u + 3u];
+
+        vec4 i_ps  = inst_data[iid * 4u + 0u];
+        vec4 i_rot = inst_data[iid * 4u + 1u];
+
+        // Clear HW command slot
+        uint hbase = wid * 5u;
+        hw_cmds[hbase + 0u] = uint(meta.y + 0.5);
+        hw_cmds[hbase + 1u] = 0u;
+        hw_cmds[hbase + 2u] = uint(meta.x + 0.5);
+        hw_cmds[hbase + 3u] = 0u;
+        hw_cmds[hbase + 4u] = wid;
+
+        float scl = max(0.001, abs(i_ps.w));
+        vec3 wc = i_ps.xyz + qrot(i_rot, sph.xyz * scl);
+        float wr = max(0.02, sph.w * scl);
+
+        vec3 to_c = wc - eye_proj.xyz;
+        float dist = max(0.05, length(to_c));
+        float eff_dist = max(0.05, dist - wr);
+
+        // 1. Watertight Cluster DAG Screen-Error Cut
+        float self_px   = (errs.x * scl * eye_proj.w) / eff_dist;
+        float parent_px = (errs.y >= 1e8) ? 1e9 : ((errs.y * scl * eye_proj.w) / eff_dist);
+        float px_thresh = max(0.25, params.y);
+        if (!(self_px <= px_thresh && px_thresh < parent_px)) return;
+
+        // 2. 6-Plane Frustum Culling
+        for (int i = 0; i < 6; i++) {
+            vec4 pl = planes[i];
+            if (dot(pl.xyz, wc) + pl.w < -wr) return;
+        }
+
+        // 3. Rotated Normal-Cone Backface Culling
+        if (cone.w < 0.999 && dist > wr + 0.001) {
+            vec3 w_cone = qrot(i_rot, cone.xyz);
+            if (dot(to_c, w_cone) >= cone.w * dist + wr) return;
+        }
+
+        // 4. 2-Pass Hi-Z Occlusion Culling
+        if (hiz_occluded(wc, wr)) {
+            if (!is_pass2) {
+                uint oslot = atomicAdd(sw_queue[16387u], 1u);
+                if (oslot < 16384u) occ_queue[oslot] = wid;
+            }
+            return;
+        }
+
+        atomicAdd(sw_queue[16386u], 1u);
+        if (is_pass2) atomicAdd(sw_queue[16388u], 1u);
+
+        float px_diam = (2.0 * wr * eye_proj.w) / eff_dist;
+        if (px_diam < params.z) {
+            uint slot = atomicAdd(sw_queue[0u], 1u);
+            if (slot < 16383u) {
+                sw_queue[1u + slot] = wid;
+                atomicMax(sw_disp[0u], slot + 1u);
+            }
+        } else {
+            hw_cmds[hbase + 1u] = 1u;
+            atomicAdd(sw_queue[16385u], 1u);
+        }
+    }
+""";
+
+// Multi-Instance Hardware Indirect Nanite G-Buffer Writer (outputs full 4-Target MRT PBR G-Buffer + Depth!)
+let NANITE_MULTI_GBUF_VS = """
+    layout(location = 0) in vec3 a_pos;
+    layout(location = 1) in vec3 a_normal;
+    layout(location = 2) in vec4 a_tangent;
+    layout(location = 3) in vec2 a_uv;
+    layout(location = 4) in vec4 a_color;
+
+    layout(set = 0, binding = 0) readonly buffer InstanceList { vec4 inst_data[]; };
+    layout(set = 0, binding = 1) readonly buffer WorkList     { uvec4 work_in[]; };
+    layout(set = 1, binding = 0) uniform NaniteGbufUBO {
+        mat4 view_proj;
+        mat4 prev_view_proj;
+        vec4 sun_dir_dbg; // xyz: sun, w: debug_mode
+        vec4 eye_pos;     // xyz: eye, w: unused
+    };
+
+    layout(location = 0) out vec3 v_world;
+    layout(location = 1) out vec3 v_norm;
+    layout(location = 2) out vec2 v_uv;
+    layout(location = 3) out vec4 v_curr_clip;
+    layout(location = 4) out vec4 v_prev_clip;
+    layout(location = 5) out vec4 v_meta; // x: wid, y: cid, z: mat_id, w: iid
+
+    vec3 qrot(vec4 q, vec3 v) {
+        vec3 t = 2.0 * cross(q.xyz, v);
+        return v + q.w * t + cross(q.xyz, t);
+    }
+
+    void main() {
+        uint wid = uint(gl_InstanceIndex);
+        uvec4 wi = work_in[wid];
+        uint iid = wi.x;
+        uint cid = wi.y;
+        vec4 i_ps  = inst_data[iid * 4u + 0u];
+        vec4 i_rot = inst_data[iid * 4u + 1u];
+        vec4 i_pm  = inst_data[iid * 4u + 2u];
+
+        vec3 wp = i_ps.xyz + qrot(i_rot, a_pos * i_ps.w);
+        vec3 prev_wp = i_pm.xyz + qrot(i_rot, a_pos * i_ps.w);
+        vec3 wn = normalize(qrot(i_rot, a_normal));
+
+        vec4 c_clip = view_proj * vec4(wp, 1.0);
+        gl_Position = c_clip;
+        v_world = wp;
+        v_norm = wn;
+        v_uv = a_uv;
+        v_curr_clip = c_clip;
+        v_prev_clip = prev_view_proj * vec4(prev_wp, 1.0);
+        v_meta = vec4(float(wid), float(cid), i_pm.w, float(iid));
+    }
+""";
+
+let NANITE_MULTI_GBUF_FS = """
+    layout(location = 0) in vec3 v_world;
+    layout(location = 1) in vec3 v_norm;
+    layout(location = 2) in vec2 v_uv;
+    layout(location = 3) in vec4 v_curr_clip;
+    layout(location = 4) in vec4 v_prev_clip;
+    layout(location = 5) in vec4 v_meta;
+
+    layout(set = 2, binding = 0) readonly buffer MaterialList { vec4 mat_data[]; };
+    layout(set = 3, binding = 0) uniform NaniteGbufFragUBO {
+        vec4 sun_dir_dbg; // xyz: sun, w: debug_mode (0=PBR, 1=Clusters, 2=LOD)
+        vec4 eye_pos;
+    };
+
+    layout(location = 0) out vec4 out_direct;
+    layout(location = 1) out vec4 out_norm_rough;
+    layout(location = 2) out vec4 out_alb_metal;
+    layout(location = 3) out vec4 out_vel_extra;
+
+    vec3 hash_col(float x) {
+        vec3 p = fract(vec3(x) * vec3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return clamp(fract((p.xxy + p.yzz) * p.zyx) * 0.75 + 0.25, 0.0, 1.0);
+    }
+
+    void main() {
+        vec3 N = normalize(v_norm);
+        vec3 L = normalize(sun_dir_dbg.xyz);
+        vec3 V = normalize(eye_pos.xyz - v_world);
+        int mid = clamp(int(v_meta.z + 0.5), 0, 255);
+        int mbase = mid * 6;
+        vec4 m_ar = mat_data[mbase + 0];
+        vec4 m_mb = mat_data[mbase + 1];
+        vec4 m_cs = mat_data[mbase + 3];
+        vec4 m_et = mat_data[mbase + 4];
+
+        vec3 albedo = (sun_dir_dbg.w > 0.5) ? hash_col(v_meta.y + v_meta.w * 17.0) : clamp(m_ar.rgb, 0.02, 0.98);
+        float rough = clamp(m_ar.w, 0.04, 1.0);
+        float metal = clamp(m_mb.x, 0.0, 1.0);
+
+        // Direct PBR Sun GGX + Diffuse into HDR Direct target
+        vec3 H = normalize(V + L);
+        float ndl = max(dot(N, L), 0.0);
+        float ndh = max(dot(N, H), 0.0);
+        float ndv = max(dot(N, V), 0.001);
+        float a2 = rough * rough * rough * rough;
+        float denom = (ndh * ndh * (a2 - 1.0) + 1.0);
+        float D = a2 / max(3.14159265 * denom * denom, 0.0001);
+        vec3 F0 = mix(vec3(0.04), albedo, metal);
+        vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+        vec3 spec = (D * F) / max(4.0 * ndv * ndl + 0.001, 0.001);
+        vec3 kd = (1.0 - F) * (1.0 - metal);
+        vec3 direct = (kd * albedo / 3.14159265 + spec) * ndl * vec3(3.2, 3.0, 2.7) + m_et.rgb;
+
+        vec2 c_uv = (v_curr_clip.xy / max(abs(v_curr_clip.w), 0.0001)) * vec2(0.5, -0.5) + 0.5;
+        vec2 p_uv = (v_prev_clip.xy / max(abs(v_prev_clip.w), 0.0001)) * vec2(0.5, -0.5) + 0.5;
+        vec2 vel = c_uv - p_uv;
+
+        out_direct     = vec4(direct, 1.0);
+        out_norm_rough = vec4(N, rough);
+        out_alb_metal  = vec4(albedo, metal);
+        out_vel_extra  = vec4(vel, m_cs.x, 1.0);
+    }
+""";

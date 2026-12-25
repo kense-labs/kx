@@ -11,6 +11,7 @@ import engine.domain.ui_control;
 import engine.domain.undo_redo;
 import engine.domain.type_registry;
 import engine.domain.surface_shader;
+import engine.domain.material_graph;
 import engine.application.render3d;
 import engine.application.ui_renderer;
 
@@ -33,6 +34,15 @@ struct EditorState {
     hist_cursor:    i64                     = 0,
     reg_type_count: i64                     = 0,
     last_shader_ok: bool                    = true,
+    pie_active:     bool                    = false,
+    pie_saved_pos:  float3[16]              = [float3 { 0.0, 0.0, 0.0 }; 16],
+    pie_saved_scl:  float3[16]              = [float3 { 1.0, 1.0, 1.0 }; 16],
+    pie_reverts:    i64                     = 0,
+    use_nanite:     bool                    = true,
+    use_lumen:      bool                    = true,
+    use_vsm:        bool                    = true,
+    render_scale:   f32                     = 0.67,
+    vm_uploads:     i64                     = 0,
     ready:          bool                    = false,
 }
 
@@ -100,6 +110,49 @@ fn hot_reload_material_snippet(ed: EditorState&, snippet: const u8[:]) -> bool {
     let ok = surface_shader::compile_surface_hook(snippet, glsl) == 0;
     ed.last_shader_ok = ok;
     return ok;
+}
+
+// Instant Zero-Stall Material Graph Bytecode VM Live Hot-Reload onto GPU (`shaders_pbr.k` VM slot 0..31)!
+fn apply_material_vm_preset(ed: EditorState&, r: render3d::Renderer3D&, vm_slot: i64,
+                            base_col: float3, emissive_col: float3, rough: f32 = 0.25, metal: f32 = 0.85) -> bool {
+    var g = material_graph::Graph { .. };
+    let n_col = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, base_col.x, base_col.y, base_col.z);
+    let n_fr  = material_graph::add_node(g, material_graph::OP_FRESNEL, -1, -1, -1, 3.0, 0.0, 0.0);
+    let n_em  = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, emissive_col.x, emissive_col.y, emissive_col.z);
+    let n_rim = material_graph::add_node(g, material_graph::OP_MUL, n_em, n_fr);
+    let n_r   = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, rough, rough, rough);
+    let n_m   = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, metal, metal, metal);
+    let _ = material_graph::add_node(g, material_graph::OP_OUT_ALBEDO, n_col);
+    let _ = material_graph::add_node(g, material_graph::OP_OUT_EMISSIVE, n_rim);
+    let _ = material_graph::add_node(g, material_graph::OP_OUT_ROUGH, n_r);
+    let _ = material_graph::add_node(g, material_graph::OP_OUT_METAL, n_m);
+    var prog = material_graph::CompiledProgram { .. };
+    if !material_graph::compile(g, prog) { return false; }
+    let ok = render3d::upload_material_vm(r, vm_slot, prog);
+    if ok { ed.vm_uploads += 1; }
+    return ok;
+}
+
+// Play-In-Editor (PIE) Snapshot Lifecycle: saves exact node transforms on Play, restores byte-for-byte on Stop!
+fn pie_play(ed: EditorState&) -> bool {
+    if ed.pie_active { return false; }
+    for i in min(ed.node_count, 16) {
+        ed.pie_saved_pos[i] = ed.nodes[i].pos;
+        ed.pie_saved_scl[i] = ed.nodes[i].scale;
+    }
+    ed.pie_active = true;
+    return true;
+}
+
+fn pie_stop(ed: EditorState&) -> bool {
+    if !ed.pie_active { return false; }
+    for i in min(ed.node_count, 16) {
+        ed.nodes[i].pos = ed.pie_saved_pos[i];
+        ed.nodes[i].scale = ed.pie_saved_scl[i];
+    }
+    ed.pie_active = false;
+    ed.pie_reverts += 1;
+    return true;
 }
 
 fn record_frame_us(ed: EditorState&, us: i64) {

@@ -146,3 +146,69 @@ fn cache_hit_ratio(p: const Pool&) -> f32 {
     if tot <= 0 { return 1.0; }
     return (p.cache_hits as f32) / tot;
 }
+
+// Formal rectangular virtual page invalidation bounds proof (native K SMT target).
+fn valid_page_rect(vx0: i64, vy0: i64, vx1: i64, vy1: i64) -> bool
+    ensures result == (vx0 >= 0 && vy0 >= 0 && vx1 < 16 && vy1 < 16 && vx0 <= vx1 && vy0 <= vy1)
+{
+    return vx0 >= 0 && vy0 >= 0 && vx1 < 16 && vy1 < 16 && vx0 <= vx1 && vy0 <= vy1;
+}
+
+// Fine-grained dynamic-object shadow page invalidation: only dirty pages overlapped by moving geometry!
+fn invalidate_rect(p: Pool&, light_id: i64, vx0_in: i64, vy0_in: i64, vx1_in: i64, vy1_in: i64) -> i64 {
+    if light_id < 0 || light_id >= VSM_MAX_LIGHTS { return 0; }
+    let vx0 = clamp(vx0_in, 0, VSM_VIRT_DIM - 1);
+    let vy0 = clamp(vy0_in, 0, VSM_VIRT_DIM - 1);
+    let vx1 = clamp(vx1_in, vx0, VSM_VIRT_DIM - 1);
+    let vy1 = clamp(vy1_in, vy0, VSM_VIRT_DIM - 1);
+    if !valid_page_rect(vx0, vy0, vx1, vy1) { return 0; }
+    var count: i64 = 0;
+    var y = vy0;
+    while y <= vy1 {
+        var x = vx0;
+        while x <= vx1 {
+            let vk = virtual_key(light_id, x, y);
+            let pid = p.virt_to_phys[vk] as i64;
+            if valid_phys_page(pid) && p.pages[pid].allocated {
+                p.pages[pid].dirty = true;
+                count += 1;
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    return count;
+}
+
+// Process a GPU depth-marking bitset (`512 x u32` = 16,384 virtual page request bits) into physical allocations!
+// Appends `(light_id, vx, vy, phys_page)` tuples that actually require rendering (static hits skipped -> 0 draws!).
+struct VsmRenderJob {
+    light_id:  i32 = 0,
+    vx:        i32 = 0,
+    vy:        i32 = 0,
+    phys_page: i32 = 0,
+}
+
+fn process_gpu_request_bitset(p: Pool&, bitset: const u32[:], out_jobs: VsmRenderJob[>..]&) -> i64 {
+    out_jobs.clear();
+    let max_words = min(bitset.len, VSM_VIRT_SLOTS / 32);
+    for wi in max_words {
+        var bits = bitset[wi];
+        if bits == 0 { continue; }
+        for b in 32 {
+            if ((bits >> (b as u32)) & 1) == 0 { continue; }
+            let vk = wi * 32 + b;
+            let light_id = vk / 256;
+            let rem = vk - light_id * 256;
+            let vy = rem / 16;
+            let vx = rem - vy * 16;
+            let pid, need = request_page(p, light_id, vx, vy);
+            if valid_phys_page(pid) && need {
+                out_jobs.push(VsmRenderJob {
+                    light_id: light_id as i32, vx: vx as i32, vy: vy as i32, phys_page: pid as i32,
+                });
+            }
+        }
+    }
+    return out_jobs.len;
+}
