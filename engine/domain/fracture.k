@@ -1,6 +1,5 @@
-// Pure-K Deterministic 3D Voronoi Structural Fracture Generator (KRun-safe).
-// Subdivides a shattered structural block into interlocking, mass-conserving Voronoi debris
-// pieces biased around the exact blast/impact origin, preserving volume and momentum bounds.
+// Deterministic local-space binary partitions of boxes and cylindrical bands.
+// The leaves tile the parent. Every split shares one cut plane between siblings.
 namespace fracture;
 
 import std;
@@ -10,11 +9,12 @@ import math;
 let MAX_CELLS: i64 = 8;
 
 struct CellShard {
-    center:   float3 = float3 { 0.0, 0.0, 0.0 },
-    half:     float3 = float3 { 0.2, 0.2, 0.2 },
-    velocity: float3 = float3 { 0.0, 0.0, 0.0 },
-    mass_frac: f32   = 0.125,
-    interior: bool   = false, // true = exposed concrete/rebar interior core
+    center:    float3 = float3 { 0.0, 0.0, 0.0 },
+    half:      float3 = float3 { 0.2, 0.2, 0.2 },
+    velocity:  float3 = float3 { 0.0, 0.0, 0.0 },
+    mass_frac: f32    = 1.0,
+    // Binary heap indices preserve ancestry. Root = 1, children = 2n, 2n+1.
+    node:      i64    = 1,
 }
 
 fn hash_u32(seed: u32) -> u32 {
@@ -30,76 +30,50 @@ fn hash_f32(seed: u32) -> f32 {
     return ((hash_u32(seed) & 65535) as f32) / 65535.0;
 }
 
-// Deterministically subdivide a fractured block (center, half) into 4..8 Voronoi sub-cells.
-// Mass fractions sum strictly to 1.0, every cell fits inside the original block AABB,
-// and cells closer to `impact` receive higher radial outward velocity.
+recursive fn partition(center: float3, half: float3, impact: float3, seed: u32,
+                       levels: i64, cylinder: bool, node: i64, fraction: f32,
+                       out: CellShard[>..]&) {
+    var axis = float3 { 0.0, 1.0, 0.0 };
+    if !cylinder {
+        if half.x >= max(half.y, half.z) { axis = float3 { 1.0, 0.0, 0.0 }; }
+        else if half.z > half.y { axis = float3 { 0.0, 0.0, 1.0 }; }
+    }
+    let extent = dot(half, axis);
+    if levels <= 0 || extent < 0.16 {
+        out.push(CellShard { center: center, half: half, mass_frac: fraction, node: node, .. });
+        return;
+    }
+    let bias = clamp(dot(impact - center, axis) / extent, -1.0, 1.0);
+    let t = 0.5 + bias * 0.09 + (hash_f32(seed ^ (node as u32)) - 0.5) * 0.14;
+    let x = extent * t;
+    let y = extent - x;
+    let lo = axis * float3 { x, x, x };
+    let hi = axis * float3 { y, y, y };
+    partition(center - hi, half - hi, impact, seed, levels - 1, cylinder, node * 2,
+              fraction * t, out);
+    partition(center + lo, half - lo, impact, seed, levels - 1, cylinder, node * 2 + 1,
+              fraction * (1.0 - t), out);
+}
+
+// Remove center-of-mass drift from the separation velocities. Net impulse
+// (if any) is applied by the host to the intact body once, before subdivision.
 fn subdivide_block(center: float3, half: float3, impact: float3,
-                   blast_speed: f32, seed: u32, out: CellShard[>..]&) {
+                   blast_speed: f32, seed: u32, out: CellShard[>..]&,
+                   levels: i64 = 3, cylinder: bool = false) {
     out.clear();
-    let hx = max(0.08, half.x);
-    let hy = max(0.08, half.y);
-    let hz = max(0.08, half.z);
-
-    // Choose split granularity based on longest block dimension (4 or 8 cells)
-    let split_x: i64 = if hx >= 0.35 { 2 } else { 1 };
-    let split_y: i64 = if hy >= 0.35 { 2 } else { 1 };
-    let split_z: i64 = if hz >= 0.35 { 2 } else { 1 };
-    var total_cells = split_x * split_y * split_z;
-    if total_cells < 2 { total_cells = 4; }
-
-    var idx: i64 = 0;
-    var vol_sum: f32 = 0.0;
-    for ix in split_x {
-        for iy in split_y {
-            for iz in split_z {
-                if out.len >= MAX_CELLS { break; }
-                let jx = (hash_f32(seed + (idx * 17 + 1) as u32) - 0.5) * 0.24;
-                let jy = (hash_f32(seed + (idx * 17 + 5) as u32) - 0.5) * 0.24;
-                let jz = (hash_f32(seed + (idx * 17 + 9) as u32) - 0.5) * 0.24;
-
-                let cell_hx = hx / split_x;
-                let cell_hy = hy / split_y;
-                let cell_hz = hz / split_z;
-
-                let ox = (if split_x == 2 { (ix - 0.5) * 2.0 * cell_hx } else { 0.0 }) + jx * cell_hx;
-                let oy = (if split_y == 2 { (iy - 0.5) * 2.0 * cell_hy } else { 0.0 }) + jy * cell_hy;
-                let oz = (if split_z == 2 { (iz - 0.5) * 2.0 * cell_hz } else { 0.0 }) + jz * cell_hz;
-
-                let sc_x = clamp(cell_hx * (0.82 + hash_f32(seed + (idx * 23 + 3) as u32) * 0.16), 0.06, hx);
-                let sc_y = clamp(cell_hy * (0.82 + hash_f32(seed + (idx * 23 + 7) as u32) * 0.16), 0.06, hy);
-                let sc_z = clamp(cell_hz * (0.82 + hash_f32(seed + (idx * 23 + 11) as u32) * 0.16), 0.06, hz);
-
-                let pos = center + float3 {
-                    clamp(ox, -hx + sc_x * 0.5, hx - sc_x * 0.5),
-                    clamp(oy, -hy + sc_y * 0.5, hy - sc_y * 0.5),
-                    clamp(oz, -hz + sc_z * 0.5, hz - sc_z * 0.5),
-                };
-
-                let away = pos - impact;
-                let dist = max(0.25, length(away));
-                let dir = away * float3 { 1.0 / dist, 1.0 / dist, 1.0 / dist };
-                let spd = clamp(blast_speed / (1.0 + dist * 0.22), 1.5, 11.5);
-                let vel = float3 { dir.x * spd, abs(dir.y) * spd * 0.75 + 2.2, dir.z * spd };
-                let vol = sc_x * sc_y * sc_z;
-                vol_sum += vol;
-                out.push(CellShard {
-                    center: pos,
-                    half: float3 { sc_x, sc_y, sc_z },
-                    velocity: vel,
-                    mass_frac: vol,
-                    interior: (idx % 2) == 1,
-                });
-                idx += 1;
-            }
-        }
+    if min(half.x, min(half.y, half.z)) <= 0.0 { return; }
+    partition(center, half, impact, seed, clamp(levels, 0, 3), cylinder, 1, 1.0, out);
+    var mean = float3 { 0.0, 0.0, 0.0 };
+    for i in out.len {
+        let away = out[i].center - impact;
+        let d = max(0.1, length(away));
+        let s = clamp(blast_speed, 0.0, 6.0) / (d * (1.0 + d * 0.22));
+        let v = away * float3 { s, s, s };
+        let f = out[i].mass_frac;
+        out[i].velocity = v;
+        mean += v * float3 { f, f, f };
     }
-
-    // Normalize mass fractions to sum strictly to 1.0 (mass conservation invariant).
-    if vol_sum > 0.00001 {
-        for i in out.len {
-            out[i].mass_frac = out[i].mass_frac / vol_sum;
-        }
-    }
+    for i in out.len { out[i].velocity -= mean; }
 }
 
 // --- UE5 Chaos-Class 3D Convex Half-Space Voronoi Slicing & Structural Island Solver ---

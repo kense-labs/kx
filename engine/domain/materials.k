@@ -52,7 +52,7 @@ let PROC_FERN_CARDS:   f32 = 34.0;
 // 96-byte std430 GPU Principled BSDF material record (6 x float4).
 struct MaterialGpu {
     albedo_rough:   float4 = float4 { 1.0, 1.0, 1.0, 0.78 },  // rgb: tint/base_color, w: roughness
-    metal_bump:     float4 = float4 { 0.0, 0.05, 1.0, 0.25 }, // x: metallic, y: bump_scale, z: uv/triplanar_scale, w: wear
+    metal_bump:     float4 = float4 { 0.0, 0.05, 1.0, 0.25 }, // x: metallic, y: bump_scale, zw: UV scale/wear, except Breach 0..12 (reference roughness/metal)
     sss_emissive:   float4 = float4 { 0.0, 1.0, 0.8, 31.0 },  // x: sss_strength, y: emissive_scale, z: wet_bias, w: proc_id
     coat_sheen:     float4 = float4 { 0.0, 0.08, 0.0, 0.5 },  // x: clearcoat, y: clearcoat_rough, z: sheen, w: sheen_rough
     emissive_trans: float4 = float4 { 0.0, 0.0, 0.0, 0.0 },   // rgb: HDR emissive radiance, w: transmission (0..1)
@@ -122,6 +122,13 @@ fn init_defaults(lib: Library&) {
     for i in 35..MAX_MATERIALS {
         lib.entries[i] = lib.entries[31];
     }
+    // The legacy Breach shader adds the artist's deltas to its procedural
+    // surface. Preserve the references through hot edits. Voyager material
+    // slots and the terrain/mesh slots 13..15 use native UV scale and wear.
+    for i in 13 {
+        lib.entries[i].metal_bump.z = lib.entries[i].albedo_rough.w;
+        lib.entries[i].metal_bump.w = lib.entries[i].metal_bump.x;
+    }
     lib.count = 35;
     lib.version = 1;
 }
@@ -134,89 +141,61 @@ fn alloc(lib: Library&, mat: MaterialGpu) -> i64 {
     return idx;
 }
 
-fn next_num_tok(s: const u8[:], pos: i64&) -> f32, bool {
-    while pos < s.len && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r') { pos += 1; }
-    if pos >= s.len { return 0.0, false; }
-    var neg = false;
-    if s[pos] == '-' { neg = true; pos += 1; }
-    var iv: i64 = 0;
-    var fv: f32 = 0.0;
-    var sc: f32 = 0.1;
-    var digs: i64 = 0;
-    while pos < s.len && s[pos] >= '0' && s[pos] <= '9' {
-        if iv < 10000000 { iv = iv * 10 + (s[pos] - '0'); }
-        digs += 1; pos += 1;
-    }
-    if pos < s.len && s[pos] == '.' {
-        pos += 1;
-        while pos < s.len && s[pos] >= '0' && s[pos] <= '9' {
-            fv += (s[pos] - '0') * sc;
-            sc *= 0.1; digs += 1; pos += 1;
-        }
-    }
-    if digs == 0 { return 0.0, false; }
-    let v: f32 = iv + fv;
-    return if neg { -v } else { v }, true;
-}
-
-// Parse hot-reloadable `.kmat` lines:
-//   "M <id> <r> <g> <b> <rough> <metal> <bump> <sss> [coat coat_r sheen trans ior]"
+// A file may update any subset of entries. Validate the whole edit before
+// publishing it so an incomplete save cannot leave a half-updated GPU table.
 fn parse_kmat(src: const u8[:], lib: Library&) -> i64 {
+    if src.len > 65536 { return 0; }
+    var entries = lib.entries;
+    var seen: bool[256] = [false; 256];
     var updated: i64 = 0;
-    var i: i64 = 0;
-    while i < src.len {
-        var end = i;
-        while end < src.len && src[end] != '\n' { end += 1; }
-        let line = src[i..end];
-        i = end + 1;
-        if line.len < 4 || line[0] != 'M' || line[1] != ' ' { continue; }
-        var p: i64 = 2;
-        let id_f, ok0 = next_num_tok(line, p);
-        let r, ok1 = next_num_tok(line, p);
-        let g, ok2 = next_num_tok(line, p);
-        let b, ok3 = next_num_tok(line, p);
-        let rough, ok4 = next_num_tok(line, p);
-        let metal, ok5 = next_num_tok(line, p);
-        let bump, ok6 = next_num_tok(line, p);
-        let sss, ok7 = next_num_tok(line, p);
-        let id = round(id_f) as i64;
-        if ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && id >= 0 && id < MAX_MATERIALS {
-            lib.entries[id].albedo_rough = float4 {
-                clamp(r, 0.01, 2.0), clamp(g, 0.01, 2.0), clamp(b, 0.01, 2.0), clamp(rough, 0.03, 1.0),
-            };
-            lib.entries[id].metal_bump.x = clamp(metal, 0.0, 1.0);
-            lib.entries[id].metal_bump.y = clamp(bump, 0.0, 0.30);
-            lib.entries[id].sss_emissive.x = clamp(sss, 0.0, 1.5);
-            let coat, ok8 = next_num_tok(line, p);
-            let coat_r, ok9 = next_num_tok(line, p);
-            let sheen, ok10 = next_num_tok(line, p);
-            if ok8 { lib.entries[id].coat_sheen.x = clamp(coat, 0.0, 1.0); }
-            if ok9 { lib.entries[id].coat_sheen.y = clamp(coat_r, 0.02, 0.8); }
-            if ok10 { lib.entries[id].coat_sheen.z = clamp(sheen, 0.0, 1.0); }
-            updated += 1;
+    for line in split(src, '\n') {
+        let data, _, _ = split_once(line, '#');
+        let fields = words(data);
+        if fields.len == 0 { continue; }
+        // Breach, OpenPBR, or OpenPBR with transmission and index of refraction.
+        if (fields.len != 9 && fields.len != 12 && fields.len != 14) || fields[0] != "M" { return 0; }
+        let id, valid_id = parse_int(fields[1]);
+        if !valid_id || id < 0 || id >= MAX_MATERIALS || seen[id] { return 0; }
+        var v: f32[12] = [0.0; 12];
+        for i in (fields.len - 2) {
+            let x, ok = parse_flt(fields[i + 2]);
+            if !ok || !is_finite(x) { return 0; }
+            v[i] = clamp(x, 0.0, 2.5) as f32;
         }
+        seen[id] = true;
+        entries[id].albedo_rough = float4 {
+            clamp(v[0], 0.01, 2.0), clamp(v[1], 0.01, 2.0), clamp(v[2], 0.01, 2.0), clamp(v[3], 0.03, 1.0),
+        };
+        entries[id].metal_bump.x = clamp(v[4], 0.0, 1.0);
+        entries[id].metal_bump.y = clamp(v[5], 0.0, 0.30);
+        entries[id].sss_emissive.x = clamp(v[6], 0.0, 1.5);
+        if fields.len >= 12 {
+            entries[id].coat_sheen.x = clamp(v[7], 0.0, 1.0);
+            entries[id].coat_sheen.y = clamp(v[8], 0.02, 0.8);
+            entries[id].coat_sheen.z = clamp(v[9], 0.0, 1.0);
+        }
+        if fields.len == 14 {
+            entries[id].emissive_trans.w = clamp(v[10], 0.0, 1.0);
+            entries[id].tex_params.w = clamp(v[11], 1.0, 2.5);
+        }
+        updated += 1;
     }
-    if updated > 0 { lib.version += 1; }
+    if updated > 0 {
+        lib.entries = entries;
+        lib.version += 1;
+    }
     return updated;
 }
 
 fn serialize_kmat(lib: const Library&, out: u8[>..]&) {
     out.clear();
     out.append("# KX OpenPBR / Principled Material Library (Hot-Reloadable)\n");
-    out.append("# M <id> <r> <g> <b> <rough> <metal> <bump> <sss> <coat> <coat_r> <sheen>\n");
-    let n = clamp(lib.count, 16, MAX_MATERIALS);
-    for i in n {
+    out.append("# M <id> <r> <g> <b> <rough> <metal> <bump> <sss> <coat> <coat_r> <sheen> <transmission> <ior>\n");
+    for i in MAX_MATERIALS {
         let e = lib.entries[i];
-        format(out, "M ", i, " ",
-               round(e.albedo_rough.x * 100.0) / 100.0, " ",
-               round(e.albedo_rough.y * 100.0) / 100.0, " ",
-               round(e.albedo_rough.z * 100.0) / 100.0, " ",
-               round(e.albedo_rough.w * 100.0) / 100.0, " ",
-               round(e.metal_bump.x * 100.0) / 100.0, " ",
-               round(e.metal_bump.y * 1000.0) / 1000.0, " ",
-               round(e.sss_emissive.x * 100.0) / 100.0, " ",
-               round(e.coat_sheen.x * 100.0) / 100.0, " ",
-               round(e.coat_sheen.y * 100.0) / 100.0, " ",
-               round(e.coat_sheen.z * 100.0) / 100.0, "\n");
+        format(out, "M ", i, " ", e.albedo_rough.x, " ", e.albedo_rough.y, " ", e.albedo_rough.z, " ",
+               e.albedo_rough.w, " ", e.metal_bump.x, " ", e.metal_bump.y, " ", e.sss_emissive.x, " ",
+               e.coat_sheen.x, " ", e.coat_sheen.y, " ", e.coat_sheen.z, " ",
+               e.emissive_trans.w, " ", e.tex_params.w, "\n");
     }
 }

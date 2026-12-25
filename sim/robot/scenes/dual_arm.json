@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "name": "dual_arm",
+  "eye": [1.25,2.03,4.6],
+  "look": [0,1.15,0],
+  "bodies": [
+    {"id":"floor","pos":[0,-0.1,0],"half":[3,0.1,2],"rgb":[52,70,91]},
+    {"id":"plate","pos":[-0.8274143,0.3469866,0],"half":[0.43,0.04,0.5],"rgb":[180,196,204],"quat":[0,0,0.29552020666133955,0.955336489125606],"friction":0.9},
+    {"id":"tray","pos":[1,0.22,0.2],"half":[0.56,0.03,0.48],"rgb":[30,165,176]},
+    {"id":"plate_base","pos":[-0.85,0.155,0],"half":[0.042,0.155,0.42],"rgb":[35,52,76]},
+    {"id":"tray_base","pos":[1,0.095,0.2],"half":[0.51,0.095,0.43],"rgb":[35,52,76]},
+    {"id":"rim","pos":[1,0.272,0.2],"rgb":[242,178,48],"shapes":[{"pos":[-0.51,0,0],"half":[0.023,0.022,0.43]},{"pos":[0.51,0,0],"half":[0.023,0.022,0.43]},{"pos":[0,0,-0.407],"half":[0.487,0.022,0.023]},{"pos":[0,0,0.407],"half":[0.487,0.022,0.023]}]},
+    {"id":"stop","pos":[-1.0019004,0.371798,0],"half":[0.03,0.079,0.5],"quat":[0,0,0.29552020666133955,0.955336489125606],"rgb":[240,165,35]},
+    {"id":"rail","pos":[0,2.49,0],"rgb":[86,113,149],"shapes":[{"pos":[-0.11,0,0],"half":[2.25,0.08,0.15]},{"pos":[-2.22,-1.285,0],"half":[0.085,1.125,0.12]},{"pos":[2,-1.285,0],"half":[0.085,1.125,0.12]},{"pos":[-2.22,-2.45,0],"half":[0.18,0.04,0.38]},{"pos":[2,-2.45,0],"half":[0.18,0.04,0.38]},{"pos":[-2.22,-0.12,0],"half":[0.085,0.04,0.12]},{"pos":[2,-0.12,0],"half":[0.085,0.04,0.12]}]},
+    {"id":"bridge","pos":[-0.4,2.315,0],"half":[0.15,0.08,0.62],"dynamic":true,"density":65,"rgb":[252,173,48]},
+    {"id":"sled","pos":[-0.4,2.14,0],"half":[0.135,0.085,0.14],"dynamic":true,"density":220,"rgb":[40,100,160]},
+    {"id":"spindle","pos":[-0.4,1.55,0],"dynamic":true,"density":140,"rgb":[118,149,175],"shapes":[{"radius":0.086,"height":0.16},{"pos":[-0.25,0.04,0],"half":[0.17,0.022,0.032]},{"pos":[-0.46,-0.04,0],"half":[0.04,0.1,0.05]},{"pos":[-0.5,-0.18,0],"half":[0.08,0.04,0.06]}]},
+    {"id":"palm","pos":[-0.4,1.34,0],"half":[0.115,0.055,0.297],"dynamic":true,"density":120,"rgb":[246,143,29]},
+    {"id":"finger1","pos":[-0.4,1.118,-0.218],"friction":1.15,"half":[0.081,0.162,0.03],"dynamic":true,"density":180,"rgb":[41,65,83]},
+    {"id":"finger2","pos":[-0.4,1.118,0.218],"friction":1.15,"half":[0.081,0.162,0.03],"dynamic":true,"density":180,"rgb":[41,65,83]},
+    {"id":"piece","pos":[-0.9688789,0.5555358,0.03],"friction":1.15,"quat":[0,0,0.29552020666133955,0.955336489125606],"half":[0.1,0.21,0.09],"dynamic":true,"density":42,"rgb":[235,91,34]},
+    {"id":"enclosure","pos":[-1.05,0,0],"rgb":[40,57,80],"shapes":[{"pos":[-0.91,1.16,0],"half":[0.05,0.9,1.02]},{"pos":[0,1.16,-0.97],"half":[0.86,0.9,0.05]},{"pos":[0,2,0.96],"half":[0.96,0.06,0.06]},{"pos":[0.9,1.1,0.96],"half":[0.06,0.84,0.06]},{"pos":[0.9,1.1,-0.96],"half":[0.06,0.84,0.06]},{"pos":[-0.91,0.13,0],"half":[0.05,0.13,1.02]},{"pos":[0.9,0.13,0],"half":[0.06,0.13,1.02]},{"pos":[0,0.13,-0.97],"half":[0.86,0.13,0.05]}]},
+    {"id":"printer_head","pos":[-1.56,1.74,-0.66],"rgb":[246,156,30],"shapes":[{"half":[0.14,0.13,0.16]},{"pos":[0,-0.18,0],"radius":0.06,"height":0.1},{"pos":[0,-0.255,0],"radius":0.025,"height":0.05},{"pos":[0,0.18,0.54],"half":[0.065,0.05,0.9]}]},
+    {"id":"status","pos":[-0.13,1.69,1.06],"half":[0.115,0.17,0.04],"rgb":[18,36,52]},
+    {"id":"display","pos":[-0.13,1.73,1.104],"half":[0.09,0.08,0.02],"rgb":[42,213,202]},
+    {"id":"switch","pos":[-0.13,1.58,1.104],"half":[0.05,0.03,0.02],"rgb":[255,97,49]},
+    {"id":"sill","pos":[-0.14,0.29,0],"half":[0.055,0.03,0.88],"rgb":[249,179,40]},
+    {"id":"track","pos":[0,0.125,-0.97],"half":[0.06,0.125,2.01],"rgb":[96,115,134]},
+    {"id":"door","pos":[0,1.1,0],"dynamic":true,"density":26,"rgb":[55,116,139],"shapes":[{"half":[0.045,0.76,0.97]},{"pos":[0.076,0,0.81],"half":[0.031,0.23,0.042]},{"pos":[0,-0.805,-0.61],"half":[0.04,0.045,0.08]},{"pos":[0,-0.805,0.61],"half":[0.04,0.045,0.08]}]},
+    {"id":"reflector","pos":[0.3,1.05,-0.8],"half":[0.055,0.055,0.02],"rgb":[254,172,47]},
+    {"id":"emitter","pos":[-0.3,1.05,0.8],"half":[0.055,0.055,0.02],"rgb":[40,211,199]},
+    {"id":"emitter_post","pos":[-0.3,0.5,0.8],"half":[0.022,0.5,0.02],"rgb":[57,76,98]},
+    {"id":"reflector_post","pos":[0.3,0.5,-0.8],"half":[0.022,0.5,0.02],"rgb":[57,76,98]},
+    {"id":"stand","pos":[-1.76,0.14,1.1],"rgb":[37,83,106],"shapes":[{"pos":[0,0,0],"half":[0.09,0.14,0.1]},{"pos":[0,-0.105,0],"half":[0.19,0.035,0.18]}]},
+    {"id":"boom","pos":[-1.56,0.27,1.1],"dynamic":true,"density":120,"rgb":[41,193,184],"shapes":[{"pos":[0,0,0],"half":[0.2,0.048,0.046]},{"pos":[-0.2,0,0],"half":[0.065,0.065,0.06]}]},
+    {"id":"observer","pos":[-1.135,0.27,1.1],"dynamic":true,"density":90,"rgb":[42,141,172],"shapes":[{"pos":[0,0,0],"half":[0.225,0.042,0.045]},{"pos":[-0.225,0,0],"half":[0.057,0.057,0.06]},{"pos":[0.225,0,-0.205],"half":[0.03,0.032,0.18]},{"pos":[0.225,0,-0.418],"half":[0.073,0.051,0.046]}]}
+  ],
+  "drives": [
+    {"id":"x","type":"slide","a":"rail","b":"bridge","axis":[1,0,0],"anchor":[-0.4,2.315,0],"low":-1,"high":1.7,"rate":1.0,"effort":480},
+    {"id":"z","type":"slide","a":"bridge","b":"sled","axis":[0,0,1],"anchor":[-0.4,2.14,0],"low":-0.45,"high":0.45,"rate":0.8,"effort":360},
+    {"id":"lower","type":"slide","a":"sled","b":"spindle","axis":[0,-1,0],"anchor":[-0.4,1.55,0],"low":0,"high":0.84,"rate":0.64,"effort":260},
+    {"id":"tilt","type":"hinge","a":"spindle","b":"palm","anchor":[-0.4,1.43,0],"axis":[0,0,1],"low":-1.45,"high":1.45,"rate":0.72,"effort":35},
+    {"id":"jaw1","type":"slide","a":"palm","b":"finger1","axis":[0,0,1],"anchor":[-0.4,1.118,-0.218],"low":0,"high":0.15,"rate":0.2,"effort":22},
+    {"id":"jaw2","type":"slide","a":"palm","b":"finger2","axis":[0,0,-1],"anchor":[-0.4,1.118,0.218],"low":0,"high":0.15,"rate":0.2,"effort":22},
+    {"id":"open","type":"slide","a":"track","b":"door","anchor":[0,1.1,0],"axis":[0,0,-1],"low":0,"high":1.95,"rate":1.5,"effort":380},
+    {"id":"shoulder","type":"hinge","a":"stand","b":"boom","anchor":[-1.76,0.27,1.1],"axis":[0,0,1],"low":-0.12,"high":1.89,"rate":1.8,"effort":70},
+    {"id":"elbow","type":"hinge","a":"boom","b":"observer","anchor":[-1.36,0.27,1.1],"axis":[0,0,1],"low":-2.15,"high":0.12,"rate":2.2,"effort":46}
+  ],
+  "rays": [
+    {"id":"top","link":"spindle","start":[-0.5,-0.224,0],"axis":[0,-1,0],"range":1.5},
+    {"id":"gap","link":"palm","start":[0,-0.06,0],"axis":[0,-1,0],"range":1.6},
+    {"id":"clearance","link":"emitter","start":[0,0,-0.021],"axis":[0.6,0,-1.559],"range":1.8},
+    {"id":"side","link":"observer","start":[0.225,0,-0.467],"axis":[0,0.53,-1],"range":1.55},
+    {"id":"left_gap","link":"palm","start":[-0.04,-0.06,0],"axis":[0,-1,0],"range":0.12},
+    {"id":"right_gap","link":"palm","start":[0.04,-0.06,0],"axis":[0,-1,0],"range":0.12}
+  ],
+  "tactile": ["finger1","finger2"],
+  "checkpoints": [
+    {"id":"opened","link":"door","point":[0,1.1,-1.95],"radius":0.035,"max_speed":0.08,"hold":8},
+    {"id":"pinched","link":"piece","point":[-0.96,0.56,0],"radius":0.27,"max_speed":0.1,"hold":6,"contact":["finger1","finger2","plate"],"quat":[0,0,0.29552020666133955,0.955336489125606],"angle_tolerance":0.08,"max_angular_speed":0.25},
+    {"id":"raised","link":"piece","point":[-0.96,1.12,0],"radius":0.28,"max_speed":0.12,"hold":8,"contact":["finger1","finger2"],"quat":[0,0,0.29552020666133955,0.955336489125606],"angle_tolerance":0.08,"max_angular_speed":0.25,"exclusive":true,"contact_until":"through"},
+    {"id":"upright","link":"piece","point":[-1.18,1.04,0],"radius":0.3,"max_speed":0.1,"hold":8,"contact":["finger1","finger2"],"quat":[0,0,0,1],"angle_tolerance":0.08,"max_angular_speed":0.25},
+    {"id":"through","link":"piece","point":[0,1.04,0.2],"radius":0.075,"max_speed":0.1,"hold":8,"contact":["finger1","finger2"],"quat":[0,0,0,1],"angle_tolerance":0.08,"max_angular_speed":0.25},
+    {"id":"placed","link":"piece","point":[1,0.46,0.2],"radius":0.055,"max_speed":0.04,"quat":[0,0,0,1],"angle_tolerance":0.08,"max_angular_speed":0.1,"hold":30,"contact":"tray","maintain":true},
+    {"id":"closed","link":"door","point":[0,1.1,0],"radius":0.035,"max_speed":0.05,"hold":15,"maintain":true}
+  ],
+  "goal": {"link":"piece","point":[1,0.46,0.2],"radius":0.055,"max_speed":0.04,"quat":[0,0,0,1],"angle_tolerance":0.08,"max_angular_speed":0.1,"hold":90},
+  "impulses": [
+    {"link":"piece","point":[0,-0.2,0],"tick":1410,"impulse":[0.5,0,0]},
+    {"link":"piece","point":[0,0.2,0],"tick":1410,"impulse":[-0.5,0,0]}
+  ]
+}

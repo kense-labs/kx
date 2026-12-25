@@ -1,0 +1,12 @@
+{"op":"step","ticks":96,"set":{}}
+{"op":"scan","ray":"top","width":64,"height":48}
+{"op":"step","ticks":224,"set":{"x":-0.59945,"z":0.02942,"yaw":0.59902}}
+{"op":"step","ticks":210,"set":{"lower":0.73}}
+{"op":"step","ticks":132,"set":{"jaw1":0.105,"jaw2":0.105}}
+{"op":"step","ticks":240,"set":{"lower":0}}
+{"op":"step","ticks":210,"set":{"yaw":0}}
+{"op":"step","ticks":240,"set":{"x":0.4,"z":0.2}}
+{"op":"step","ticks":216,"set":{"x":1.4}}
+{"op":"step","ticks":210,"set":{"lower":0.7}}
+{"op":"step","ticks":130,"set":{"jaw1":0,"jaw2":0}}
+{"op":"step","ticks":210,"set":{"lower":0}}

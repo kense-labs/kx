@@ -1,9 +1,9 @@
 KLOCK	1
-project	kx	.	0.2.0	50a11f2ec2f5a38578048bbd556bfb725359e00c973adbcdea3500f0deace9f4
+project	kx	.	0.2.0	8e468f5e570823c502b6faf505f65c21233788b7e351a4dc99a196d8f11b1937
 git	gfx	https://github.com/kense-labs/k-gfx	1.0.0	273ba3f0521d2eb3294163b749e7954a71e8a33f	adeb7107be6d3a7fe2e8b98f6435be080936fab9de54ea45f72ff2a63b5543a0	main
 git	ui	https://github.com/kense-labs/k-ui	0.8.3	facf154d92726b506139a4d109bab4f38e54dbe7	06c7b08653ed56d9891fd06547e14d293410491e5d23db5e11f1e73537739484	main
 git	physics	https://github.com/kense-labs/k-physics	0.8.5	2699bdd07f8956da411806f2a6b3a3317ea7b07d	ece5f36d342b7162070340a5a26a2454426eef3089e9ab04c8286242339d8dbd	main
 edge	0	1	run	main
 edge	0	2	run	main
 edge	0	3	run	main
-checksum	e506b2d664f3ecbaf400588ad258ec1adf606a9b442d554f0734c47f5d208eed
+checksum	b0d2e0665b8d2393b0a3d0df6fcb513f15b85aaaa0ad9a11bbe784e3a870c67d

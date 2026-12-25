@@ -42,8 +42,10 @@ breach-bundle: build/breach build/breach_server $(OUT)/breach_kernel $(BREACH)/p
 leak-test: build/resource_leak_tests build/breach build/breach_server $(OUT)/breach_kernel
 	python3 tools/check_leaks.py "$(abspath build/resource_leak_tests)" "$(abspath build/breach)" "$(abspath build/breach_server)" "$(KRUN)" "$(abspath $(OUT)/breach_kernel)"
 
-breach-test: build/breach build/breach_server $(OUT)/breach_kernel leak-test
-	$(K) run $(BREACH)/tests/breach_tests.k $(KFLAGS)
+# Run the physics/audio suite as a native executable. Loading the graphics
+# package into the compiler process registers two SDL Cocoa runtimes on macOS.
+breach-test: build/breach build/breach_server build/breach_tests $(OUT)/breach_kernel leak-test
+	./build/breach_tests
 	$(K) run $(BREACH)/tests/udp_sync_e2e_tests.k $(KFLAGS)
 	$(K) run $(BREACH)/tests/sync_e2e_tests.k $(KFLAGS) -- "$(abspath build/breach_server)" "$(KRUN)" "$(abspath $(OUT)/breach_kernel)"
 	./build/breach --smoke --frames 100 --before build/breach_before.png --after build/breach_after.png

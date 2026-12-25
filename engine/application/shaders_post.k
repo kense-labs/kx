@@ -911,10 +911,19 @@ let TONEMAP_FS = """
     layout(set = 2, binding = 0) uniform sampler2D hdr_tex;
     layout(set = 2, binding = 1) uniform sampler2D bloom_tex;
 
+    layout(set = 2, binding = 2) uniform sampler2D depth_tex;
     layout(set = 3, binding = 0) uniform Post {
         vec4 params;      // x: exposure, y: bloom_strength, z: flash_boost, w: debug_mode
         vec4 screen_info; // x: 1/w, y: 1/h, z: weather, w: time_sec
         vec4 grade_cfg;   // x: tonemapper (0=AgX, 1=PBRNeutral, 2=ACES), y: cas_str, z: vignette, w: unused
+        vec4 cam_fwd;
+        vec4 cam_right;
+        vec4 cam_up;
+        vec4 eye_pos;
+        vec4 glass_origin;
+        vec4 glass_x;
+        vec4 glass_y;
+        vec4 beads[64];
     };
 
     float luma_of(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -1050,9 +1059,39 @@ let TONEMAP_FS = """
             hdr = clamp((hdr + (cN + cS + cW + cE) * w) / (1.0 + 4.0 * w), mn, mx);
         }
 
+        // Project the camera ray onto the moving windshield. Keep foreground
+        // geometry (dashboard, blade, instruments) dry using the scene depth.
+        bool outside = true;
+        if (dbg == 0 && weather == 1 && glass_origin.w > 0.5) {
+            vec3 ray = cam_fwd.xyz + (centered.x * cam_right.xyz * cam_right.w - centered.y * cam_up.xyz) * cam_fwd.w;
+            vec3 n = cross(glass_x.xyz, glass_y.xyz);
+            float z = dot(eye_pos.xyz - glass_origin.xyz, n) / max(0.001, -dot(ray, n));
+            vec3 p = eye_pos.xyz + ray * z - glass_origin.xyz;
+            vec2 pane = vec2(dot(p, glass_x.xyz), dot(p, glass_y.xyz));
+            float raw = texture(depth_tex, v_uv).r;
+            float depth = eye_pos.w * 280.0 / max(0.001, 280.0 - raw * (280.0 - eye_pos.w));
+            outside = z > 0.0 && depth > z && abs(pane.x) < 0.553 - pane.y * 0.16
+                      && pane.y > -0.222 && pane.y < 0.315;
+            if (outside) {
+                for (int i = 0; i < min(int(glass_x.w), 64); ++i) {
+                    vec4 bead = beads[i];
+                    vec2 delta = pane - bead.xy;
+                    if (abs(delta.x) > bead.z) continue;
+                    vec2 q = delta / (bead.z * vec2(1.0, 1.0 + min(0.62, bead.w * 0.8)));
+                    float d = dot(q, q);
+                    if (d > 1.0) continue;
+                    vec2 lens = q * vec2(-0.008, 0.012) * (0.5 + 0.5 * sqrt(1.0 - d));
+                    vec3 refracted = textureLod(hdr_tex, clamp(v_uv + lens, vec2(0.0), vec2(1.0)), 0.0).rgb;
+                    float glint = exp(-28.0 * dot(q - vec2(-0.28, 0.48), q - vec2(-0.28, 0.48)));
+                    float rim = smoothstep(0.32, 0.92, d);
+                    vec3 wet = refracted * (1.05 - rim * 0.53) + vec3(0.67, 0.79, 0.91) * (glint + 0.14 * rim);
+                    hdr = mix(hdr, wet, 1.0 - smoothstep(0.7, 1.0, d));
+                }
+            }
+        }
         // Driving storm rain sheets in Overcast Storm preset
         vec3 rain_add = vec3(0.0);
-        if (weather == 1) {
+        if (weather == 1 && outside) {
             float t = screen_info.w;
             for (int layer = 0; layer < 2; layer++) {
                 float sc = (layer == 0) ? 1.0 : 1.75;

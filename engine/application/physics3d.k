@@ -19,6 +19,7 @@ struct BlockMeta {
     mat:          i64           = 0,
     dynamic:      bool          = true,
     load_bearing: bool          = false,
+    fragmented:   bool          = false,
     color_tint:   u8[4]         = [255, 255, 255, 255],
 }
 
@@ -41,6 +42,7 @@ struct FractureEvent {
 struct BlastEvent {
     point: float3 = float3 { 0.0, 0.0, 0.0 },
     power: f32    = 100.0,
+    projectile: bool = false,
 }
 
 struct C4Charge {
@@ -61,9 +63,30 @@ struct Projectile {
 
 struct HullShard {
     body:  physics::Body = physics::Body { 0 },
+    source: i64          = -1,
+    node:   i64          = 0,
+    mat:    i64          = 0,
     scale: float3        = float3 { 0.3, 0.25, 0.3 },
     color: u8[4]         = [148, 144, 138, 255],
     age:   f32           = 0.0,
+}
+
+let TICK_HZ: i64 = 60;
+let TICK_DT: f32 = 1.0 / 60.0;
+let TIRE_RADIUS: f32 = 0.56;
+
+// One sample per wheel, after the solver has advanced to this instant.
+// Clearance is measured along the surface normal. It is not a tire force.
+struct WheelSample {
+    index:       i64,
+    wheel:       i64,
+    center:      float3,
+    hit:         bool,
+    surface_id:  i64,
+    surface_y:   f32,
+    clearance:   f32,
+    compression: f32,
+    grounded:    bool,
 }
 
 struct Vehicle {
@@ -72,6 +95,15 @@ struct Vehicle {
     wheels:     physics::Body[4]      = [physics::Body { 0 }; 4],
     joints:     physics::WheelJoint[4] = [physics::WheelJoint { joint: physics::Joint { 0 } }; 4],
     turret_yaw: f32                   = 0.0,
+    throttle:   f32                   = 0.0,
+    steer:      f32                   = 0.0,
+    brake:      bool                  = false,
+    samples:    i64                   = 0,
+    seat:       f32                   = 0.0,
+    seat_vel:   f32                   = 0.0,
+    mount:      f32                   = 0.0,
+    mount_vel:  f32                   = 0.0,
+    pitch:      f32                   = 0.0,
     chassis_tf: physics::Transform    = physics::Transform { p: float3 { 0.0, 0.0, 0.0 }, q: physics::Quat { 0.0, 0.0, 0.0, 1.0 } },
     wheel_tfs:  physics::Transform[4] = [physics::Transform { p: float3 { 0.0, 0.0, 0.0 }, q: physics::Quat { 0.0, 0.0, 0.0, 1.0 } }; 4],
 }
@@ -92,6 +124,12 @@ root struct World3D {
     fractures:     FractureEvent[>..]      = [],
     impacts:       ImpactEvent[>..]        = [],
     blasts:        BlastEvent[>..]         = [],
+    pending_blasts: BlastEvent[>..]        = [],
+    pending_fractures: FractureEvent[>..]   = [],
+    ticks:         i64                     = 0,
+    tick_fraction: f64                     = 0.0,
+    wheel_hz:      i64                     = 60,
+    wheel_trace:   WheelSample[>..]        = [],
     vehicle:       Vehicle                 = Vehicle { .. },
     workers:       i64                     = 4,
     last_step_ms:  f32                     = 0.0,
@@ -153,6 +191,12 @@ fn shutdown(pw: World3D&) {
     pw.fractures.clear();
     pw.impacts.clear();
     pw.blasts.clear();
+    pw.pending_blasts.clear();
+    pw.pending_fractures.clear();
+    pw.wheel_trace.clear();
+    pw.ticks = 0;
+    pw.tick_fraction = 0.0;
+    pw.last_step_ms = 0.0;
 }
 
 // Build or rebuild Box3D static HeightField collider to match deformable terrain craters.
@@ -192,6 +236,7 @@ fn sync_terrain_collider(pw: World3D&, tf: const terrain::Field&) {
 let MAX_BLOCKS:      i64 = 3800;
 let MAX_C4:          i64 = 64;
 let MAX_PROJECTILES: i64 = 64;
+let MAX_SHARDS: i64 = 96;
 
 fn live_handles(pw: const World3D&) -> i64 {
     var n: i64 = 0;
@@ -200,6 +245,19 @@ fn live_handles(pw: const World3D&) -> i64 {
     if pw.terrain_hf.id != 0 { n += 1; }
     if pw.terrain_shape.id != 0 { n += 1; }
     return n;
+}
+
+// Match the 32-sided drum mesh. Box3D copies transformed hull data into the
+// shape, so neither the parent nor a child needs a permanent extra hull.
+fn structural_shape(body: physics::Body, def: physics::ShapeDef, half: float3, mat: i64) {
+    if mat == destruction::MAT_EXPLOSIVE {
+        // The native hull extends from yOffset to yOffset + height.
+        let drum = physics::create_cylinder_hull(2.0, 1.0, -1.0, 32);
+        defer physics::destroy(drum);
+        let _ = physics::create_transformed_hull_shape(body, def, drum, physics::transform_identity, half);
+    } else {
+        let _ = physics::create_box_shape(body, def, half);
+    }
 }
 
 fn spawn_block(pw: World3D&, ds: destruction::State&, pos: float3, half: float3,
@@ -223,10 +281,16 @@ fn spawn_block(pw: World3D&, ds: destruction::State&, pos: float3, half: float3,
     };
     sdef.material.friction = m.friction;
     sdef.material.restitution = m.restitution;
-    let _ = physics::create_box_shape(b, sdef, half);
+    // Keep the static weld anchor and block id. Only the heightfield can
+    // support bodies here, or an invisible flat box would bridge every crater.
+    if !dynamic && mat_kind == destruction::MAT_GROUND && pw.terrain_shape.id != 0 {
+        physics::set_user_data(pw.terrain_body, (id + 1) as u64);
+    } else {
+        structural_shape(b, sdef, half, mat_kind);
+    }
     pw.blocks.push(BlockMeta {
         body: b, half: half, mat: mat_kind, dynamic: dynamic,
-        load_bearing: load_bearing, color_tint: tint,
+        load_bearing: load_bearing, color_tint: tint, ..
     });
     pw.bodies.push(b);
     pw.transforms.push(physics::Transform { p: pos, q: physics::quat_identity });
@@ -236,7 +300,7 @@ fn spawn_block(pw: World3D&, ds: destruction::State&, pos: float3, half: float3,
 // Spawn a pre-fractured convex hull debris shard (Box3D Hull).
 fn spawn_hull_shard(pw: World3D&, pos: float3, vel: float3, scale: f32, color: u8[4]) {
     if pw.world.id == 0 || pw.shard_hull.id == 0 { return; }
-    if pw.shards.len >= 96 {
+    if pw.shards.len >= MAX_SHARDS {
         physics::destroy(pw.shards[0].body);
         for i in 1..pw.shards.len { pw.shards[i - 1] = pw.shards[i]; }
         pw.shards.resize(pw.shards.len - 1, HullShard { .. });
@@ -258,7 +322,7 @@ fn spawn_hull_shard(pw: World3D&, pos: float3, vel: float3, scale: f32, color: u
         body: b,
         scale: float3 { 0.35 * sc, 0.28 * sc, 0.32 * sc },
         color: color,
-        age: 0.0,
+        age: 0.0, ..
     });
 }
 
@@ -282,6 +346,7 @@ fn spawn_vehicle(pw: World3D&, pos: float3, yaw: f32 = 0.0) {
         angular_damping: 0.35,
     });
     var cshape = physics::ShapeDef { density: 2.8, enable_hit_events: true, explosion_scale: 0.35 };
+    cshape.filter.category_bits = 2;
     cshape.material.friction = 0.45;
     let _ = physics::create_box_shape(ch, cshape, float3 { 1.32, 0.52, 2.35 });
 
@@ -305,9 +370,10 @@ fn spawn_vehicle(pw: World3D&, pos: float3, yaw: f32 = 0.0) {
             angular_damping: 0.12,
         });
         var wshape = physics::ShapeDef { density: 2.2, enable_hit_events: false, explosion_scale: 0.25 };
+        wshape.filter.category_bits = 2;
         wshape.material.friction = 1.45;
         wshape.material.restitution = 0.05;
-        let _ = physics::create_sphere_shape(wb, wshape, physics::Sphere { center: float3 { 0.0, 0.0, 0.0 }, radius: 0.56 });
+        let _ = physics::create_sphere_shape(wb, wshape, physics::Sphere { center: float3 { 0.0, 0.0, 0.0 }, radius: TIRE_RADIUS });
 
         let is_front = i < 2;
         var jdef = physics::joint_def(ch, wb, physics::Transform { p: wp, q: susp_q });
@@ -342,9 +408,15 @@ fn spawn_vehicle(pw: World3D&, pos: float3, yaw: f32 = 0.0) {
 
 fn drive_vehicle(pw: World3D&, throttle: f32, steer: f32, brake: bool) {
     if !pw.vehicle.active || pw.world.id == 0 { return; }
-    let speed = if brake { 0.0 } else { clamp(throttle, -1.0, 1.0) * -28.0 };
-    let torque: f32 = if brake { 1800.0 } else { 1150.0 };
-    let angle = clamp(steer, -1.0, 1.0) * -0.45;
+    pw.vehicle.throttle = clamp(throttle, -1.0, 1.0);
+    pw.vehicle.steer = clamp(steer, -1.0, 1.0);
+    pw.vehicle.brake = brake;
+}
+
+fn apply_drive(pw: World3D&) {
+    let speed = if pw.vehicle.brake { 0.0 } else { pw.vehicle.throttle * -28.0 };
+    let torque: f32 = if pw.vehicle.brake { 1800.0 } else { 1150.0 };
+    let angle = pw.vehicle.steer * -0.45;
     physics::set_awake(pw.vehicle.chassis, true);
     for i in 4 {
         let wj = pw.vehicle.joints[i];
@@ -352,6 +424,53 @@ fn drive_vehicle(pw: World3D&, throttle: f32, steer: f32, brake: bool) {
         physics::set_max_spin_torque(wj, torque);
         if i < 2 { physics::set_target_steering_angle(wj, angle); }
     }
+}
+
+fn valid_wheel_hz(hz: i64) -> bool {
+    return hz == 60 || hz == 120 || hz == 240 || hz == 480;
+}
+
+fn sample_vehicle(pw: World3D&, dt: f32) {
+    let chassis = physics::transform(pw.vehicle.chassis);
+    pw.vehicle.chassis_tf = chassis;
+    pw.vehicle.samples += 1;
+    let up = rotate_quat(chassis.q, float3 { 0.0, 1.0, 0.0 });
+    var heave: f32 = 0.0;
+    var pitch: f32 = 0.0;
+    for i in 4 {
+        let wheel = physics::transform(pw.vehicle.wheels[i]);
+        pw.vehicle.wheel_tfs[i] = wheel;
+        // Vehicle shapes use category 2. The road and loose rubble include 1.
+        let hit = physics::cast_ray_closest(pw.world, wheel.p, float3 { 0.0, -2.0, 0.0 },
+                                            physics::QueryFilter { mask_bits: 1 });
+        let gap = if hit.hit { dot(wheel.p - hit.point, hit.normal) - TIRE_RADIUS } else { 2.0 };
+        let contact = hit.hit && hit.normal.y > 0.35 && gap <= 0.035;
+        let travel = dot(wheel.p - chassis.p, up) + 0.58;
+        pw.wheel_trace.push(WheelSample {
+            index: pw.vehicle.samples, wheel: i, center: wheel.p,
+            hit: hit.hit,
+            surface_id: if hit.hit { (physics::user_data(physics::body(hit.shape)) as i64) - 1 } else { -1 },
+            surface_y: hit.point.y, clearance: gap,
+            compression: travel, grounded: contact,
+        });
+        if contact {
+            heave += travel * 0.25;
+            pitch += travel * (if i < 2 { 0.5 } else { -0.5 }) / 3.3;
+        }
+    }
+    // Two damped springs in series, driven by the wheels, not wall time.
+    pw.vehicle.seat_vel += ((heave - pw.vehicle.seat) * 256.0 - 24.0 * pw.vehicle.seat_vel) * dt;
+    pw.vehicle.seat += pw.vehicle.seat_vel * dt;
+    pw.vehicle.mount_vel += ((pw.vehicle.seat - pw.vehicle.mount) * 576.0 - 32.0 * pw.vehicle.mount_vel) * dt;
+    pw.vehicle.mount += pw.vehicle.mount_vel * dt;
+    pw.vehicle.pitch += (pitch - pw.vehicle.pitch) * min(1.0, dt * 14.0);
+}
+
+// The driver looks forward along chassis -Z from the front hatch.
+fn cockpit_pose(v: const Vehicle&) -> float3, float3 {
+    let eye = v.chassis_tf.p + rotate_quat(v.chassis_tf.q, float3 { -0.48, 1.06 + v.mount, -1.61 });
+    let forward = rotate_quat(v.chassis_tf.q, normalize(float3 { 0.0, v.pitch - 0.06, -1.0 }));
+    return eye, forward;
 }
 
 fn vehicle_muzzle(pw: const World3D&) -> float3, float3 {
@@ -461,6 +580,7 @@ fn measure_occlusion_db(pw: const World3D&, src_pos: float3, listener_pos: float
 fn weld_blocks(pw: World3D&, ds: destruction::State&, a: i64, b: i64,
                strength_scale: f32 = 1.0) -> i64 {
     if a < 0 || b < 0 || a >= pw.blocks.len || b >= pw.blocks.len || a == b { return -1; }
+    if pw.blocks[a].fragmented || pw.blocks[b].fragmented { return -1; }
     let ba = pw.blocks[a].body;
     let bb = pw.blocks[b].body;
     let pa = physics::position(ba);
@@ -501,7 +621,7 @@ fn break_weld_internal(pw: World3D&, ds: destruction::State&, wid: i64) {
         physics::destroy(j, true);
     }
     if destruction::mark_weld_broken(ds, wid) {
-        pw.fractures.push(FractureEvent { point: mid });
+        pw.pending_fractures.push(FractureEvent { point: mid });
     }
 }
 
@@ -843,9 +963,7 @@ fn fire_rifle(pw: World3D&, ds: destruction::State&, origin: float3, dir: float3
                 if w.a == bid || w.b == bid { break_weld_internal(pw, ds, i); }
             }
         }
-        spawn_hull_shard(pw, hit.point + hit.normal * float3 { 0.2, 0.2, 0.2 },
-                         hit.normal * float3 { 5.5, 5.5, 5.5 } + float3 { 0.0, 2.5, 0.0 },
-                         0.45, destruction::material(pw.blocks[bid].mat).albedo);
+        if ds.blocks[bid].hp == 0.0 { split_block(pw, ds, bid, hit.point, 0.8); }
     }
     return true, hit.point, hit.normal;
 }
@@ -896,7 +1014,67 @@ fn rotate_quat(q: physics::Quat, v: float3) -> float3 {
     return v + t * float3 { q.w, q.w, q.w } + cross(qv, t);
 }
 
-fn detonate(pw: World3D&, ds: destruction::State&, center: float3, power: f32, radius: f32) {
+// Replace a destroyed block as one transaction. If its full partition will
+// not fit, the damaged body remains whole. Never spawn a partial second mass.
+fn split_block(pw: World3D&, ds: destruction::State&, id: i64, impact: float3, speed: f32) {
+    if id < 0 || id >= pw.blocks.len || id >= ds.blocks.len { return; }
+    let b = pw.blocks[id];
+    if b.fragmented || !b.dynamic || ds.blocks[id].hp > 0.0 || pw.shards.len >= MAX_SHARDS { return; }
+    let drum = b.mat == destruction::MAT_EXPLOSIVE;
+    if drum && !ds.blocks[id].detonated { return; }
+    let depth: i64 = if b.mat == destruction::MAT_CONCRETE { 3 }
+                     else if b.mat == destruction::MAT_STEEL { 1 } else { 2 };
+    let mat = destruction::material(b.mat);
+    let tf = physics::transform(b.body);
+    let omega = physics::angular_velocity(b.body);
+    let zero = float3 { 0.0, 0.0, 0.0 };
+    var cells: fracture::CellShard[>..] = [];
+    fracture::subdivide_block(zero, b.half, physics::local_point(b.body, impact),
+                              speed, (id * 131 + 7) as u32, cells, depth, drum);
+    if cells.len < 2 || pw.shards.len + cells.len > MAX_SHARDS { return; }
+    for i in pw.welds.len {
+        if !pw.welds[i].alive { continue; }
+        let w = ds.welds[i];
+        if w.a == id || w.b == id { break_weld_internal(pw, ds, i); }
+    }
+    let first = pw.shards.len;
+    var shape = physics::ShapeDef { density: mat.density, explosion_scale: mat.explosion_scale };
+    shape.material.friction = mat.friction;
+    shape.material.restitution = mat.restitution;
+    for cell in cells {
+        let pos = physics::world_point(b.body, cell.center);
+        let vel = physics::local_point_velocity(b.body, cell.center) + rotate_quat(tf.q, cell.velocity);
+        let body = physics::create_body(pw.world, physics::BodyDef {
+            body_type: physics::DYNAMIC, position: pos, rotation: tf.q,
+            linear_velocity: vel, angular_velocity: omega,
+            linear_damping: 0.05, angular_damping: 0.08,
+        });
+        structural_shape(body, shape, cell.half, b.mat);
+        pw.shards.push(HullShard {
+            body: body, source: id, node: cell.node, mat: b.mat,
+            scale: cell.half, color: b.color_tint, ..
+        });
+    }
+    // Charges on the original surface follow the piece containing that point.
+    for i in pw.c4s.len {
+        if !pw.c4s[i].active || pw.c4s[i].body.id != b.body.id { continue; }
+        for j in cells.len {
+            let off = pw.c4s[i].local - cells[j].center;
+            let h = cells[j].half;
+            if abs(off.x) <= h.x + 0.001 && abs(off.y) <= h.y + 0.001 && abs(off.z) <= h.z + 0.001 {
+                pw.c4s[i].body = pw.shards[first + j].body;
+                pw.c4s[i].local = off;
+                break;
+            }
+        }
+    }
+    // Retain the handle for stable block IDs and bulk transform reads only.
+    physics::disable(b.body);
+    pw.blocks[id].fragmented = true;
+}
+
+fn detonate(pw: World3D&, ds: destruction::State&, center: float3, power: f32, radius: f32,
+            projectile: bool = false) {
     let r = max(2.0, radius);
     let core_r = r * 0.72;
     for i in pw.welds.len {
@@ -916,35 +1094,25 @@ fn detonate(pw: World3D&, ds: destruction::State&, center: float3, power: f32, r
             if dmg >= resist { break_weld_internal(pw, ds, i); }
         }
     }
-    for i in pw.blocks.len {
-        if !pw.blocks[i].dynamic { continue; }
-        let p = physics::position(pw.blocks[i].body);
-        let dist = length(p - center);
-        if dist < r {
-            let dmg = destruction::blast_damage(dist, r, power);
-            let _ = destruction::apply_damage(ds, i, dmg, 0.08 + dist * 0.02);
-        }
-    }
-    // Spawn deterministic interlocking 3D Voronoi polyhedral debris shards around the blast core.
-    var vcells: fracture::CellShard[>..] = [];
-    fracture::subdivide_block(center, float3 { 1.05, 0.88, 1.05 }, center - float3 { 0.0, 0.4, 0.0 },
-                              7.2, (pw.blasts.len * 131 + ds.broken_welds * 17 + 7) as u32, vcells);
-    let n_v = min(vcells.len, 12);
-    for k in n_v {
-        let vc = vcells[k];
-        let sc = clamp((vc.half.x + vc.half.y + vc.half.z) * 0.96, 0.58, 1.15);
-        let col: u8[4] = if vc.interior { [108, 102, 96, 255] } else { [152, 134, 120, 255] };
-        spawn_hull_shard(pw, vc.center, vc.velocity, sc, col);
-    }
-    // Realistic heavy-masonry blast impulse: shatters & collapses structure into a grounded rubble mound
-    // instead of flinging multi-ton floor slabs offscreen!
+    // Apply external impulse once, to the intact mass, before assigning each
+    // child its parent point velocity and a zero-mean separation velocity.
     physics::explode(pw.world, physics::ExplosionDef {
         position: center,
         radius: r,
         falloff: r * 0.55,
         impulse_per_area: power * 0.115,
     });
-    pw.blasts.push(BlastEvent { point: center, power: power });
+    for i in pw.blocks.len {
+        if !pw.blocks[i].dynamic || pw.blocks[i].fragmented { continue; }
+        let p = physics::position(pw.blocks[i].body);
+        let dist = length(p - center);
+        if dist < r {
+            let dmg = destruction::blast_damage(dist, r, power);
+            let _ = destruction::apply_damage(ds, i, dmg, 0.08 + dist * 0.02);
+            if ds.blocks[i].hp == 0.0 { split_block(pw, ds, i, center, min(3.0, dmg * 0.025)); }
+        }
+    }
+    pw.pending_blasts.push(BlastEvent { point: center, power: power, projectile: projectile });
 }
 
 fn detonate_all_c4(pw: World3D&, ds: destruction::State&, power: f32) -> i64 {
@@ -960,11 +1128,31 @@ fn detonate_all_c4(pw: World3D&, ds: destruction::State&, power: f32) -> i64 {
     return count;
 }
 
-fn step(pw: World3D&, ds: destruction::State&, dt: f32) {
+// Published events span this whole display frame. Commands issued before a
+// tick (including on a frame with zero ticks) wait in the pending queues.
+fn begin_frame(pw: World3D&, elapsed: f32) -> i64 {
     pw.fractures.clear();
     pw.impacts.clear();
     pw.blasts.clear();
-    if dt <= 0.0 || pw.world.id == 0 { return; }
+    pw.wheel_trace.clear();
+    pw.last_step_ms = 0.0;
+    if elapsed <= 0.0 || pw.world.id == 0 { return 0; }
+    // Bound catch-up to six ticks after a stall. Retain sub-tick time across
+    // display frames, including in slow motion.
+    pw.tick_fraction += (min(elapsed, 0.1) as f64) * TICK_HZ;
+    let count = floor(pw.tick_fraction + 0.0000001) as i64;
+    pw.tick_fraction -= count;
+    return count;
+}
+
+fn step(pw: World3D&, ds: destruction::State&, elapsed: f32) {
+    let count = begin_frame(pw, elapsed);
+    for i in count { step_tick(pw, ds); }
+}
+
+fn step_tick(pw: World3D&, ds: destruction::State&) {
+    let dt = TICK_DT;
+    pw.ticks += 1;
 
     var w_idx: i64 = 0;
     for i in pw.projectiles.len {
@@ -977,7 +1165,7 @@ fn step(pw: World3D&, ds: destruction::State&, dt: f32) {
         let dist = length(move);
         let hit = raycast(pw, pr.pos, move, dist + 0.35);
         if hit.hit {
-            detonate(pw, ds, hit.point + hit.normal * float3 { 0.25, 0.25, 0.25 }, pr.power, pr.radius);
+            detonate(pw, ds, hit.point + hit.normal * float3 { 0.25, 0.25, 0.25 }, pr.power, pr.radius, true);
             continue;
         }
         pr.pos = pr.pos + move;
@@ -995,9 +1183,28 @@ fn step(pw: World3D&, ds: destruction::State&, dt: f32) {
         }
     }
 
-    physics::step(pw.world, dt, 4);
-    pw.last_step_ms = physics::profile(pw.world).step;
+    if pw.vehicle.active { apply_drive(pw); }
+    // At higher probe rates, actually advance the world between observations.
+    // Drain native events before the next solve invalidates Box3D's buffers.
+    let segments = if pw.vehicle.active && valid_wheel_hz(pw.wheel_hz) { pw.wheel_hz / TICK_HZ } else { 1 };
+    for i in segments {
+        physics::step(pw.world, dt / segments, max(1, 4 / segments));
+        pw.last_step_ms += physics::profile(pw.world).step;
+        collect_contacts(pw, ds);
+        if pw.vehicle.active { sample_vehicle(pw, dt / segments); }
+    }
+    if pw.bodies.len > 0 {
+        pw.transforms.resize(pw.bodies.len, physics::transform_identity);
+        physics::transforms(pw.bodies, pw.transforms);
+    }
+    for i in pw.shards.len { pw.shards[i].age += dt; }
+    pw.blasts.append(pw.pending_blasts);
+    pw.fractures.append(pw.pending_fractures);
+    pw.pending_blasts.clear();
+    pw.pending_fractures.clear();
+}
 
+fn collect_contacts(pw: World3D&, ds: destruction::State&) {
     let jevents = physics::joint_events(pw.world);
     for ev in jevents {
         let wid = (ev.user_data as i64) - 1;
@@ -1013,15 +1220,6 @@ fn step(pw: World3D&, ds: destruction::State&, dt: f32) {
         if reported >= 16 { break; }
     }
 
-    if pw.bodies.len > 0 {
-        pw.transforms.resize(pw.bodies.len, physics::transform_identity);
-        physics::transforms(pw.bodies, pw.transforms);
-    }
-    if pw.vehicle.active {
-        pw.vehicle.chassis_tf = physics::transform(pw.vehicle.chassis);
-        for i in 4 { pw.vehicle.wheel_tfs[i] = physics::transform(pw.vehicle.wheels[i]); }
-    }
-    for i in pw.shards.len { pw.shards[i].age += dt; }
 }
 
 fn awake_count(pw: const World3D&) -> i64 {

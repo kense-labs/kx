@@ -1,5 +1,5 @@
 // Automated zero-leak & anti-zombie stress suite for KX games:
-//   1. GPU (49 handles across resizes & double-init) + Nuklear UI zero-leak proof
+//   1. GPU (119 handles across resizes & double-init) + Nuklear UI zero-leak proof
 //   2. Box3D world/crater/shard/C4/RPG/vehicle churn & hard capacity caps
 //   3. Offline HDR audio sound/voice saturation & clean release
 //   4. Managed subprocess timeout kill-escalation, double-start reap, & anti-zombie proof
@@ -8,6 +8,7 @@ import vec;
 import os;
 import net;
 import gfx;
+import gfx.audio;
 import engine.domain.destruction;
 import engine.domain.particles;
 import engine.domain.terrain;
@@ -99,8 +100,15 @@ fn test_gpu_and_ui_zero_leak() {
     physics3d::shutdown(b_phys);
     assert(physics3d::live_handles(b_phys) == 0);
 
+    // A queued burst and the prior frame's temporal state belong to the old scene.
+    render3d::queue_gpu_burst(gfx3d, float3 { 1.0, 2.0, 3.0 }, 100.0);
+    assert(gfx3d.pending_burst && gfx3d.burst_count > 0);
     // Double-init must cleanly release prior GPU & UI handles before re-creating.
     render3d::init(gfx3d);
+    assert(!gfx3d.pending_burst && gfx3d.burst_count == 0 && gfx3d.gpu_cursor == 0);
+    assert(!gfx3d.has_history && !gfx3d.hist_flip && gfx3d.taa_frame == 0);
+    assert(gfx3d.prev_jitter.x == 0.0 && gfx3d.prev_jitter.y == 0.0);
+    assert(gfx3d.last_draw_calls == 0 && gfx3d.last_drawn == 0);
     hud::init(ui_state);
     assert(render3d::live_handles(gfx3d) == baseline);
     assert(hud::live_handles(ui_state) == 1);
@@ -177,9 +185,16 @@ fn test_physics_and_audio_zero_leak() {
     // Audio double-init/close & voice saturation test.
     let expected_audio = audio_mix::SFX_COUNT + 1;
     for round in 3 {
+        mix.muted = round == 1;
         assert(audio_mix::init(mix, true));
         assert(audio_mix::live_handles(mix) == expected_audio);
-        let _ = audio_mix::add_reverb_zone(mix, float3 { 0.0, 2.0, 5.0 }, 8.0, 0.55, 3200.0);
+        assert(mix.reverb_zone_count == 0 && mix.active_reverb_wet == 0.0 && mix.active_lp_hz == 18000.0);
+        if mix.muted {
+            var pcm: f32[512] = [1.0; 512];
+            assert(audio::render(pcm[..]));
+            for sample in pcm { assert(sample == 0.0); }
+        }
+        assert(audio_mix::add_reverb_zone(mix, float3 { 0.0, 2.0, 5.0 }, 8.0, 0.55, 3200.0) == 0);
         audio_bus::set_bus_volume_db(mix.bus_rack, audio_bus::BUS_SFX, -6.0);
         audio_bus::set_bus_solo(mix.bus_rack, audio_bus::BUS_AMB, round == 1);
         for s in 60 {

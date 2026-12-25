@@ -10,14 +10,15 @@
 fixtures/relay ────→ engine
 games/breach   ────→ engine
 games/voyager  ────→ engine
+sim/robot      ────→ engine
 
 engine/interfaces → engine/application → engine/domain (pure K, KRun-safe)
 engine/infrastructure → os, net
 ```
 
-The [engine](../engine) owns reusable 2D and 3D rules and services. Both the [regression fixture](../fixtures/relay) and the [3D showcase game](../games/breach) define their own bounded contexts and depend only on `engine`. Run `make test` for the full suite, `make boundaries` to verify module imports with [tools/architecture.k](../tools/architecture.k), and `make verify` for TLA+/TLC + CBMC formal proofs.
+[Relay](../fixtures/relay), [Breach](../games/breach), [Voyager](../games/voyager) and [Robot Use](../sim/robot) depend on the shared [engine](../engine). The [MCP server](agent-mcp.md) coordinates separate K processes for world editing and simulation. The robot simulator owns the live rigid bodies. A verified snapshot transfers their poses into the scene tree.
 
-[引擎](../engine)提供可复用的 2D 与 3D 规则与服务。[回归测试夹具](../fixtures/relay)与 [3D 展示游戏](../games/breach)各自维护独立限界上下文并单向依赖 `engine`。运行 `make test` 执行全量测试，用 `make boundaries` 调用 [tools/architecture.k](../tools/architecture.k) 检查模块边界，用 `make verify` 复现 TLA+/TLC 与 CBMC 形式化证明。
+运行 `make test` 执行引擎、网络、机器人和 MCP 回归，`make boundaries` 检查[模块边界](../tools/architecture.k)，`make robot-verify` 检查机器人合约和物理历史。`make verify` 执行[当前 V7 的 TLA+/TLC 和 CBMC 检查](../verification/current-v7.md)。`make verify-frozen` 保留上游冻结入口。
 
 | Module / 模块 | Responsibility / 职责 |
 | --- | --- |

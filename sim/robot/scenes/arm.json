@@ -1,0 +1,17 @@
+{
+  "version":1, "name":"arm", "eye":[3.6,2.8,4.4], "look":[0.25,0.94,0],
+  "bodies":[
+    {"id":"floor","pos":[0,-0.1,0],"half":[4,0.1,3]},
+    {"id":"mount","pos":[-0.55,0.17,0],"half":[0.36,0.17,0.36],"rgb":[42,62,85]},
+    {"id":"upper","pos":[-0.55,0.85,0],"half":[0.11,0.5,0.14],"dynamic":true,"rgb":[248,170,37]},
+    {"id":"forearm","pos":[-0.55,1.74,0],"half":[0.09,0.39,0.11],"dynamic":true,"rgb":[232,105,27]},
+    {"id":"tool","pos":[-0.55,2.22,0],"half":[0.12,0.09,0.14],"dynamic":true,"rgb":[28,177,179]}
+  ],
+  "drives":[
+    {"id":"shoulder","type":"hinge","a":"mount","b":"upper","anchor":[-0.55,0.35,0],"axis":[0,0,1],"low":-1.45,"high":1.45,"effort":180,"rate":1.8},
+    {"id":"elbow","type":"hinge","a":"upper","b":"forearm","anchor":[-0.55,1.35,0],"axis":[0,0,1],"low":-2.1,"high":2.1,"effort":90,"rate":2.4},
+    {"id":"tool_mount","type":"weld","a":"forearm","b":"tool"}
+  ],
+  "rays":[{"id":"tool_range","link":"tool","start":[0,0.1,0],"axis":[0,1,0],"range":8}],
+  "goal":{"link":"tool","point":[0.817,1.29,0],"radius":0.1,"max_speed":0.07,"hold":18}
+}

@@ -4,7 +4,103 @@
 
 KX is a deterministic 2D & Voyager-class 3D world/game engine written in pure [K](https://github.com/kense-labs/klang). Its pure domain core runs fixed-step simulations in [KRun](https://github.com/kense-labs/krun), while its 3D runtime pairs Box3D multi-threaded rigid-body physics/destruction, deformable crater heightfields, a Voyager first-principles SDL3 GPU renderer (GPU-baked PMREM IBL, 3-CSM PCSS, 4-MRT OpenPBR/Clearcoat/SSS/Sheen/POM, GTAO, universal SSGI & 44-step SSR, 3D Froxel volumetric fog, Catmull-Rom TAA, Bokeh DoF, 5-mip Bloom, AgX/PBR-Neutral/ACES, 12 AOVs), occluded HDR spatial audio, the LLM-native **`kx_world`** studio (`games/voyager`), and the playable showcase **`KX Breach`** (`games/breach`).
 
-[Build & test](#build-the-engine) · [KX Voyager (LLM 3D Worlds)](#kx-voyager-universal-llm-3d-world-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
+[Robot Use](#robot-use) · [KX Voyager](docs/voyager.md) · [Build & test](#build-the-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
+
+## Robot Use
+
+**[Connect an Agent to Voyager V7](docs/agent-mcp.md)** with `make agent` and `python3 -B tools/kx_mcp.py`. The local MCP service exposes 11 robot tools alongside 44 world tools. Use `robot_use` for a task, or control motors at 120 Hz with `robot_step`. Verify the session and load an observation-only snapshot into the V7 renderer. For CPU-only operation append `--robot-only`.
+
+[One instruction interface](docs/robot-use.md) covers all 34 presets. Run `python3 tools/robot_use.py --list` for bilingual examples, distances and units. Try `k task use -- roller 'move to target and hold' --out build/first-run`. Seven different devices expose the same pair of anonymous controls. The policy probes them and uses camera measurements to choose position, velocity or acceleration feedback.
+
+[Test each grip](docs/guard.md) before carrying a part. The gantry can retry with more force, refuse a load, and return earlier parts to their original pads. Compare jaw speeds on recorded tasks and check the peak impact separately from sustained force.
+
+[Learn a rearrangement from demonstrations](docs/arrange.md). Show a two-finger gantry paired RGB-D images of a table before and after a job. It can request another demonstration, move four free parts using one empty pad, and check the result of each lift. The same instruction and starting view can produce different arrangements.
+
+[Guiding a passive handle](docs/fixture.md) uses the same camera and contact controller on a Cartesian stage, a skew stage and a rotary extension arm. It probes three anonymous motors, inserts a pin, estimates the path from the handle’s motion and retracts the pin. Run the locked version to check how it responds to a jam.
+
+[Gentle placement](docs/landing.md) works across four two-finger machines. Try `python3 tools/robot_use.py dual_arm 'orient and gently place the part' --out build/seat`. The gripper measures the tray from depth, senses the load transfer, then releases in stages. A separate replay checks the handoff at 120 Hz.
+
+[Active inspection](docs/active-view.md) moves a second arm to see around an obstruction, checks the grasp and corrects a tilted part before unloading. Try `python3 tools/robot_use.py dual_arm 'inspect from another angle, unload and close the door' --out build/inspect`. The guide also covers generated obstacles and paired tests.
+
+Use [visual motion fitting](docs/fit-motion.md) to approach three new targets on the same rewired machine. `--fit-motion` measures both directions of each servo. Adding `--learn-from` allows verified historical images to supply the opposite directions after a successful match. The controller can inspect small differences between similar silhouettes. Try the new [three-axis polar inspection arm](docs/novel-holdout.md).
+
+[Reuse visual experience after rewiring](docs/retarget.md). A policy can probe three to eight anonymous position servos, check the new order and polarity against a verified session and reapply a learned pose. Try the four-axis stamp, five-axis positioner or seven-axis rail arm. A repeated lack of visible response stops the default adaptive policy.
+
+[Follow a demonstrated path](docs/sequence.md) from ordered depth images. The agent can revisit a pose, recheck it after a servo zero shift and correct the return motion. Generate a three-stop cylindrical arm with `python3 tools/robot_station.py tower --path 3 --seed 130800 --out build/tower`. Use `follow the depth path` with the resulting model and reference. The simulator checks every stop.
+
+[Depth-only imitation](docs/geometry.md) aligns an unmarked wrench, offset driver or C-frame gauge. Use `bench`, `lathe` or `mill` with `align by depth`. A [teaching CLI](docs/teach-depth.md) turns a simulated demonstration into a task with a physical goal and three depth images.
+
+[3D pose alignment](docs/pose.md) adds two generated six-axis workstations. The controller chooses live RGB-D views, probes anonymous motors and corrects both position and orientation. Supply `--demonstration` to photograph a separate simulated trial.
+
+A [two-joint arm](docs/probe.md) can learn its own motion from range readings, reuse the calibration for another destination and detect reversed motors. The gantry scans for obstacles before carrying a load.
+
+Use the [Agent Skill](.agents/skills/kx-robot-use/SKILL.md) or drive the KX simulator over stdin and stdout. The 34 built-in robot presets share the same 120 Hz Box3D runtime and optional SDL3 GPU view. The physics runtime, model parser, protocol and renderer are K. Python provides example controllers, a URDF converter and black-box tests.
+
+```sh
+k install --locked
+make robot
+./build/kx robot list
+./build/kx robot demo weigh --require-held
+work=$(mktemp -d build/agent.XXXXXX)
+python3 tools/robot_use.py spherical 'move to target and hold' --out "$work/aim"
+python3 tools/robot_use_verify.py "$work/aim"
+python3 tools/robot_motion.py crane --delay 8 --kick .34 --seed 71 --out "$work/crane"
+python3 tools/robot_motion_decisions.py "$work/crane"
+python3 tools/robot_rhythm.py keys --wiring 7 --out "$work/keys"
+python3 tools/robot_rhythm_decisions.py "$work/keys"
+python3 tools/robot_grip.py near --condition slick --out "$work/grip"
+python3 tools/robot_grip_decisions.py "$work/grip"
+python3 tools/robot_task.py scara 'press red, then push the blue puck to the green target, then press gold' \
+    --post crossing --seed 3 --out "$work/route"
+python3 tools/robot_task.py belt_cell 'divert the middle block into the side tray' --seed 4 --out "$work/belt"
+python3 tools/robot_practice.py polar --out "$work/practice" --noise-mm 5 --dropout .1 \
+    -- python3 sim/robot/examples/panel_policy.py red blue gold green --attempts 1
+python3 tools/robot_agent.py weigh --out "$work/sort" --noise-mm 2 --dropout .05 \
+    -- python3 sim/robot/examples/weigh_policy.py
+./build/kx robot demo dual_arm --require-held
+python3 sim/robot/examples/dual_arm.py
+python3 sim/robot/examples/inertial.py
+./build/kx robot demo printer_cell --require-held
+python3 sim/robot/examples/printer_cell.py --seed 42 --noise-mm 2 --dropout .05
+./build/kx robot plan arm --goal -1.9 1.25 0
+./build/kx robot demo walker --require-held
+python3 sim/robot/examples/unload.py --dx .14 --dz -.1
+./build/kx robot demo gantry --require-success
+./build/kx robot demo gantry --view --visual parcel sim/robot/assets/parcel.gltf
+python3 sim/robot/examples/park.py
+python3 sim/robot/examples/recover.py
+python3 sim/robot/examples/pick.py --episodes 100 --seed 0
+make robot-test
+make robot-verify
+```
+
+On the [moving conveyor](docs/belt-policy.md), choose a part by colour or position. The controller estimates its speed from [cropped RGB-D scans](docs/crop.md) to time the pusher. For [in-motion avoidance](docs/watch.md), the arm monitors the post while pushing and replans when it moves. Replay either example with `./build/kx robot demo belt_cell --studio --view` or `./build/kx robot demo watch --studio --view`.
+
+Give a [short Chinese or English instruction](docs/instructions.md) to [press keys and push pucks](docs/route.md). The original three tables retain their frozen motor calibrations. If a post slides after the initial scan, the controller looks again and replans. KX checks [collisions and extra presses](docs/contact-pairs.md) at each tick. Watch the recorded run with `./build/kx robot demo route --studio --view`.
+
+The [same policy](docs/transfer.md) can operate a Cartesian gantry, oblique slides, a telescopic arm and a SCARA arm. It fits the horizontal mechanism from encoder and [range](docs/ranges.md) readings, checks previously learned parameters after rewiring and can turn a workpiece to fit a [physical socket](docs/socket-tray.md). Run `./build/kx robot demo fit --studio --view` or use `python3 tools/robot_transfer.py scara near --wiring 7 --socket 17 --out build/fit-run` with a new output path.
+
+The [adaptive gripper](docs/grip.md) estimates camera pose from the table, tests a short lift, and changes motor effort if the part slips. The controller waits for the tray to support the part before opening. A separate replay checks both finger loads at every simulation tick. Try `./build/kx robot demo grip --view --studio` to see the recorded motion.
+
+Use [`--discover`](docs/discovery.md) to probe anonymous drives on all five tables, including the [skew gantry](docs/skew.md) and [Compass swing arm](docs/compass.md). Try `--wiring 7 --load FIRST/experience.json` on a second discovery run to check a learned mapping after reversing all three axes. [Replay the decisions](docs/decisions.md) without KX using `python3 tools/robot_decisions.py EPISODE`.
+
+For spatial press and push tasks, [`--depth`](docs/depth-table.md) makes the camera report only distances. [Vary shapes and layout](docs/workshop.md) with `--variant` or just recolour the scene with `--paint`. [Teach a name](docs/teaching.md) with `tools/robot_teach.py` using only the `observations.jsonl` files from two contrasting demonstrations. Refine it with human feedback, run it with `--lesson` and set an independent scoring objective with `--expect`.
+
+Use [one controller](docs/panel.md) on a Cartesian plotter, a telescoping arm and a SCARA robot. The policy finds coloured keys from [RGB-D scans](docs/rgbd.md), probes the motors and learns how joint commands move a stylus. The [practice driver](docs/practice.md) starts a fresh simulation on every attempt and carries the learned calibration into the next one. Watch a recorded run with `./build/kx robot demo scara --studio --view`.
+
+[Learn to control a moving load](docs/motion.md) on a tilting plate, a bridge crane or a four-thruster platform. One policy probes the motors, estimates their response and tracks a reference image through two disturbances. Try `--sensor ranges` for paired distance readings or change the [motor delays](docs/delay.md).
+
+[Timed practice](docs/rhythm.md) learns wiring and response delays from failed attempts on a [keyboard or stamping press](docs/keyboard.md) and [four pendulum hammers](docs/chimes.md). Replay a performance from switch readings with `--imitate`, adjust tempo with `--respond` and [synthesize the recorded notes](docs/music.md). The simulator grades both edges of every [physical switch](docs/switches.md).
+
+[Bounded checkpoint checks](docs/robot-verify.md) exercise 8,192 two-body motion sequences for stage order, hold times, replay and reset. The same target [checks contact windows and touch counts](docs/verify-pairs.md).
+
+In [weigh and sort](docs/weigh.md), the gripper locates parts from unlabelled depth scans and weighs them with a [wrist force/torque sensor](docs/wrench.md). Run `python3 sim/robot/examples/weigh.py --masses 1.32 .58` to reverse the destinations without changing either shape. Connect a [local policy process](docs/robot-agent.md) or watch the fixed demonstration with `./build/kx robot demo weigh --studio --view`. See [GPU capture](docs/studio.md) to export a clip.
+
+Try [two-arm inspection](docs/dual-arm.md) when a part turns in the gripper after lift. A second arm moves a depth camera into position. The gripper corrects its angle, measures again and compensates for lateral displacement. Run `python3 sim/robot/examples/dual_arm.py --impulse 0` for the undisturbed case. For flight control, the [inertial example](docs/imu.md) recovers from three impulses using a six-axis IMU and range sensors.
+
+The [print cell](docs/printer-cell.md) combines a sliding door, a sloped print bed and a two-finger gripper. The live example estimates the lean from unlabelled depth, checks both finger loads and lifts the part upright before bringing it through the door. `demo` replays a fixed recording. To run with restricted observations use `--sensors-only` and score the tape in a separate replay.
+
+Start with a rover, articulated arm, vacuum gantry, conveyor, four-point thruster or quadruped that can stand and [walk](docs/walker.md). Try a [five-stage printer unloading task](docs/printer.md) with two mounted sensors. Use [`robot plan`](docs/robot.md#plan-a-motion) to search for controls and verify the result in a fresh world. Export JSON to change the machine. Read joint effort, contacts, body poses and range images while stepping. Replay the resulting commands and check the goal hold. See the [CLI, units and scene schema](docs/robot.md) and [URDF subset](docs/urdf.md). This is a simulator with simplified collision geometry. It has no physical robot driver.
 
 ## Build the engine
 
@@ -13,11 +109,15 @@ Install the K compiler (`>= 0.8.5`), Make and [Zig](https://ziglang.org/download
 ```sh
 git clone https://github.com/kense-labs/kx.git
 cd kx
+k install --locked
 make                # Build headless KRun engine_tests
 make test           # Architecture + engine_tests + relay + breach E2E, leak/anti-zombie & GPU smoke
-make leak-test      # Stress-test GPU/Physics/Audio/UI/Child handles + OS RSS & zero-zombie gate (`k task leaks`)
-make verify         # Reproduce TLA+/TLC + CBMC formal proofs
+make native-test     # Run without a Linux guest runtime
+make native-gpu-test # SDL3 GPU and local two-process checks
+make leak-test       # Check subprocess cleanup, handles and RSS
 ```
+
+Tested with K 0.9.0, Zig 0.14.1 and KRun 2.2.0. On macOS arm64 some optimized Linux guests fail in knix. The Makefile retains K and machine code optimization and skips LLVM IR optimization for these guests with `-Xclang -disable-llvm-passes`. This can affect guest performance. On this platform the V7 engine test guest uses C `-O0` with `-fsanitize=undefined -fsanitize-trap=undefined` so a violation stops the process directly. The same suite runs natively with debug checks. Native 3D builds use their usual flags.
 
 ## KX Voyager (Universal LLM 3D World & Godot-Aligned Engine)
 
@@ -30,6 +130,8 @@ make voyager-test   # Run E2E/GLB/patch/zero-leak suite + render flagship rally 
 
 ## KX Breach (3D Showcase)
 
+Use [`$kx-scene-author`](.agents/skills/kx-scene-author/SKILL.md) to export a blueprint, change an object by UID, compare unaffected objects and welds, then preview both versions.
+
 `games/breach` is a playable Frostbite-aligned destruction sandbox built entirely in pure K:
 
 ```sh
@@ -40,14 +142,16 @@ make breach-server                       # Start LAN server with KRun kernel cer
 k task dev -- --connect 127.0.0.1 18766  # Join live LAN room from 1-2 clients
 ```
 
-- **Destruction, Voronoi & Terrain**: Box3D SI-calibrated weld fracture, deterministic 3D Voronoi structural cell fracture (`fracture.k`) driving rebar-studded polyhedral hull shards, lingering smoldering crater fires & embers, barrel chain-reaction fuses, and real-time 48×48 crater heightfield deformation with weathered helipad `"H"` concrete apron markings.
-- **Assets, Skeletal Skinning, Frustum Culling & World Partition**: Pure-K glTF 2.0 + binary `.glb` parser (`gltf.k`), skeletal FK/2-bone analytical IK (`skeleton.k`) driving smooth capsule 6-bone GPU-skinned FPS arms & 5-digit gloved hands across all 4 weapons (`SKIN_VS`), hot-reloadable `.kmat` PBR material library (`materials.k`), 6-plane Gribb-Hartmann frustum culling + hysteresis LOD (`culling.k`), and 64m×64m World Partition cell streaming with f64→f32 floating-origin rebasing (`world_stream.k`).
-- **Vehicles, CharacterBody3D, AudioBus, Editor & Networking**: Free-Cam, Godot-aligned `CharacterBody3D` FPS capsule walk (`F` — 4-slide wall projection, stair auto-step, coyote time, 120ms `InputMap` jump buffering, circularly-clamped `get_vector`), drivable 4-wheel `JOINT_WHEEL` armored IFV (`V`), hierarchical `AudioBus` Master/SFX/Ambience dB/mute/solo mixer + Schroeder reverb/soft-limiter DSP in HUD, FrostEd v2 in-game editor (`F2`: 3D cyan placement preview gizmo, Undo/Redo stack, `.kxscene` save/load, live `.kmat` hot-reload), rolling 60-frame pass profiler (`profiler.k`), Quality Tiers (`Low/Med/High/Ultra`), one-click `F9` feedback snapshot, KRun-adjudicated LAN sync, plus 24-byte binary UDP prediction/reconciliation (`net_udp.k` + `udp_transport.k`).
+- **Structures and terrain**. Welding, recursive box and cylinder splits in local object space, inherited materials and momentum, and a deformable collision heightfield.
+- **Driving and weather**. Press `V` to drive, `C` to toggle the cockpit and `L` for weather. Run `make crossing-test` to compare two 20-second drives. See [telemetry and wipers](docs/vehicle.md).
+- **Scenes and assets**. Use `F2` or `make build/scene` to edit a blueprint. The CLI changes objects by UID and binds up to 16 GLB or glTF models to different bodies with independent local offsets and scales. The first can play an animation. The rest follow their bodies in their initial poses. Plants and rocks stream by cell while physics objects remain resident. See [scene editing](docs/scene.md) and [glTF, skinning and animation](docs/gltf.md).
+- **Multiplayer**. KRun adjudicates the HTTP LAN path. Optional UDP loopback exchanges positions and ordered events between local processes. Each process simulates its own rigid bodies. See [network behavior](docs/network.md).
+- **Engine services**. Breach uses InputMap, CharacterBody3D, AudioBus, undo history and frustum culling from the same engine as KX Voyager.
 - **Renderer, SSR, Volumetrics, GI, Decals, TAA & HDR Audio**: 2-cascade 2048² Vogel-PCF CSM shadows, `RGBA16F` 13-material triplanar PBR + Kaplanyan Specular AA + data-driven Material SSBO, 64-light dynamic SSBO (blasts, crater fires, RPG glow, IFV dual headlights, Dusk/Storm floodlights), real-time 108-probe 3D Irradiance Grid GI (`DEBUG_GI`), 128 persistent world-space decals (`DEBUG_DECALS`), Halton(2,3) jittered TAA (`prev_view_proj` + 3×3 YCoCg clamp), 24-step wet-puddle Screen-Space Reflections (SSR), 8-tap Screen-Space Contact Shadows, 3D analytical volumetric spotlight cones & smooth 32-tap sun god-rays, Golden/Storm/Dusk presets (`L`), 16-tap IGN SSAO, Bloom + FXAA + FidelityFX CAS + ACES, 16k GPU compute sparks, and canyon-reverberant raycast-occluded Frostbite HDR audio.
 
 ## Formal verification
 
-Run `make verify` to reproduce all frozen [TLA+/TLC](specs/tla) proofs (`DestructionChain`, `DestructionSync`, `ResourceLifecycle`, `UdpReconciliation`, `SceneTreeLifecycle`, `AudioBusRouting`, `UndoRedoTransaction`, `PipeModelPipeline` — 8 specs, 16 configs, 28 safety invariants, 20.94M generated / 3.38M distinct states) and [CBMC](bmc) bounded model checks on 16 unmodified K-generated C functions (`R1`–`R15`: `terrain::cell_index`, `mesh_obj::parse_face_index`, `net_sync::parse_i64_field`, `net_sync::valid_event`, `gltf::parse_u32_token`, `net_udp::decode_header`, `gltf::parse_glb_header`, `culling::select_lod`, `scene_tree::validate_slot_gen`, `nav3d::layer_cell_index`, `audio_bus::can_route_bus`, `undo_redo::step_cursor`, `nav3d::layer_mask_allows`, `world_ir::parse_process_mode_code`, `solid_model::check_closed_manifold_edges`, `solid_model::validate_glb_layout`), with 43/43 targeted mutants caught, 88/88 cover checks reached, and zero escape hatches. Static architecture checks (`tools/architecture.k`) also ban raw `proc_spawn*` outside `engine/infrastructure/transport.k`, ensuring every subprocess is bounded and reaped. See [verification/README.md](verification/README.md).
+The upstream [verification report](verification/README.md) covers eight TLA+ specifications, including `PipeModelPipeline`, and CBMC rules `R1`–`R15`. Run `make verify` for the [current V7 checks](verification/current-v7.md) on reviewed sources, archived models and newly generated C. The historical `make verify-frozen` keeps the frozen proof entry and rejects the Robot Use source changes. The [earlier independent review](verification/independent-checks.md) and [anchor review](verification/anchor-review.md) refer to the pre-V7 branch. The [robot contracts](docs/robot-contracts.md) cover selected timing and checkpoint functions under explicit preconditions.
 
 ## First system
 

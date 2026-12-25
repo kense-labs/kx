@@ -49,10 +49,10 @@ fn deform_crater(f: Field&, wx: f32, wz: f32, radius: f32, depth: f32) -> i64 {
     let r = clamp(radius, 0.5, 16.0);
     let d = clamp(depth, 0.05, 2.8);
     let rim_r = r * 1.32;
-    let gx0 = clamp(((wx - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
-    let gx1 = clamp(((wx + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
-    let gz0 = clamp(((wz - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
-    let gz1 = clamp(((wz + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
+    let gx0 = clamp(trunc((wx - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
+    let gx1 = clamp(trunc((wx + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
+    let gz0 = clamp(trunc((wz - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
+    let gz1 = clamp(trunc((wz + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
 
     var modified: i64 = 0;
     var gz = gz0;
@@ -104,8 +104,8 @@ fn sample_height(f: const Field&, wx: f32, wz: f32) -> f32 {
     if f.heights.len != CELLS { return 0.0; }
     let fx = clamp((wx + HALF_SPAN) / CELL_SIZE, 0.0, GRID - 1);
     let fz = clamp((wz + HALF_SPAN) / CELL_SIZE, 0.0, GRID - 1);
-    let x0 = clamp(fx as i64, 0, GRID - 2);
-    let z0 = clamp(fz as i64, 0, GRID - 2);
+    let x0 = clamp(floor(fx) as i64, 0, GRID - 2);
+    let z0 = clamp(floor(fz) as i64, 0, GRID - 2);
     let tx = clamp(fx - x0, 0.0, 1.0);
     let tz = clamp(fz - z0, 0.0, 1.0);
     let h00 = height_at_grid(f, x0, z0);
@@ -209,8 +209,8 @@ fn chunked_sample_height(f: const ChunkedField&, wx: f32, wz: f32) -> f32 {
     let gh = f.chunks_z * CHUNK_RES;
     let fx = clamp((wx - f.origin_x) / f.cell_size, 0.0, gw - 1);
     let fz = clamp((wz - f.origin_z) / f.cell_size, 0.0, gh - 1);
-    let x0 = clamp(fx as i64, 0, gw - 2);
-    let z0 = clamp(fz as i64, 0, gh - 2);
+    let x0 = clamp(floor(fx) as i64, 0, gw - 2);
+    let z0 = clamp(floor(fz) as i64, 0, gh - 2);
     let tx = clamp(fx - x0, 0.0, 1.0);
     let tz = clamp(fz - z0, 0.0, 1.0);
     let i00, _ = chunked_flat_index(f, x0, z0);
@@ -233,10 +233,10 @@ fn chunked_deform_stamp(f: ChunkedField&, wx: f32, wz: f32, radius: f32, delta_h
     let gw = f.chunks_x * CHUNK_RES;
     let gh = f.chunks_z * CHUNK_RES;
     let outer_r = if rim_ratio > 0.01 { radius * 1.35 } else { radius };
-    let gx0 = clamp(((wx - outer_r - f.origin_x) / f.cell_size) as i64 - 1, 0, gw - 1);
-    let gx1 = clamp(((wx + outer_r - f.origin_x) / f.cell_size) as i64 + 1, 0, gw - 1);
-    let gz0 = clamp(((wz - outer_r - f.origin_z) / f.cell_size) as i64 - 1, 0, gh - 1);
-    let gz1 = clamp(((wz + outer_r - f.origin_z) / f.cell_size) as i64 + 1, 0, gh - 1);
+    let gx0 = clamp(trunc((wx - outer_r - f.origin_x) / f.cell_size) as i64 - 1, 0, gw - 1);
+    let gx1 = clamp(trunc((wx + outer_r - f.origin_x) / f.cell_size) as i64 + 1, 0, gw - 1);
+    let gz0 = clamp(trunc((wz - outer_r - f.origin_z) / f.cell_size) as i64 - 1, 0, gh - 1);
+    let gz1 = clamp(trunc((wz + outer_r - f.origin_z) / f.cell_size) as i64 + 1, 0, gh - 1);
     var modified: i64 = 0;
     var gz = gz0;
     while gz <= gz1 {
@@ -282,7 +282,7 @@ fn chunked_deform_spline(f: ChunkedField&, pts: const float2[:], half_width: f32
         let dx = b.x - a.x;
         let dz = b.y - a.y;
         let seg_len = sqrt(dx * dx + dz * dz);
-        let n_steps = max(1, (seg_len / step) as i64);
+        let n_steps = max(1, floor(seg_len / step) as i64);
         for s in n_steps + 1 {
             let u = (s as f32) / n_steps;
             total_mod += chunked_deform_stamp(f, a.x + dx * u, a.y + dz * u, half_width, delta_h, berm_ratio, paint_mat);

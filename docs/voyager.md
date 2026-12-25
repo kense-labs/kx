@@ -1,6 +1,8 @@
 # KX Voyager V7 — Universal LLM 3D World & Formally Verified Godot-Aligned Engine
 
-KX Voyager upgrades KX's pure-K 3D engine (`klang >= 0.8.5` + `k-gfx` SDL3 GPU + `k-physics` Box3D) into an open, deterministic, formally verified Voyager-class 3D world-building and Godot-aligned game runtime (`SceneTree` lifecycle/`%UniqueName`/`call_group`/`Area3D` layers, `UndoRedo` ring history, `PackedScene`, `Tween` + `BlendSpace1D/2D` + Event Tracks, `InputMap`, `CharacterBody3D` moving platforms, Multi-Layer `NavigationServer3D` + `NavLink3D` + live `NavObstacle3D` + RVO2, `AudioBus` DSP + `ReverbZone`, 6-plane frustum + CSM cascade culling + Multi-LOD `VisibilityRange` + Light importance sorting) usable by **any LLM** via **Native Pure-K MCP v7.0.0 (40 tools)**.
+[Robot Use over MCP](agent-mcp.md) connects the 44 world tools to 11 robot tools. Use `make agent` and `python3 -B tools/kx_mcp.py` for both sets.
+
+KX Voyager upgrades KX's pure-K 3D engine (`klang >= 0.8.5` + `k-gfx` SDL3 GPU + `k-physics` Box3D) into an open, deterministic, formally verified Voyager-class 3D world-building and Godot-aligned game runtime (`SceneTree` lifecycle/`%UniqueName`/`call_group`/`Area3D` layers, `UndoRedo` ring history, `PackedScene`, `Tween` + `BlendSpace1D/2D` + Event Tracks, `InputMap`, `CharacterBody3D` moving platforms, Multi-Layer `NavigationServer3D` + `NavLink3D` + live `NavObstacle3D` + RVO2, `AudioBus` DSP + `ReverbZone`, 6-plane frustum + CSM cascade culling + Multi-LOD `VisibilityRange` + Light importance sorting) usable by **any LLM** via **Native Pure-K MCP v7.0.0 (44 tools)**.
 
 ## Architecture (First-Principles Rendering & Authoring Pipeline)
 
@@ -38,7 +40,7 @@ Deeply inspired by Godot 4.x's foundational engine architecture (`github.com/god
 Any LLM can author, texture, animate, tween, undo/redo, multi-layer pathfind, carve dynamic obstacles, query overlaps, configure audio buses, simulate, render, and visually self-critique 3D worlds via the native Pure-K MCP JSON-RPC 2.0 stdio server (`./build/kx_world --mcp`, schema in `docs/llm_tool_schema.json`) or persistent NDJSON session (`./build/kx_world --session`):
 
 ```sh
-# Native Pure-K MCP Server v7.0.0 (40 tools — zero Python/Node wrappers!)
+# Native Pure-K MCP Server v7.0.0 (44 tools — zero Python/Node wrappers!)
 ./build/kx_world --mcp --width 1280 --height 720
 
 # Headless multi-camera + multi-AOV render + JSON telemetry report (including frustum & CSM cascade culling stats)
@@ -55,12 +57,13 @@ Any LLM can author, texture, animate, tween, undo/redo, multi-layer pathfind, ca
 make voyager
 ```
 
-### 40 Universal LLM Voyager V7 MCP Tools
+### 44 Universal LLM Voyager V7 MCP Tools
 - **World, Prefabs, History & Discovery**: `catalog`, `load_world`, `load_world_inline`, `patch_world`, `instantiate_prefab`, `undo`, `redo`, `export_world`
 - **Live Scene Authoring (Partial-Field Upsert)**: `create_texture`, `add_node`, `update_node`, `delete_node`, `set_material`, `set_environment`, `set_animation`, `capture_probe`
 - **Godot SceneTree, Signals, Tweens, AnimationTree & AudioServer**: `scene_tree`, `query_group`, `set_pause`, `emit_signal`, `add_tween`, `set_state_machine`, `set_audio_bus`
 - **Multi-Layer NavigationServer3D & Spatial Physics QA**: `bake_navmesh`, `add_nav_link`, `add_nav_obstacle`, `find_path`, `spawn_agent`, `step_agents`, `raycast`, `query_overlap_sphere`, `check_overlaps`, `snap_to_ground`, `frame_nodes`, `inspect_camera`
 - **Simulation & Multimodal Rendering**: `step_physics`, `physics_state`, `render_view`, `render_sequence`, `render_turntable`
+- **Solid modeling**: `pipe_spec`, `eval_pipe`, `export_model`, `inspect_model`
 
 ### Flagship Benchmarks
 - [`games/voyager/scenes/wet_forest_rally.kxworld`](../games/voyager/scenes/wet_forest_rally.kxworld): Photorealistic Pacific Northwest wet pine forest, rain-slicked tarmac with eroded gravel-to-moss shoulders, widebody Group-B/Rally1 hero car with translucent curved glazing revealing a 3D roll cage & racing helmets, live `tex_canvas` plates & door decals, 6-face local reflection probe, and smooth-min basalt boulders.

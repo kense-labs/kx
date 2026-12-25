@@ -1,0 +1,4 @@
+{"op":"step","ticks":216,"set":{"belt_speed":1}}
+{"op":"step","ticks":60,"set":{"belt_speed":0}}
+{"op":"step","ticks":330,"set":{"push":1.5}}
+{"op":"step","ticks":300,"set":{"push":0}}
