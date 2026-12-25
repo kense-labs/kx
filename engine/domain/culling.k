@@ -110,3 +110,202 @@ fn select_lod(dist_mm: i64, prev_lod: i64, hys_mm: i64) -> i64 {
     if d >= THRESH_23_MM - h { return LOD_FAR; }
     return base;
 }
+
+// =========================================================================
+// Deterministic Conservative Hierarchical-Z (Hi-Z) Occlusion Pyramid
+// 64x32 base -> 32x16 -> 16x8 -> 8x4 -> 4x2 -> 2x1 -> 1x1 (2,731 cells)
+// =========================================================================
+
+let HIZ_W0:     i64 = 64;
+let HIZ_H0:     i64 = 32;
+let HIZ_MIPS:   i64 = 7;
+let HIZ_TOTAL:  i64 = 2731; // 2048 + 512 + 128 + 32 + 8 + 2 + 1
+
+// Formal bounds-checked mip base offset (native K verification target).
+fn hiz_mip_offset(mip: i64) -> i64
+    requires mip >= 0 && mip < 7
+    ensures result >= 0 && result < 2731
+{
+    if mip == 0 { return 0; }
+    if mip == 1 { return 2048; }
+    if mip == 2 { return 2560; }
+    if mip == 3 { return 2688; }
+    if mip == 4 { return 2720; }
+    if mip == 5 { return 2728; }
+    return 2730;
+}
+
+fn hiz_mip_width(mip: i64) -> i64
+    requires mip >= 0 && mip < 7
+    ensures result >= 1 && result <= 64
+{
+    if mip == 0 { return 64; }
+    if mip == 1 { return 32; }
+    if mip == 2 { return 16; }
+    if mip == 3 { return 8; }
+    if mip == 4 { return 4; }
+    if mip == 5 { return 2; }
+    return 1;
+}
+
+fn hiz_mip_height(mip: i64) -> i64
+    requires mip >= 0 && mip < 7
+    ensures result >= 1 && result <= 32
+{
+    if mip == 0 { return 32; }
+    if mip == 1 { return 16; }
+    if mip == 2 { return 8; }
+    if mip == 3 { return 4; }
+    if mip == 4 { return 2; }
+    return 1;
+}
+
+// Formal bounds-checked base-level Hi-Z cell index (native K verification target).
+fn hiz_mip0_index(x: i64, y: i64) -> i64
+    ensures result == -1 || (result >= 0 && result < 2048)
+{
+    if x < 0 || x >= 64 || y < 0 || y >= 32 { return -1; }
+    return y * 64 + x;
+}
+
+fn hiz_cell_index(mip: i64, x: i64, y: i64) -> i64 {
+    if mip < 0 || mip >= HIZ_MIPS { return -1; }
+    let w = hiz_mip_width(mip);
+    let h = hiz_mip_height(mip);
+    if x < 0 || x >= w || y < 0 || y >= h { return -1; }
+    return hiz_mip_offset(mip) + y * w + x;
+}
+
+struct HiZBuffer {
+    depth: f32[2731] = [1.0; 2731],
+}
+
+fn hiz_clear(hz: HiZBuffer&) {
+    for i in HIZ_TOTAL { hz.depth[i] = 1.0; }
+}
+
+fn project_clip_point(c0: float4, c1: float4, c2: float4, c3: float4, p: float3) -> float4 {
+    return float4 {
+        c0.x * p.x + c1.x * p.y + c2.x * p.z + c3.x,
+        c0.y * p.x + c1.y * p.y + c2.y * p.z + c3.y,
+        c0.z * p.x + c1.z * p.y + c2.z * p.z + c3.z,
+        c0.w * p.x + c1.w * p.y + c2.w * p.z + c3.w,
+    };
+}
+
+// Conservative inner-silhouette occluder stamp: uses MAX corner Z (farthest point of occluder)
+// and shrinks screen rect by 1 texel inward so partial boundary coverage never falsely occludes!
+fn hiz_rasterize_occluder(hz: HiZBuffer&, c0: float4, c1: float4, c2: float4, c3: float4,
+                          center: float3, half: float3) {
+    var min_u: f32 = 2.0; var max_u: f32 = -1.0;
+    var min_v: f32 = 2.0; var max_v: f32 = -1.0;
+    var far_z: f32 = 0.0;
+    for ci in 8 {
+        let sx: f32 = if (ci & 1) != 0 { 1.0 } else { -1.0 };
+        let sy: f32 = if (ci & 2) != 0 { 1.0 } else { -1.0 };
+        let sz: f32 = if (ci & 4) != 0 { 1.0 } else { -1.0 };
+        let wp = float3 { center.x + sx * half.x, center.y + sy * half.y, center.z + sz * half.z };
+        let cl = project_clip_point(c0, c1, c2, c3, wp);
+        if cl.w <= 0.05 { return; } // Conservative: skip near-plane clipping occluders
+        let inv_w = 1.0 / cl.w;
+        let u = (cl.x * inv_w) * 0.5 + 0.5;
+        let v = (cl.y * inv_w) * 0.5 + 0.5;
+        let z = clamp(cl.z * inv_w, 0.0, 1.0);
+        if u < min_u { min_u = u; }
+        if u > max_u { max_u = u; }
+        if v < min_v { min_v = v; }
+        if v > max_v { max_v = v; }
+        if z > far_z { far_z = z; }
+    }
+    let x0 = clamp((floor(min_u * 64.0) as i64) + 1, 0, 63);
+    let x1 = clamp((floor(max_u * 64.0) as i64) - 1, -1, 63);
+    let y0 = clamp((floor(min_v * 32.0) as i64) + 1, 0, 31);
+    let y1 = clamp((floor(max_v * 32.0) as i64) - 1, -1, 31);
+    if x0 > x1 || y0 > y1 { return; }
+    for y in y0..(y1 + 1) {
+        for x in x0..(x1 + 1) {
+            let idx = hiz_cell_index(0, x, y);
+            if idx >= 0 && far_z < hz.depth[idx] {
+                hz.depth[idx] = far_z;
+            }
+        }
+    }
+}
+
+fn hiz_build_pyramid(hz: HiZBuffer&) {
+    for mip in 1..HIZ_MIPS {
+        let w = hiz_mip_width(mip);
+        let h = hiz_mip_height(mip);
+        let pw = hiz_mip_width(mip - 1);
+        let ph = hiz_mip_height(mip - 1);
+        for y in h {
+            for x in w {
+                let px0 = x * 2;
+                let py0 = y * 2;
+                let px1 = min(px0 + 1, pw - 1);
+                let py1 = min(py0 + 1, ph - 1);
+                let i00 = hiz_cell_index(mip - 1, px0, py0);
+                let i10 = hiz_cell_index(mip - 1, px1, py0);
+                let i01 = hiz_cell_index(mip - 1, px0, py1);
+                let i11 = hiz_cell_index(mip - 1, px1, py1);
+                let d0 = max(hz.depth[i00], hz.depth[i10]);
+                let d1 = max(hz.depth[i01], hz.depth[i11]);
+                let dst = hiz_cell_index(mip, x, y);
+                if dst >= 0 { hz.depth[dst] = max(d0, d1); }
+            }
+        }
+    }
+}
+
+// Conservative Hi-Z AABB visibility query: returns false ONLY if strictly behind all covered mip texels!
+fn hiz_test_aabb(hz: const HiZBuffer&, c0: float4, c1: float4, c2: float4, c3: float4,
+                 center: float3, half: float3) -> bool {
+    var min_u: f32 = 2.0; var max_u: f32 = -1.0;
+    var min_v: f32 = 2.0; var max_v: f32 = -1.0;
+    var near_z: f32 = 1.0;
+    for ci in 8 {
+        let sx: f32 = if (ci & 1) != 0 { 1.0 } else { -1.0 };
+        let sy: f32 = if (ci & 2) != 0 { 1.0 } else { -1.0 };
+        let sz: f32 = if (ci & 4) != 0 { 1.0 } else { -1.0 };
+        let wp = float3 { center.x + sx * half.x, center.y + sy * half.y, center.z + sz * half.z };
+        let cl = project_clip_point(c0, c1, c2, c3, wp);
+        if cl.w <= 0.05 { return true; } // Intersects near plane -> conservatively visible
+        let inv_w = 1.0 / cl.w;
+        let u = (cl.x * inv_w) * 0.5 + 0.5;
+        let v = (cl.y * inv_w) * 0.5 + 0.5;
+        let z = clamp(cl.z * inv_w, 0.0, 1.0);
+        if u < min_u { min_u = u; }
+        if u > max_u { max_u = u; }
+        if v < min_v { min_v = v; }
+        if v > max_v { max_v = v; }
+        if z < near_z { near_z = z; }
+    }
+    if max_u < 0.0 || min_u > 1.0 || max_v < 0.0 || min_v > 1.0 { return false; }
+    let cu0 = clamp(min_u, 0.0, 0.9999);
+    let cu1 = clamp(max_u, 0.0, 0.9999);
+    let cv0 = clamp(min_v, 0.0, 0.9999);
+    let cv1 = clamp(max_v, 0.0, 0.9999);
+    let span_x = (cu1 - cu0) * 64.0;
+    let span_y = (cv1 - cv0) * 32.0;
+    let span = max(span_x, span_y);
+    var mip: i64 = 0;
+    var s = span;
+    while s > 2.0 && mip < HIZ_MIPS - 1 {
+        s *= 0.5;
+        mip += 1;
+    }
+    let mw = hiz_mip_width(mip);
+    let mh = hiz_mip_height(mip);
+    let x0 = clamp(floor(cu0 * mw) as i64, 0, mw - 1);
+    let x1 = clamp(floor(cu1 * mw) as i64, 0, mw - 1);
+    let y0 = clamp(floor(cv0 * mh) as i64, 0, mh - 1);
+    let y1 = clamp(floor(cv1 * mh) as i64, 0, mh - 1);
+    var max_occ_z: f32 = 0.0;
+    for y in y0..(y1 + 1) {
+        for x in x0..(x1 + 1) {
+            let idx = hiz_cell_index(mip, x, y);
+            if idx >= 0 && hz.depth[idx] > max_occ_z { max_occ_z = hz.depth[idx]; }
+        }
+    }
+    return near_z <= max_occ_z + 0.0005;
+}

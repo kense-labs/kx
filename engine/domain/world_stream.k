@@ -10,6 +10,22 @@ import math;
 let CELL_SIZE:    f64 = 64.0;
 let MAX_RESIDENT: i64 = 64;
 
+let HLOD_FULL:     i32 = 0; // dist <= 1: full detail meshes & physics
+let HLOD_MED:      i32 = 1; // dist == 2: medium LOD meshes
+let HLOD_PROXY:    i32 = 2; // dist == 3: merged HLOD proxy imposter
+let HLOD_UNLOADED: i32 = 3; // dist > 3: evicted from resident memory
+
+// Deterministic HLOD tier selector for World Partition cells (native K formal verification target).
+fn select_cell_hlod(dist_cells: i64) -> i32
+    requires dist_cells >= 0
+    ensures result >= 0 && result <= 3
+{
+    if dist_cells <= 1 { return HLOD_FULL; }
+    if dist_cells == 2 { return HLOD_MED; }
+    if dist_cells == 3 { return HLOD_PROXY; }
+    return HLOD_UNLOADED;
+}
+
 struct CellId {
     cx: i64 = 0,
     cz: i64 = 0,
@@ -26,6 +42,7 @@ root struct Streamer {
     load_radius:   i64         = 2, // Load cells within Chebyshev distance <= 2 (5x5 = 25 cells)
     unload_radius: i64         = 3, // Hysteresis: unload only once distance > 3
     resident:      CellId[>..] = [],
+    hlod_tiers:    i32[>..]    = [], // HLOD tier per resident cell (0=FULL, 1=MED, 2=PROXY)
     to_load:       CellId[>..] = [],
     to_unload:     CellId[>..] = [],
     rebases:       i64         = 0,
@@ -57,6 +74,17 @@ fn to_local_f32(s: const Streamer&, p: WorldPos64) -> float3 {
         (p.x - s.origin.x) as f32,
         (p.y - s.origin.y) as f32,
         (p.z - s.origin.z) as f32,
+    };
+}
+
+// Direct Camera-Relative f64 Large World Coordinate (LWC) projection:
+// Subtracting camera_pos_f64 in 64-bit precision before converting to f32 eliminates precision jitter
+// even 100+ km from world origin (identical pixel output to rendering at origin!).
+fn camera_relative_f32(world_pos: WorldPos64, camera_pos: WorldPos64) -> float3 {
+    return float3 {
+        (world_pos.x - camera_pos.x) as f32,
+        (world_pos.y - camera_pos.y) as f32,
+        (world_pos.z - camera_pos.z) as f32,
     };
 }
 
@@ -106,5 +134,11 @@ fn update(s: Streamer&, focus: WorldPos64) {
             dx_i += 1;
         }
         dz_i += 1;
+    }
+
+    // 3. Recompute deterministic HLOD tier for every resident cell
+    s.hlod_tiers.clear();
+    for c in s.resident {
+        s.hlod_tiers.push(select_cell_hlod(chebyshev(c, center)));
     }
 }

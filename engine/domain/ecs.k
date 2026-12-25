@@ -6,10 +6,63 @@ struct Value {
     y: i64 = 0,
 }
 
+struct Sig128 {
+    lo: u64 = 0,
+    hi: u64 = 0,
+}
+
+let MAX_SIG_KINDS: i64 = 128;
+
+fn sig_zero() -> Sig128 {
+    return Sig128 { lo: 0, hi: 0 };
+}
+
+fn sig_bit(kind: i64) -> Sig128
+    requires kind >= 0 && kind < 128
+{
+    if kind < 64 {
+        return Sig128 { lo: (1 as u64) << (kind as u64), hi: 0 };
+    }
+    return Sig128 { lo: 0, hi: (1 as u64) << ((kind - 64) as u64) };
+}
+
+fn sig_or(a: Sig128, b: Sig128) -> Sig128 {
+    return Sig128 { lo: a.lo | b.lo, hi: a.hi | b.hi };
+}
+
+fn sig_and(a: Sig128, b: Sig128) -> Sig128 {
+    return Sig128 { lo: a.lo & b.lo, hi: a.hi & b.hi };
+}
+
+fn sig_clear(a: Sig128, kind: i64) -> Sig128
+    requires kind >= 0 && kind < 128
+{
+    let b = sig_bit(kind);
+    return Sig128 { lo: a.lo & (~b.lo), hi: a.hi & (~b.hi) };
+}
+
+fn sig_has(a: Sig128, kind: i64) -> bool
+    requires kind >= 0 && kind < 128
+{
+    let b = sig_bit(kind);
+    return ((a.lo & b.lo) | (a.hi & b.hi)) != 0;
+}
+
+fn sig_matches(mask: Sig128, required: Sig128, excluded: Sig128) -> bool {
+    let req_ok = (mask.lo & required.lo) == required.lo && (mask.hi & required.hi) == required.hi;
+    let exc_ok = (mask.lo & excluded.lo) == 0 && (mask.hi & excluded.hi) == 0;
+    return req_ok && exc_ok;
+}
+
+fn sig_overlaps(a: Sig128, b: Sig128) -> bool {
+    return ((a.lo & b.lo) | (a.hi & b.hi)) != 0;
+}
+
 struct Entity {
-    mask:  i64  = 0,
-    alive: bool = true,
-    first: i64  = -1,
+    mask:  i64    = 0,
+    sig:   Sig128 = Sig128 { .. },
+    alive: bool   = true,
+    first: i64    = -1,
 }
 
 struct Cell {
@@ -96,6 +149,7 @@ fn erase(w: World&, id: i64, kind: i64) {
             w.cells[slot].next = w.free;
             w.free = slot;
             w.entities[id].mask &= ~bit(kind);
+            w.entities[id].sig = sig_clear(w.entities[id].sig, kind);
             w.revision += 1;
             return;
         }
@@ -127,6 +181,7 @@ fn put(w: World&, id: i64, kind: i64, x: i64, y: i64 = 0) {
     }
     w.entities[id].first = slot;
     w.entities[id].mask |= mask;
+    w.entities[id].sig = sig_or(w.entities[id].sig, sig_bit(kind));
 }
 
 fn has(w: const World&, id: i64, kind: i64) -> bool {
@@ -212,4 +267,112 @@ fn insert<T>(w: World&, column: Column<T>&, id: i64, value: T) {
 
 fn read_component<T>(w: const World&, column: const Column<T>&, id: i64) -> T {
     return column.items[get(w, id, column.kind).x];
+}
+
+// Bounds-checked O(1) sparse-set index resolution (native K formal verification target).
+fn sparse_lookup_index(id: i64, sparse_len: i64, dense_slot: i64, dense_len: i64) -> i64
+    requires sparse_len >= 0 && dense_len >= 0
+    ensures result == -1 || (result >= 0 && result < dense_len)
+{
+    if id < 0 || id >= sparse_len { return -1; }
+    if dense_slot < 0 || dense_slot >= dense_len { return -1; }
+    return dense_slot;
+}
+
+// O(1) dense SoA component storage supporting all 128 component keys (0..127).
+root struct SparseSet<T> {
+    kind:     i64      = 0,
+    sparse:   i64[>..] = [], // entity id -> dense index (-1 if absent)
+    dense_id: i64[>..] = [], // dense index -> entity id
+    values:   T[>..]   = [], // contiguous SoA component payload
+    changed:  i64[>..] = [], // revision at last write
+}
+
+fn sparse_reset<T>(s: SparseSet<T>&) {
+    s.sparse.clear();
+    s.dense_id.clear();
+    s.values.clear();
+    s.changed.clear();
+}
+
+fn sparse_index<T>(s: const SparseSet<T>&, id: i64) -> i64 {
+    if id < 0 || id >= s.sparse.len { return -1; }
+    return sparse_lookup_index(id, s.sparse.len, s.sparse[id], s.values.len);
+}
+
+fn sparse_has<T>(w: const World&, s: const SparseSet<T>&, id: i64) -> bool {
+    if !live(w, id) { return false; }
+    return sparse_index(s, id) >= 0;
+}
+
+fn sparse_insert<T>(w: World&, s: SparseSet<T>&, id: i64, value: T) {
+    assert(live(w, id) && s.kind >= 0 && s.kind < MAX_SIG_KINDS);
+    while s.sparse.len <= id { s.sparse.push(-1); }
+    w.revision += 1;
+    let existing = sparse_index(s, id);
+    if existing >= 0 {
+        s.values[existing] = value;
+        s.changed[existing] = w.revision;
+        return;
+    }
+    let idx = s.values.len;
+    s.sparse[id] = idx;
+    s.dense_id.push(id);
+    s.values.push(value);
+    s.changed.push(w.revision);
+    w.entities[id].sig = sig_or(w.entities[id].sig, sig_bit(s.kind));
+}
+
+fn sparse_remove<T>(w: World&, s: SparseSet<T>&, id: i64) -> bool {
+    let idx = sparse_index(s, id);
+    if idx < 0 { return false; }
+    let last = s.values.len - 1;
+    if idx != last {
+        let moved_id = s.dense_id[last];
+        s.dense_id[idx] = moved_id;
+        s.values[idx] = s.values[last];
+        s.changed[idx] = s.changed[last];
+        s.sparse[moved_id] = idx;
+    }
+    s.sparse[id] = -1;
+    let _ = s.dense_id.pop();
+    let _ = s.values.pop();
+    let _ = s.changed.pop();
+    if id >= 0 && id < w.entities.len {
+        w.entities[id].sig = sig_clear(w.entities[id].sig, s.kind);
+    }
+    w.revision += 1;
+    return true;
+}
+
+fn sparse_get<T>(s: const SparseSet<T>&, id: i64) -> T {
+    let idx = sparse_index(s, id);
+    assert(idx >= 0);
+    return s.values[idx];
+}
+
+fn sparse_changed<T>(s: const SparseSet<T>&, id: i64, since: i64) -> bool {
+    let idx = sparse_index(s, id);
+    return idx >= 0 && s.changed[idx] > since;
+}
+
+// Revision-cached 128-bit signature query for O(matched) hot-loop iteration.
+struct QueryCache {
+    required:      Sig128   = Sig128 { .. },
+    excluded:      Sig128   = Sig128 { .. },
+    last_revision: i64      = -1,
+    entities:      i64[>..] = [],
+}
+
+fn query_cached(w: const World&, q: QueryCache&) -> i64 {
+    if q.last_revision == w.revision { return q.entities.len; }
+    q.entities.clear();
+    for id in 1..w.entities.len {
+        let e = w.entities[id];
+        if e.alive && sig_matches(e.sig, q.required, q.excluded) {
+            q.entities.push(id);
+        }
+    }
+    q.last_revision = w.revision;
+    return q.entities.len;
 }

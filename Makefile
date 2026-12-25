@@ -17,7 +17,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify
+.PHONY: all check boundaries engine-test test verify verify-k verify-tla-ai bench mcp-smoke
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -52,3 +52,152 @@ test: check engine-test relay-test breach-test voyager-test
 
 verify:
 	python3 verification/verify.py
+
+verify-k:
+	@set -e; for f in \
+		engine/domain/ecs.k \
+		engine/domain/spatial_index.k \
+		engine/domain/snapshot.k \
+		engine/domain/profiler.k \
+		engine/domain/gltf.k \
+		engine/domain/anim_graph.k \
+		engine/domain/terrain.k \
+		engine/domain/nav3d.k \
+		engine/domain/ai_bt.k \
+		engine/domain/ai_utility.k \
+		engine/domain/ai_grid.k \
+		engine/domain/ai_eqs.k \
+		engine/domain/agent_protocol.k \
+		engine/domain/audio_bank.k \
+		engine/domain/selection.k \
+		engine/domain/net_lockstep.k \
+		engine/domain/type_registry.k \
+		engine/domain/semantic_layers.k \
+		engine/domain/resource_db.k \
+		engine/domain/scene_inherit.k \
+		engine/domain/render_server.k \
+		engine/domain/surface_shader.k \
+		engine/domain/task_plan.k \
+		engine/domain/world_stream.k \
+		engine/domain/ui_control.k \
+		engine/domain/export_preset.k \
+		engine/domain/culling.k \
+		engine/domain/signal_bus.k \
+		engine/domain/scene_runtime.k \
+		engine/domain/anim_state.k \
+		engine/domain/ik.k \
+		engine/domain/trigger_volume.k \
+		engine/domain/verlet_sim.k \
+		engine/domain/audio_dsp.k \
+		engine/domain/audio_music.k \
+		engine/domain/net_bitstream.k \
+		engine/domain/net_rollback.k \
+		engine/domain/net_interest.k \
+		engine/domain/meshlet.k \
+		engine/domain/ai_goap.k \
+		engine/domain/ai_perception.k \
+		engine/domain/gameplay_tags.k \
+		engine/domain/sequencer.k \
+		engine/domain/procgen_wfc.k \
+		engine/domain/sdf_scene.k \
+		engine/domain/vsm_pages.k \
+		engine/domain/niagara_fx.k \
+		engine/domain/anim_motion_match.k \
+		engine/domain/anim_retarget.k \
+		engine/domain/morph_target.k \
+		engine/domain/fracture.k \
+		engine/domain/ktx2.k \
+		engine/domain/virtual_tex.k \
+		engine/domain/audio_metasound.k \
+		engine/domain/net_iris.k \
+		engine/domain/net_prediction.k \
+		engine/domain/gizmo.k; do \
+		echo "==> k verify $$f"; \
+		$(K) verify "$$f" $(KFLAGS) --solver builtin --stats; \
+	done
+
+$(OUT)/mcp_smoke_tests: engine/tests/mcp_smoke_tests.k $(ENGINE_MODULES) Makefile
+	$(guest)
+
+mcp-smoke: $(OUT)/mcp_smoke_tests
+	$(KRUN) run -- $(abspath $<)
+
+verify-tla-ai:
+	@set -e; \
+	JAVA_BIN="$${JAVA:-/opt/homebrew/opt/openjdk/bin/java}"; \
+	JAR="$${TLA2TOOLS_JAR:-$$HOME/.cache/model-check-design/tla2tools-1.7.4.jar}"; \
+	MCD="$${DMOKA_SKILLS:-$$HOME/.gemini/config/plugins/dmoka-skills/skills}/model-check-design/scripts/model-check-design.sh"; \
+	for pair in \
+		"specs/tla/LockstepSync.tla:specs/tla/LockstepSync.cfg" \
+		"specs/tla/LockstepSync.tla:specs/tla/LockstepSyncLarger.cfg" \
+		"specs/tla/AgentTransaction.tla:specs/tla/AgentTransaction.cfg" \
+		"specs/tla/AgentTransaction.tla:specs/tla/AgentTransactionLarger.cfg" \
+		"specs/tla/ChunkTerrainSync.tla:specs/tla/ChunkTerrainSync.cfg" \
+		"specs/tla/ChunkTerrainSync.tla:specs/tla/ChunkTerrainSyncLarger.cfg" \
+		"specs/tla/TaskGraphBarrier.tla:specs/tla/TaskGraphBarrier.cfg" \
+		"specs/tla/TaskGraphBarrier.tla:specs/tla/TaskGraphBarrierLarger.cfg" \
+		"specs/tla/ResourceLruEviction.tla:specs/tla/ResourceLruEviction.cfg" \
+		"specs/tla/ResourceLruEviction.tla:specs/tla/ResourceLruEvictionLarger.cfg" \
+		"specs/tla/ClusterBufferLifecycle.tla:specs/tla/ClusterBufferLifecycle.cfg" \
+		"specs/tla/ClusterBufferLifecycle.tla:specs/tla/ClusterBufferLifecycleLarger.cfg" \
+		"specs/tla/SignalDispatchCycle.tla:specs/tla/SignalDispatchCycle.cfg" \
+		"specs/tla/SignalDispatchCycle.tla:specs/tla/SignalDispatchCycleLarger.cfg" \
+		"specs/tla/AnimStateMachine.tla:specs/tla/AnimStateMachine.cfg" \
+		"specs/tla/AnimStateMachine.tla:specs/tla/AnimStateMachineLarger.cfg" \
+		"specs/tla/RollbackNetcode.tla:specs/tla/RollbackNetcode.cfg" \
+		"specs/tla/RollbackNetcode.tla:specs/tla/RollbackNetcodeLarger.cfg" \
+		"specs/tla/InterestReplication.tla:specs/tla/InterestReplication.cfg" \
+		"specs/tla/InterestReplication.tla:specs/tla/InterestReplicationLarger.cfg" \
+		"specs/tla/GoapPlannerTermination.tla:specs/tla/GoapPlannerTermination.cfg" \
+		"specs/tla/GoapPlannerTermination.tla:specs/tla/GoapPlannerTerminationLarger.cfg" \
+		"specs/tla/WfcPropagation.tla:specs/tla/WfcPropagation.cfg" \
+		"specs/tla/WfcPropagation.tla:specs/tla/WfcPropagationLarger.cfg" \
+		"specs/tla/NaniteClusterDag.tla:specs/tla/NaniteClusterDag.cfg" \
+		"specs/tla/NaniteClusterDag.tla:specs/tla/NaniteClusterDagLarger.cfg" \
+		"specs/tla/VsmPagePool.tla:specs/tla/VsmPagePool.cfg" \
+		"specs/tla/VsmPagePool.tla:specs/tla/VsmPagePoolLarger.cfg" \
+		"specs/tla/LumenCacheSync.tla:specs/tla/LumenCacheSync.cfg" \
+		"specs/tla/LumenCacheSync.tla:specs/tla/LumenCacheSyncLarger.cfg" \
+		"specs/tla/VirtualTexStream.tla:specs/tla/VirtualTexStream.cfg" \
+		"specs/tla/VirtualTexStream.tla:specs/tla/VirtualTexStreamLarger.cfg" \
+		"specs/tla/AudioBusGraph.tla:specs/tla/AudioBusGraph.cfg" \
+		"specs/tla/AudioBusGraph.tla:specs/tla/AudioBusGraphLarger.cfg" \
+		"specs/tla/LagCompRewind.tla:specs/tla/LagCompRewind.cfg" \
+		"specs/tla/LagCompRewind.tla:specs/tla/LagCompRewindLarger.cfg"; do \
+		spec="$${pair%%:*}"; cfg="$${pair#*:}"; \
+		JAVA="$$JAVA_BIN" TLA2TOOLS_JAR="$$JAR" bash "$$MCD" "$$spec" --config "$$cfg"; \
+	done
+
+verify-tla-mutants:
+	python3 tools/check_tla_mutants.py
+
+bench:
+	@mkdir -p build
+	$(K) build benchmarks/ai_native_bench.k $(KFLAGS) -O2 -o build/ai_native_bench
+	./build/ai_native_bench
+
+gpu-vnext-test:
+	@mkdir -p build
+	$(K) build games/voyager/tests/gpu_vnext_e2e_tests.k $(KFLAGS) -o build/gpu_vnext_e2e_tests
+	./build/gpu_vnext_e2e_tests
+
+ue5-parity-test:
+	@mkdir -p build
+	$(K) build games/voyager/tests/gpu_ue5_parity_e2e_tests.k $(KFLAGS) -o build/gpu_ue5_parity_e2e_tests
+	./build/gpu_ue5_parity_e2e_tests
+
+mcp-daemon-test:
+	@mkdir -p build
+	$(K) build tools/kx_mcp_server.k $(KFLAGS) -O2 -o build/kx_mcp_server
+	@printf '%s\n' \
+		'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+		'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+		'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"engine.list_types","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"engine.type_schema","arguments":{"type":"TransformMeta"}}}' \
+		'{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"engine.tx_begin","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"engine.step_sim","arguments":{"ticks":5}}}' \
+		'{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"engine.tx_rollback","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"engine.audit_ui","arguments":{"width":1280,"height":720}}}' \
+		'{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"engine.compile_surface_shader","arguments":{"snippet":"OUT.roughness = 0.25;"}}}' \
+		| ./build/kx_mcp_server > build/mcp_daemon_out.jsonl
+	@python3 -c 'import json; lines=[json.loads(l) for l in open("build/mcp_daemon_out.jsonl")]; assert len(lines)==9; assert all("result" in x and "error" not in x for x in lines); print(f"ok kx_mcp_server live stdio daemon ({len(lines)} JSON-RPC 2.0 roundtrips verified)")'

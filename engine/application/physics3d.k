@@ -11,6 +11,7 @@ import engine.domain.destruction;
 import engine.domain.terrain;
 import engine.domain.fracture;
 import engine.domain.char_body;
+import engine.domain.semantic_layers;
 
 struct BlockMeta {
     body:         physics::Body = physics::Body { 0 },
@@ -511,6 +512,270 @@ fn raycast(pw: const World3D&, origin: float3, dir: float3, max_dist: f32) -> ph
     return physics::cast_ray_closest(pw.world, origin, tr, physics::QueryFilter {});
 }
 
+// Semantic-layer-filtered raycast (Godot RayCast3D Layer x Mask semantics).
+fn raycast_masked(pw: const World3D&, origin: float3, dir: float3, max_dist: f32,
+                  query_mask: u32, query_category: u32 = semantic_layers::MASK_ALL) -> physics::RayHit {
+    let n = length(dir);
+    if n < 0.0001 || pw.world.id == 0 { return default<physics::RayHit>(); }
+    let tr = dir * float3 { max_dist / n, max_dist / n, max_dist / n };
+    let flt = physics::QueryFilter {
+        category_bits: query_category,
+        mask_bits: query_mask,
+    };
+    return physics::cast_ray_closest(pw.world, origin, tr, flt);
+}
+
+// Godot ShapeCast3D sphere sweep with semantic layer filtering (uses Box3D native cast_shape).
+fn shape_cast_sphere(pw: const World3D&, origin: float3, radius: f32, dir: float3, max_dist: f32,
+                     query_mask: u32 = semantic_layers::MASK_ALL) -> physics::RayHit {
+    let n = length(dir);
+    if n < 0.0001 || radius <= 0.001 || pw.world.id == 0 { return default<physics::RayHit>(); }
+    let tr = dir * float3 { max_dist / n, max_dist / n, max_dist / n };
+    let pts: float3[1] = [float3 { 0.0, 0.0, 0.0 }];
+    let flt = physics::QueryFilter {
+        category_bits: semantic_layers::MASK_ALL,
+        mask_bits: query_mask,
+    };
+    let hits = physics::cast_shape(pw.world, origin, pts, radius, tr, flt);
+    var best = default<physics::RayHit>();
+    var best_f: f32 = 2.0;
+    for h in hits {
+        if h.hit && h.fraction < best_f {
+            best = h;
+            best_f = h.fraction;
+        }
+    }
+    return best;
+}
+
+// Godot ShapeCast3D capsule sweep with semantic layer filtering.
+fn shape_cast_capsule(pw: const World3D&, origin: float3, half_height: f32, radius: f32,
+                      dir: float3, max_dist: f32,
+                      query_mask: u32 = semantic_layers::MASK_ALL) -> physics::RayHit {
+    let n = length(dir);
+    if n < 0.0001 || radius <= 0.001 || pw.world.id == 0 { return default<physics::RayHit>(); }
+    let tr = dir * float3 { max_dist / n, max_dist / n, max_dist / n };
+    let hh = max(0.0, half_height);
+    let pts: float3[2] = [float3 { 0.0, -hh, 0.0 }, float3 { 0.0, hh, 0.0 }];
+    let flt = physics::QueryFilter {
+        category_bits: semantic_layers::MASK_ALL,
+        mask_bits: query_mask,
+    };
+    let hits = physics::cast_shape(pw.world, origin, pts, radius, tr, flt);
+    var best = default<physics::RayHit>();
+    var best_f: f32 = 2.0;
+    for h in hits {
+        if h.hit && h.fraction < best_f {
+            best = h;
+            best_f = h.fraction;
+        }
+    }
+    return best;
+}
+
+// Generic batched raycast query for high-throughput AI perception, EQS, and visibility sweeps.
+struct RayQuery {
+    origin:   float3 = float3 { 0.0, 0.0, 0.0 },
+    dir:      float3 = float3 { 0.0, 0.0, 1.0 },
+    max_dist: f32    = 100.0,
+    user_id:  i64    = 0,
+}
+
+fn raycast_batch(pw: const World3D&, queries: const RayQuery[:], out_hits: physics::RayHit[>..]&) -> i64 {
+    out_hits.clear();
+    if pw.world.id == 0 { return 0; }
+    var hit_cnt: i64 = 0;
+    for q in queries {
+        let h = raycast(pw, q.origin, q.dir, q.max_dist);
+        out_hits.push(h);
+        if h.hit { hit_cnt += 1; }
+    }
+    return hit_cnt;
+}
+
+// Lightweight game-agnostic CCD kinematic projectile/sweep pool (up to 4096 active without Box3D rigid-body overhead).
+let MAX_SWEEP_ITEMS: i64 = 4096;
+
+struct SweepItem {
+    pos:      float3 = float3 { 0.0, 0.0, 0.0 },
+    vel:      float3 = float3 { 0.0, 0.0, 0.0 },
+    gravity:  f32    = 9.81,
+    drag:     f32    = 0.0,
+    life:     f32    = 4.0,
+    age:      f32    = 0.0,
+    bounces:  i32    = 0,
+    owner_id: i64    = 0,
+    tag:      i64    = 0,
+    active:   bool   = false,
+}
+
+struct SweepHitEvent {
+    pos:      float3 = float3 { 0.0, 0.0, 0.0 },
+    normal:   float3 = float3 { 0.0, 1.0, 0.0 },
+    owner_id: i64    = 0,
+    tag:      i64    = 0,
+}
+
+root struct KinematicSweepPool {
+    items: SweepItem[>..]     = [],
+    hits:  SweepHitEvent[>..] = [],
+}
+
+fn sweep_spawn(sp: KinematicSweepPool&, item: SweepItem) -> bool {
+    for i in sp.items.len {
+        if !sp.items[i].active {
+            sp.items[i] = item;
+            sp.items[i].active = true;
+            return true;
+        }
+    }
+    if sp.items.len >= MAX_SWEEP_ITEMS { return false; }
+    var copy = item;
+    copy.active = true;
+    sp.items.push(copy);
+    return true;
+}
+
+fn sweep_step(pw: const World3D&, sp: KinematicSweepPool&, dt: f32) -> i64 {
+    sp.hits.clear();
+    if dt <= 0.0 { return 0; }
+    for i in sp.items.len {
+        if !sp.items[i].active { continue; }
+        sp.items[i].age += dt;
+        if sp.items[i].age >= sp.items[i].life {
+            sp.items[i].active = false;
+            continue;
+        }
+        let damp = max(0.0, 1.0 - sp.items[i].drag * dt);
+        sp.items[i].vel = float3 {
+            sp.items[i].vel.x * damp,
+            sp.items[i].vel.y * damp - sp.items[i].gravity * dt,
+            sp.items[i].vel.z * damp,
+        };
+        let step_v = sp.items[i].vel * float3 { dt, dt, dt };
+        let step_d = length(step_v);
+        if step_d > 0.0001 && pw.world.id != 0 {
+            let h = raycast(pw, sp.items[i].pos, step_v, step_d);
+            if h.hit {
+                sp.hits.push(SweepHitEvent {
+                    pos: h.point, normal: h.normal,
+                    owner_id: sp.items[i].owner_id, tag: sp.items[i].tag,
+                });
+                if sp.items[i].bounces > 0 {
+                    let vn = dot(sp.items[i].vel, h.normal);
+                    sp.items[i].vel = (sp.items[i].vel - h.normal * float3 { 2.0 * vn, 2.0 * vn, 2.0 * vn }) * float3 { 0.65, 0.65, 0.65 };
+                    sp.items[i].pos = h.point + h.normal * float3 { 0.02, 0.02, 0.02 };
+                    sp.items[i].bounces -= 1;
+                } else {
+                    sp.items[i].active = false;
+                }
+                continue;
+            }
+        }
+        sp.items[i].pos = sp.items[i].pos + step_v;
+    }
+    return sp.hits.len;
+}
+
+// Generic Multi-Vehicle Articulation Pool (up to 32 simultaneous JOINT_WHEEL vehicles, zero game coupling).
+let MAX_MULTI_VEHICLES: i64 = 32;
+
+root struct MultiVehiclePool {
+    items: Vehicle[>..] = [],
+}
+
+fn spawn_multi_vehicle(pw: const World3D&, mv: MultiVehiclePool&, pos: float3, yaw: f32 = 0.0,
+                       half_extents: float3 = float3 { 1.32, 0.52, 2.35 },
+                       wheel_radius: f32 = 0.56) -> i64 {
+    if pw.world.id == 0 || mv.items.len >= MAX_MULTI_VEHICLES { return -1; }
+    let yaw_q = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, yaw);
+    let ch = physics::create_body(pw.world, physics::BodyDef {
+        body_type: physics::DYNAMIC,
+        position: pos + float3 { 0.0, half_extents.y + wheel_radius + 0.08, 0.0 },
+        rotation: yaw_q,
+        linear_damping: 0.18,
+        angular_damping: 0.35,
+    });
+    var cshape = physics::ShapeDef { density: 2.8, enable_hit_events: true, explosion_scale: 0.35 };
+    cshape.material.friction = 0.45;
+    let _ = physics::create_box_shape(ch, cshape, half_extents);
+    let ox = half_extents.x + 0.10;
+    let oy = -half_extents.y - 0.06;
+    let oz = half_extents.z * 0.70;
+    let offsets: float3[4] = [
+        float3 { -ox, oy, -oz }, float3 { ox, oy, -oz },
+        float3 { -ox, oy,  oz }, float3 { ox, oy,  oz },
+    ];
+    let susp_q = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, yaw + 1.5707963);
+    var v = Vehicle { active: true, chassis: ch, turret_yaw: 0.0, .. };
+    for i in 4 {
+        let wp = pos + float3 { 0.0, half_extents.y + wheel_radius + 0.08, 0.0 } + rotate_quat(yaw_q, offsets[i]);
+        let wb = physics::create_body(pw.world, physics::BodyDef {
+            body_type: physics::DYNAMIC, position: wp, rotation: yaw_q,
+            linear_damping: 0.05, angular_damping: 0.12,
+        });
+        var wshape = physics::ShapeDef { density: 2.2, enable_hit_events: false, explosion_scale: 0.25 };
+        wshape.material.friction = 1.45;
+        wshape.material.restitution = 0.05;
+        let _ = physics::create_sphere_shape(wb, wshape, physics::Sphere { center: float3 { 0.0, 0.0, 0.0 }, radius: wheel_radius });
+        let is_front = i < 2;
+        var jdef = physics::joint_def(ch, wb, physics::Transform { p: wp, q: susp_q });
+        jdef.collide_connected = false;
+        let wj = physics::create_wheel_joint(pw.world, physics::WheelJointDef {
+            base: jdef, enable_suspension_spring: true, suspension_hertz: 5.5, suspension_damping_ratio: 0.72,
+            enable_suspension_limit: true, lower_suspension_limit: -0.28, upper_suspension_limit: 0.32,
+            enable_spin_motor: true, max_spin_torque: 950.0, spin_speed: 0.0,
+            enable_steering: is_front, steering_hertz: 8.0, steering_damping_ratio: 0.9,
+            target_steering_angle: 0.0, max_steering_torque: 650.0,
+            enable_steering_limit: is_front, lower_steering_limit: -0.55, upper_steering_limit: 0.55,
+        });
+        v.wheels[i] = wb;
+        v.joints[i] = wj;
+        v.wheel_tfs[i] = physics::Transform { p: wp, q: physics::quat_identity };
+    }
+    v.chassis_tf = physics::transform(ch);
+    let idx = mv.items.len;
+    mv.items.push(v);
+    return idx;
+}
+
+fn drive_multi_vehicle(pw: const World3D&, mv: MultiVehiclePool&, idx: i64,
+                       throttle: f32, steer: f32, brake: bool) {
+    if pw.world.id == 0 || idx < 0 || idx >= mv.items.len || !mv.items[idx].active { return; }
+    let speed = if brake { 0.0 } else { clamp(throttle, -1.0, 1.0) * -28.0 };
+    let torque: f32 = if brake { 1800.0 } else { 1150.0 };
+    let angle = clamp(steer, -1.0, 1.0) * -0.45;
+    physics::set_awake(mv.items[idx].chassis, true);
+    for i in 4 {
+        let wj = mv.items[idx].joints[i];
+        physics::set_spin_motor_speed(wj, speed);
+        physics::set_max_spin_torque(wj, torque);
+        if i < 2 { physics::set_target_steering_angle(wj, angle); }
+    }
+}
+
+fn sync_multi_vehicles(mv: MultiVehiclePool&) {
+    for i in mv.items.len {
+        if !mv.items[i].active { continue; }
+        mv.items[i].chassis_tf = physics::transform(mv.items[i].chassis);
+        for w in 4 { mv.items[i].wheel_tfs[w] = physics::transform(mv.items[i].wheels[w]); }
+    }
+}
+
+fn destroy_multi_vehicles(pw: const World3D&, mv: MultiVehiclePool&) {
+    if pw.world.id != 0 {
+        for i in mv.items.len {
+            if !mv.items[i].active { continue; }
+            for w in 4 {
+                if physics::is_valid(mv.items[i].joints[w].joint) { physics::destroy(mv.items[i].joints[w].joint, true); }
+                physics::destroy(mv.items[i].wheels[w]);
+            }
+            physics::destroy(mv.items[i].chassis);
+        }
+    }
+    mv.items.clear();
+}
+
 // Godot PhysicsDirectSpaceState3D.intersect_shape: 3D sphere overlap against all live Box3D blocks!
 fn overlap_sphere(pw: const World3D&, center: float3, radius: f32, out_ids: i64[>..]&) -> i64 {
     out_ids.clear();
@@ -543,6 +808,21 @@ fn overlap_box(pw: const World3D&, center: float3, half: float3, out_ids: i64[>.
         }
     }
     return out_ids.len;
+}
+
+// Generic game-agnostic raycast impulse helper (breach's `fire_rifle` delegates here).
+fn apply_ray_impulse(pw: World3D&, ds: destruction::State&, origin: float3, dir: float3) -> bool, float3, float3 {
+    return fire_rifle(pw, ds, origin, dir);
+}
+
+// Generic game-agnostic explosive projectile spawner (breach's `spawn_rpg` delegates here).
+fn spawn_explosive_projectile(pw: World3D&, origin: float3, dir: float3, power: f32, speed: f32 = 42.0) {
+    spawn_rpg(pw, origin, dir, power, speed);
+}
+
+// Generic game-agnostic surface-attached charge helper (breach's `plant_c4` delegates here).
+fn attach_surface_charge(pw: World3D&, origin: float3, dir: float3) -> bool, float3 {
+    return plant_c4(pw, origin, dir);
 }
 
 fn fire_rifle(pw: World3D&, ds: destruction::State&, origin: float3, dir: float3) -> bool, float3, float3 {

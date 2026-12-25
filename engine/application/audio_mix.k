@@ -7,6 +7,9 @@ import math;
 import gfx.audio;
 import engine.domain.audio_hdr;
 import engine.domain.audio_bus;
+import engine.domain.audio_bank;
+import engine.domain.audio_dsp;
+import engine.domain.audio_metasound;
 
 let RATE: i64 = 48000;
 
@@ -18,17 +21,18 @@ let SFX_C4_PLANT:  i64 = 4;
 let SFX_AMBIENCE:  i64 = 5;
 let SFX_RPG_FIRE:  i64 = 6;
 let SFX_COUNT:     i64 = 7;
-let MAX_SLOTS:     i64 = 32;
+let MAX_SLOTS:     i64 = 128;
 
 struct ActiveVoice {
-    voice:   audio::Voice      = audio::Voice { 0 },
-    source:  audio_hdr::Source = audio_hdr::Source { .. },
-    bus_idx: i64               = audio_bus::BUS_SFX,
+    voice:    audio::Voice      = audio::Voice { 0 },
+    source:   audio_hdr::Source = audio_hdr::Source { .. },
+    bus_idx:  i64               = audio_bus::BUS_SFX,
+    priority: f32               = 0.0,
 }
 
 struct Mixer {
     sounds:            audio::Sound[7]           = [audio::Sound { 0 }; 7],
-    slots:             ActiveVoice[32]           = [ActiveVoice { .. }; 32],
+    slots:             ActiveVoice[128]          = [ActiveVoice { .. }; 128],
     hdr:               audio_hdr::Engine         = audio_hdr::Engine { .. },
     bus_rack:          audio_bus::Rack           = audio_bus::Rack { .. },
     reverb_zones:      audio_bus::ReverbZone[8]  = [audio_bus::ReverbZone { .. }; 8],
@@ -36,6 +40,7 @@ struct Mixer {
     active_reverb_wet: f32                       = 0.0,
     active_lp_hz:      f32                       = 18000.0,
     amb_slot:          i64                       = -1,
+    stolen_voices:     i64                       = 0,
     opened:            bool                      = false,
     muted:             bool                      = false,
     rng_state:         u64                       = 987654321,
@@ -50,6 +55,21 @@ fn add_reverb_zone(m: Mixer&, center: float3, radius: f32, reverb_wet: f32 = 0.4
     };
     m.reverb_zone_count += 1;
     return idx;
+}
+
+// Process an offline or procedural PCM clip through wall-occlusion RBJ Biquad LPF,
+// Schroeder/Freeverb room preset, and brickwall bus compressor/limiter.
+fn process_pcm_fx(pcm: f32[:], occlusion_db: f32, reverb_preset: i32) {
+    if occlusion_db > 0.25 {
+        var lp = audio_dsp::biquad_lowpass(audio_dsp::occlusion_to_cutoff_hz(occlusion_db), 0.707, RATE);
+        audio_dsp::biquad_process_buffer(lp, pcm);
+    }
+    if audio_dsp::valid_reverb_preset(reverb_preset) && reverb_preset != audio_dsp::REVERB_OUTDOOR {
+        var rv = audio_dsp::make_reverb_preset(reverb_preset);
+        audio_dsp::reverb_process_buffer(rv, pcm);
+    }
+    var comp = audio_dsp::Compressor { .. };
+    audio_dsp::compressor_process_buffer(comp, pcm);
 }
 
 fn white_noise(m: Mixer&) -> f32 {
@@ -245,6 +265,7 @@ fn live_handles(m: const Mixer&) -> i64 {
 fn trigger(m: Mixer&, kind: i64, pos: float3, loudness_db: f32, ref_dist: f32,
            pitch: f32 = 1.0, spatial: bool = true, occlusion_db: f32 = 0.0) {
     if !m.opened || kind < 0 || kind >= SFX_COUNT { return; }
+    let prio = loudness_db - occlusion_db;
     var free_idx: i64 = -1;
     for i in 1..MAX_SLOTS {
         if !m.slots[i].source.active || !audio::playing(m.slots[i].voice) {
@@ -252,13 +273,28 @@ fn trigger(m: Mixer&, kind: i64, pos: float3, loudness_db: f32, ref_dist: f32,
             break;
         }
     }
-    if free_idx < 0 { return; }
+    // Priority voice stealing when all 128 voice slots are saturated
+    if free_idx < 0 {
+        var lowest_p: f32 = prio;
+        for i in 1..MAX_SLOTS {
+            if m.slots[i].priority < lowest_p {
+                lowest_p = m.slots[i].priority;
+                free_idx = i;
+            }
+        }
+        if free_idx < 0 { return; }
+        audio::stop(m.slots[free_idx].voice);
+        m.stolen_voices += 1;
+    }
     let bus_id: i64 = if kind == SFX_AMBIENCE { audio_bus::BUS_AMB }
                       else if kind == SFX_C4_PLANT { audio_bus::BUS_UI }
                       else { audio_bus::BUS_SFX };
     let bg = audio_bus::effective_gain(m.bus_rack, bus_id);
     let v = audio::play(m.sounds[kind], if m.muted { 0.0 } else { clamp(0.6 * bg, 0.0, 1.0) }, 0.0, clamp(pitch, 0.4, 2.2), false);
     if v.id == 0 { return; }
+    if occlusion_db > 0.25 {
+        let _ = audio::set_voice_filter(v, audio_dsp::occlusion_to_cutoff_hz(occlusion_db));
+    }
     m.slots[free_idx] = ActiveVoice {
         voice: v,
         source: audio_hdr::Source {
@@ -266,13 +302,43 @@ fn trigger(m: Mixer&, kind: i64, pos: float3, loudness_db: f32, ref_dist: f32,
             occlusion_db: occlusion_db, spatial: spatial, active: true,
         },
         bus_idx: bus_id,
+        priority: prio,
     };
+}
+
+fn set_source_occlusion(m: Mixer&, slot: i64, occlusion_db: f32) {
+    if !m.opened || slot < 0 || slot >= MAX_SLOTS || !m.slots[slot].source.active { return; }
+    let occ = clamp(occlusion_db, 0.0, 36.0);
+    m.slots[slot].source.occlusion_db = occ;
+    let hz: f32 = if occ > 0.25 { audio_dsp::occlusion_to_cutoff_hz(occ) } else { 0.0 };
+    let _ = audio::set_voice_filter(m.slots[slot].voice, hz);
+}
+
+// Play a parameterized MetaSound patch directly onto k-gfx v1.0's real-time 8-bus HRTF/Biquad/Freeverb mixer!
+fn play_metasound(m: Mixer&, bank: audio_metasound::Bank&, patch_id: i64,
+                  src_pos: float3, listener_pos: float3,
+                  listener_fwd: float3, listener_right: float3, listener_up: float3,
+                  mod_val: f32 = 0.0, occlusion_db: f32 = 0.0) -> audio::Voice {
+    if !m.opened { return audio::Voice { 0 }; }
+    let cmd = audio_metasound::eval_patch(bank, patch_id, src_pos, listener_pos,
+                                          listener_fwd, listener_right, listener_up, mod_val, occlusion_db);
+    if !cmd.valid || cmd.sfx_kind < 0 || cmd.sfx_kind >= SFX_COUNT { return audio::Voice { 0 }; }
+    let v = audio::play(m.sounds[cmd.sfx_kind], if m.muted { 0.0 } else { cmd.gain }, 0.0, cmd.pitch, false);
+    if v.id == 0 { return v; }
+    let _ = audio::set_voice_bus(v, cmd.bus_id, cmd.reverb_send);
+    if cmd.cutoff_hz > 0.0 {
+        let _ = audio::set_voice_filter(v, cmd.cutoff_hz);
+    }
+    if cmd.hrtf_enabled {
+        let _ = audio::set_voice_hrtf(v, cmd.azimuth_rad, cmd.elevation_rad, cmd.distance_m);
+    }
+    return v;
 }
 
 fn update(m: Mixer&, dt: f32, listener_pos: float3, listener_right: float3) {
     if !m.opened { return; }
-    var srcs: audio_hdr::Source[32] = [audio_hdr::Source { .. }; 32];
-    var res:  audio_hdr::MixResult[32] = [audio_hdr::MixResult { .. }; 32];
+    var srcs: audio_hdr::Source[128] = [audio_hdr::Source { .. }; 128];
+    var res:  audio_hdr::MixResult[128] = [audio_hdr::MixResult { .. }; 128];
     for i in MAX_SLOTS {
         if m.slots[i].source.active && !audio::playing(m.slots[i].voice) {
             m.slots[i].source.active = false;
@@ -292,6 +358,14 @@ fn update(m: Mixer&, dt: f32, listener_pos: float3, listener_right: float3) {
         let zone_atten = 1.0 - zwet * 0.12;
         let vol = if m.muted { 0.0 } else { clamp(res[i].gain * 0.85 * bg * zone_atten, 0.0, 1.0) };
         let _ = audio::set_voice(m.slots[i].voice, vol, res[i].pan, 1.0);
+        // Real-time per-voice stereo LPF in k-gfx v0.9.0 audio callback (wall occlusion + indoor zone damping)
+        var eff_lp: f32 = if m.slots[i].source.occlusion_db > 0.25 {
+            audio_dsp::occlusion_to_cutoff_hz(m.slots[i].source.occlusion_db)
+        } else { 0.0 };
+        if zlp < 17500.0 && (eff_lp == 0.0 || zlp < eff_lp) {
+            eff_lp = zlp;
+        }
+        let _ = audio::set_voice_filter(m.slots[i].voice, eff_lp);
         if bidx >= 0 && bidx < 16 && vol > bus_pk[bidx] { bus_pk[bidx] = vol; }
         if vol > bus_pk[audio_bus::BUS_MASTER] { bus_pk[audio_bus::BUS_MASTER] = vol; }
     }

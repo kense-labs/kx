@@ -389,7 +389,8 @@ let SKIN_PBR_VS = """
         vec4 bone_cols[];
     };
     mat4 load_bone(uint idx) {
-        uint b = min(idx, 31u) * 4u;
+        uint base = uint(gl_InstanceIndex) * 32u;
+        uint b = min(base + min(idx, 31u), 4095u) * 4u;
         return mat4(bone_cols[b], bone_cols[b + 1u], bone_cols[b + 2u], bone_cols[b + 3u]);
     }
     layout(set = 1, binding = 0) uniform Scene {
@@ -500,10 +501,13 @@ let PBR_FS = """
         vec4 mat_data[]; // 6 vec4s per material (256 materials max)
     };
     layout(set = 2, binding = 7) readonly buffer LightList {
-        vec4 light_data[]; // 3 vec4s per light (64 lights max)
+        vec4 light_data[]; // 3 vec4s per light (1024 lights max)
     };
     layout(set = 2, binding = 8) readonly buffer DecalList {
-        vec4 decal_data[]; // 2 vec4s per decal (128 decals max)
+        vec4 decal_data[]; // 2 vec4s per decal (512 decals max)
+    };
+    layout(set = 2, binding = 9) readonly buffer ClusterGrid {
+        uint cluster_data[]; // 16x9x24x32 clustered Forward+ light grid
     };
 
     layout(set = 3, binding = 0) uniform Light {
@@ -516,6 +520,8 @@ let PBR_FS = """
         vec4 weather_info; // x: weather, y: wetness, z: lightning, w: light_count
         vec4 decal_info;   // x: decal_count, y: sun_intensity, z: quality_tier, w: spot_shadow_idx
         vec4 jitter_info;  // xy: curr jitter ndc, zw: prev jitter ndc
+        vec4 cam_fwd_z;    // xyz: cam_fwd, w: near_z
+        vec4 cluster_cfg;  // x: far_z, y: cluster_enabled (1=clustered), z: unused, w: unused
     };
 
     const float PI = 3.14159265;
@@ -1751,10 +1757,27 @@ let PBR_FS = """
             bump_str = 0.068 + damage * 0.09;
         }
 
-        // World-space Decal Projection (bullet craters, blast scorch, oil stains)
-        int dcount = min(int(decal_info.x + 0.5), 128);
+        // Compute 3D Cluster Grid address ONCE for both Clustered Decals (512) & Clustered Lights (1,024)!
+        bool use_cluster = (cluster_cfg.y > 0.5);
+        uint c_base = 0u;
+        if (use_cluster) {
+            vec2 c_ndc = v_curr_clip.xy / max(abs(v_curr_clip.w), 0.0001) - jitter_info.xy;
+            int cx = clamp(int((c_ndc.x * 0.5 + 0.5) * 16.0), 0, 15);
+            int cy = clamp(int((c_ndc.y * 0.5 + 0.5) * 9.0), 0, 8);
+            float zn = max(0.05, cam_fwd_z.w);
+            float zf = max(zn + 1.0, cluster_cfg.x);
+            float zv = clamp(dot(v_world - eye_pos.xyz, cam_fwd_z.xyz), zn, zf);
+            float lz = log(zv / zn) / max(0.001, log(zf / zn));
+            int cz = clamp(int(lz * 24.0), 0, 23);
+            c_base = uint((cz * 9 + cy) * 16 + cx) * 96u;
+        }
+
+        // World-space Clustered Decal Projection (bullet craters, blast scorch, oil stains — up to 512 decals)
+        int dcount = min(int(decal_info.x + 0.5), 512);
+        int d_iter = (use_cluster && dcount > 0) ? int(min(cluster_data[c_base + 64u], 31u)) : dcount;
         float decal_vis = 0.0;
-        for (int di = 0; di < dcount; di++) {
+        for (int dk_i = 0; dk_i < d_iter; dk_i++) {
+            int di = use_cluster ? int(cluster_data[c_base + 65u + uint(dk_i)]) : dk_i;
             vec4 dp = decal_data[di * 2 + 0];
             if (dp.w <= 0.001) continue;
             vec3 off = v_world - dp.xyz;
@@ -1896,23 +1919,27 @@ let PBR_FS = """
             color += sss_tint * sun_col * (back * sss_str * back_w + wrap_l * sss_str * 0.14) * sh_sss;
         }
 
-        // 64 Dynamic Point & Spot Lights from GPU SSBO (+ real Shadow Map on primary spotlight!)
-        int lcount = min(int(weather_info.w + 0.5), 64);
+        // 3D Clustered Forward+ Lighting (up to 1,024 dynamic point & spot lights via 16x9x24 compute grid!)
+        int lcount = min(int(weather_info.w + 0.5), 1024);
         int spot_sh_idx = int(decal_info.w + 0.5);
-        for (int i = 0; i < lcount; i++) {
+        int iter_n = (use_cluster && lcount > 0) ? int(min(cluster_data[c_base], 63u)) : lcount;
+        for (int k = 0; k < iter_n; k++) {
+            int i = use_cluster ? int(cluster_data[c_base + 1u + uint(k)]) : k;
             vec4 l_pr = light_data[i * 3 + 0];
+            float r = max(l_pr.w, 1.0);
+            vec3 to_l = l_pr.xyz - v_world;
+            float d2 = dot(to_l, to_l);
+            if (d2 >= r * r) continue;
             vec4 l_ck = light_data[i * 3 + 1];
-            vec4 l_dc = light_data[i * 3 + 2];
             float lkind = l_ck.w;
             if (lkind < 0.5) continue;
-            vec3 to_l = l_pr.xyz - v_world;
-            float d = length(to_l);
-            float r = max(l_pr.w, 1.0);
-            if (d >= r) continue;
+            float d = sqrt(d2);
             vec3 ld = to_l / max(d, 0.001);
-            float att = pow(1.0 - d / r, 1.75) / (1.0 + d * d * ((lkind > 1.5) ? 0.016 : 0.065));
+            float att = pow(1.0 - d / r, 1.75) / (1.0 + d2 * ((lkind > 1.5) ? 0.016 : 0.065));
             if (lkind > 1.5) {
+                vec4 l_dc = light_data[i * 3 + 2];
                 float cone = smoothstep(l_dc.w, min(0.985, l_dc.w + 0.22), dot(-ld, normalize(l_dc.xyz)));
+                if (cone <= 0.001) continue;
                 att *= cone;
                 if (att > 0.001 && i == spot_sh_idx) {
                     att *= sample_spot_shadow(v_world, N0);

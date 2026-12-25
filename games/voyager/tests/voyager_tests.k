@@ -106,7 +106,7 @@ fn main() {
 
     render3d::init(gfx3d);
     let base_handles = render3d::live_handles(gfx3d);
-    assert(base_handles == 119);
+    assert(base_handles == 128);
 
     // 1. Load real Voyager flagship scene + render beauty frame -> non-black check
     assert(world_runtime::load_world_file(rt, world, mat_lib, "games/voyager/scenes/bite_size_town.kxworld",

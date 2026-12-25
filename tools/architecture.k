@@ -42,13 +42,14 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
         // Pure domain layers stay strictly native-free for KRun determinism.
         if a == DOMAIN { return false; }
         if a == PRESENTATION || a == ENTRY || a == INFRASTRUCTURE { return true; }
-        if source == "engine.application.render3d" { return target == "gfx"; }
-        if source == "engine.application.physics3d" { return target == "physics"; }
+        if source == "engine.application.render3d" || source == "engine.application.ue5_gpu" { return target == "gfx"; }
+        if source == "engine.application.ui_renderer" { return target == "ui" || target == "gfx"; }
+        if source == "engine.application.physics3d" || source == "engine.application.ragdoll" { return target == "physics"; }
         if source == "engine.application.audio_mix" { return target == "gfx.audio"; }
         if source == "engine.interfaces.engine3d" || source == "engine.interfaces.world_runtime" { return target == "gfx" || target == "physics"; }
         return false;
     }
-    if target == "net" || target == "os" {
+    if target == "net" || target == "os" || target == "channel" {
         return a == INFRASTRUCTURE || a == ENTRY
             || source == "games.breach.presentation.hud"
             || source == "games.breach.interfaces.sync_client";

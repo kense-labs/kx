@@ -25,6 +25,7 @@ import engine.domain.nav3d;
 import engine.domain.destruction;
 import engine.domain.particles;
 import engine.domain.terrain;
+import engine.domain.culling;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.infrastructure.asset_io;
@@ -670,7 +671,8 @@ fn render_camera(rt: const Runtime&, world: const world_ir::World&, gfx3d: rende
                  cam_idx: i64, time_sec: f32, dt: f32, debug_mode: i32,
                  override_eye: float3 = float3 { 0.0, 0.0, 0.0 },
                  override_target: float3 = float3 { 0.0, 0.0, 0.0 },
-                 use_override: bool = false, taa_enabled: bool = true) {
+                 use_override: bool = false, taa_enabled: bool = true,
+                 target_subviewport: i64 = -1) {
     if !rt.compiled || world.cameras.len == 0 { return; }
     let ci = clamp(cam_idx, 0, world.cameras.len - 1);
     let cam = world.cameras[ci];
@@ -706,15 +708,43 @@ fn render_camera(rt: const Runtime&, world: const world_ir::World&, gfx3d: rende
         draw_terrain:    env.use_terrain,
         draw_mountains:  env.preset != world_ir::ENV_STUDIO,
         spot_shadow_idx: rt.spot_shadow_idx,
-        use_scene_probe: env.use_scene_probe,
-        probe_pos:       env.probe_pos,
-        probe_exclude_r: env.probe_exclude_r,
+        use_scene_probe:    env.use_scene_probe,
+        probe_pos:          env.probe_pos,
+        probe_exclude_r:    env.probe_exclude_r,
+        target_subviewport: target_subviewport, ..
     };
 
     let empty_b: render3d::BoxInstance[>..] = [];
     render3d::render_frame(gfx3d, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b,
                            rt.insts[..], rt.batches[..], tf, vfx, eye, tgt,
                            time_sec, dt, rt.lights[..], cfg);
+}
+
+// Conservative Hi-Z Occlusion Culling pass over live `.kxworld` scene nodes!
+// Stamps large opaque architectural nodes as occluders, builds 7-mip pyramid, and counts visible vs occluded nodes.
+fn cull_world_hiz(rt: const Runtime&, world: const world_ir::World&,
+                  c0: float4, c1: float4, c2: float4, c3: float4) -> i64, i64 {
+    var hz = culling::HiZBuffer { .. };
+    culling::hiz_clear(hz);
+    for ni in world.nodes.len {
+        let bmin, bmax, ok = node_world_aabb(rt, world, ni);
+        if !ok { continue; }
+        let half = (bmax - bmin) * float3 { 0.5, 0.5, 0.5 };
+        if half.x * half.y * half.z >= 1.5 {
+            culling::hiz_rasterize_occluder(hz, c0, c1, c2, c3, (bmin + bmax) * float3 { 0.5, 0.5, 0.5 }, half);
+        }
+    }
+    culling::hiz_build_pyramid(hz);
+    var vis: i64 = 0;
+    var occ: i64 = 0;
+    for ni in world.nodes.len {
+        let bmin, bmax, ok = node_world_aabb(rt, world, ni);
+        if !ok { continue; }
+        let ctr = (bmin + bmax) * float3 { 0.5, 0.5, 0.5 };
+        let half = (bmax - bmin) * float3 { 0.5, 0.5, 0.5 };
+        if culling::hiz_test_aabb(hz, c0, c1, c2, c3, ctr, half) { vis += 1; } else { occ += 1; }
+    }
+    return vis, occ;
 }
 
 // Format finite f32 rounded to 2 decimal places into valid JSON (never NaN/Inf).

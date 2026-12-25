@@ -8,13 +8,14 @@ namespace nav3d;
 import std;
 import vec;
 import math;
+import engine.domain.spatial_index;
 
 let MAX_LAYERS:    i64 = 2;
 let MAX_CELLS:     i64 = 32768; // up to 2 layers x 128 x 128
-let MAX_AGENTS:    i64 = 64;
+let MAX_AGENTS:    i64 = 1024;  // scaled for large crowds via SpatialHash3D RVO2
 let MAX_WAYPOINTS: i64 = 64;
-let MAX_LINKS:     i64 = 64;
-let MAX_OBSTACLES: i64 = 64;
+let MAX_LINKS:     i64 = 256;
+let MAX_OBSTACLES: i64 = 512;
 
 struct NavLink {
     active:        bool   = false,
@@ -757,6 +758,67 @@ fn compute_rvo_velocity(pool: const AgentPool&, ai: i64, pref: float3) -> float3
     return best_v;
 }
 
+// Spatial-hash-accelerated RVO2 velocity computation: O(k) nearby neighbors instead of O(N) full scan!
+fn compute_rvo_velocity_neighbors(pool: const AgentPool&, ai: i64, pref: float3,
+                                  neighbors: const i64[:]) -> float3 {
+    let a = pool.items[ai];
+    let pref_spd = length(float3 { pref.x, 0.0, pref.z });
+    if pref_spd < 0.01 { return float3 { 0.0, 0.0, 0.0 }; }
+    var best_v = pref;
+    var best_pen: f32 = 1e18;
+
+    let angs: f32[17] = [0.0, 0.22, -0.22, 0.48, -0.48, 0.80, -0.80, 1.18, -1.18, 1.57, -1.57, 2.1, -2.1, 0.35, -0.35, 0.0, 3.14];
+    let spds: f32[17] = [1.0, 1.0,   1.0,  0.95,  0.95, 0.90,  0.90, 0.82,  0.82, 0.72,  0.72, 0.6,  0.6, 0.55,  0.55, 0.35, 0.35];
+    let base_dir = float3 { pref.x / pref_spd, 0.0, pref.z / pref_spd };
+
+    for ci in 17 {
+        let ang = angs[ci];
+        let ca = cos(ang);
+        let sa = sin(ang);
+        let spd = min(a.max_speed, pref_spd * spds[ci]);
+        let cand = float3 {
+            (base_dir.x * ca - base_dir.z * sa) * spd,
+            0.0,
+            (base_dir.x * sa + base_dir.z * ca) * spd,
+        };
+        var pen = length(cand - pref) * 1.15;
+        if ang > 0.05 && ang < 1.2 { pen -= 0.08; }
+
+        for ni in neighbors.len {
+            let bi = neighbors[ni];
+            if bi == ai || bi < 0 || bi >= pool.items.len || !pool.items[bi].active { continue; }
+            let b = pool.items[bi];
+            if abs(b.pos.y - a.pos.y) > 1.8 { continue; }
+            let rel_p = float3 { b.pos.x - a.pos.x, 0.0, b.pos.z - a.pos.z };
+            let dist = length(rel_p);
+            if dist > a.neighbor_dist { continue; }
+            let comb_r = a.radius + b.radius + 0.14;
+            let rel_v = float3 {
+                2.0 * cand.x - a.vel.x - b.vel.x,
+                0.0,
+                2.0 * cand.z - a.vel.z - b.vel.z,
+            };
+            let rv2 = dot(rel_v, rel_v);
+            var t_cpa: f32 = 0.0;
+            if rv2 > 0.0001 { t_cpa = clamp(dot(rel_p, rel_v) / rv2, 0.0, 2.2); }
+            let cpa_d = length(rel_p - rel_v * float3 { t_cpa, t_cpa, t_cpa });
+            if cpa_d < comb_r {
+                let pen_depth = comb_r - cpa_d;
+                pen += (18.0 + pen_depth * 32.0) / max(0.15, t_cpa + 0.15);
+            }
+            if dist < comb_r {
+                let away = if dist > 0.001 { -dot(cand, rel_p) / dist } else { 0.0 };
+                pen += (comb_r - dist) * 45.0 - away * 6.0;
+            }
+        }
+        if pen < best_pen {
+            best_pen = pen;
+            best_v = cand;
+        }
+    }
+    return best_v;
+}
+
 fn step_agents(pool: AgentPool&, map: const NavMap&, dt: f32) -> i64 {
     if dt <= 0.0 || pool.items.len == 0 { return 0; }
     for i in pool.items.len {
@@ -788,9 +850,28 @@ fn step_agents(pool: AgentPool&, map: const NavMap&, dt: f32) -> i64 {
     }
     var safe_vels: float3[>..] = [];
     safe_vels.resize(pool.items.len, float3 { 0.0, 0.0, 0.0 });
-    for i in pool.items.len {
-        if !pool.items[i].active || pool.items[i].reached { continue; }
-        safe_vels[i] = compute_rvo_velocity(pool, i, pool.items[i].pref_vel);
+    if pool.items.len > 24 {
+        // Spatial-hash broadphase reduces RVO2 crowd avoidance from O(N^2) to O(N*k)!
+        var sh = spatial_index::SpatialHash3D { .. };
+        spatial_index::hash_init(sh, 4.0);
+        for i in pool.items.len {
+            if pool.items[i].active {
+                let r = max(0.25, pool.items[i].radius);
+                spatial_index::hash_upsert(sh, i, pool.items[i].pos, float3 { r, 1.0, r });
+            }
+        }
+        var nb: i64[>..] = [];
+        for i in pool.items.len {
+            if !pool.items[i].active || pool.items[i].reached { continue; }
+            let nr = max(1.0, pool.items[i].neighbor_dist);
+            let _ = spatial_index::hash_query_aabb(sh, pool.items[i].pos, float3 { nr, 2.0, nr }, nb, 1.0);
+            safe_vels[i] = compute_rvo_velocity_neighbors(pool, i, pool.items[i].pref_vel, nb);
+        }
+    } else {
+        for i in pool.items.len {
+            if !pool.items[i].active || pool.items[i].reached { continue; }
+            safe_vels[i] = compute_rvo_velocity(pool, i, pool.items[i].pref_vel);
+        }
     }
     var moved: i64 = 0;
     for i in pool.items.len {
@@ -824,4 +905,120 @@ fn step_agents(pool: AgentPool&, map: const NavMap&, dt: f32) -> i64 {
         }
     }
     return moved;
+}
+
+// --- O(1)-Query Crowd Flow Field Solver (single Dijkstra integration pass for 1000+ agents!) ---
+
+fn flow_cell_index(cx: i64, cz: i64, grid_w: i64, grid_h: i64) -> i64
+    requires grid_w > 0 && grid_w <= 128 && grid_h > 0 && grid_h <= 128
+    ensures result == -1 || (result >= 0 && result < 16384)
+{
+    if cx < 0 || cx >= grid_w || cz < 0 || cz >= grid_h { return -1; }
+    return cz * grid_w + cx;
+}
+
+root struct FlowField {
+    layer:      i32         = 0,
+    grid_w:     i32         = 0,
+    grid_h:     i32         = 0,
+    goal_cx:    i32         = 0,
+    goal_cz:    i32         = 0,
+    agent_mask: u32         = 0xFFFFFFFF,
+    dist:       i32[>..]    = [], // Dijkstra integration distance (1e9 = unreachable)
+    dir:        float2[>..] = [], // unit flow vector per cell
+    valid:      bool        = false,
+}
+
+fn bake_flow_field(map: const NavMap&, goal_world: float3, layer: i32,
+                   agent_mask: u32, out_ff: FlowField&) -> bool {
+    out_ff.valid = false;
+    if !map.baked || map.grid_w <= 0 || map.grid_h <= 0 || layer < 0 || layer >= map.num_layers {
+        return false;
+    }
+    let gw = map.grid_w as i64;
+    let gh = map.grid_h as i64;
+    if gw > 128 || gh > 128 { return false; }
+    let gcx0, gcz0 = world_to_cell(map, goal_world);
+    let gcx, gcz, ok = nearest_walkable_3d(map, layer, gcx0, gcz0, agent_mask);
+    if !ok { return false; }
+
+    let total = gw * gh;
+    out_ff.layer = layer;
+    out_ff.grid_w = map.grid_w;
+    out_ff.grid_h = map.grid_h;
+    out_ff.goal_cx = gcx;
+    out_ff.goal_cz = gcz;
+    out_ff.agent_mask = agent_mask;
+    out_ff.dist.clear();
+    out_ff.dir.clear();
+    out_ff.dist.resize(total, 1000000000);
+    out_ff.dir.resize(total, float2 { 0.0, 0.0 });
+
+    let g_idx = flow_cell_index(gcx, gcz, gw, gh);
+    if g_idx < 0 { return false; }
+    out_ff.dist[g_idx] = 0;
+
+    var qx: i32[>..] = [];
+    var qz: i32[>..] = [];
+    qx.push(gcx);
+    qz.push(gcz);
+    var head: i64 = 0;
+    let dx4: i32[4] = [1, -1, 0, 0];
+    let dz4: i32[4] = [0, 0, 1, -1];
+    while head < qx.len {
+        let cx = qx[head];
+        let cz = qz[head];
+        head += 1;
+        let cur_idx = flow_cell_index(cx, cz, gw, gh);
+        let nd = out_ff.dist[cur_idx] + 1;
+        for k in 4 {
+            let nx = cx + dx4[k];
+            let nz = cz + dz4[k];
+            if !is_walkable_3d(map, layer, nx, nz, agent_mask) { continue; }
+            let nidx = flow_cell_index(nx, nz, gw, gh);
+            if nidx >= 0 && nd < out_ff.dist[nidx] {
+                out_ff.dist[nidx] = nd;
+                qx.push(nx);
+                qz.push(nz);
+            }
+        }
+    }
+
+    // Build smooth 8-neighbor steepest-descent flow vectors
+    let dx8: i32[8] = [1, -1, 0, 0, 1, -1, 1, -1];
+    let dz8: i32[8] = [0, 0, 1, -1, 1, 1, -1, -1];
+    for cz in gh {
+        for cx in gw {
+            let idx = flow_cell_index(cx, cz, gw, gh);
+            if idx < 0 || out_ff.dist[idx] >= 1000000000 || out_ff.dist[idx] == 0 { continue; }
+            var best_d = out_ff.dist[idx];
+            var bx: f32 = 0.0;
+            var bz: f32 = 0.0;
+            for k in 8 {
+                let nx = cx + dx8[k];
+                let nz = cz + dz8[k];
+                let nidx = flow_cell_index(nx, nz, gw, gh);
+                if nidx >= 0 && out_ff.dist[nidx] < best_d {
+                    best_d = out_ff.dist[nidx];
+                    bx = dx8[k];
+                    bz = dz8[k];
+                }
+            }
+            let ln = sqrt(bx * bx + bz * bz);
+            if ln > 0.001 {
+                out_ff.dir[idx] = float2 { bx / ln, bz / ln };
+            }
+        }
+    }
+    out_ff.valid = true;
+    return true;
+}
+
+fn sample_flow_dir(map: const NavMap&, ff: const FlowField&, world_pos: float3) -> float3 {
+    if !ff.valid || ff.grid_w <= 0 || ff.grid_h <= 0 { return float3 { 0.0, 0.0, 0.0 }; }
+    let cx, cz = world_to_cell(map, world_pos);
+    let idx = flow_cell_index(cx, cz, ff.grid_w, ff.grid_h);
+    if idx < 0 || idx >= ff.dir.len { return float3 { 0.0, 0.0, 0.0 }; }
+    let d = ff.dir[idx];
+    return float3 { d.x, 0.0, d.y };
 }

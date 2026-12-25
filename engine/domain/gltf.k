@@ -60,6 +60,28 @@ struct NodeInfo {
     scale:       float3 = float3 { 1.0, 1.0, 1.0 },
 }
 
+// Bounds-checked joint index resolver (native K formal verification target).
+fn clamp_joint_index(idx: i64, joint_count: i64) -> i64
+    requires joint_count > 0 && joint_count <= 64
+    ensures result >= 0 && result < joint_count
+{
+    if idx < 0 { return 0; }
+    if idx >= joint_count { return joint_count - 1; }
+    return idx;
+}
+
+struct AnimKey {
+    time:  f32    = 0.0,
+    value: float4 = float4 { 0.0, 0.0, 0.0, 1.0 },
+}
+
+struct AnimChannel {
+    target_node: i64 = -1,
+    path_kind:   i64 = 0, // 0=translation, 1=rotation, 2=scale
+    key_start:   i64 = 0,
+    key_count:   i64 = 0,
+}
+
 root struct Asset {
     version_major:  i64               = 0,
     version_minor:  i64               = 0,
@@ -75,9 +97,14 @@ root struct Asset {
     buffer_views:   BufferViewInfo[>..] = [],
     accessors:      AccessorInfo[>..] = [],
     buffer_bytes:   u8[>..]           = [],
+    skin_joints:    i64[>..]          = [], // joint node indices for primary skin
+    inv_bind_cols:  float4[>..]       = [], // 4 vec4 columns per joint inverse bind matrix
+    anim_channels:  AnimChannel[>..]  = [],
+    anim_keys:      AnimKey[>..]      = [],
     accessor_count: i64               = 0,
     mesh_count:     i64               = 0,
     skin_count:     i64               = 0,
+    anim_count:     i64               = 0,
     valid:          bool              = false,
 }
 
@@ -339,7 +366,9 @@ fn clear_asset(out: Asset&) {
     out.nodes.clear(); out.materials.clear();
     out.buffer_views.clear(); out.accessors.clear();
     out.buffer_bytes.clear();
-    out.accessor_count = 0; out.mesh_count = 0; out.skin_count = 0;
+    out.skin_joints.clear(); out.inv_bind_cols.clear();
+    out.anim_channels.clear(); out.anim_keys.clear();
+    out.accessor_count = 0; out.mesh_count = 0; out.skin_count = 0; out.anim_count = 0;
     out.valid = false;
 }
 
@@ -781,6 +810,143 @@ fn parse_gltf_with_bin(src: const u8[:], bin_opt: const u8[:], out: Asset&) -> b
         }
     } else {
         unpack_standard_primitives(src, out);
+    }
+
+    // 8. Parse primary skin (joints + inverseBindMatrices) and animations (TRS channels & keyframes)
+    let skins_k = find_key(src, "skins", 0);
+    if skins_k >= 0 {
+        let sa0, sa1 = match_span(src, skins_k, '[', ']');
+        if sa0 >= 0 {
+            var sscan = sa0 + 1;
+            let so0, so1 = next_obj_in_array(src, sscan, sa1);
+            if so0 >= 0 {
+                let jk = find_key_range(src, "joints", so0, so1);
+                if jk >= 0 {
+                    let ja0, ja1 = match_span(src, jk, '[', ']');
+                    if ja0 >= 0 {
+                        var jp = ja0 + 1;
+                        while jp < ja1 && out.skin_joints.len < MAX_JOINTS {
+                            while jp < ja1 && (src[jp] <= 32 || src[jp] == ',') { jp += 1; }
+                            if jp >= ja1 { break; }
+                            let jid, okj = parse_u32_token(src, jp, MAX_JOINTS - 1);
+                            if !okj { break; }
+                            out.skin_joints.push(jid);
+                        }
+                    }
+                }
+                let ibmk = find_key_range(src, "inverseBindMatrices", so0, so1);
+                if ibmk >= 0 {
+                    var ip = ibmk;
+                    let ibm_acc, oki = parse_u32_token(src, ip, MAX_ACCESSORS - 1);
+                    if oki && ibm_acc >= 0 && ibm_acc < out.accessors.len {
+                        let a = out.accessors[ibm_acc];
+                        if a.buffer_view >= 0 && a.buffer_view < out.buffer_views.len && a.component_type == COMP_F32 {
+                            let bv = out.buffer_views[a.buffer_view];
+                            let base = bv.byte_offset + a.byte_offset;
+                            let stride = if bv.byte_stride > 0 { bv.byte_stride } else { 64 };
+                            let jcnt = min(a.count, MAX_JOINTS);
+                            for ji in jcnt {
+                                let mo = base + ji * stride;
+                                if mo + 64 <= out.buffer_bytes.len {
+                                    for col in 4 {
+                                        let co = mo + col * 16;
+                                        out.inv_bind_cols.push(float4 {
+                                            read_f32_le(out.buffer_bytes, co),
+                                            read_f32_le(out.buffer_bytes, co + 4),
+                                            read_f32_le(out.buffer_bytes, co + 8),
+                                            read_f32_le(out.buffer_bytes, co + 12),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let anims_k = find_key(src, "animations", 0);
+    if anims_k >= 0 {
+        out.anim_count = count_objects_in_array(src, anims_k);
+        let aa0, aa1 = match_span(src, anims_k, '[', ']');
+        if aa0 >= 0 {
+            var ascan = aa0 + 1;
+            let ao0, ao1 = next_obj_in_array(src, ascan, aa1);
+            if ao0 >= 0 {
+                var samp_in: i64[>..] = [];
+                var samp_out: i64[>..] = [];
+                let smk = find_key_range(src, "samplers", ao0, ao1);
+                if smk >= 0 {
+                    let sma0, sma1 = match_span(src, smk, '[', ']');
+                    if sma0 >= 0 {
+                        var smscan = sma0 + 1;
+                        while smscan < sma1 && samp_in.len < 64 {
+                            let smo0, smo1 = next_obj_in_array(src, smscan, sma1);
+                            if smo0 < 0 { break; }
+                            var in_acc: i64 = -1;
+                            var out_acc: i64 = -1;
+                            let ik2 = find_key_range(src, "input", smo0, smo1);
+                            if ik2 >= 0 { var p = ik2; let v, ok = parse_u32_token(src, p, MAX_ACCESSORS - 1); if ok { in_acc = v; } }
+                            let ok2 = find_key_range(src, "output", smo0, smo1);
+                            if ok2 >= 0 { var p = ok2; let v, ok = parse_u32_token(src, p, MAX_ACCESSORS - 1); if ok { out_acc = v; } }
+                            samp_in.push(in_acc);
+                            samp_out.push(out_acc);
+                        }
+                    }
+                }
+                let chk = find_key_range(src, "channels", ao0, ao1);
+                if chk >= 0 {
+                    let cha0, cha1 = match_span(src, chk, '[', ']');
+                    if cha0 >= 0 {
+                        var chscan = cha0 + 1;
+                        var path_str: u8[>..] = [];
+                        while chscan < cha1 && out.anim_channels.len < 64 {
+                            let cho0, cho1 = next_obj_in_array(src, chscan, cha1);
+                            if cho0 < 0 { break; }
+                            var s_idx: i64 = -1;
+                            var t_node: i64 = -1;
+                            var p_kind: i64 = 0;
+                            let sk2 = find_key_range(src, "sampler", cho0, cho1);
+                            if sk2 >= 0 { var p = sk2; let v, ok = parse_u32_token(src, p, 63); if ok { s_idx = v; } }
+                            let nk2 = find_key_range(src, "node", cho0, cho1);
+                            if nk2 >= 0 { var p = nk2; let v, ok = parse_u32_token(src, p, MAX_JOINTS - 1); if ok { t_node = v; } }
+                            let pk2 = find_key_range(src, "path", cho0, cho1);
+                            if pk2 >= 0 && parse_string_token(src, pk2, cho1, path_str) {
+                                if path_str == "rotation" { p_kind = 1; }
+                                else if path_str == "scale" { p_kind = 2; }
+                                else { p_kind = 0; }
+                            }
+                            if s_idx >= 0 && s_idx < samp_in.len && t_node >= 0 {
+                                let in_b, in_st, in_n, in_ct, ok_i = accessor_base_stride(out, samp_in[s_idx]);
+                                let out_b, out_st, out_n, out_ct, ok_o = accessor_base_stride(out, samp_out[s_idx]);
+                                if ok_i && ok_o && in_ct == COMP_F32 && out_ct == COMP_F32 {
+                                    let kn = min(min(in_n, out_n), 256);
+                                    let kstart = out.anim_keys.len;
+                                    let comps = out.accessors[samp_out[s_idx]].components;
+                                    for ki in kn {
+                                        let to = in_b + ki * in_st;
+                                        let vo = out_b + ki * out_st;
+                                        if to + 4 <= out.buffer_bytes.len && vo + comps * 4 <= out.buffer_bytes.len {
+                                            let tm = read_f32_le(out.buffer_bytes, to);
+                                            let vx = read_f32_le(out.buffer_bytes, vo);
+                                            let vy = if comps >= 2 { read_f32_le(out.buffer_bytes, vo + 4) } else { 0.0 };
+                                            let vz = if comps >= 3 { read_f32_le(out.buffer_bytes, vo + 8) } else { 0.0 };
+                                            let vw = if comps >= 4 { read_f32_le(out.buffer_bytes, vo + 12) } else { 1.0 };
+                                            out.anim_keys.push(AnimKey { time: tm, value: float4 { vx, vy, vz, vw } });
+                                        }
+                                    }
+                                    out.anim_channels.push(AnimChannel {
+                                        target_node: t_node, path_kind: p_kind,
+                                        key_start: kstart, key_count: out.anim_keys.len - kstart,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     out.valid = true;

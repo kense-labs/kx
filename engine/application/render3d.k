@@ -32,6 +32,9 @@ import engine.application.shaders_env;
 import engine.application.shaders_pbr;
 import engine.application.shaders_post;
 import engine.application.shaders_texgen;
+import engine.domain.render_server;
+import engine.application.shaders_cluster;
+import engine.application.shaders_hiz;
 
 // 12 AOV Diagnostic Debug Views (for artists AND multimodal LLM visual self-critique!)
 let DEBUG_PBR:         i32 = 0;
@@ -44,13 +47,18 @@ let DEBUG_GI:          i32 = 6;
 let DEBUG_DECALS:      i32 = 7;
 let DEBUG_ROUGH_METAL: i32 = 8;
 let DEBUG_SSR:         i32 = 9;
-let DEBUG_VOLUMETRIC:  i32 = 10;
-let DEBUG_DEPTH:       i32 = 11;
+let DEBUG_VOLUMETRIC:   i32 = 10;
+let DEBUG_DEPTH:        i32 = 11;
+let DEBUG_OBJECT_ID:    i32 = 12; // AI-Native semantic/object ID segmentation AOV
+let DEBUG_DEPTH_METERS: i32 = 13; // AI-Native linear metric depth AOV
 
-let MAX_LIGHTS:        i64 = 64;
-let MAX_DECALS:        i64 = 128;
+let MAX_LIGHTS:        i64 = 1024; // Clustered Forward+ 16x9x24 compute light grid capacity
+let MAX_DECALS:        i64 = 512;
+let MAX_SUBVIEWPORTS:  i64 = 8;
 let MAX_CUSTOM_MESHES: i64 = 192;
 let MAX_MESH_INST:     i64 = 8192;
+let MAX_MESH_PACKED:   i64 = 32768; // Single-upload per-frame packed arena across CSM0/1/2 + Spot + Main
+let MAX_BONE_PALETTE:  i64 = 4096;  // Up to 128 x 32-bone instanced skinned rigs in one SSBO
 
 // Encoded into BoxInstance.color[3] (mat_id * 16) for backwards-compatible Breach dispatch.
 let MAT_TAG_CONCRETE:   u8 = 0;
@@ -208,6 +216,12 @@ struct RenderSettings {
     use_scene_probe: bool   = true,
     probe_pos:       float3 = float3 { 0.0, 1.45, 0.0 },
     probe_exclude_r: f32    = 2.65,
+    near_z:               f32    = 0.12,
+    far_z:                f32    = 280.0,
+    csm_c2_interval:      i32    = 1,     // 1 = every frame; 4 = amortized far-cascade update for +30% shadow perf
+    disable_cluster_cull: bool   = false, // true = brute-force light/decal loop (reference verification mode)
+    target_subviewport:   i64    = -1,    // >=0 redirects final tonemapped frame into SubViewport slot (PiP/sensor)
+    gpu_driven_cull:      bool   = false, // true = GPU compute Frustum+Hi-Z culling -> draw_indexed_indirect (zero CPU readback!)
 }
 
 struct TransDrawItem {
@@ -260,6 +274,37 @@ struct LightUBO {
     weather_info: float4,
     decal_info:   float4,
     jitter_info:  float4,
+    cam_fwd_z:    float4,
+    cluster_cfg:  float4,
+}
+
+struct ClusterUBO {
+    eye_pos:   float4,
+    cam_fwd:   float4,
+    cam_right: float4,
+    cam_up:    float4,
+    params:    float4,
+}
+
+struct HizUBO {
+    info: float4,
+}
+
+struct GpuCullUBO {
+    hiz_vp:     gfx::mat4,
+    planes:     float4[6],
+    batch_info: float4,
+    cull_info:  float4,
+    aabb_min:   float4,
+    aabb_max:   float4,
+}
+
+struct SubViewportSlot {
+    used:  bool         = false,
+    w:     i64          = 0,
+    h:     i64          = 0,
+    color: gfx::Texture = gfx::Texture { 0 },
+    depth: gfx::Texture = gfx::Texture { 0 },
 }
 
 struct TransUBO {
@@ -399,6 +444,10 @@ root struct Renderer3D {
     light_buf:       gfx::Buffer          = gfx::Buffer { 0 },
     decal_buf:       gfx::Buffer          = gfx::Buffer { 0 },
     bone_buf:        gfx::Buffer          = gfx::Buffer { 0 },
+    cluster_buf:     gfx::Buffer          = gfx::Buffer { 0 },
+    gpu_cull_src_buf:     gfx::Buffer     = gfx::Buffer { 0 },
+    gpu_cull_dst_vb:      gfx::Buffer     = gfx::Buffer { 0 },
+    gpu_indirect_cmd_buf: gfx::Buffer     = gfx::Buffer { 0 },
     skin_vb:         gfx::Buffer          = gfx::Buffer { 0 },
     skin_ib:         gfx::Buffer          = gfx::Buffer { 0 },
     skin_indices:    i64                  = 0,
@@ -435,6 +484,11 @@ root struct Renderer3D {
     gpu_part_comp:   gfx::ComputePipeline = gfx::ComputePipeline { 0 },
     froxel_inj_comp: gfx::ComputePipeline = gfx::ComputePipeline { 0 },
     froxel_acc_comp: gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    cluster_comp:    gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    hiz_copy_comp:   gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    hiz_down_comp:   gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    gpu_cull_comp:   gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    subviewports:    SubViewportSlot[8]   = [SubViewportSlot { .. }; 8],
     gtao_pipe:       gfx::Pipeline        = gfx::Pipeline { 0 },
     gi_ssr_pipe:     gfx::Pipeline        = gfx::Pipeline { 0 },
     denoise_pipe:    gfx::Pipeline        = gfx::Pipeline { 0 },
@@ -456,6 +510,7 @@ root struct Renderer3D {
     prefilter_cube:  gfx::Texture         = gfx::Texture { 0 },
     froxel_scatter:  gfx::Texture         = gfx::Texture { 0 },
     froxel_accum:    gfx::Texture         = gfx::Texture { 0 },
+    hiz_tex:         gfx::Texture         = gfx::Texture { 0 },
     tex_array:       gfx::Texture         = gfx::Texture { 0 },
     decal_array:     gfx::Texture         = gfx::Texture { 0 },
     probe_depth:     gfx::Texture         = gfx::Texture { 0 },
@@ -522,11 +577,21 @@ root struct Renderer3D {
     has_history:     bool                 = false,
     breach_pine_id:  i64                  = -1,
     skin_draw_ready: bool                 = false,
-    last_draw_calls:    i64                  = 0,
-    last_lights:        i64                  = 0,
-    last_drawn:         i64                  = 0,
-    last_culled:        i64                  = 0,
-    last_shadow_culled: i64                  = 0,
+    skin_inst_count: i64                  = 1,
+    skin_bones_each: i64                  = 32,
+    last_draw_calls:    i64               = 0,
+    last_lights:        i64               = 0,
+    last_drawn:         i64               = 0,
+    last_culled:        i64               = 0,
+    last_shadow_culled: i64               = 0,
+    last_upload_count:  i64               = 0,
+    last_gpu_indirect_batches: i64        = 0,
+    last_gpu_stats:     gfx::FrameStats   = gfx::FrameStats { .. },
+    hiz_valid:          bool              = false,
+    hiz_vp:             gfx::mat4         = gfx::mat4_identity,
+    csm_c2_frame:       i64               = -1,
+    csm_c2_sun:         float3            = float3 { -9.0, -9.0, -9.0 },
+    light_chosen_scratch: u8[>..]         = [],
     cull_boxes:      BoxInstance[>..]     = [],
     cull_cyls:       BoxInstance[>..]     = [],
     cull_cones:      BoxInstance[>..]     = [],
@@ -1132,11 +1197,110 @@ fn upload_bones(r: Renderer3D&, mats: const skeleton::Mat4[:]) {
     let n = min(mats.len, 32);
     for i in n { padded[i] = mats[i]; }
     gfx::update_buffer(r.bone_buf, bytes_of(padded));
+    r.skin_inst_count = 1;
+    r.skin_bones_each = 32;
     r.skin_draw_ready = true;
+}
+
+// Upload a multi-instance bone matrix palette (up to MAX_BONE_PALETTE = 4096 matrices) for GPU instanced skinning.
+fn upload_bone_palette(r: Renderer3D&, mats: const skeleton::Mat4[:], bones_per_inst: i64, inst_count: i64) {
+    if !r.ready || r.bone_buf.id == 0 || mats.len == 0 || bones_per_inst <= 0 || inst_count <= 0 {
+        r.skin_draw_ready = false;
+        return;
+    }
+    let n = min(mats.len, MAX_BONE_PALETTE);
+    gfx::update_buffer(r.bone_buf, bytes_of(mats[..n]));
+    r.skin_bones_each = clamp(bones_per_inst, 1, 64);
+    r.skin_inst_count = max(1, min(inst_count, n / r.skin_bones_each));
+    r.skin_draw_ready = true;
+}
+
+// Godot-style SubViewport Offscreen Render-to-Texture Pool (minimap, scope PIP, AI sensor views).
+fn create_subviewport(r: Renderer3D&, w: i64, h: i64, hdr: bool = false) -> i64 {
+    if !r.ready || w < 16 || h < 16 { return -1; }
+    let cw = clamp(w, 16, 2048);
+    let ch = clamp(h, 16, 2048);
+    for i in MAX_SUBVIEWPORTS {
+        if !r.subviewports[i].used {
+            let fmt = if hdr { gfx::RGBA16F } else { gfx::RGBA8 };
+            let col = gfx::render_target(cw, ch, fmt);
+            let dep = gfx::depth_target(cw, ch);
+            if col.id == 0 || dep.id == 0 {
+                if col.id != 0 { gfx::release(col); }
+                if dep.id != 0 { gfx::release(dep); }
+                return -1;
+            }
+            r.subviewports[i] = SubViewportSlot { used: true, w: cw, h: ch, color: col, depth: dep };
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn release_subviewport(r: Renderer3D&, id: i64) {
+    if id < 0 || id >= MAX_SUBVIEWPORTS || !r.subviewports[id].used { return; }
+    release_tex(r.subviewports[id].color);
+    release_tex(r.subviewports[id].depth);
+    r.subviewports[id] = SubViewportSlot { .. };
+}
+
+fn clear_subviewports(r: Renderer3D&) {
+    for i in MAX_SUBVIEWPORTS { release_subviewport(r, i); }
+}
+
+fn read_subviewport_pixels(r: const Renderer3D&, id: i64) -> u8[>..] {
+    var empty: u8[>..] = [];
+    if id < 0 || id >= MAX_SUBVIEWPORTS || !r.subviewports[id].used { return empty; }
+    return gfx::read_pixels(r.subviewports[id].color);
+}
+
+fn subviewport_texture(r: const Renderer3D&, id: i64) -> gfx::Texture {
+    if id < 0 || id >= MAX_SUBVIEWPORTS || !r.subviewports[id].used { return gfx::Texture { 0 }; }
+    return r.subviewports[id].color;
+}
+
+// Convert all live Godot-style MultiMesh RID entries into GPU MeshInstance + MeshDrawBatch arrays.
+fn submit_multimesh_pool(pool: const render_server::MultiMeshPool&,
+                         out_insts: MeshInstance[>..]&,
+                         out_batches: MeshDrawBatch[>..]&) -> i64 {
+    var total: i64 = 0;
+    for e in pool.entries {
+        if !e.alive || e.mesh_id < 0 || e.visible_cnt <= 0 { continue; }
+        let start = out_insts.len;
+        let cnt = min(e.visible_cnt, e.capacity);
+        var pushed: i64 = 0;
+        for i in cnt {
+            let flat = render_server::instance_flat_index(e.start, e.capacity, i, pool.instances.len);
+            if flat < 0 || out_insts.len >= MAX_MESH_PACKED { break; }
+            let mi = pool.instances[flat];
+            out_insts.push(MeshInstance {
+                position:  mi.position,
+                scale:     mi.scale,
+                rotation:  mi.rotation,
+                color:     mi.color,
+                mat_flags: float4 { mi.mat_id, mi.custom_data.x, mi.custom_data.y, mi.custom_data.z },
+                prev_pos:  mi.position,
+                prev_rot:  mi.rotation,
+            });
+            pushed += 1;
+        }
+        if pushed > 0 {
+            out_batches.push(MeshDrawBatch {
+                mesh_id: e.mesh_id,
+                start: start,
+                count: pushed,
+                cast_shadow: e.cast_shadow,
+                ..
+            });
+            total += pushed;
+        }
+    }
+    return total;
 }
 
 fn shutdown(r: Renderer3D&) {
     clear_custom_meshes(r);
+    clear_subviewports(r);
 
     release_buf(r.cube_vb);       release_buf(r.cube_ib);
     release_buf(r.cyl_vb);        release_buf(r.cyl_ib);
@@ -1155,6 +1319,10 @@ fn shutdown(r: Renderer3D&) {
     release_buf(r.part_inst_vb);  release_buf(r.gpu_part_buf);
     release_buf(r.mat_buf);       release_buf(r.light_buf);
     release_buf(r.decal_buf);     release_buf(r.bone_buf);
+    release_buf(r.cluster_buf);
+    release_buf(r.gpu_cull_src_buf);
+    release_buf(r.gpu_cull_dst_vb);
+    release_buf(r.gpu_indirect_cmd_buf);
     release_buf(r.skin_vb);       release_buf(r.skin_ib);
 
     release_pipe(r.texgen_pipe);
@@ -1176,6 +1344,10 @@ fn shutdown(r: Renderer3D&) {
     release_cpipe(r.gpu_part_comp);
     release_cpipe(r.froxel_inj_comp);
     release_cpipe(r.froxel_acc_comp);
+    release_cpipe(r.cluster_comp);
+    release_cpipe(r.hiz_copy_comp);
+    release_cpipe(r.hiz_down_comp);
+    release_cpipe(r.gpu_cull_comp);
     release_pipe(r.gtao_pipe);       release_pipe(r.gi_ssr_pipe);
     release_pipe(r.denoise_pipe);    release_pipe(r.deferred_pipe);
     release_pipe(r.taa_pipe);        release_pipe(r.dof_pipe);
@@ -1187,6 +1359,7 @@ fn shutdown(r: Renderer3D&) {
     release_tex(r.brdf_lut);        release_tex(r.env_cube);
     release_tex(r.irrad_cube);      release_tex(r.prefilter_cube);
     release_tex(r.froxel_scatter);  release_tex(r.froxel_accum);
+    release_tex(r.hiz_tex);
     release_tex(r.tex_array);
     release_tex(r.decal_array);     release_tex(r.probe_depth);
     release_tex(r.hdr_direct);      release_tex(r.gbuf_norm_rough);
@@ -1221,6 +1394,8 @@ fn shutdown(r: Renderer3D&) {
     r.cull_meshes.clear();
     r.cull_batches.clear();
     r.has_history = false;
+    r.hiz_valid = false;
+    r.last_gpu_indirect_batches = 0;
     r.breach_pine_id = -1;
     r.ibl_baked = false;
     r.probe_captured = false;
@@ -1235,6 +1410,10 @@ fn live_handles(r: const Renderer3D&) -> i64 {
     for i in MAX_CUSTOM_MESHES {
         if r.custom_meshes[i].vb.id != 0 { n += 1; }
         if r.custom_meshes[i].ib.id != 0 { n += 1; }
+    }
+    for i in MAX_SUBVIEWPORTS {
+        if r.subviewports[i].color.id != 0 { n += 1; }
+        if r.subviewports[i].depth.id != 0 { n += 1; }
     }
     if r.cube_vb.id != 0 { n += 1; }      if r.cube_ib.id != 0 { n += 1; }
     if r.cyl_vb.id != 0 { n += 1; }       if r.cyl_ib.id != 0 { n += 1; }
@@ -1253,6 +1432,10 @@ fn live_handles(r: const Renderer3D&) -> i64 {
     if r.part_inst_vb.id != 0 { n += 1; } if r.gpu_part_buf.id != 0 { n += 1; }
     if r.mat_buf.id != 0 { n += 1; }      if r.light_buf.id != 0 { n += 1; }
     if r.decal_buf.id != 0 { n += 1; }    if r.bone_buf.id != 0 { n += 1; }
+    if r.cluster_buf.id != 0 { n += 1; }
+    if r.gpu_cull_src_buf.id != 0 { n += 1; }
+    if r.gpu_cull_dst_vb.id != 0 { n += 1; }
+    if r.gpu_indirect_cmd_buf.id != 0 { n += 1; }
     if r.skin_vb.id != 0 { n += 1; }      if r.skin_ib.id != 0 { n += 1; }
 
     if r.texgen_pipe.id != 0 { n += 1; }
@@ -1272,6 +1455,10 @@ fn live_handles(r: const Renderer3D&) -> i64 {
     if r.part_alpha.id != 0 { n += 1; }      if r.part_add.id != 0 { n += 1; }
     if r.gpu_part_pipe.id != 0 { n += 1; }   if r.gpu_part_comp.id != 0 { n += 1; }
     if r.froxel_inj_comp.id != 0 { n += 1; } if r.froxel_acc_comp.id != 0 { n += 1; }
+    if r.cluster_comp.id != 0 { n += 1; }
+    if r.hiz_copy_comp.id != 0 { n += 1; }
+    if r.hiz_down_comp.id != 0 { n += 1; }
+    if r.gpu_cull_comp.id != 0 { n += 1; }
     if r.gtao_pipe.id != 0 { n += 1; }       if r.gi_ssr_pipe.id != 0 { n += 1; }
     if r.denoise_pipe.id != 0 { n += 1; }    if r.deferred_pipe.id != 0 { n += 1; }
     if r.taa_pipe.id != 0 { n += 1; }        if r.dof_pipe.id != 0 { n += 1; }
@@ -1283,6 +1470,7 @@ fn live_handles(r: const Renderer3D&) -> i64 {
     if r.brdf_lut.id != 0 { n += 1; }        if r.env_cube.id != 0 { n += 1; }
     if r.irrad_cube.id != 0 { n += 1; }      if r.prefilter_cube.id != 0 { n += 1; }
     if r.froxel_scatter.id != 0 { n += 1; }  if r.froxel_accum.id != 0 { n += 1; }
+    if r.hiz_tex.id != 0 { n += 1; }
     if r.tex_array.id != 0 { n += 1; }
     if r.decal_array.id != 0 { n += 1; }     if r.probe_depth.id != 0 { n += 1; }
     if r.hdr_direct.id != 0 { n += 1; }      if r.gbuf_norm_rough.id != 0 { n += 1; }
@@ -1513,7 +1701,7 @@ fn init(r: Renderer3D&) {
     r.rock_inst_vb  = gfx::buffer(gfx::BUFFER_VERTEX, 256 * ibytes, empty);
 
     let one_minst: MeshInstance[1] = [default<MeshInstance>()];
-    r.mesh_inst_vb  = gfx::buffer(gfx::BUFFER_VERTEX, MAX_MESH_INST * bytes_of(one_minst).len, empty);
+    r.mesh_inst_vb  = gfx::buffer(gfx::BUFFER_VERTEX, MAX_MESH_PACKED * bytes_of(one_minst).len, empty);
 
     let one_tv: TerrainVertex[1] = [default<TerrainVertex>()];
     r.terrain_vb = gfx::buffer(gfx::BUFFER_VERTEX, terrain::CELLS * bytes_of(one_tv).len, empty);
@@ -1565,10 +1753,24 @@ fn init(r: Renderer3D&) {
     r.decals_cpu.clear();
     r.decals_cpu.resize(MAX_DECALS, GpuDecal { .. });
     r.decal_cursor = 0;
-    r.decal_buf = gfx::buffer(gfx::BUFFER_STORAGE, bytes_of(r.decals_cpu));
+    r.decal_buf = gfx::buffer(gfx::BUFFER_STORAGE | gfx::BUFFER_COMPUTE_READ, bytes_of(r.decals_cpu));
 
-    let id_bones: skeleton::Mat4[32] = [skeleton::mat4_identity(); 32];
+    var id_bones: skeleton::Mat4[>..] = [];
+    id_bones.resize(MAX_BONE_PALETTE, skeleton::mat4_identity());
     r.bone_buf = gfx::buffer(gfx::BUFFER_STORAGE, bytes_of(id_bones));
+
+    var zero_cl: u32[>..] = [];
+    zero_cl.resize(shaders_cluster::CLUSTER_UINTS, 0);
+    r.cluster_buf = gfx::buffer(gfx::BUFFER_STORAGE | gfx::BUFFER_COMPUTE_WRITE, bytes_of(zero_cl));
+
+    // GPU-Driven Compute Frustum+Hi-Z Culling & Multi-Draw Indirect Buffers (k-gfx v0.9.0)
+    let minst_stride = bytes_of(one_minst).len;
+    assert(minst_stride == shaders_hiz::MESH_INST_UINTS * 4);
+    r.gpu_cull_src_buf = gfx::buffer(gfx::BUFFER_STORAGE | gfx::BUFFER_COMPUTE_READ, MAX_MESH_PACKED * minst_stride, empty);
+    r.gpu_cull_dst_vb  = gfx::buffer(gfx::BUFFER_VERTEX | gfx::BUFFER_COMPUTE_WRITE, MAX_MESH_PACKED * minst_stride, empty);
+    var zero_ind: gfx::IndexedIndirectDrawCmd[>..] = [];
+    zero_ind.resize(shaders_hiz::MAX_INDIRECT_BATCHES, gfx::IndexedIndirectDrawCmd { .. });
+    r.gpu_indirect_cmd_buf = gfx::buffer(gfx::BUFFER_INDIRECT | gfx::BUFFER_COMPUTE_WRITE | gfx::BUFFER_STORAGE, bytes_of(zero_ind));
 
     var sverts: SkinnedVertex[>..] = [];
     var sidx: u16[>..] = [];
@@ -1673,6 +1875,10 @@ fn init(r: Renderer3D&) {
     r.gpu_part_comp   = gfx::compute_pipeline(embed_shader("comp", shaders_pbr::GPU_PART_CS));
     r.froxel_inj_comp = gfx::compute_pipeline(embed_shader("comp", shaders_env::FROXEL_INJECT_CS));
     r.froxel_acc_comp = gfx::compute_pipeline(embed_shader("comp", shaders_env::FROXEL_ACCUM_CS));
+    r.cluster_comp    = gfx::compute_pipeline(embed_shader("comp", shaders_cluster::CLUSTER_LIGHTS_CS));
+    r.hiz_copy_comp   = gfx::compute_pipeline(embed_shader("comp", shaders_hiz::HIZ_COPY_DEPTH_CS));
+    r.hiz_down_comp   = gfx::compute_pipeline(embed_shader("comp", shaders_hiz::HIZ_DOWNSAMPLE_CS));
+    r.gpu_cull_comp   = gfx::compute_pipeline(embed_shader("comp", shaders_hiz::GPU_CULL_INDIRECT_CS));
 
     r.gtao_pipe       = gfx::pipeline(fs_vs, embed_shader("frag", shaders_post::GTAO_FS), post_desc);
     r.gi_ssr_pipe     = gfx::pipeline(fs_vs, embed_shader("frag", shaders_post::SSGI_SSR_FS), post_desc);
@@ -1712,6 +1918,10 @@ fn init(r: Renderer3D&) {
     r.froxel_accum = gfx::texture(gfx::TextureDesc {
         kind: gfx::TEXTURE_2D, format: gfx::RGBA16F, usage: gfx::SAMPLED | gfx::COMPUTE_WRITE,
         width: FROXEL_X * 8, height: FROXEL_Y * 6, mips: 1,
+    });
+    r.hiz_tex = gfx::texture(gfx::TextureDesc {
+        kind: gfx::TEXTURE_2D, format: gfx::R32F, usage: gfx::SAMPLED | gfx::COMPUTE_WRITE,
+        width: shaders_hiz::HIZ_W as i32, height: shaders_hiz::HIZ_H as i32, mips: shaders_hiz::HIZ_MIPS as i32,
     });
     r.tex_array = gfx::texture(gfx::TextureDesc {
         kind: gfx::TEXTURE_2D_ARRAY, format: gfx::RGBA8, usage: gfx::SAMPLED | gfx::COLOR_TARGET,
@@ -1816,15 +2026,15 @@ fn filter_frustum(f: const culling::Frustum&, src: const BoxInstance[:], cap: i6
     return dst.len;
 }
 
-// Godot RenderingServer-style per-instance 6-plane Gribb-Hartmann frustum + VisibilityRange + LOD culling!
-fn cull_mesh_batches_into(r: Renderer3D&, frust: const culling::Frustum&, eye: float3,
-                          mesh_insts: const MeshInstance[:], minst_count: i64,
-                          mesh_batches: const MeshDrawBatch[:], shadow_only: bool,
-                          margin_extra: f32, culled_out: i64&) -> i64 {
-    r.cull_meshes.clear();
-    r.cull_batches.clear();
+// Append frustum-culled mesh instances into the single-upload per-frame packed arena (`r.cull_meshes`).
+// Returns (batch_start, batch_end, visible_count) without triggering a redundant GPU buffer upload!
+fn cull_mesh_batches_append(r: Renderer3D&, frust: const culling::Frustum&, eye: float3,
+                            mesh_insts: const MeshInstance[:], minst_count: i64,
+                            mesh_batches: const MeshDrawBatch[:], shadow_only: bool,
+                            margin_extra: f32, culled_out: i64&) -> i64, i64, i64 {
+    let batch_start = r.cull_batches.len;
     var vis_meshes: i64 = 0;
-    if mesh_batches.len == 0 || minst_count <= 0 { return 0; }
+    if mesh_batches.len == 0 || minst_count <= 0 { return batch_start, batch_start, 0; }
     for b in mesh_batches {
         if b.count <= 0 || b.mesh_id < 0 || b.mesh_id >= MAX_CUSTOM_MESHES || !r.custom_meshes[b.mesh_id].used {
             continue;
@@ -1855,7 +2065,7 @@ fn cull_mesh_batches_into(r: Renderer3D&, frust: const culling::Frustum&, eye: f
                 }
             }
             if keep {
-                if r.cull_meshes.len < MAX_MESH_INST { r.cull_meshes.push(inst); }
+                if r.cull_meshes.len < MAX_MESH_PACKED { r.cull_meshes.push(inst); }
             } else {
                 culled_out += 1;
             }
@@ -1870,8 +2080,7 @@ fn cull_mesh_batches_into(r: Renderer3D&, frust: const culling::Frustum&, eye: f
             vis_meshes += b_cnt;
         }
     }
-    if vis_meshes > 0 { gfx::update_buffer(r.mesh_inst_vb, bytes_of(r.cull_meshes)); }
-    return vis_meshes;
+    return batch_start, r.cull_batches.len, vis_meshes;
 }
 
 // Compute a texel-snapped orthogonal shadow cascade VP matrix around `focus` (zero shadow swimming!)
@@ -1954,6 +2163,37 @@ fn draw_shadow_pass(r: Renderer3D&, target: gfx::Texture, vp: gfx::mat4, env_tim
     gfx::end_pass();
 }
 
+// Build real 6-mip GPU R32F Hierarchical-Z (Hi-Z) Depth Pyramid from `r.hdr_depth` via `begin_compute_targets`.
+fn build_gpu_hiz(r: Renderer3D&, view_proj: gfx::mat4) {
+    let no_bufs: gfx::Buffer[>..] = [];
+    let t0: gfx::ComputeTexTarget[1] = [gfx::ComputeTexTarget { tex: r.hiz_tex, mip: 0, layer: 0, cycle: false }];
+    if gfx::begin_compute_targets(no_bufs, t0[..]) {
+        gfx::bind(r.hiz_copy_comp);
+        gfx::bind_texture(gfx::COMPUTE, 0, r.hdr_depth, r.nearest_clamp);
+        let w0 = shaders_hiz::HIZ_W as f32;
+        let h0 = shaders_hiz::HIZ_H as f32;
+        gfx::uniforms(gfx::COMPUTE, 0, HizUBO { info: float4 { w0, h0, 1.0 / w0, 1.0 / h0 } });
+        gfx::dispatch((shaders_hiz::HIZ_W + 7) / 8, (shaders_hiz::HIZ_H + 7) / 8, 1);
+        gfx::end_compute();
+    }
+    var mw: i64 = shaders_hiz::HIZ_W / 2;
+    var mh: i64 = shaders_hiz::HIZ_H / 2;
+    for m in 1..shaders_hiz::HIZ_MIPS {
+        let tm: gfx::ComputeTexTarget[1] = [gfx::ComputeTexTarget { tex: r.hiz_tex, mip: m as i32, layer: 0, cycle: false }];
+        if gfx::begin_compute_targets(no_bufs, tm[..]) {
+            gfx::bind(r.hiz_down_comp);
+            gfx::bind_texture(gfx::COMPUTE, 0, r.hiz_tex, r.nearest_clamp);
+            gfx::uniforms(gfx::COMPUTE, 0, HizUBO { info: float4 { mw, mh, (m - 1), 0.0 } });
+            gfx::dispatch((mw + 7) / 8, (mh + 7) / 8, 1);
+            gfx::end_compute();
+        }
+        mw = max(1, mw / 2);
+        mh = max(1, mh / 2);
+    }
+    r.hiz_vp = view_proj;
+    r.hiz_valid = true;
+}
+
 // Unified Voyager Full-Pipeline Render Entry Point (supports BOTH Breach & Arbitrary `.kxworld` Scenes!)
 fn render_frame(r: Renderer3D&,
                 boxes: const BoxInstance[:], cylinders: const BoxInstance[:],
@@ -1978,25 +2218,29 @@ fn render_frame(r: Renderer3D&,
     let rock_count  = min(rocks.len, 256);
     let minst_count = min(mesh_insts.len, MAX_MESH_INST);
 
-    if box_count > 0   { gfx::update_buffer(r.inst_vb,       bytes_of(boxes[..box_count])); }
-    if cyl_count > 0   { gfx::update_buffer(r.cyl_inst_vb,   bytes_of(cylinders[..cyl_count])); }
-    if cone_count > 0  { gfx::update_buffer(r.cone_inst_vb,  bytes_of(cones[..cone_count])); }
-    if shard_count > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(shards[..shard_count])); }
-    if pine_count > 0  { gfx::update_buffer(r.pine_inst_vb,  bytes_of(pines[..pine_count])); }
-    if grass_count > 0 { gfx::update_buffer(r.grass_inst_vb, bytes_of(grass[..grass_count])); }
-    if rock_count > 0  { gfx::update_buffer(r.rock_inst_vb,  bytes_of(rocks[..rock_count])); }
-    if minst_count > 0 { gfx::update_buffer(r.mesh_inst_vb,  bytes_of(mesh_insts[..minst_count])); }
+    var upload_ops: i64 = 0;
+    gfx::reset_stats();
+    if box_count > 0   { gfx::update_buffer(r.inst_vb,       bytes_of(boxes[..box_count])); upload_ops += 1; }
+    if cyl_count > 0   { gfx::update_buffer(r.cyl_inst_vb,   bytes_of(cylinders[..cyl_count])); upload_ops += 1; }
+    if cone_count > 0  { gfx::update_buffer(r.cone_inst_vb,  bytes_of(cones[..cone_count])); upload_ops += 1; }
+    if shard_count > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(shards[..shard_count])); upload_ops += 1; }
+    if pine_count > 0  { gfx::update_buffer(r.pine_inst_vb,  bytes_of(pines[..pine_count])); upload_ops += 1; }
+    if grass_count > 0 { gfx::update_buffer(r.grass_inst_vb, bytes_of(grass[..grass_count])); upload_ops += 1; }
+    if rock_count > 0  { gfx::update_buffer(r.rock_inst_vb,  bytes_of(rocks[..rock_count])); upload_ops += 1; }
 
-    let aspect = sz.x as f32 / sz.y;
+    let sv_id = if cfg.target_subviewport >= 0 && cfg.target_subviewport < MAX_SUBVIEWPORTS
+                   && r.subviewports[cfg.target_subviewport].used { cfg.target_subviewport } else { -1 };
+    let aspect = if sv_id >= 0 { (r.subviewports[sv_id].w as f32) / max(1, r.subviewports[sv_id].h) }
+                 else { sz.x as f32 / sz.y };
     let up = float3 { 0.0, 1.0, 0.0 };
     let fov = clamp(cfg.fov_deg, 18.0, 110.0) * 0.0174532925;
-    let near_z: f32 = 0.12;
-    let far_z:  f32 = 280.0;
+    let near_z: f32 = clamp(cfg.near_z, 0.02, 2.0);
+    let far_z:  f32 = clamp(cfg.far_z, 50.0, 16000.0);
     let view = gfx::look_at(eye, target, up);
     let proj_raw = gfx::perspective(fov, aspect, near_z, far_z);
     let view_proj_unjit = gfx::mul(proj_raw, view);
     var proj = proj_raw;
-    let use_taa = cfg.taa_enabled && cfg.debug_mode == DEBUG_PBR && cfg.quality_tier >= 2;
+    let use_taa = sv_id < 0 && cfg.taa_enabled && cfg.debug_mode == DEBUG_PBR && cfg.quality_tier >= 2;
     var curr_jit = float2 { 0.0, 0.0 };
     if use_taa {
         let j_idx = (r.taa_frame % 8) + 1;
@@ -2011,6 +2255,16 @@ fn render_frame(r: Renderer3D&,
     let eff_elev: f32 = if cfg.weather == WEATHER_DUSK { min(cfg.sun_elevation, 0.16) } else { cfg.sun_elevation };
     let elev = clamp(eff_elev, 0.06, 1.45);
     let sun = normalize(float3 { cos(elev) * cos(cfg.sun_azimuth), sin(elev), cos(elev) * sin(cfg.sun_azimuth) });
+
+    // Only pre-upload raw `mesh_insts` on the rare frame when the reflection probe needs re-baking!
+    let need_probe_upload = cfg.use_scene_probe && minst_count > 0
+        && (!r.probe_captured || length(cfg.probe_pos - r.probe_pos_cache) > 0.05
+            || !r.ibl_baked || r.ibl_weather != cfg.weather
+            || abs(sun.y - r.ibl_sun_y) > 0.008 || abs(sun.x - r.ibl_sun_x) > 0.008);
+    if need_probe_upload {
+        gfx::update_buffer(r.mesh_inst_vb, bytes_of(mesh_insts[..minst_count]));
+        upload_ops += 1;
+    }
 
     // Pass 0: Real 6-Face 3D Scene Local Reflection Probe + Irradiance + 5-Mip PMREM!
     bake_ibl_or_probe(r, sun, cfg, time_sec, box_count, cyl_count, cone_count, pine_count, rock_count, mesh_batches);
@@ -2054,14 +2308,16 @@ fn render_frame(r: Renderer3D&,
             }
         }
     } else if rem_slots > 0 {
-        // Light3D importance sorting when world exceeds 64 lights: keep perceptually strongest nearby lights!
-        var chosen: u8[>..] = [];
-        chosen.resize(extra_lights.len, 0);
+        // Zero-allocation Light3D importance selection using pre-allocated scratch buffer.
+        if r.light_chosen_scratch.len < extra_lights.len {
+            r.light_chosen_scratch.resize(extra_lights.len, 0);
+        }
+        for ei in extra_lights.len { r.light_chosen_scratch[ei] = 0; }
         for _pick in rem_slots {
             var best_i: i64 = -1;
             var best_sc: f32 = -1.0;
             for ei in extra_lights.len {
-                if chosen[ei] != 0 || extra_lights[ei].color_kind.w <= 0.5 { continue; }
+                if r.light_chosen_scratch[ei] != 0 || extra_lights[ei].color_kind.w <= 0.5 { continue; }
                 let el = extra_lights[ei];
                 let d = float3 { el.pos_rad.x - eye.x, el.pos_rad.y - eye.y, el.pos_rad.z - eye.z };
                 let d2 = max(1.0, dot(d, d));
@@ -2071,7 +2327,7 @@ fn render_frame(r: Renderer3D&,
                 if sc > best_sc { best_sc = sc; best_i = ei; }
             }
             if best_i < 0 { break; }
-            chosen[best_i] = 1;
+            r.light_chosen_scratch[best_i] = 1;
             let el = extra_lights[best_i];
             if el.color_kind.w > 1.5 {
                 let pwr = el.color_kind.x + el.color_kind.y + el.color_kind.z;
@@ -2088,25 +2344,8 @@ fn render_frame(r: Renderer3D&,
     gfx::update_buffer(r.light_buf, bytes_of(r.lights_cpu));
     r.last_lights = lcount;
 
-    // Pass 1a/b/c: 3-Cascade Texel-Snapped CSM Shadows (2048^2 each) with Per-Cascade Frustum Culling!
-    var sh_culled: i64 = 0;
-    if mesh_batches.len > 0 && minst_count > 0 {
-        let cf0 = culling::extract_frustum(vp0.c0, vp0.c1, vp0.c2, vp0.c3);
-        let _ = cull_mesh_batches_into(r, cf0, eye, mesh_insts, minst_count, mesh_batches, true, 3.5, sh_culled);
-        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
-        let cf1 = culling::extract_frustum(vp1.c0, vp1.c1, vp1.c2, vp1.c3);
-        let _ = cull_mesh_batches_into(r, cf1, eye, mesh_insts, minst_count, mesh_batches, true, 3.5, sh_culled);
-        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
-        let cf2 = culling::extract_frustum(vp2.c0, vp2.c1, vp2.c2, vp2.c3);
-        let _ = cull_mesh_batches_into(r, cf2, eye, mesh_insts, minst_count, mesh_batches, true, 4.5, sh_culled);
-        draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
-    } else {
-        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
-        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
-        draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
-    }
-
-    // Pass 1d: Primary Local Shadow-Casting Spotlight (1024^2 perspective shadow map!)
+    // Single-Upload Packed Per-Frame Mesh Culling: pack CSM0, CSM1, CSM2, Spot, and Main into ONE GPU upload!
+    let frust = culling::extract_frustum(view_proj_unjit.c0, view_proj_unjit.c1, view_proj_unjit.c2, view_proj_unjit.c3);
     var spot_vp = gfx::mat4_identity;
     if best_spot_idx >= 0 {
         let sl = r.lights_cpu[best_spot_idx];
@@ -2116,10 +2355,71 @@ fn render_frame(r: Renderer3D&,
         let cone_ang = acos(clamp(sl.dir_cone.w, 0.15, 0.98)) * 2.15;
         let s_proj = gfx::perspective(clamp(cone_ang, 0.45, 2.2), 1.0, 0.35, max(8.0, sl.pos_rad.w));
         spot_vp = gfx::mul(s_proj, gfx::look_at(sp, sp + sd, s_up));
-        if mesh_batches.len > 0 && minst_count > 0 {
+    }
+
+    let c2_iv = max(1, cfg.csm_c2_interval);
+    let draw_c2 = (r.csm_c2_frame < 0) || ((r.taa_frame - r.csm_c2_frame) >= c2_iv)
+        || length(sun - r.csm_c2_sun) > 0.004;
+
+    var sh_culled: i64 = 0;
+    var culled_n: i64 = 0;
+    var c0_s: i64 = 0; var c0_e: i64 = 0;
+    var c1_s: i64 = 0; var c1_e: i64 = 0;
+    var c2_s: i64 = 0; var c2_e: i64 = 0;
+    var sp_s: i64 = 0; var sp_e: i64 = 0;
+    var mn_s: i64 = 0; var mn_e: i64 = 0;
+    var vis_meshes: i64 = 0;
+
+    r.cull_meshes.clear();
+    r.cull_batches.clear();
+    if mesh_batches.len > 0 && minst_count > 0 {
+        let cf0 = culling::extract_frustum(vp0.c0, vp0.c1, vp0.c2, vp0.c3);
+        let a0, b0, _ = cull_mesh_batches_append(r, cf0, eye, mesh_insts, minst_count, mesh_batches, true, 3.5, sh_culled);
+        c0_s = a0; c0_e = b0;
+        let cf1 = culling::extract_frustum(vp1.c0, vp1.c1, vp1.c2, vp1.c3);
+        let a1, b1, _ = cull_mesh_batches_append(r, cf1, eye, mesh_insts, minst_count, mesh_batches, true, 3.5, sh_culled);
+        c1_s = a1; c1_e = b1;
+        if draw_c2 {
+            let cf2 = culling::extract_frustum(vp2.c0, vp2.c1, vp2.c2, vp2.c3);
+            let a2, b2, _ = cull_mesh_batches_append(r, cf2, eye, mesh_insts, minst_count, mesh_batches, true, 4.5, sh_culled);
+            c2_s = a2; c2_e = b2;
+        }
+        if best_spot_idx >= 0 {
             let sf = culling::extract_frustum(spot_vp.c0, spot_vp.c1, spot_vp.c2, spot_vp.c3);
-            let _ = cull_mesh_batches_into(r, sf, eye, mesh_insts, minst_count, mesh_batches, true, 2.0, sh_culled);
-            draw_shadow_pass(r, r.spot_shadow, spot_vp, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches, cfg.draw_terrain);
+            let as0, bs0, _ = cull_mesh_batches_append(r, sf, eye, mesh_insts, minst_count, mesh_batches, true, 2.0, sh_culled);
+            sp_s = as0; sp_e = bs0;
+        }
+        let am, bm, vm = cull_mesh_batches_append(r, frust, eye, mesh_insts, minst_count, mesh_batches, false, 0.35, culled_n);
+        mn_s = am; mn_e = bm; vis_meshes = vm;
+        if r.cull_meshes.len > 0 {
+            gfx::update_buffer(r.mesh_inst_vb, bytes_of(r.cull_meshes));
+            upload_ops += 1;
+        }
+    }
+
+    // Pass 1a/b/c: 3-Cascade Texel-Snapped CSM Shadows (2048^2 each) reading from single packed GPU upload!
+    if mesh_batches.len > 0 && minst_count > 0 {
+        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches[c0_s..c0_e], cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches[c1_s..c1_e], cfg.draw_terrain);
+        if draw_c2 {
+            draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches[c2_s..c2_e], cfg.draw_terrain);
+            r.csm_c2_frame = r.taa_frame;
+            r.csm_c2_sun = sun;
+        }
+    } else {
+        draw_shadow_pass(r, r.csm_c0, vp0, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
+        draw_shadow_pass(r, r.csm_c1, vp1, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
+        if draw_c2 {
+            draw_shadow_pass(r, r.csm_c2, vp2, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
+            r.csm_c2_frame = r.taa_frame;
+            r.csm_c2_sun = sun;
+        }
+    }
+
+    // Pass 1d: Primary Local Shadow-Casting Spotlight (1024^2 perspective shadow map!)
+    if best_spot_idx >= 0 {
+        if mesh_batches.len > 0 && minst_count > 0 {
+            draw_shadow_pass(r, r.spot_shadow, spot_vp, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, r.cull_batches[sp_s..sp_e], cfg.draw_terrain);
         } else {
             draw_shadow_pass(r, r.spot_shadow, spot_vp, env_t, box_count, cyl_count, cone_count, shard_count, pine_count, rock_count, mesh_batches, cfg.draw_terrain);
         }
@@ -2127,8 +2427,6 @@ fn render_frame(r: Renderer3D&,
     r.last_shadow_culled = sh_culled;
 
     // Frustum culling for legacy Breach instances (keeps CSM complete above!)
-    let frust = culling::extract_frustum(view_proj_unjit.c0, view_proj_unjit.c1, view_proj_unjit.c2, view_proj_unjit.c3);
-    var culled_n: i64 = 0;
     let vis_boxes  = filter_frustum(frust, boxes,     MAX_INSTANCES, r.cull_boxes,  culled_n);
     let vis_cyls   = filter_frustum(frust, cylinders, 1024,          r.cull_cyls,   culled_n);
     let vis_cones  = filter_frustum(frust, cones,     1024,          r.cull_cones,  culled_n);
@@ -2136,16 +2434,15 @@ fn render_frame(r: Renderer3D&,
     let vis_pines  = filter_frustum(frust, pines,     512,           r.cull_pines,  culled_n);
     let vis_grass  = filter_frustum(frust, grass,     1024,          r.cull_grass,  culled_n);
     let vis_rocks  = filter_frustum(frust, rocks,     256,           r.cull_rocks,  culled_n);
-    if vis_boxes  > 0 { gfx::update_buffer(r.inst_vb,       bytes_of(r.cull_boxes)); }
-    if vis_cyls   > 0 { gfx::update_buffer(r.cyl_inst_vb,   bytes_of(r.cull_cyls)); }
-    if vis_cones  > 0 { gfx::update_buffer(r.cone_inst_vb,  bytes_of(r.cull_cones)); }
-    if vis_shards > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(r.cull_shards)); }
-    if vis_pines  > 0 { gfx::update_buffer(r.pine_inst_vb,  bytes_of(r.cull_pines)); }
-    if vis_grass  > 0 { gfx::update_buffer(r.grass_inst_vb, bytes_of(r.cull_grass)); }
-    if vis_rocks  > 0 { gfx::update_buffer(r.rock_inst_vb,  bytes_of(r.cull_rocks)); }
+    if vis_boxes  > 0 { gfx::update_buffer(r.inst_vb,       bytes_of(r.cull_boxes));  upload_ops += 1; }
+    if vis_cyls   > 0 { gfx::update_buffer(r.cyl_inst_vb,   bytes_of(r.cull_cyls));   upload_ops += 1; }
+    if vis_cones  > 0 { gfx::update_buffer(r.cone_inst_vb,  bytes_of(r.cull_cones));  upload_ops += 1; }
+    if vis_shards > 0 { gfx::update_buffer(r.shard_inst_vb, bytes_of(r.cull_shards)); upload_ops += 1; }
+    if vis_pines  > 0 { gfx::update_buffer(r.pine_inst_vb,  bytes_of(r.cull_pines));  upload_ops += 1; }
+    if vis_grass  > 0 { gfx::update_buffer(r.grass_inst_vb, bytes_of(r.cull_grass));  upload_ops += 1; }
+    if vis_rocks  > 0 { gfx::update_buffer(r.rock_inst_vb,  bytes_of(r.cull_rocks));  upload_ops += 1; }
 
-    // Godot RenderingServer-style per-instance 6-plane Gribb-Hartmann frustum + VisibilityRange + LOD culling!
-    let vis_meshes = cull_mesh_batches_into(r, frust, eye, mesh_insts, minst_count, mesh_batches, false, 0.35, culled_n);
+    r.last_upload_count = upload_ops;
     r.last_culled = culled_n;
     r.last_drawn  = vis_boxes + vis_cyls + vis_cones + vis_shards + vis_pines + vis_grass + vis_rocks + vis_meshes;
 
@@ -2161,6 +2458,87 @@ fn render_frame(r: Renderer3D&,
         jitter_cur: float4 { curr_jit.x, curr_jit.y, r.prev_jitter.x, r.prev_jitter.y },
     };
     let active_decals = min(r.decal_cursor, MAX_DECALS);
+    // Pass 1.9: 3D Clustered Forward+ Light & Decal Assignment Compute Pass (16x9x24 = 3,456 clusters!)
+    var cluster_active: f32 = 0.0;
+    if !cfg.disable_cluster_cull && (lcount > 0 || active_decals > 0) && r.cluster_comp.id != 0 && r.cluster_buf.id != 0 {
+        let cl_rw: gfx::Buffer[1] = [r.cluster_buf];
+        if gfx::begin_compute(cl_rw[..]) {
+            gfx::bind(r.cluster_comp);
+            gfx::bind_storage_buffer(gfx::COMPUTE, 0, r.light_buf);
+            gfx::bind_storage_buffer(gfx::COMPUTE, 1, r.decal_buf);
+            gfx::uniforms(gfx::COMPUTE, 0, ClusterUBO {
+                eye_pos:   float4 { eye.x, eye.y, eye.z, near_z },
+                cam_fwd:   float4 { fwd.x, fwd.y, fwd.z, tan_hf },
+                cam_right: float4 { cam_r.x, cam_r.y, cam_r.z, aspect },
+                cam_up:    float4 { cam_u.x, cam_u.y, cam_u.z, far_z },
+                params:    float4 { lcount, active_decals, 0.0, 0.0 },
+            });
+            gfx::dispatch(2, 2, 24);
+            gfx::end_compute();
+            cluster_active = 1.0;
+        }
+    }
+
+    // Pass 1.95: GPU-Driven Compute Frustum + Previous-Frame Hi-Z Occlusion Culling -> `draw_indexed_indirect`!
+    var gpu_batch_idx: i64[64] = [-1; 64];
+    var gpu_nb: i64 = 0;
+    r.last_gpu_indirect_batches = 0;
+    if cfg.gpu_driven_cull && mesh_batches.len > 0 && minst_count > 0 && r.gpu_cull_comp.id != 0 {
+        var init_cmds: gfx::IndexedIndirectDrawCmd[64] = [gfx::IndexedIndirectDrawCmd { .. }; 64];
+        for bi in mesh_batches.len {
+            if gpu_nb >= shaders_hiz::MAX_INDIRECT_BATCHES { break; }
+            let b = mesh_batches[bi];
+            if b.transparent || b.count <= 0 || b.start < 0 || b.start >= minst_count { continue; }
+            if b.mesh_id < 0 || b.mesh_id >= MAX_CUSTOM_MESHES || !r.custom_meshes[b.mesh_id].used { continue; }
+            let cm = r.custom_meshes[b.mesh_id];
+            gpu_batch_idx[gpu_nb] = bi;
+            init_cmds[gpu_nb] = gfx::IndexedIndirectDrawCmd {
+                num_indices:    cm.index_count as u32,
+                num_instances:  0,
+                first_index:    0,
+                vertex_offset:  0,
+                first_instance: b.start as u32,
+            };
+            gpu_nb += 1;
+        }
+        if gpu_nb > 0 {
+            gfx::update_buffer(r.gpu_cull_src_buf, bytes_of(mesh_insts[..minst_count]));
+            gfx::update_buffer(r.gpu_indirect_cmd_buf, bytes_of(init_cmds[..gpu_nb]));
+            upload_ops += 2;
+            let cull_rw: gfx::Buffer[2] = [r.gpu_cull_dst_vb, r.gpu_indirect_cmd_buf];
+            if gfx::begin_compute(cull_rw[..]) {
+                gfx::bind(r.gpu_cull_comp);
+                gfx::bind_texture(gfx::COMPUTE, 0, r.hiz_tex, r.nearest_clamp);
+                gfx::bind_storage_buffer(gfx::COMPUTE, 0, r.gpu_cull_src_buf);
+                var fpl: float4[6] = [float4 { 0.0, 1.0, 0.0, 0.0 }; 6];
+                for pi in 6 {
+                    let pl = frust.planes[pi];
+                    fpl[pi] = float4 { pl.n.x, pl.n.y, pl.n.z, pl.d };
+                }
+                let use_hiz: f32 = if r.hiz_valid && sv_id < 0 { 1.0 } else { 0.0 };
+                for slot in gpu_nb {
+                    let b = mesh_batches[gpu_batch_idx[slot]];
+                    let cm = r.custom_meshes[b.mesh_id];
+                    let cnt = min(b.count, minst_count - b.start);
+                    let lcenter = (cm.aabb_min + cm.aabb_max) * 0.5;
+                    let lhalf = (cm.aabb_max - cm.aabb_min) * 0.5;
+                    let mrad = max(0.05, length(lhalf));
+                    gfx::uniforms(gfx::COMPUTE, 0, GpuCullUBO {
+                        hiz_vp:     r.hiz_vp,
+                        planes:     fpl,
+                        batch_info: float4 { b.start, cnt, slot, b.start },
+                        cull_info:  float4 { mrad, use_hiz, shaders_hiz::HIZ_W, shaders_hiz::HIZ_H },
+                        aabb_min:   float4 { lcenter.x, lcenter.y, lcenter.z, shaders_hiz::HIZ_MIPS - 1 },
+                        aabb_max:   float4 { lhalf.x, lhalf.y, lhalf.z, near_z },
+                    });
+                    gfx::dispatch((cnt + 63) / 64, 1, 1);
+                }
+                gfx::end_compute();
+                r.last_gpu_indirect_batches = gpu_nb;
+            }
+        }
+    }
+
     let light_ubo = LightUBO {
         light_vp0: vp0, light_vp1: vp1, light_vp2: vp2, spot_vp: spot_vp,
         sun_dir:      float4 { sun.x, sun.y, sun.z, cfg.debug_mode },
@@ -2168,6 +2546,8 @@ fn render_frame(r: Renderer3D&,
         weather_info: float4 { cfg.weather, cfg.wetness, cfg.lightning, lcount },
         decal_info:   float4 { active_decals, cfg.sun_intensity, cfg.quality_tier, best_spot_idx },
         jitter_info:  float4 { curr_jit.x, curr_jit.y, r.prev_jitter.x, r.prev_jitter.y },
+        cam_fwd_z:    float4 { fwd.x, fwd.y, fwd.z, near_z },
+        cluster_cfg:  float4 { far_z, cluster_active, 0.0, 0.0 },
     };
 
     // Pass 2: 4-Target MRT Hybrid G-Buffer + Direct Principled BSDF Pass!
@@ -2203,6 +2583,7 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_storage_buffer(gfx::FRAGMENT, 0, r.mat_buf);
     gfx::bind_storage_buffer(gfx::FRAGMENT, 1, r.light_buf);
     gfx::bind_storage_buffer(gfx::FRAGMENT, 2, r.decal_buf);
+    gfx::bind_storage_buffer(gfx::FRAGMENT, 3, r.cluster_buf);
     gfx::uniforms(gfx::VERTEX, 0, scene_ubo);
     gfx::uniforms(gfx::FRAGMENT, 0, light_ubo);
 
@@ -2242,12 +2623,39 @@ fn render_frame(r: Renderer3D&,
         draws += 1;
     }
 
-    // 2b: Arbitrary Custom glTF / OBJ / Parametric MeshVertex Batches (Frustum-Culled Opaque + Alpha-Cutout Porous Foliage)
-    if r.cull_batches.len > 0 {
+    // 2b: Arbitrary Custom glTF / OBJ / Parametric MeshVertex Batches (GPU-Driven Indirect OR CPU-Culled Opaque + Cutout)
+    let main_batches = r.cull_batches[mn_s..mn_e];
+    if gpu_nb > 0 {
+        gfx::bind(if is_wire { r.mesh_wire_pipe } else { r.mesh_pbr_pipe });
+        gfx::bind_vertex_buffer(1, r.gpu_cull_dst_vb, 0);
+        var has_cutout_ind = false;
+        for slot in gpu_nb {
+            let b = mesh_batches[gpu_batch_idx[slot]];
+            if b.cutout { has_cutout_ind = true; continue; }
+            let cm = r.custom_meshes[b.mesh_id];
+            gfx::bind_vertex_buffer(0, cm.vb, 0);
+            gfx::bind_index_buffer(cm.ib, 4);
+            gfx::draw_indexed_indirect(r.gpu_indirect_cmd_buf, slot * 20, 1);
+            draws += 1;
+        }
+        if has_cutout_ind {
+            gfx::bind(if is_wire { r.mesh_wire_pipe } else { r.mesh_cutout_pipe });
+            gfx::bind_vertex_buffer(1, r.gpu_cull_dst_vb, 0);
+            for slot in gpu_nb {
+                let b = mesh_batches[gpu_batch_idx[slot]];
+                if !b.cutout { continue; }
+                let cm = r.custom_meshes[b.mesh_id];
+                gfx::bind_vertex_buffer(0, cm.vb, 0);
+                gfx::bind_index_buffer(cm.ib, 4);
+                gfx::draw_indexed_indirect(r.gpu_indirect_cmd_buf, slot * 20, 1);
+                draws += 1;
+            }
+        }
+    } else if main_batches.len > 0 {
         gfx::bind(if is_wire { r.mesh_wire_pipe } else { r.mesh_pbr_pipe });
         gfx::bind_vertex_buffer(1, r.mesh_inst_vb, 0);
         var has_cutout = false;
-        for b in r.cull_batches {
+        for b in main_batches {
             if b.transparent || b.count <= 0 { continue; }
             if b.cutout { has_cutout = true; continue; }
             if b.mesh_id < 0 || b.mesh_id >= MAX_CUSTOM_MESHES || !r.custom_meshes[b.mesh_id].used { continue; }
@@ -2260,7 +2668,7 @@ fn render_frame(r: Renderer3D&,
         if has_cutout {
             gfx::bind(if is_wire { r.mesh_wire_pipe } else { r.mesh_cutout_pipe });
             gfx::bind_vertex_buffer(1, r.mesh_inst_vb, 0);
-            for b in r.cull_batches {
+            for b in main_batches {
                 if b.transparent || !b.cutout || b.count <= 0 { continue; }
                 if b.mesh_id < 0 || b.mesh_id >= MAX_CUSTOM_MESHES || !r.custom_meshes[b.mesh_id].used { continue; }
                 let cm = r.custom_meshes[b.mesh_id];
@@ -2272,13 +2680,13 @@ fn render_frame(r: Renderer3D&,
         }
     }
 
-    // 2c: GPU-Skinned Arms
+    // 2c: GPU-Skinned Instanced Meshes (supports 1..128 rigs via bone_buf palette)
     if r.skin_draw_ready && r.skin_indices > 0 {
         gfx::bind(r.skin_pipe);
         gfx::bind_storage_buffer(gfx::VERTEX, 0, r.bone_buf);
         gfx::bind_vertex_buffer(0, r.skin_vb, 0);
         gfx::bind_index_buffer(r.skin_ib, 2);
-        gfx::draw_indexed(r.skin_indices);
+        gfx::draw_indexed_instanced(r.skin_indices, max(1, r.skin_inst_count));
         draws += 1;
     }
 
@@ -2298,6 +2706,11 @@ fn render_frame(r: Renderer3D&,
     }
     gfx::end_pass();
     r.last_draw_calls = draws;
+
+    // Pass 2.5: Build Real 6-Mip GPU R32F Hi-Z Depth Pyramid for next-frame GPU occlusion culling!
+    if sv_id < 0 && r.hiz_tex.id != 0 && r.hiz_copy_comp.id != 0 && r.hiz_down_comp.id != 0 {
+        build_gpu_hiz(r, view_proj_unjit);
+    }
 
     // Pass 3a: Half-Res Horizon-Based GTAO + Joint Bilateral Denoise
     let hw = max(1, r.rt_w / 2) as f32;
@@ -2516,7 +2929,7 @@ fn render_frame(r: Renderer3D&,
     // Pass 5.5: Refractive Water/Glass + Volumetric Particles & 16k GPU Compute Sparks!
     if cfg.debug_mode == DEBUG_PBR {
         var has_trans = false;
-        for b in r.cull_batches { if b.transparent && b.count > 0 { has_trans = true; break; } }
+        for b in main_batches { if b.transparent && b.count > 0 { has_trans = true; break; } }
 
         let pubo = PartUBO {
             view_proj: view_proj,
@@ -2584,7 +2997,7 @@ fn render_frame(r: Renderer3D&,
 
             // Back-to-front world-distance sorting of frustum-culled transparent draw instances!
             r.trans_sort.clear();
-            for b in r.cull_batches {
+            for b in main_batches {
                 if !b.transparent || b.count <= 0 { continue; }
                 if b.mesh_id < 0 || b.mesh_id >= MAX_CUSTOM_MESHES || !r.custom_meshes[b.mesh_id].used { continue; }
                 for k in b.count {
@@ -2668,9 +3081,9 @@ fn render_frame(r: Renderer3D&,
         gfx::end_pass();
     }
 
-    // Pass 6a: True Motion-Vector Catmull-Rom TAA Resolve (ONLY write beauty PBR frames into hdr_hist so AOV passes never pollute SSGI/SSR!)
+    // Pass 6a: True Motion-Vector Catmull-Rom TAA Resolve (skip writing main history for AOV or SubViewport passes!)
     var post_hdr = r.hdr_lit;
-    if cfg.debug_mode == DEBUG_PBR {
+    if sv_id < 0 && cfg.debug_mode == DEBUG_PBR {
         let dst_hist = if r.hist_flip { r.hdr_hist_b } else { r.hdr_hist_a };
         let src_hist = if r.hist_flip { r.hdr_hist_a } else { r.hdr_hist_b };
         let taa_active: f32 = if use_taa && r.has_history { 1.0 } else { 0.0 };
@@ -2786,17 +3199,24 @@ fn render_frame(r: Renderer3D&,
     let exp_val = base_exp * pow(two_f, cfg.exposure_ev);
     let bloom_str: f32 = if cfg.debug_mode == DEBUG_PBR { cfg.bloom_strength } else { 0.0 };
 
-    gfx::begin_screen(float4 { 0.0, 0.0, 0.0, 1.0 });
+    let out_inv_w = if sv_id >= 0 { 1.0 / max(1, r.subviewports[sv_id].w) } else { 1.0 / sz.x };
+    let out_inv_h = if sv_id >= 0 { 1.0 / max(1, r.subviewports[sv_id].h) } else { 1.0 / sz.y };
+    if sv_id >= 0 {
+        gfx::begin_pass(r.subviewports[sv_id].color, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 1.0 });
+    } else {
+        gfx::begin_screen(float4 { 0.0, 0.0, 0.0, 1.0 });
+    }
     gfx::bind(r.tonemap_pipe);
     gfx::bind_texture(gfx::FRAGMENT, 0, post_hdr,     r.linear_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 1, r.bloom_up_0, r.linear_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, PostUBO {
         params:      float4 { exp_val, bloom_str, pool.exposure_flash + cfg.lightning * 0.45, cfg.debug_mode },
-        screen_info: float4 { 1.0 / sz.x, 1.0 / sz.y, cfg.weather, time_sec },
+        screen_info: float4 { out_inv_w, out_inv_h, cfg.weather, time_sec },
         grade_cfg:   float4 { cfg.tonemapper, 0.14, 0.11, 0.0 },
     });
     gfx::draw(3);
     gfx::end_pass();
+    r.last_gpu_stats = gfx::frame_stats();
 }
 
 // 100% Backwards-Compatible Entry Point for KX Breach (automatically inherits the full Voyager Pipeline!)

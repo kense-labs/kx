@@ -32,7 +32,7 @@ fn test_gpu_and_ui_zero_leak() {
     render3d::init(gfx3d);
     hud::init(ui_state);
     let baseline = render3d::live_handles(gfx3d);
-    assert(baseline == 119);
+    assert(baseline == 128);
     assert(hud::live_handles(ui_state) == 1);
 
     // Custom mesh register + release must be strictly zero-leak.
@@ -41,6 +41,12 @@ fn test_gpu_and_ui_zero_leak() {
     let mid = render3d::register_mesh(gfx3d, cm);
     assert(mid >= 0 && render3d::live_handles(gfx3d) == baseline + 2);
     render3d::release_mesh(gfx3d, mid);
+    assert(render3d::live_handles(gfx3d) == baseline);
+
+    // SubViewport offscreen render-target create + release must be strictly zero-leak.
+    let svp = render3d::create_subviewport(gfx3d, 256, 256, false);
+    assert(svp >= 0 && render3d::live_handles(gfx3d) == baseline + 2);
+    render3d::release_subviewport(gfx3d, svp);
     assert(render3d::live_handles(gfx3d) == baseline);
 
     // Repeated viewport resizes must release old RTs and keep live GPU handle count constant.

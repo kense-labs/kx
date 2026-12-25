@@ -21,9 +21,19 @@ let PREPARE:           i64 = 15;
 let RENDER:            i64 = 16;
 
 struct System {
-    stage: i64,
-    key:   i64,
-    state: i64,
+    stage:      i64         = 0,
+    key:        i64         = 0,
+    state:      i64         = -1,
+    read_mask:  ecs::Sig128 = ecs::Sig128 { .. },
+    write_mask: ecs::Sig128 = ecs::Sig128 { .. },
+    wave:       i64         = 0,
+}
+
+// Two systems conflict iff either writes a component read or written by the other.
+fn systems_conflict(a: System, b: System) -> bool {
+    return ecs::sig_overlaps(a.write_mask, b.write_mask)
+        || ecs::sig_overlaps(a.write_mask, b.read_mask)
+        || ecs::sig_overlaps(a.read_mask, b.write_mask);
 }
 
 struct Edge {
@@ -60,7 +70,18 @@ fn depends(a: App&, key: i64, prerequisite: i64) {
 
 fn add(a: App&, stage: i64, key: i64, after: i64 = 0, state: i64 = -1) {
     assert(!a.ready);
-    a.systems.push(System { stage: stage, key: key, state: state });
+    a.systems.push(System { stage: stage, key: key, state: state, .. });
+    if after != 0 { depends(a, key, after); }
+}
+
+// Register a system with explicit read/write component access for conflict-free parallel wave grouping.
+fn add_rw(a: App&, stage: i64, key: i64, read_mask: ecs::Sig128, write_mask: ecs::Sig128,
+          after: i64 = 0, state: i64 = -1) {
+    assert(!a.ready);
+    a.systems.push(System {
+        stage: stage, key: key, state: state,
+        read_mask: read_mask, write_mask: write_mask, wave: 0,
+    });
     if after != 0 { depends(a, key, after); }
 }
 
@@ -105,7 +126,44 @@ fn compile_schedule(a: App&) -> bool {
     }
     a.offsets.push(a.order.len);
     a.ready = a.order.len == a.systems.len;
+    if a.ready {
+        // Assign deterministic conflict-free parallel wave indices within each stage.
+        for stage in RENDER + 1 {
+            let s0 = a.offsets[stage];
+            let s1 = a.offsets[stage + 1];
+            for i in s0..s1 {
+                var wv: i64 = 0;
+                let cur = a.order[i];
+                for j in s0..i {
+                    let prev = a.order[j];
+                    var must_follow = systems_conflict(prev, cur);
+                    if !must_follow {
+                        for edge in a.edges {
+                            if edge.before == prev.key && edge.after == cur.key {
+                                must_follow = true;
+                                break;
+                            }
+                        }
+                    }
+                    if must_follow && prev.wave >= wv { wv = prev.wave + 1; }
+                }
+                a.order[i].wave = wv;
+            }
+        }
+    }
     return a.ready;
+}
+
+fn wave_count(a: const App&, stage: i64) -> i64 {
+    if !a.ready || stage < 0 || stage > RENDER { return 0; }
+    let s0 = a.offsets[stage];
+    let s1 = a.offsets[stage + 1];
+    if s0 >= s1 { return 0; }
+    var max_w: i64 = 0;
+    for i in s0..s1 {
+        if a.order[i].wave > max_w { max_w = a.order[i].wave; }
+    }
+    return max_w + 1;
 }
 
 fn stage_run<Run: fn(i64, ecs::World&, ecs::World&)>(a: App&, w: ecs::World&, r: ecs::World&, stage: i64) {

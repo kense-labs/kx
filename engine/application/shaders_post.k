@@ -491,6 +491,20 @@ let DEFERRED_LIT_FS = """
             out_lit = vec4(vec3(zd), 1.0);
             return;
         }
+        if (dbg == 12) {
+            // AI-Native Object/Material Semantic ID AOV (deterministic high-contrast segmentation palette)
+            vec3 q = floor(am.rgb * 15.0 + 0.5) * 0.071 + floor(nr.xyz * 4.0 + 0.5) * 0.037;
+            vec3 seg = fract(sin(vec3(dot(q, vec3(127.1, 311.7, 74.7)),
+                                      dot(q, vec3(269.5, 183.3, 246.1)),
+                                      dot(q, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+            out_lit = vec4(d0 >= 0.9995 ? vec3(0.0) : seg, 1.0);
+            return;
+        }
+        if (dbg == 13) {
+            // AI-Native Linear Metric Depth AOV (R = z_meters / 256.0, G = frac(z_meters / 16.0), B = sky mask)
+            out_lit = vec4(clamp(z_lin / 256.0, 0.0, 1.0), fract(z_lin / 16.0), d0 >= 0.9995 ? 1.0 : 0.0, 1.0);
+            return;
+        }
 
         // Sample 3D Froxel Volumetric Fog & Crepuscular God-Rays (trilinear over 8x6 slice atlas!)
         float f_near = ambient_cfg.w;

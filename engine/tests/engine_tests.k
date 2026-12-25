@@ -38,6 +38,58 @@ import engine.domain.audio_bus;
 import engine.domain.undo_redo;
 import engine.domain.solid_model;
 import engine.domain.model_pipe;
+import engine.domain.spatial_index;
+import engine.domain.anim_graph;
+import engine.domain.ai_bt;
+import engine.domain.ai_utility;
+import engine.domain.ai_grid;
+import engine.domain.ai_eqs;
+import engine.domain.agent_protocol;
+import engine.domain.audio_bank;
+import engine.domain.camera_rig;
+import engine.domain.selection;
+import engine.domain.net_lockstep;
+import engine.domain.type_registry;
+import engine.domain.semantic_layers;
+import engine.domain.resource_db;
+import engine.domain.scene_inherit;
+import engine.domain.render_server;
+import engine.domain.surface_shader;
+import engine.domain.task_plan;
+import engine.domain.ui_theme;
+import engine.domain.ui_control;
+import engine.domain.export_preset;
+import engine.domain.signal_bus;
+import engine.domain.scene_runtime;
+import engine.domain.anim_state;
+import engine.domain.ik;
+import engine.domain.trigger_volume;
+import engine.domain.verlet_sim;
+import engine.domain.audio_dsp;
+import engine.domain.audio_music;
+import engine.domain.net_bitstream;
+import engine.domain.net_rollback;
+import engine.domain.net_interest;
+import engine.domain.meshlet;
+import engine.domain.ai_goap;
+import engine.domain.ai_perception;
+import engine.domain.gameplay_tags;
+import engine.domain.sequencer;
+import engine.domain.procgen_wfc;
+import engine.domain.sdf_scene;
+import engine.domain.vsm_pages;
+import engine.domain.niagara_fx;
+import engine.domain.anim_motion_match;
+import engine.domain.anim_retarget;
+import engine.domain.morph_target;
+import engine.domain.ktx2;
+import engine.domain.virtual_tex;
+import engine.domain.audio_metasound;
+import engine.domain.net_iris;
+import engine.domain.net_prediction;
+import engine.domain.gizmo;
+import engine.interfaces.runtime;
+import engine.interfaces.sim_env;
 import vec;
 
 fn systems(key: i64, w: ecs::World&, r: ecs::World&) {
@@ -1373,6 +1425,916 @@ fn solid_model_pipe_domain() {
     print("ok solid_model & model_pipe domain (CBMC R14/R15 kernels, 9 watertight prims, Local BSP CSG g=3, variants, gap warnings, GLB/STL/OBJ round-trips)");
 }
 
+fn phase1_core_and_perf() {
+    // 1. ECS 128-bit signatures, O(1) SparseSet SoA & QueryCache
+    var w = ecs::World { .. };
+    var pos_set = ecs::SparseSet<float3> { kind: 72, .. };
+    var tag_set = ecs::SparseSet<i64> { kind: 105, .. };
+    let e1 = ecs::spawn(w);
+    let e2 = ecs::spawn(w);
+    let e3 = ecs::spawn(w);
+    ecs::sparse_insert(w, pos_set, e1, float3 { 1.0, 2.0, 3.0 });
+    ecs::sparse_insert(w, pos_set, e2, float3 { 4.0, 5.0, 6.0 });
+    ecs::sparse_insert(w, pos_set, e3, float3 { 7.0, 8.0, 9.0 });
+    ecs::sparse_insert(w, tag_set, e1, 11);
+    ecs::sparse_insert(w, tag_set, e3, 33);
+    assert(ecs::sparse_has(w, pos_set, e2) && ecs::sparse_get(pos_set, e2).x == 4.0);
+    assert(ecs::sparse_remove(w, pos_set, e2));
+    assert(!ecs::sparse_has(w, pos_set, e2) && pos_set.values.len == 2);
+    assert(ecs::sparse_get(pos_set, e3).z == 9.0);
+    var qc = ecs::QueryCache {
+        required: ecs::sig_or(ecs::sig_bit(72), ecs::sig_bit(105)),
+        ..
+    };
+    assert(ecs::query_cached(w, qc) == 2 && qc.entities[0] == e1 && qc.entities[1] == e3);
+    // Cached fast path hit
+    assert(ecs::query_cached(w, qc) == 2);
+
+    // 2. Deterministic SpatialHash3D + DynamicBvh
+    var sh = spatial_index::SpatialHash3D { .. };
+    spatial_index::hash_init(sh, 4.0);
+    spatial_index::hash_upsert(sh, 10, float3 { 1.0, 0.0, 1.0 }, float3 { 0.5, 0.5, 0.5 });
+    spatial_index::hash_upsert(sh, 2,  float3 { 2.0, 0.0, 1.5 }, float3 { 0.5, 0.5, 0.5 });
+    spatial_index::hash_upsert(sh, 7,  float3 { 25.0, 0.0, 25.0 }, float3 { 0.5, 0.5, 0.5 });
+    var hits: i64[>..] = [];
+    assert(spatial_index::hash_query_sphere(sh, float3 { 1.5, 0.0, 1.2 }, 2.0, hits) == 2);
+    assert(hits[0] == 2 && hits[1] == 10); // deterministic ascending sort
+    spatial_index::hash_upsert(sh, 7, float3 { 1.6, 0.0, 1.1 }, float3 { 0.5, 0.5, 0.5 });
+    assert(spatial_index::hash_query_sphere(sh, float3 { 1.5, 0.0, 1.2 }, 2.0, hits) == 3);
+    assert(hits[0] == 2 && hits[1] == 7 && hits[2] == 10);
+    assert(spatial_index::hash_remove(sh, 7));
+    assert(spatial_index::hash_query_sphere(sh, float3 { 1.5, 0.0, 1.2 }, 2.0, hits) == 2);
+
+    var bvh = spatial_index::DynamicBvh { .. };
+    var bitems: spatial_index::BvhItem[>..] = [];
+    bitems.push(spatial_index::BvhItem { entity: 100, bmin: float3 { -1.0, 0.0, 4.0 }, bmax: float3 { 1.0, 2.0, 6.0 } });
+    bitems.push(spatial_index::BvhItem { entity: 200, bmin: float3 { -1.0, 0.0, 12.0 }, bmax: float3 { 1.0, 2.0, 14.0 } });
+    spatial_index::bvh_build(bvh, bitems);
+    let rhit, rt = spatial_index::bvh_raycast_closest(bvh, float3 { 0.0, 1.0, 0.0 }, float3 { 0.0, 0.0, 1.0 }, 50.0);
+    assert(rhit == 100 && abs(rt - 4.0) < 0.01);
+
+    // 3. Delta Snapshot, BranchPool & Deterministic State Hash
+    var sw = ecs::World { .. };
+    let sa = ecs::spawn(sw);
+    ecs::put(sw, sa, 0, 10, 20);
+    var bp = snapshot::BranchPool { .. };
+    assert(snapshot::pool_set_base(bp, sw));
+    let h_base = snapshot::state_hash(sw);
+    ecs::put(sw, sa, 0, 99, 88);
+    let b1 = snapshot::pool_fork(bp, sw);
+    let h_b1 = snapshot::state_hash(sw);
+    assert(b1 == 0 && h_b1 != h_base);
+    ecs::put(sw, sa, 0, 777, 666);
+    let b2 = snapshot::pool_fork(bp, sw);
+    assert(b2 == 1);
+    assert(snapshot::pool_restore(bp, b1, sw));
+    assert(ecs::get(sw, sa, 0).x == 99 && snapshot::state_hash(sw) == h_b1);
+
+    // 4. Parallel Wave Scheduler conflict grouping
+    var pa = app::App { .. };
+    let s0 = ecs::sig_bit(0);
+    let s1 = ecs::sig_bit(1);
+    app::add_rw(pa, app::UPDATE, 10, ecs::sig_zero(), s0);
+    app::add_rw(pa, app::UPDATE, 11, ecs::sig_zero(), s1); // disjoint write -> wave 0
+    app::add_rw(pa, app::UPDATE, 12, s0, ecs::sig_bit(2)); // reads s0 written by 10 -> wave 1
+    assert(app::compile_schedule(pa));
+    assert(app::wave_count(pa, app::UPDATE) == 2);
+
+    // 5. Profiler percentiles & JSON export
+    var pr = profiler::Tracker { .. };
+    for i in 20 {
+        profiler::record(pr, profiler::FrameSample {
+            total_ms: i + 1, phys_ms: 1.0, render_ms: 4.0,
+            nav_ms: 0.5, ai_ms: 0.8, draw_calls: 10, upload_count: 1, ..
+        });
+    }
+    let sum = profiler::summarize(pr);
+    assert(sum.p95_ms >= 18.0 && sum.p99_ms >= 19.0 && sum.upload_count == 1);
+    var pjs: u8[>..] = [];
+    profiler::to_json(pr, pjs);
+    assert(pjs.len > 40);
+
+    // 6. Unified Runtime Composition Root
+    var rcfg = runtime::SessionConfig { .. };
+    var rclk = runtime::SessionClock { .. };
+    var rw = ecs::World { .. };
+    var rtree = scene_tree::Tree { .. };
+    var rsh = spatial_index::SpatialHash3D { .. };
+    var rnav = nav3d::NavMap { .. };
+    var rag = nav3d::AgentPool { .. };
+    var rtw = tween::Runner { .. };
+    var rhist = undo_redo::History { .. };
+    var rbp = snapshot::BranchPool { .. };
+    var rprof = profiler::Tracker { .. };
+    runtime::init(rcfg, rclk, rw, rtree, rsh, rag, rtw, rhist, rbp, rprof);
+    let re = ecs::spawn(rw);
+    ecs::put(rw, re, 1, 42, 0);
+    let rb = runtime::fork_branch(rbp, rw);
+    let stepped = runtime::step_frame(rcfg, rclk, 0.051, rw, rtree, rnav, rag, rtw);
+    assert(stepped == 3 && rclk.tick == 3);
+    assert(runtime::restore_branch(rbp, rb, rclk, rw) && rclk.tick == 0);
+
+    print("ok phase1 core (SoA SparseSet128, QueryCache, SpatialHash3D, BVH, Delta/BranchPool, ParallelWave, Profiler JSON, Unified Runtime)");
+}
+
+fn bt_test_act(action_id: i32, bb: ai_bt::Blackboard&) -> i32 {
+    ai_bt::bb_set_i64(bb, 0, action_id);
+    return ai_bt::ST_SUCCESS;
+}
+
+fn sim_reset(seed: u64, w: ecs::World&) {
+    let e = ecs::spawn(w);
+    ecs::put(w, e, 0, (seed % 100) as i64, 0);
+}
+
+fn sim_policy(tick: i64, w: const ecs::World&) -> i64 {
+    return (tick + ecs::get(w, 1, 0).x) % 3;
+}
+
+fn sim_step(action: i64, w: ecs::World&) -> f32 {
+    let v = ecs::get(w, 1, 0);
+    ecs::put(w, 1, 0, v.x + action + 1, v.y + 1);
+    return (action + 1) as f32;
+}
+
+fn sim_done(w: const ecs::World&) -> bool {
+    return ecs::get(w, 1, 0).y >= 20;
+}
+
+fn phase2_to_5_ai_native() {
+    // 1. Phase 2: Universal Skeletal Animation Graph & GPU Instanced Bone Palette
+    var rig = skeleton::Rig { .. };
+    let root_b = skeleton::add_bone(rig, -1, float3 { 0.0, 0.0, 0.0 });
+    let arm_b  = skeleton::add_bone(rig, root_b, float3 { 0.0, 1.0, 0.0 });
+    assert(root_b == 0 && arm_b == 1);
+    var clip = anim_graph::Clip { duration: 1.0, looping: true, .. };
+    let ts: f32[2] = [0.0, 1.0];
+    let vs: float4[2] = [float4 { 0.0, 1.0, 0.0, 0.0 }, float4 { 0.0, 3.0, 0.0, 0.0 }];
+    assert(anim_graph::clip_add_channel(clip, arm_b, anim_graph::TRACK_POS, ts, vs));
+    var p_rest = anim_graph::Pose { .. };
+    var p_anim = anim_graph::Pose { .. };
+    var p_mix  = anim_graph::Pose { .. };
+    anim_graph::pose_from_rig(p_rest, rig);
+    anim_graph::pose_from_rig(p_anim, rig);
+    anim_graph::sample_clip(clip, 0.5, p_anim);
+    assert(abs(p_anim.bones[1].pos.y - 2.0) < 0.01);
+    let mask: f32[2] = [0.0, 0.5];
+    anim_graph::blend_poses(p_rest, p_anim, 1.0, mask, p_mix);
+    assert(abs(p_mix.bones[1].pos.y - 1.5) < 0.01);
+    var palette: skeleton::Mat4[>..] = [];
+    let no_ibms: skeleton::Mat4[>..] = [];
+    for inst_i in 4 {
+        assert(anim_graph::pack_pose_into_palette(rig, p_mix, no_ibms, skeleton::mat4_identity(), inst_i, 32, palette));
+    }
+    assert(palette.len == 128);
+
+    // 2. Phase 3: Chunked Large-World Deformable Terrain + Spline Carving + Dirty Sync
+    var cf = terrain::ChunkedField { .. };
+    assert(terrain::chunked_init(cf, 4, 4, 1.0, 0.0, 0.0));
+    var dirty_ids: i64[>..] = [];
+    assert(terrain::chunked_consume_dirty(cf, terrain::DIRTY_ALL, dirty_ids) == 16);
+    assert(terrain::chunked_consume_dirty(cf, terrain::DIRTY_RENDER, dirty_ids) == 0);
+    let spline_pts: float2[3] = [float2 { 20.0, 20.0 }, float2 { 35.0, 20.0 }, float2 { 35.0, 35.0 }];
+    let carved = terrain::chunked_deform_spline(cf, spline_pts, 2.5, -1.5, 0.15, 3);
+    assert(carved > 50);
+    assert(terrain::chunked_sample_height(cf, 27.5, 20.0) < -0.5);
+    assert(terrain::chunked_consume_dirty(cf, terrain::DIRTY_PHYSICS, dirty_ids) >= 1);
+
+    // 3. Phase 3: Nav3D Flow Field + Spatial-Hash Accelerated RVO2 (>24 agents)
+    var nm = nav3d::NavMap { .. };
+    nav3d::init_map(nm, 0.0, 0.0, 32.0, 32.0, 1.0);
+    nm.baked = true;
+    for i in nm.walkable.len { nm.walkable[i] = 1; }
+    var ff = nav3d::FlowField { .. };
+    assert(nav3d::bake_flow_field(nm, float3 { 28.0, 0.0, 28.0 }, 0, 0xFFFFFFFF, ff));
+    let fdir = nav3d::sample_flow_dir(nm, ff, float3 { 4.0, 0.0, 4.0 });
+    assert(fdir.x > 0.5 && fdir.z > 0.5);
+    var ap = nav3d::AgentPool { .. };
+    for ai in 32 {
+        let px = 2.0 + ((ai % 8) as f32) * 1.5;
+        let pz = 2.0 + ((ai / 8) as f32) * 1.5;
+        let idx = nav3d::spawn_agent(ap, nm, "ag", float3 { px, 0.0, pz }, float3 { 28.0, 0.0, 28.0 }, 3.0, 0.4);
+        assert(idx >= 0);
+    }
+    assert(nav3d::step_agents(ap, nm, 0.1) == 32);
+
+    // 4. Phase 4: AI Native Core (BT, Utility, Grid, EQS, MCP Protocol, SimEnv)
+    var bt = ai_bt::Tree { .. };
+    let sel = ai_bt::add_node(bt, ai_bt::Node { kind: ai_bt::NODE_SELECTOR, .. });
+    let grd = ai_bt::add_node(bt, ai_bt::Node { kind: ai_bt::NODE_GUARD_GT, bb_key: 1, param: 0.5, .. });
+    let act1 = ai_bt::add_node(bt, ai_bt::Node { kind: ai_bt::NODE_ACTION, action_id: 101, .. });
+    let act2 = ai_bt::add_node(bt, ai_bt::Node { kind: ai_bt::NODE_ACTION, action_id: 202, .. });
+    assert(ai_bt::add_child(bt, grd, act1));
+    assert(ai_bt::add_child(bt, sel, grd));
+    assert(ai_bt::add_child(bt, sel, act2));
+    var bb = ai_bt::Blackboard { .. };
+    var bi = ai_bt::Instance { .. };
+    ai_bt::bb_set_f32(bb, 1, 0.2);
+    assert(ai_bt::tick(bt, bi, bb, 0.1, bt_test_act) == ai_bt::ST_SUCCESS && bi.active_action == 202);
+    ai_bt::bb_set_f32(bb, 1, 0.9);
+    assert(ai_bt::tick(bt, bi, bb, 0.1, bt_test_act) == ai_bt::ST_SUCCESS && bi.active_action == 101);
+
+    var ub = ai_utility::Brain { .. };
+    let ua0 = ai_utility::add_action(ub, ai_utility::ActionDef { action_id: 10, base_weight: 1.0, hysteresis: 0.1, .. });
+    let ua1 = ai_utility::add_action(ub, ai_utility::ActionDef { action_id: 20, base_weight: 1.0, hysteresis: 0.1, .. });
+    assert(ai_utility::add_consideration(ub, ua0, ai_utility::Consideration { input_idx: 0, curve: ai_utility::CURVE_LINEAR, .. }));
+    assert(ai_utility::add_consideration(ub, ua1, ai_utility::Consideration { input_idx: 1, curve: ai_utility::CURVE_QUAD, .. }));
+    let uin: f32[2] = [0.3, 0.9];
+    let uact, usc = ai_utility::decide(ub, uin, 0.1);
+    assert(uact == 20 && usc > 0.7);
+
+    var sf = ai_grid::ScalarField { .. };
+    assert(ai_grid::scalar_init(sf, 32, 32, 1.0, 0.0, 0.0));
+    ai_grid::scalar_stamp_radial(sf, 16.0, 16.0, 5.0, 10.0);
+    assert(ai_grid::scalar_sample(sf, 16.0, 16.0) > 5.0);
+    ai_grid::scalar_diffuse_decay(sf, 0.25, 0.1);
+
+    var vg = ai_grid::VisibilityGrid { .. };
+    assert(ai_grid::vis_init(vg, 32, 32, 1.0, 0.0, 0.0));
+    // Place a tall wall along x = 12
+    for wz in 4..28 { ai_grid::vis_set_occluder(vg, 12, wz, 5.0); }
+    assert(ai_grid::vis_has_los(vg, float3 { 8.0, 1.5, 16.0 }, float3 { 10.0, 1.5, 16.0 }));
+    assert(!ai_grid::vis_has_los(vg, float3 { 8.0, 1.5, 16.0 }, float3 { 18.0, 1.5, 16.0 }));
+    let lit = ai_grid::vis_stamp_observer(vg, float3 { 8.0, 1.5, 16.0 }, 10.0);
+    assert(lit > 10 && ai_grid::vis_state_at(vg, 18.0, 16.0) == ai_grid::VIS_UNSEEN);
+
+    var eqs = ai_eqs::QueryResult { .. };
+    let ncand = ai_eqs::gen_rings(eqs, float3 { 12.0, 0.0, 16.0 }, 3.0, 6.0, 2, 8);
+    assert(ncand == 16);
+    // Find occluded (defilade) spot relative to observer at (8, 1.5, 16)
+    ai_eqs::score_los(eqs, vg, float3 { 8.0, 1.5, 16.0 }, 1.5, true, 10.0, true);
+    let best_eqs = ai_eqs::finalize_best(eqs);
+    assert(best_eqs >= 0 && eqs.items[best_eqs].pos.x > 12.0);
+
+    var reg = agent_protocol::ToolRegistry { .. };
+    agent_protocol::register_core_engine_tools(reg);
+    assert(reg.tools.len == 11 && agent_protocol::find_tool(reg, "engine.eqs_query") >= 0);
+    var tjson: u8[>..] = [];
+    agent_protocol::render_tools_list_json(reg, tjson);
+    assert(tjson.len > 200);
+    assert(agent_protocol::tx_begin(reg, 42));
+    assert(!agent_protocol::tx_begin(reg, 43)); // cannot nest active dry-run
+    let rb_bid, rb_ok = agent_protocol::tx_rollback(reg);
+    assert(rb_ok && rb_bid == 42 && reg.tx_state == agent_protocol::TX_ROLLED_BACK);
+
+    var simw = ecs::World { .. };
+    let rsum1 = sim_env::run_rollout(sim_env::RolloutConfig { seed: 7, max_ticks: 50, .. }, simw, sim_reset, sim_policy, sim_step, sim_done);
+    let rsum2 = sim_env::run_rollout(sim_env::RolloutConfig { seed: 7, max_ticks: 50, .. }, simw, sim_reset, sim_policy, sim_step, sim_done);
+    assert(rsum1.terminated && rsum1.ticks_run == 20 && rsum1.final_hash == rsum2.final_hash);
+    var simbp = snapshot::BranchPool { .. };
+    let pre_cf_hash = snapshot::state_hash(simw);
+    let cf_score, cf_hash, cf_ok = sim_env::evaluate_counterfactual(simbp, simw, 2, 5, sim_step);
+    assert(cf_ok && cf_score == 15.0 && cf_hash != pre_cf_hash && snapshot::state_hash(simw) == pre_cf_hash);
+
+    // 5. Phase 5: Audio Bank (WAV PCM16 + Voice Stealing), CameraRig, Selection, Deterministic Lockstep
+    var wav: u8[>..] = [];
+    // Synthesize a valid 4-sample mono 16-bit 48kHz RIFF/WAVE buffer (52 bytes)
+    let hdr_bytes: u8[44] = [
+        'R','I','F','F', 44,0,0,0, 'W','A','V','E',
+        'f','m','t',' ', 16,0,0,0, 1,0, 1,0, 0x80,0xBB,0,0, 0,0x77,1,0, 2,0, 16,0,
+        'd','a','t','a', 8,0,0,0
+    ];
+    for b in hdr_bytes { wav.push(b); }
+    let pcm: u8[8] = [0,0, 0,64, 0,127, 0,0];
+    for b in pcm { wav.push(b); }
+    let winfo = audio_bank::parse_wav_header(wav);
+    assert(winfo.valid && winfo.sample_count == 4 && winfo.sample_rate == 48000);
+    var decoded: f32[>..] = [];
+    assert(audio_bank::decode_wav_mono_f32(wav, winfo, decoded) && decoded.len == 4 && decoded[1] > 0.45);
+    var vs = audio_bank::VoiceScheduler { .. };
+    assert(audio_bank::acquire_voice_slot(vs, 10.0, 0, 2) == 0);
+    assert(audio_bank::acquire_voice_slot(vs, 20.0, 0, 2) == 1);
+    assert(audio_bank::acquire_voice_slot(vs, 30.0, 0, 2) == 0 && vs.stolen_count == 1);
+
+    var crig = camera_rig::Rig { mode: camera_rig::MODE_TOPDOWN, .. };
+    camera_rig::step(crig, 1.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.05);
+    assert(crig.focus.x > 0.0 && crig.eye.y > 3.0);
+
+    var sel_s = selection::State { .. };
+    sel_s.selected.push(5); sel_s.selected.push(9);
+    assert(selection::save_group(sel_s, 1));
+    sel_s.selected.clear();
+    assert(selection::recall_group(sel_s, 1) == 2 && sel_s.selected[1] == 9);
+    assert(selection::enqueue_order(sel_s, selection::Order { kind: 1, .. }, false));
+    assert(selection::enqueue_order(sel_s, selection::Order { kind: 2, .. }, true));
+    let ord0, o_ok = selection::pop_order(sel_s);
+    assert(o_ok && ord0.kind == 1 && sel_s.order_count == 1);
+
+    var ls = net_lockstep::Session { .. };
+    assert(net_lockstep::init(ls, 2, 1));
+    assert(net_lockstep::submit_peer_turn(ls, 1, 0, net_lockstep::TurnCmd { kind: 9, .. }, true));
+    assert(!net_lockstep::can_advance(ls));
+    assert(net_lockstep::submit_peer_turn(ls, 0, 0, net_lockstep::TurnCmd { kind: 4, .. }, true));
+    assert(net_lockstep::can_advance(ls));
+    var out_cmds: net_lockstep::TurnCmd[>..] = [];
+    assert(net_lockstep::pop_ready_turn(ls, out_cmds) && out_cmds.len == 2);
+    assert(out_cmds[0].peer_id == 0 && out_cmds[1].peer_id == 1 && ls.exec_turn == 1);
+    assert(net_lockstep::report_state_hash(ls, 0, 0, 0xABCD));
+    assert(!net_lockstep::report_state_hash(ls, 1, 0, 0xDEAD)); // desync detected!
+    assert(ls.desync_detected && ls.desync_turn == 0);
+
+    print("ok phases 2-5 AI-Native engine (AnimGraph/Palette, ChunkedTerrain/Spline, NavFlow/RVO-Hash, BT/Utility/Grid/EQS, MCP-Tx, SimEnv, WAV/Steal, CameraRig, Selection, Lockstep)");
+}
+
+struct DemoReflectedActor {
+    hp:    i64    = 100,
+    speed: f32    = 4.5,
+    alive: bool   = true,
+    pos:   float3 = float3 { 1.0, 2.0, 3.0 },
+}
+
+fn ws1_to_7_vnext_tests() {
+    // WS1: Compile-Time ClassDB TypeRegistry + Global 32-bit SemanticLayers
+    var treg = type_registry::Registry { .. };
+    let sample_act = DemoReflectedActor { .. };
+    let tid = type_registry::register_struct(treg, "DemoReflectedActor", sample_act);
+    assert(tid == 0 && treg.types[tid].field_count == 4);
+    assert(type_registry::set_field_range(treg, tid, "speed", 0.0, 20.0));
+    var schema_js: u8[>..] = [];
+    assert(type_registry::emit_json_schema(treg, tid, schema_js) && schema_js.len > 60);
+    var inst_js: u8[>..] = [];
+    type_registry::serialize_struct_json(sample_act, inst_js);
+    assert(inst_js.len > 30);
+
+    var lt = semantic_layers::LayerTable { .. };
+    semantic_layers::init_defaults(lt);
+    assert(semantic_layers::find_layer_bit(lt, "cover") == semantic_layers::BIT_COVER);
+    assert(semantic_layers::layers_match(semantic_layers::BIT_ACTOR, semantic_layers::BIT_COVER,
+                                         semantic_layers::BIT_COVER, semantic_layers::BIT_ACTOR));
+    assert(!semantic_layers::layers_match(semantic_layers::BIT_ACTOR, semantic_layers::BIT_TERRAIN,
+                                          semantic_layers::BIT_COVER, semantic_layers::BIT_ACTOR));
+    var sh_m = spatial_index::SpatialHash3D { .. };
+    spatial_index::hash_init(sh_m, 4.0);
+    spatial_index::hash_upsert(sh_m, 1, float3 { 0.0, 0.0, 0.0 }, float3 { 0.5, 0.5, 0.5 }, semantic_layers::BIT_ACTOR);
+    spatial_index::hash_upsert(sh_m, 2, float3 { 0.5, 0.0, 0.0 }, float3 { 0.5, 0.5, 0.5 }, semantic_layers::BIT_COVER);
+    var mhits: i64[>..] = [];
+    assert(spatial_index::hash_query_sphere(sh_m, float3 { 0.0, 0.0, 0.0 }, 3.0, mhits, 2.0, semantic_layers::BIT_COVER) == 1);
+    assert(mhits[0] == 2);
+
+    // WS2: Shared ResourceDB (dedup + refcount + LRU eviction) & Scene Inheritance
+    var rdb = resource_db::Store { budget_bytes: 1000, .. };
+    let r1 = resource_db::intern(rdb, resource_db::RES_MESH, "meshes/wall.glb", 600, 10);
+    let r1_dup = resource_db::intern(rdb, resource_db::RES_MESH, "meshes/wall.glb", 600, 10);
+    assert(r1.slot == r1_dup.slot && rdb.entries[r1.slot].ref_count == 2 && rdb.used_bytes == 600);
+    let r2 = resource_db::intern(rdb, resource_db::RES_TEXTURE, "tex/brick.png", 600, 20);
+    assert(rdb.used_bytes == 1200);
+    assert(resource_db::release(rdb, r2)); // r2 now has ref_count == 0 -> eligible for LRU eviction
+    var ev_out: i64[>..] = [];
+    assert(resource_db::evict_lru_to_budget(rdb, ev_out) == 1 && ev_out[0] == 20);
+    assert(!resource_db::is_valid(rdb, r2) && resource_db::is_valid(rdb, r1) && rdb.used_bytes == 600);
+
+    var ilib = scene_inherit::Library { .. };
+    let base_t = scene_inherit::define_root(ilib, "unit_base", scene_inherit::NodeProps {
+        scale: float3 { 1.0, 1.0, 1.0 }, mat_id: 2, custom_tag: 10, ..
+    });
+    let child_t = scene_inherit::define_inherited(ilib, "unit_heavy", base_t, scene_inherit::DeltaOverride {
+        mask: scene_inherit::OV_SCALE | scene_inherit::OV_TAG,
+        props: scene_inherit::NodeProps { scale: float3 { 1.5, 1.5, 1.5 }, custom_tag: 99, .. },
+    });
+    assert(base_t == 0 && child_t == 1);
+    // Editing parent mat_id propagates to inherited child automatically while keeping child's scale & tag!
+    ilib.templates[base_t].base_props.mat_id = 7;
+    let res_p, res_ok = scene_inherit::resolve(ilib, child_t, scene_inherit::DeltaOverride { .. });
+    assert(res_ok && res_p.mat_id == 7 && res_p.custom_tag == 99 && abs(res_p.scale.x - 1.5) < 0.01);
+
+    // WS3: MultiMesh RID Pool & Surface Shader Sandbox Validator/Compiler
+    var mm = render_server::MultiMeshPool { .. };
+    let rid = render_server::create_multimesh(mm, 3, 100);
+    assert(render_server::is_valid(mm, rid));
+    assert(render_server::set_instance(mm, rid, 42, render_server::MultiMeshInstance {
+        position: float3 { 5.0, 0.0, -3.0 }, custom_data: float4 { 1.0, 0.5, 0.0, 1.0 }, ..
+    }));
+    assert(render_server::free_multimesh(mm, rid) && !render_server::is_valid(mm, rid));
+
+    var glsl_out: u8[>..] = [];
+    assert(surface_shader::compile_surface_hook("OUT.albedo = vec3(0.2, 0.8, 1.0); OUT.roughness = 0.1;", glsl_out) == surface_shader::ERR_OK);
+    assert(glsl_out.len > 120);
+    assert(surface_shader::validate_snippet("layout(set=0) uniform Bad { int x; };") == surface_shader::ERR_FORBIDDEN_TOKEN);
+    assert(surface_shader::validate_snippet("if (true) { OUT.alpha = 0.5;") == surface_shader::ERR_UNBALANCED_BRACE);
+
+    // WS4: TaskPlan deterministic 4-worker partition & WorldStream HLOD tiers
+    var wr: task_plan::WorkRange[>..] = [];
+    assert(task_plan::split_work(100, 4, wr) == 4 && wr[0].begin == 0 && wr[3].end == 100);
+    var ws = world_stream::Streamer { load_radius: 2, unload_radius: 3, .. };
+    world_stream::update(ws, world_stream::WorldPos64 { x: 10.0, y: 0.0, z: 10.0 });
+    assert(ws.resident.len == 25 && ws.hlod_tiers.len == 25);
+    assert(world_stream::select_cell_hlod(0) == world_stream::HLOD_FULL);
+    assert(world_stream::select_cell_hlod(2) == world_stream::HLOD_MED);
+    assert(world_stream::select_cell_hlod(3) == world_stream::HLOD_PROXY);
+
+    // WS5: Declarative Control UI Responsive Layout + FocusNav + AI Overlap Auditor
+    var ut = ui_control::Tree { .. };
+    let uroot = ui_control::reset(ut);
+    let bar = ui_control::add_control(ut, uroot, "top_bar", ui_control::Control {
+        kind: ui_control::CTRL_HBOX, anchor_l: 0.0, anchor_t: 0.0, anchor_r: 1.0, anchor_b: 0.1,
+        padding: 8.0, gap: 8.0, ..
+    });
+    let b0 = ui_control::add_control(ut, bar, "btn_play", ui_control::Control {
+        kind: ui_control::CTRL_BUTTON, flex: 1.0, focusable: true, ..
+    });
+    let b1 = ui_control::add_control(ut, bar, "btn_opts", ui_control::Control {
+        kind: ui_control::CTRL_BUTTON, flex: 1.0, focusable: true, ..
+    });
+    let vp_rect = ui_control::add_control(ut, uroot, "minimap", ui_control::Control {
+        kind: ui_control::CTRL_VIEWPORT_RECT, anchor_l: 0.78, anchor_t: 0.72, anchor_r: 0.98, anchor_b: 0.96,
+        subviewport_id: 0, ..
+    });
+    assert(b0 > 0 && b1 > 0 && vp_rect > 0);
+    ui_control::solve_layout(ut, 1280.0, 720.0);
+    assert(ut.nodes[b0].rect.w > 500.0 && ut.nodes[b1].rect.x > ut.nodes[b0].rect.x + ut.nodes[b0].rect.w);
+    assert(ui_control::focus_move(ut, ui_control::DIR_RIGHT) == b0);
+    assert(ui_control::focus_move(ut, ui_control::DIR_RIGHT) == b1);
+    let rep = ui_control::audit_layout(ut, 1280.0, 720.0);
+    assert(rep.out_of_bounds == 0 && rep.zero_area == 0 && rep.sibling_overlap == 0);
+
+    // WS7: Cross-Platform ExportPreset & Manifest Hash Integrity
+    var mf = export_preset::Manifest { preset: export_preset::Preset { platform: export_preset::PLATFORM_WINDOWS_X86_64, .. }, .. };
+    assert(export_preset::add_asset(mf, "scenes/main.kxworld", "{\"title\":\"demo\"}"));
+    assert(export_preset::add_asset(mf, "shaders/cluster.spv", "SPVDATA0123456789"));
+    assert(export_preset::verify_manifest(mf) && mf.entries.len == 2);
+
+    print("ok ws1-7 vnext (TypeRegistry/ClassDB, SemanticLayers, ResourceDB/LRU, SceneInherit, MultiMesh, SurfaceShader, TaskPlan/HLOD, ControlUI+Audit, ExportPreset)");
+}
+
+fn wave_b_deep_soak_tests() {
+    // 1. Track 1: Conservative Hi-Z Occlusion Pyramid (64x32 -> 1x1)
+    var hz = culling::HiZBuffer { .. };
+    culling::hiz_clear(hz);
+    // Simple perspective-like clip projection looking down -Z (c2.z = -1.0, c2.w = -1.0 -> z_ndc in [0..1])
+    let c0 = float4 { 1.0, 0.0, 0.0, 0.0 };
+    let c1 = float4 { 0.0, 1.0, 0.0, 0.0 };
+    let c2 = float4 { 0.0, 0.0, -1.02, -1.0 };
+    let c3 = float4 { 0.0, 0.0, -0.2, 0.0 };
+    // Large wall occluder at z = -5.0 spanning x in [-3..3], y in [-3..3]
+    culling::hiz_rasterize_occluder(hz, c0, c1, c2, c3, float3 { 0.0, 0.0, -5.0 }, float3 { 3.0, 3.0, 0.25 });
+    culling::hiz_build_pyramid(hz);
+    // Small crate directly behind the wall at z = -12.0 must be conservatively occluded!
+    assert(!culling::hiz_test_aabb(hz, c0, c1, c2, c3, float3 { 0.0, 0.0, -12.0 }, float3 { 0.4, 0.4, 0.4 }));
+    // Crate in front of wall at z = -3.0 or far off to the right at x = 8.0 must stay visible!
+    assert(culling::hiz_test_aabb(hz, c0, c1, c2, c3, float3 { 0.0, 0.0, -3.0 }, float3 { 0.4, 0.4, 0.4 }));
+    assert(culling::hiz_test_aabb(hz, c0, c1, c2, c3, float3 { 8.0, 0.0, -10.0 }, float3 { 0.5, 0.5, 0.5 }));
+
+    // 2. Track 2: Full Interactive Control UI Widgets (Split, Scroll, Slider, Checkbox, TabBar, Events)
+    var ut = ui_control::Tree { .. };
+    let r0 = ui_control::reset(ut);
+    let spl = ui_control::add_control(ut, r0, "split", ui_control::Control {
+        kind: ui_control::CTRL_SPLIT_H, padding: 4.0, gap: 6.0, split_ratio: 0.4, ..
+    });
+    let scr = ui_control::add_control(ut, spl, "scroll", ui_control::Control {
+        kind: ui_control::CTRL_SCROLL, padding: 4.0, gap: 4.0, ..
+    });
+    for _i in 6 {
+        let _ = ui_control::add_control(ut, scr, "item", ui_control::Control {
+            kind: ui_control::CTRL_BUTTON, min_h: 90.0, focusable: true, ..
+        });
+    }
+    let rhs = ui_control::add_control(ut, spl, "rhs", ui_control::Control {
+        kind: ui_control::CTRL_VBOX, padding: 4.0, gap: 6.0, ..
+    });
+    let sld = ui_control::add_control(ut, rhs, "sld", ui_control::Control {
+        kind: ui_control::CTRL_SLIDER, slider_min: 0.0, slider_max: 100.0, slider_val: 10.0, focusable: true, ..
+    });
+    let chk = ui_control::add_control(ut, rhs, "chk", ui_control::Control {
+        kind: ui_control::CTRL_CHECKBOX, checked: false, focusable: true, ..
+    });
+    let tab = ui_control::add_control(ut, rhs, "tab", ui_control::Control {
+        kind: ui_control::CTRL_TAB_BAR, active_tab: 0, tab_count: 4, focusable: true, ..
+    });
+    ui_control::solve_layout(ut, 800.0, 300.0);
+    assert(ut.nodes[scr].scroll_max_y > 100.0);
+    assert(ui_control::dispatch_scroll(ut, ut.nodes[scr].rect.x + 20.0, ut.nodes[scr].rect.y + 20.0, 45.0));
+    assert(ut.nodes[scr].scroll_y > 40.0);
+    let sr = ut.nodes[sld].rect;
+    let _ = ui_control::dispatch_pointer_down(ut, sr.x + sr.w * 0.75, sr.y + sr.h * 0.5);
+    ui_control::dispatch_pointer_up(ut, sr.x + sr.w * 0.75, sr.y + sr.h * 0.5);
+    assert(ut.nodes[sld].slider_val > 70.0);
+    let cr = ut.nodes[chk].rect;
+    let _ = ui_control::dispatch_pointer_down(ut, cr.x + 10.0, cr.y + 10.0);
+    ui_control::dispatch_pointer_up(ut, cr.x + 10.0, cr.y + 10.0);
+    assert(ut.nodes[chk].checked);
+    let tr = ut.nodes[tab].rect;
+    let _ = ui_control::dispatch_pointer_down(ut, tr.x + tr.w * 0.85, tr.y + tr.h * 0.5);
+    ui_control::dispatch_pointer_up(ut, tr.x + tr.w * 0.85, tr.y + tr.h * 0.5);
+    assert(ut.nodes[tab].active_tab == 3);
+
+    // 3. Track 3: SignalBus (Immediate, Deferred, One-Shot) + SceneRuntime (Bottom-Up _ready, Prefab, Groups, Pause)
+    var bus = signal_bus::Bus { .. };
+    let c_imm = signal_bus::connect(bus, 20, 100, 1, signal_bus::CONNECT_IMMEDIATE);
+    let c_def = signal_bus::connect(bus, 20, 101, 2, signal_bus::CONNECT_DEFERRED);
+    let c_os  = signal_bus::connect(bus, 20, 102, 3, signal_bus::CONNECT_ONE_SHOT);
+    assert(signal_bus::is_connected(bus, c_imm) && signal_bus::is_connected(bus, c_def) && signal_bus::is_connected(bus, c_os));
+    let _ = signal_bus::emit(bus, 20, signal_bus::SignalPayload { sender_id: 1, int_arg: 42, .. });
+    assert(!signal_bus::is_connected(bus, c_os)); // ONE_SHOT auto-disconnected atomically!
+    assert(bus.deliv_count == 2 && bus.def_count == 1);
+    assert(signal_bus::flush_deferred(bus) == 1 && bus.deliv_count == 3);
+    assert(signal_bus::disconnect(bus, c_imm) && !signal_bus::is_connected(bus, c_imm));
+
+    var plib = scene_inherit::Library { .. };
+    let base_t = scene_inherit::define_root(plib, "unit_base", scene_inherit::NodeProps {
+        pos: float3 { 1.0, 2.0, 3.0 }, mesh_id: 7, mat_id: 3, ..
+    });
+    let var_t = scene_inherit::define_inherited(plib, "unit_heavy", base_t, scene_inherit::DeltaOverride {
+        mask: scene_inherit::OV_MAT, props: scene_inherit::NodeProps { mat_id: 11, .. },
+    });
+    var srt = scene_runtime::Runtime { .. };
+    let sroot = scene_runtime::reset(srt);
+    let parent_n = scene_runtime::instantiate_prefab(srt, bus, plib, var_t, scene_inherit::DeltaOverride { .. }, sroot, "squad_lead");
+    let child_n  = scene_runtime::spawn_node(srt, bus, parent_n, "turret", scene_tree::PROCESS_ALWAYS);
+    assert(parent_n > 0 && child_n > parent_n && srt.nodes[parent_n].mesh_id == 7 && srt.nodes[parent_n].mat_id == 11);
+    assert(scene_runtime::flush_ready(srt, bus) == 3);
+    // Strict Godot bottom-up `_ready()` order: child_n MUST precede parent_n, and parent_n MUST precede root!
+    assert(srt.ready_order[0] == child_n && srt.ready_order[1] == parent_n && srt.ready_order[2] == sroot);
+    assert(scene_runtime::add_to_group(srt, parent_n, 4) && scene_runtime::add_to_group(srt, child_n, 4));
+    assert(scene_runtime::call_group(srt, bus, 4, 99) == 2);
+    srt.paused = true;
+    let stepped = scene_runtime::step_lifecycle(srt, bus, true);
+    assert(stepped == 1 && srt.nodes[child_n].physics_ticks == 1 && srt.nodes[parent_n].physics_ticks == 0);
+    let _ = scene_runtime::exit_subtree(srt, bus, parent_n, 0);
+    assert(!srt.nodes[parent_n].alive && !srt.nodes[child_n].alive);
+
+    // 4. Track 4: AnimStateMachine + 1D/2D BlendSpaces + RootMotion + Analytic 2-Bone & FABRIK IK
+    var sm = anim_state::StateMachine { .. };
+    let st_idle = anim_state::add_state(sm, anim_state::AnimState { clip_id: 10, duration: 1.0, looping: true, .. });
+    let st_run  = anim_state::add_state(sm, anim_state::AnimState { clip_id: 20, duration: 0.8, looping: true, .. });
+    let st_atk  = anim_state::add_state(sm, anim_state::AnimState { clip_id: 30, duration: 0.5, looping: false, .. });
+    assert(anim_state::add_transition(sm, anim_state::Transition {
+        from_state: st_idle, to_state: st_run, param_idx: 0, op: anim_state::COND_GT, threshold: 0.5, blend_dur: 0.2, ..
+    }));
+    assert(anim_state::add_transition(sm, anim_state::Transition {
+        from_state: -1, to_state: st_atk, param_idx: 1, op: anim_state::COND_TRIGGER, blend_dur: 0.1, atomic: true, ..
+    }));
+    anim_state::set_float(sm, 0, 2.0);
+    let c0, c1, bw = anim_state::step(sm, 0.05);
+    assert(c0 == 10 && c1 == 20 && bw >= 0.0 && sm.in_transition);
+    let _ = anim_state::step(sm, 0.20);
+    assert(!sm.in_transition && sm.active_state == st_run);
+    anim_state::fire_trigger(sm, 1);
+    let _ = anim_state::step(sm, 0.02);
+    assert(sm.in_transition && sm.transition_atomic && sm.target_state == st_atk);
+
+    var bs1 = anim_state::BlendSpace1D { count: 3, .. };
+    bs1.pts[0] = anim_state::BlendPoint1D { pos: 0.0, clip_id: 1 };
+    bs1.pts[1] = anim_state::BlendPoint1D { pos: 2.0, clip_id: 2 };
+    bs1.pts[2] = anim_state::BlendPoint1D { pos: 6.0, clip_id: 3 };
+    let ba, bb_c, bw1 = anim_state::eval_blend_1d(bs1, 4.0);
+    assert(ba == 2 && bb_c == 3 && abs(bw1 - 0.5) < 0.01);
+
+    var bs2 = anim_state::BlendSpace2D { count: 4, .. };
+    bs2.pts[0] = anim_state::BlendPoint2D { x: 0.0, y: 1.0, clip_id: 1 };
+    bs2.pts[1] = anim_state::BlendPoint2D { x: 0.0, y: -1.0, clip_id: 2 };
+    bs2.pts[2] = anim_state::BlendPoint2D { x: 1.0, y: 0.0, clip_id: 3 };
+    bs2.pts[3] = anim_state::BlendPoint2D { x: -1.0, y: 0.0, clip_id: 4 };
+    var w2: f32[16] = [0.0; 16];
+    assert(anim_state::eval_blend_2d(bs2, 0.25, 0.4, w2) == 4);
+    assert(abs((w2[0] + w2[1] + w2[2] + w2[3]) - 1.0) < 0.001);
+
+    let rm_wrap = anim_state::extract_root_motion_delta(
+        float3 { 0.0, 0.0, 1.9 }, float3 { 0.0, 0.0, 0.1 },
+        float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 2.0 }, true
+    );
+    assert(abs(rm_wrap.z - 0.2) < 0.001);
+
+    let ik2 = ik::solve_two_bone_ik(
+        float3 { 0.0, 1.0, 0.0 }, float3 { 0.0, 0.5, 0.1 }, float3 { 0.0, 0.0, 0.0 },
+        float3 { 0.0, 0.25, 0.45 }, float3 { 0.0, 0.5, 2.0 }
+    );
+    assert(ik2.reached && length(ik2.tip - float3 { 0.0, 0.25, 0.45 }) < 0.003);
+    assert(abs(length(ik2.mid - float3 { 0.0, 1.0, 0.0 }) - length(float3 { 0.0, -0.5, 0.1 })) < 0.003);
+
+    var chain: float3[16] = [float3 { 0.0, 0.0, 0.0 }; 16];
+    for j in 6 { chain[j] = float3 { 0.0, j * 0.5, 0.0 }; }
+    let fab_tgt = float3 { 1.2, 1.4, 0.4 };
+    assert(ik::solve_fabrik(chain, 6, fab_tgt, 20, 0.002));
+    assert(length(chain[5] - fab_tgt) < 0.005);
+    assert(abs(length(chain[1] - chain[0]) - 0.5) < 0.003);
+
+    // 5. Track 5: TriggerVolume Enter/Stay/Exit + Verlet Cloth/Rope 120-Frame Stability
+    var tsys = trigger_volume::System { .. };
+    let vz = trigger_volume::add_volume(tsys, trigger_volume::Volume {
+        shape: trigger_volume::SHAPE_SPHERE, center: float3 { 0.0, 0.0, 0.0 },
+        half_extents: float3 { 4.0, 4.0, 4.0 }, layer_mask: 0x1, reverb_preset_id: 2, gravity_scale: 0.5, ..
+    });
+    assert(vz == 0);
+    let b_in: trigger_volume::ProbeBody[1] = [trigger_volume::ProbeBody { entity_id: 77, pos: float3 { 1.0, 0.0, 0.0 }, layer_bit: 1, .. }];
+    let b_out: trigger_volume::ProbeBody[1] = [trigger_volume::ProbeBody { entity_id: 77, pos: float3 { 10.0, 0.0, 0.0 }, layer_bit: 1, .. }];
+    assert(trigger_volume::step(tsys, b_in) == 1 && tsys.events[0].kind == trigger_volume::TRIG_ENTER);
+    assert(trigger_volume::step(tsys, b_in) == 1 && tsys.events[0].kind == trigger_volume::TRIG_STAY);
+    assert(trigger_volume::step(tsys, b_out) == 1 && tsys.events[0].kind == trigger_volume::TRIG_EXIT);
+    let zenv = trigger_volume::sample_zone_env(tsys, float3 { 0.5, 0.0, 0.0 }, 1);
+    assert(zenv.matched && zenv.reverb_preset_id == 2 && abs(zenv.gravity_scale - 0.5) < 0.01);
+
+    var vs = verlet_sim::Solver { wind: float3 { 4.5, 0.0, 1.2 }, ground_y: 0.0, .. };
+    let cloth0 = verlet_sim::build_cloth(vs, float3 { 0.0, 3.0, 0.0 }, 6, 6, 0.25, true);
+    assert(cloth0 == 0 && verlet_sim::add_sphere_collider(vs, float3 { 0.6, 2.0, 0.3 }, 0.35));
+    for f in 120 { verlet_sim::step(vs, 1.0 / 60.0, 6, f * 0.016); }
+    assert(length(vs.particles[0].pos - float3 { 0.0, 3.0, 0.0 }) < 0.0001); // pinned top row stays locked
+    assert(vs.particles[35].pos.x > 0.2 && vs.particles[35].pos.y >= 0.0);   // wind blows banner + stays above ground
+
+    // 6. Track 6: Audio DSP Doppler + Adaptive Music Sequencer Beat-Quantized Transitions
+    let dop_in  = audio_dsp::doppler_pitch_ratio(float3 { 10.0, 0.0, 0.0 }, float3 { -40.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 });
+    let dop_out = audio_dsp::doppler_pitch_ratio(float3 { 10.0, 0.0, 0.0 }, float3 {  40.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 });
+    assert(dop_in > 1.08 && dop_out < 0.92);
+
+    var mseq = audio_music::Sequencer { .. };
+    let ms0 = audio_music::add_section(mseq, audio_music::Section { bpm: 120.0, beats_per_bar: 4, stem_targets: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], .. });
+    let ms1 = audio_music::add_section(mseq, audio_music::Section { bpm: 120.0, beats_per_bar: 4, stem_targets: [0.3, 1.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0], .. });
+    assert(ms0 == 0 && ms1 == 1 && audio_music::queue_section(mseq, ms1, audio_music::QUANT_NEXT_BAR));
+    var switched_bar = false;
+    for _t in 150 { // 2.5 seconds @ 120 BPM (> 1 full 4-beat bar)
+        if audio_music::step(mseq, 1.0 / 60.0) { switched_bar = true; }
+    }
+    assert(switched_bar && mseq.active_section == ms1 && mseq.stem_gains[1] > 0.5);
+    let ga, gb = audio_music::equal_power_gains(0.37);
+    assert(abs(ga * ga + gb * gb - 1.0) < 0.001);
+
+    // 7. Track 7: BitStream 47-bit Quaternion Codec + 500-Frame Rollback Soak + 200-Tick Starvation-Free Interest Soak
+    var bw_pkt = net_bitstream::BitWriter { .. };
+    assert(net_bitstream::write_bits(bw_pkt, 0x15, 5));
+    assert(net_bitstream::write_bits(bw_pkt, net_bitstream::zigzag_encode(-12345), 16));
+    assert(net_bitstream::write_quantized_f32(bw_pkt, 42.25, -100.0, 100.0, 16));
+    let q_src = normalize(float4 { 0.25, -0.55, 0.35, 0.71 });
+    assert(net_bitstream::write_quat_smallest3(bw_pkt, q_src));
+    assert(net_bitstream::writer_bytes_used(bw_pkt) == 11); // 5+16+16+47 = 84 bits = 11 bytes!
+    var br_pkt = net_bitstream::reader_from_writer(bw_pkt);
+    let u5, ok5 = net_bitstream::read_bits(br_pkt, 5);
+    let zz, okz = net_bitstream::read_bits(br_pkt, 16);
+    let qf, okf = net_bitstream::read_quantized_f32(br_pkt, -100.0, 100.0, 16);
+    let q_dec, okq = net_bitstream::read_quat_smallest3(br_pkt);
+    assert(ok5 && u5 == 0x15 && okz && net_bitstream::zigzag_decode(zz) == -12345);
+    assert(okf && abs(qf - 42.25) < 0.01 && okq);
+    assert(abs(dot(q_src, q_dec)) > 0.9999);
+
+    // 500-Frame GGPO Rollback Soak with delayed out-of-order remote packets & mispredictions
+    var rb = net_rollback::Session { .. };
+    for f in 500 {
+        let local_in: u64 = ((f * 7 + 3) % 16) as u64;
+        let _pred = net_rollback::begin_frame(rb, local_in);
+        net_rollback::commit_frame_hash(rb, f, ((f as u64) * 2654435761) ^ local_in);
+        // Deliver delayed remote inputs 3 frames late (with periodic input changes forcing rollbacks!)
+        if f >= 3 {
+            let rf = f - 3;
+            let remote_in: u64 = ((rf / 11) % 4) as u64;
+            let need_rb, rb_from = net_rollback::receive_remote_input(rb, rf, remote_in);
+            if need_rb {
+                assert(rb_from == rf && rb.current_frame - rb_from <= net_rollback::MAX_ROLLBACK_FRAMES);
+                // Resimulate rf..current_frame with corrected inputs
+                for sf in rb_from..rb.current_frame {
+                    net_rollback::commit_frame_hash(rb, sf, ((sf as u64) * 2654435761) ^ remote_in);
+                }
+            }
+        }
+    }
+    // Flush final 3 in-flight remote frames
+    for rf in 497..500 {
+        let _nr, _rf = net_rollback::receive_remote_input(rb, rf, ((rf / 11) % 4) as u64);
+    }
+    assert(rb.confirmed_frame == 499 && rb.rollback_count > 10 && rb.max_rollback_depth <= 16);
+    let stall = net_rollback::update_network_metrics(rb, 55.0, 480);
+    assert(stall >= 0 && rb.rtt_ms_ema > 30.0);
+
+    // 200-Tick Spatial Interest Management Starvation-Free Soak
+    var im = net_interest::Manager { .. };
+    for i in 32 {
+        let dist = if i < 24 { 5.0 + i * 3.0 } else { 200.0 }; // 24 in-range, 8 out-of-range
+        let _ = net_interest::register_entity(im, 1000 + i, float3 { dist, 0.0, 0.0 }, 20, 100.0, false, 1.0);
+    }
+    var batch: i64[>..] = [];
+    for tick in 200 {
+        let cnt, used = net_interest::select_batch(im, float3 { 0.0, 0.0, 0.0 }, tick, 64, batch);
+        assert(cnt == 3 && used == 60 && used <= 64);
+    }
+    for i in 24 { assert(im.entities[i].sent_count >= 1); }      // ZERO starvation across all 24 in-range entities!
+    for i in 24..32 { assert(im.entities[i].sent_count == 0); } // Out-of-range entities never waste bandwidth!
+
+    print("ok wave-b deep soak (Hi-Z, ControlUI widgets, SignalBus+SceneRuntime, AnimSM+IK, Trigger+Verlet120f, AudioDSP+Music, BitStream47b+Rollback500f+Interest200t)");
+}
+
+fn wave_c_production_tests() {
+    // 1. C1: Meshlet Clustering + Normal-Cone Backface Culling + Vertex-Clustering LOD Simplifier
+    var sph = geometry::MeshData { .. };
+    geometry::build_uv_sphere(sph, float3 { 1.5, 1.5, 1.5 }, 16, 24);
+    var mm = meshlet::MeshletMesh { .. };
+    let n_cl = meshlet::build_meshlets(sph, mm);
+    assert(n_cl >= 6 && mm.total_tris == sph.indices.len / 3);
+    for ci in n_cl {
+        let cl = mm.clusters[ci];
+        assert(cl.vert_count <= 64 && cl.tri_count <= 124);
+        assert(meshlet::valid_meshlet_tris(cl.tri_offset, cl.tri_count, mm.total_tris));
+    }
+    let f_c0 = float4 { 1.0, 0.0, 0.0, 0.0 };
+    let f_c1 = float4 { 0.0, 1.0, 0.0, 0.0 };
+    let f_c2 = float4 { 0.0, 0.0, -1.01, -1.0 };
+    let f_c3 = float4 { 0.0, 0.0, -0.2, 0.0 };
+    let fr = culling::extract_frustum(f_c0, f_c1, f_c2, f_c3);
+    var vis_cl: i64[>..] = [];
+    let v_cnt, cone_culled = meshlet::cull_meshlets(mm, fr, float3 { 0.0, 0.0, -8.0 }, 1.0, float3 { 0.0, 0.0, 0.0 }, vis_cl);
+    assert(v_cnt > 0 && cone_culled > 0);
+    var lod_m = geometry::MeshData { .. };
+    let kept = meshlet::simplify_lod_grid(sph, 0.55, lod_m);
+    assert(kept > 20 && kept < mm.total_tris);
+
+    // 2. C3a: GOAP A* Multi-Step Tactical Planner
+    let B_HAS_AMMO:  u64 = 1 << 0;
+    let B_LOADED:    u64 = 1 << 1;
+    let B_IN_COVER:  u64 = 1 << 2;
+    let B_FLANKED:   u64 = 1 << 3;
+    let B_NEUTRAL:   u64 = 1 << 4;
+    var aset = ai_goap::ActionSet { .. };
+    assert(ai_goap::add_action(aset, ai_goap::Action { id: 1, cost: 2, pre: ai_goap::StateCond { .. }, eff_set: B_HAS_AMMO, .. }));
+    assert(ai_goap::add_action(aset, ai_goap::Action { id: 2, cost: 1, pre: ai_goap::StateCond { values: B_HAS_AMMO, mask: B_HAS_AMMO }, eff_set: B_LOADED, .. }));
+    assert(ai_goap::add_action(aset, ai_goap::Action { id: 3, cost: 2, pre: ai_goap::StateCond { .. }, eff_set: B_IN_COVER, .. }));
+    assert(ai_goap::add_action(aset, ai_goap::Action { id: 4, cost: 2, pre: ai_goap::StateCond { values: B_IN_COVER, mask: B_IN_COVER }, eff_set: B_FLANKED, .. }));
+    assert(ai_goap::add_action(aset, ai_goap::Action { id: 5, cost: 1, pre: ai_goap::StateCond { values: B_LOADED | B_FLANKED, mask: B_LOADED | B_FLANKED }, eff_set: B_NEUTRAL, .. }));
+    let gplan = ai_goap::plan(aset, 0, ai_goap::StateCond { values: B_NEUTRAL, mask: B_NEUTRAL });
+    assert(gplan.found && gplan.len == 5 && gplan.total_cost == 8 && gplan.action_ids[4] == 5);
+    // Unreachable predicate must cleanly return found == false
+    let uplan = ai_goap::plan(aset, 0, ai_goap::StateCond { values: (1 as u64) << 12, mask: (1 as u64) << 12 });
+    assert(!uplan.found);
+
+    // 3. C3b: Multi-Modal AI Perception Memory (Vision + LOS + Sound + Damage + Decay)
+    var vg = ai_grid::VisibilityGrid { .. };
+    assert(ai_grid::vis_init(vg, 32, 32, 1.0, 0.0, 0.0));
+    for z in 4..28 { ai_grid::vis_set_occluder(vg, 16, z, 4.0); }
+    var mb = ai_perception::MemoryBank { .. };
+    let scfg = ai_perception::SightConfig { .. };
+    // Behind wall at x=22 -> sight blocked!
+    assert(!ai_perception::sense_sight(mb, scfg, vg, float3 { 10.0, 0.0, 16.0 }, float3 { 1.0, 0.0, 0.0 }, 101, float3 { 22.0, 0.0, 16.0 }, float3 { 0.0, 0.0, 0.0 }, 0.5));
+    // Open line-of-sight at x=14 -> sight succeeds!
+    assert(ai_perception::sense_sight(mb, scfg, vg, float3 { 10.0, 0.0, 16.0 }, float3 { 1.0, 0.0, 0.0 }, 101, float3 { 14.0, 0.0, 16.0 }, float3 { 0.0, 0.0, 0.0 }, 0.4));
+    assert(ai_perception::report_sound(mb, scfg, float3 { 10.0, 0.0, 16.0 }, 202, float3 { 18.0, 0.0, 16.0 }, 1.2));
+    assert(ai_perception::report_damage(mb, 303, float3 { 12.0, 0.0, 16.0 }));
+    let top_th = ai_perception::highest_threat_slot(mb, float3 { 10.0, 0.0, 16.0 });
+    assert(top_th >= 0 && mb.entries[top_th].target_id == 303);
+    for _t in 100 { ai_perception::tick_decay(mb, scfg, 0.25, 10.0); }
+    assert(ai_perception::highest_threat_slot(mb, float3 { 10.0, 0.0, 16.0 }) == -1);
+
+    // 4. C4a: Gameplay Tags & GAS Timed Attribute Modifiers
+    var aset_g = gameplay_tags::AttributeSet { .. };
+    gameplay_tags::init_attr(aset_g, 0, 100.0, 0.0, 250.0); // HP
+    gameplay_tags::add_tag(aset_g.base_tags, 1); // unit.infantry
+    let _ = gameplay_tags::apply_modifier(aset_g, gameplay_tags::Modifier { attr_id: 0, op: gameplay_tags::MOD_ADD, magnitude: 25.0, remaining_sec: 1.0, grant_tag: 5, .. });
+    let _ = gameplay_tags::apply_modifier(aset_g, gameplay_tags::Modifier { attr_id: 0, op: gameplay_tags::MOD_MULT, magnitude: 1.5, remaining_sec: -1.0, .. });
+    assert(abs(aset_g.attrs[0].curr_val - 187.5) < 0.01); // (100 + 25) * 1.5 = 187.5
+    assert(gameplay_tags::has_tag(aset_g.eff_tags, 5));
+    assert(gameplay_tags::tick_modifiers(aset_g, 1.1) == 1);
+    assert(abs(aset_g.attrs[0].curr_val - 150.0) < 0.01 && !gameplay_tags::has_tag(aset_g.eff_tags, 5));
+
+    // 5. C4b: Keyframe Timeline & Cutscene Sequencer (Step/Linear/Hermite + EventMarkers)
+    var tl = sequencer::Timeline { duration: 2.0, looping: true, .. };
+    let tr0 = sequencer::add_track(tl, 1, 0);
+    assert(tr0 == 0);
+    assert(sequencer::add_key(tl, tr0, sequencer::Keyframe { time: 0.0, value: 0.0, out_tangent: 2.0, interp: sequencer::INTERP_HERMITE, .. }));
+    assert(sequencer::add_key(tl, tr0, sequencer::Keyframe { time: 2.0, value: 10.0, in_tangent: 2.0, interp: sequencer::INTERP_HERMITE, .. }));
+    assert(sequencer::add_marker(tl, 0.5, 77) && sequencer::add_marker(tl, 1.9, 88));
+    assert(abs(sequencer::eval_track(tl, tr0, 1.0) - 5.0) < 0.01);
+    assert(sequencer::step(tl, 0.6) == 1 && tl.fired_events[0] == 77);
+    let _ = sequencer::step(tl, 1.2);
+    assert(sequencer::step(tl, 0.4) == 1 && tl.fired_events[0] == 88); // wraps across 2.0!
+
+    // 6. C5: Deterministic 2D Wave Function Collapse (WFC) Procedural Level Generator
+    var rs = procgen_wfc::RuleSet { .. };
+    let t_grass = procgen_wfc::add_tile(rs, 6, true);
+    let t_coast = procgen_wfc::add_tile(rs, 3, true);
+    let t_water = procgen_wfc::add_tile(rs, 3, false);
+    let t_road  = procgen_wfc::add_tile(rs, 2, true);
+    for d in 4 {
+        let di = d as i32;
+        let _ = procgen_wfc::allow_neighbor(rs, t_grass, di, t_grass);
+        let _ = procgen_wfc::allow_neighbor(rs, t_grass, di, t_coast);
+        let _ = procgen_wfc::allow_neighbor(rs, t_grass, di, t_road);
+        let _ = procgen_wfc::allow_neighbor(rs, t_coast, di, t_coast);
+        let _ = procgen_wfc::allow_neighbor(rs, t_coast, di, t_water);
+        let _ = procgen_wfc::allow_neighbor(rs, t_water, di, t_water);
+        let _ = procgen_wfc::allow_neighbor(rs, t_road,  di, t_road);
+    }
+    var g1 = procgen_wfc::Grid { .. };
+    var g2 = procgen_wfc::Grid { .. };
+    assert(procgen_wfc::solve(g1, rs, 16, 16, 1337, 8));
+    assert(procgen_wfc::verify_solution(g1, rs));
+    assert(procgen_wfc::solve(g2, rs, 16, 16, 1337, 8));
+    for i in 576 { assert(g1.collapsed[i] == g2.collapsed[i]); } // bit-exact seeded determinism!
+
+    print("ok wave-c production (Meshlet+ConeCull+LOD, GOAP A*, PerceptionMemory, GameplayTags/GAS, SequencerHermite, WFC16x16)");
+}
+
+fn ue5_parity_domain_tests() {
+    // 1. Nanite Cluster DAG watertightness across all error thresholds
+    assert(meshlet::dag_cut_watertight(0, 100, 500, 0));
+    assert(meshlet::dag_cut_watertight(0, 100, 500, 99));
+    assert(meshlet::dag_cut_watertight(0, 100, 500, 100));
+    assert(meshlet::dag_cut_watertight(0, 100, 500, 499));
+    var sp = geometry::MeshData { .. };
+    geometry::build_uv_sphere(sp, float3 { 2.0, 2.0, 2.0 }, 16, 24);
+    var dag = meshlet::ClusterDag { .. };
+    assert(meshlet::build_cluster_dag(sp, dag) >= 8 && dag.lod_counts[0] > 0 && dag.lod_counts[1] > 0);
+
+    // 2. Software Lumen SDF CPU oracle (off-screen emissive wall hit)
+    var s = sdf_scene::Scene { .. };
+    sdf_scene::set_clipmap_center(s, float3 { 0.0, 2.0, 0.0 }, 0.5);
+    let _ = sdf_scene::add_box(s, float3 { 0.0, 2.0, 8.0 }, float3 { 6.0, 4.0, 0.5 }, float3 { 0.8, 0.2, 0.1 }, float3 { 12.0, 2.0, 0.5 });
+    let hit, dist, rad = sdf_scene::trace_ray(s, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, 0.0, 1.0 }, 24.0);
+    assert(hit && dist > 6.5 && dist < 8.0 && rad.x > 10.0);
+
+    // 3. VSM Physical Page Pool LRU & Cache Hit Ratio
+    var vp = vsm_pages::Pool { .. };
+    vsm_pages::reset(vp);
+    vsm_pages::begin_frame(vp);
+    for l in 16 {
+        let p, need = vsm_pages::request_page(vp, l, 0, 0);
+        assert(p >= 0 && need);
+    }
+    vsm_pages::begin_frame(vp);
+    for l in 16 {
+        let p, need = vsm_pages::request_page(vp, l, 0, 0);
+        assert(p >= 0 && !need);
+    }
+    assert(vsm_pages::cache_hit_ratio(vp) > 0.99);
+
+    // 4. Niagara FX programmable stack + ground bounce + Eulerian smoke advection
+    var nfx = niagara_fx::System { .. };
+    let eid = niagara_fx::add_emitter(nfx, niagara_fx::EmitterDesc { origin: float3 { 0.0, 1.5, 0.0 }, spawn_rate: 120.0, .. });
+    assert(eid == 0);
+    niagara_fx::inject_fluid(nfx, 16, 4, 3.0, 0.0, 2.0);
+    for _f in 40 { niagara_fx::step(nfx, 0.025); }
+    var smoke_above: f32 = 0.0;
+    for gy in 5..20 { smoke_above += nfx.dens[niagara_fx::fluid_cell_idx(16, gy)]; }
+    assert(nfx.alive_count > 10 && nfx.bounces > 0 && smoke_above > 0.05);
+
+    // 5. Motion Matching + IK Retargeting + BlendShape Morph Targets + Chaos Voronoi
+    var mdb = anim_motion_match::Database { .. };
+    for k in 60 {
+        let spd = if k < 30 { 1.5 } else { 5.5 };
+        let _ = anim_motion_match::add_frame(mdb, anim_motion_match::PoseFeature {
+            clip_id: if k < 30 { 0 } else { 1 }, frame_in_clip: (k % 30) as i32,
+            fut02_pos: float2 { 0.0, spd * 0.2 }, fut05_pos: float2 { 0.0, spd * 0.5 },
+            hip_speed: spd, ..
+        });
+    }
+    var mst = anim_motion_match::MatcherState { .. };
+    let f_run = anim_motion_match::update(mdb, mst, anim_motion_match::PoseFeature {
+        fut02_pos: float2 { 0.0, 1.1 }, fut05_pos: float2 { 0.0, 2.75 }, hip_speed: 5.5, ..
+    }, 0.016);
+    assert(f_run >= 30 && mst.switches == 1);
+
+    var r_src = skeleton::Rig { .. };
+    var r_dst = skeleton::Rig { .. };
+    let sb0 = skeleton::add_bone(r_src, -1, float3 { 0.0, 1.0, 0.0 });
+    let db0 = skeleton::add_bone(r_dst, -1, float3 { 0.0, 1.5, 0.0 });
+    r_src.local_pose[sb0].pos = float3 { 0.0, 1.2, 0.0 };
+    var rp = anim_retarget::RetargetProfile { height_scale: 1.5, .. };
+    assert(anim_retarget::bind_slot(rp, anim_retarget::SLOT_PELVIS, sb0, db0));
+    assert(anim_retarget::apply_retarget(rp, r_src, r_dst) == 1 && abs(r_dst.local_pose[db0].pos.y - 1.8) < 0.01);
+
+    // 6. KTX2/BC7 + Virtual Texturing + MetaSounds + Iris Reflection Replication + Lag-Comp Prediction + Gizmo
+    var pay: u8[>..] = []; pay.resize(4096, 7);
+    var kbuf: u8[>..] = [];
+    ktx2::encode_ktx2_mip0(145, 64, 64, pay[..], kbuf);
+    let kh = ktx2::parse_ktx2(kbuf[..]);
+    assert(kh.valid && kh.format == ktx2::FMT_BC7 && kh.mips[0].byte_len == 4096);
+
+    var vtc = virtual_tex::PageCache { .. };
+    virtual_tex::begin_frame(vtc, 2);
+    let s0, u0 = virtual_tex::request_tile(vtc, virtual_tex::TileKey { tex_id: 1, mip: 0, tx: 0, ty: 0 });
+    let s1, u1 = virtual_tex::request_tile(vtc, virtual_tex::TileKey { tex_id: 1, mip: 0, tx: 1, ty: 0 });
+    let s2, u2 = virtual_tex::request_tile(vtc, virtual_tex::TileKey { tex_id: 1, mip: 0, tx: 2, ty: 0 });
+    assert(s0 >= 0 && u0 && s1 >= 0 && u1 && s2 < 0 && !u2); // upload budget = 2 enforced!
+
+    var srv_rep = net_iris::ReplicationState { .. };
+    var cli_rep = net_iris::ReplicationState { .. };
+    assert(net_iris::spawn_obj(srv_rep, 5, 1005, float3 { 12.5, 3.0, -8.25 }, float4 { 0.0, 0.0, 0.0, 1.0 }, 85, 0x1234));
+    var bw_rep = net_bitstream::BitWriter { .. };
+    assert(net_iris::pack_delta(srv_rep, 0, bw_rep) == 1);
+    assert(net_iris::apply_delta(cli_rep, bw_rep) == 1);
+    assert(cli_rep.objs[5].health == 85 && cli_rep.objs[5].tags == 0x1234 && abs(cli_rep.objs[5].pos.x - 12.5) < 0.05);
+    net_iris::ack_conn(srv_rep, 0);
+    assert(net_iris::pack_delta(srv_rep, 0, bw_rep) == 0); // clean after Ack!
+
+    // Client prediction reconciliation + 64-tick server hitbox rewind (Lag Compensation)
+    var cp = net_prediction::ClientPredictor { .. };
+    for t in 10 {
+        net_prediction::predict_local(cp, net_prediction::MoveInput { tick: t, dir: float3 { 1.0, 0.0, 0.0 }, speed: 6.0, dt: 0.0166667 });
+    }
+    let rec_err = net_prediction::reconcile(cp, 5, float3 { 0.5, 0.0, 0.0 });
+    assert(rec_err > 0.05 && cp.reconciles == 1);
+    var lcs = net_prediction::LagCompServer { .. };
+    for t in 20 {
+        let p_t: float3[1] = [float3 { t * 0.5, 1.0, -5.0 }];
+        let r_t: f32[1] = [0.6];
+        net_prediction::record_server_tick(lcs, t, 1, p_t[..], r_t[..]);
+    }
+    // Target moved to x=9.5 at tick 19, but shooter with 10-tick RTT aimed at x=4.5 (tick 9) -> rewound hit MUST register!
+    let hit_id, _ = net_prediction::raycast_rewound(lcs, 9, float3 { 4.5, 1.0, 0.0 }, float3 { 0.0, 0.0, -1.0 }, 20.0);
+    assert(hit_id == 0 && lcs.rewinds == 1);
+
+    // Gizmo 3D axis drag + grid snap
+    var gz = gizmo::State { mode: gizmo::MODE_TRANSLATE, snap_grid: 0.5, .. };
+    assert(gizmo::begin_drag(gz, float3 { 0.8, 0.0, 5.0 }, float3 { 0.0, 0.0, -1.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 }));
+    let gp, _, _ = gizmo::update_drag(gz, float3 { 2.4, 0.0, 5.0 }, float3 { 0.0, 0.0, -1.0 });
+    assert(abs(gp.x - 1.5) < 0.01);
+
+    print("ok ue5-parity domain (NaniteDAG, LumenSDF, VSM, NiagaraFX, MotionMatch, Retarget, KTX2/SVT, Iris, LagComp, Gizmo)");
+}
+
 fn main() {
     let pause = timing::Hold { at: 105, duration: 35 };
     assert(timing::local(pause, 100) == 100 && timing::local(pause, 121) == 105);
@@ -1385,6 +2347,12 @@ fn main() {
     godot_core_domain();
     godot_v7_deep_domain();
     solid_model_pipe_domain();
+    phase1_core_and_perf();
+    phase2_to_5_ai_native();
+    ws1_to_7_vnext_tests();
+    wave_b_deep_soak_tests();
+    wave_c_production_tests();
+    ue5_parity_domain_tests();
     engine_pipeline();
     sessions();
     graphics();
