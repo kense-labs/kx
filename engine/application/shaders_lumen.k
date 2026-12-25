@@ -204,13 +204,16 @@ let LUMEN_BUILD_MULTI_CS = """
     layout(set = 0, binding = 1) readonly buffer PrimList {
         vec4 prim_data[]; // 4 vec4s per sdf_scene::SdfPrim (up to 1024 prims)
     };
+    layout(set = 0, binding = 2) readonly buffer LightList {
+        vec4 light_data[]; // 3 vec4s per GpuLight: pos_rad, color_kind, dir_cone
+    };
     layout(r16f,    set = 1, binding = 0) writeonly uniform image2D u_sdf_atlas;
     layout(rgba16f, set = 1, binding = 1) writeonly uniform image2D u_rad_atlas;
     layout(set = 2, binding = 0) uniform LumenMultiBuildUBO {
         vec4 vol_origin_vs; // xyz: clipmap origin, w: voxel_size
         vec4 sun_dir_cnt;   // xyz: sun_dir, w: prim_count
         vec4 sun_col_amb;   // rgb: sun radiance, w: ambient_fill
-        vec4 bounce_cfg;    // x: bounce_gain (0.0 on frame 0, 0.65 steady-state), y: history_blend (0.85), zw: unused
+        vec4 bounce_cfg;    // x: bounce_gain, y: history_blend, z: local_light_count, w: unused
     };
 
     vec2 atlas_uv_slice(vec3 uvw, int z) {
@@ -279,6 +282,28 @@ let LUMEN_BUILD_MULTI_CS = """
             }
         }
 
+        // Inject local dynamic point/spot lights into the Surface Radiance Cache for true multi-bounce local GI!
+        uint lcnt = min(uint(bounce_cfg.z + 0.5), 32u);
+        if (lcnt > 0u && best_d < vs * 2.2) {
+            vec3 loc_irr = vec3(0.0);
+            for (uint li = 0u; li < lcnt; li++) {
+                uint lb = li * 3u;
+                vec4 pr = light_data[lb + 0u];
+                vec4 ck = light_data[lb + 1u];
+                vec3 to_l = pr.xyz - wp;
+                float dist = length(to_l);
+                float rad = max(0.5, pr.w);
+                if (dist < rad && dist > 0.05) {
+                    float att = clamp(1.0 - (dist / rad), 0.0, 1.0);
+                    float ndl = max(dot(best_nrm, to_l / dist), 0.08);
+                    loc_irr += ck.rgb * (att * att / (3.14159265 * (1.0 + dist * dist))) * ndl;
+                }
+            }
+            float lmax = max(loc_irr.r, max(loc_irr.g, loc_irr.b));
+            vec3 soft_loc = loc_irr / (1.0 + lmax * 0.35);
+            best_rad += clamp(best_alb, vec3(0.0), vec3(0.85)) * soft_loc;
+        }
+
         // Inject physically energy-conserving 2nd/3rd-bounce indirect irradiance from previous Radiance Cache!
         if (bounce_cfg.x > 0.001 && best_d < vs * 2.5) {
             float step_b = vs * 2.2;
@@ -302,8 +327,9 @@ let LUMEN_BUILD_MULTI_CS = """
     }
 """;
 
-// Pass 2 (Hybrid Diffuse GI + Glossy Specular Reflection + DFAO):
-// Traces BOTH hemisphere diffuse rays AND glossy GGX reflection rays against the Multi-Bounce Global SDF!
+// Pass 2 (Screen-Space First + 2-Tier Cascaded Global SDF Hybrid Diffuse GI + Glossy Reflections + DFAO):
+// Marches screen-space depth first (catching sub-voxel thin geometry & sharp contact reflections!), then
+// seamlessly falls back to Near Clipmap (0.35m) -> Far Clipmap (1.60m) Multi-Bounce Global SDF!
 let LUMEN_HYBRID_TRACE_CS = """
     layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -311,14 +337,19 @@ let LUMEN_HYBRID_TRACE_CS = """
     layout(set = 0, binding = 1) uniform sampler2D u_norm_rough;
     layout(set = 0, binding = 2) uniform sampler2D u_sdf_atlas;
     layout(set = 0, binding = 3) uniform sampler2D u_rad_atlas;
+    layout(set = 0, binding = 4) uniform sampler2D u_prev_hdr;
+    layout(set = 0, binding = 5) uniform sampler2D u_sdf_far;
+    layout(set = 0, binding = 6) uniform sampler2D u_rad_far;
     layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_lumen_gi;
     layout(rgba16f, set = 1, binding = 1) writeonly uniform image2D u_lumen_refl;
     layout(set = 2, binding = 0) uniform LumenTraceUBO {
+        mat4 view_proj;
         vec4 cam_fwd;       // xyz: fwd, w: tan_half_fov
         vec4 cam_right;     // xyz: right, w: aspect
         vec4 cam_up;        // xyz: up, w: time_sec
         vec4 eye_near;      // xyz: eye, w: near_z
-        vec4 vol_origin_vs; // xyz: clipmap origin, w: voxel_size
+        vec4 vol_origin_vs; // xyz: near clipmap origin, w: near voxel_size
+        vec4 far_origin_vs; // xyz: far clipmap origin, w: far voxel_size (0 = single clipmap)
         vec4 screen_far;    // x: out_w, y: out_h, z: far_z, w: gi_boost
     };
 
@@ -330,34 +361,78 @@ let LUMEN_HYBRID_TRACE_CS = """
         return vec2((float(tx) + local.x) / 8.0, (float(ty) + local.y) / 8.0);
     }
 
-    float sample_sdf(vec3 wp) {
-        float vs = max(0.25, vol_origin_vs.w);
-        vec3 uvw = (wp - vol_origin_vs.xyz) / (vec3(64.0, 32.0, 64.0) * vs);
-        if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) return 32.0;
+    float sample_sdf_tier(sampler2D atlas, vec3 origin, float vs, vec3 wp, out bool inside) {
+        vec3 uvw = (wp - origin) / (vec3(64.0, 32.0, 64.0) * vs);
+        if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) { inside = false; return 64.0; }
+        inside = true;
         float zf = clamp(uvw.z * 64.0 - 0.5, 0.0, 62.999);
         int z0 = int(floor(zf));
         return mix(
-            textureLod(u_sdf_atlas, atlas_uv_slice(uvw, z0), 0.0).r,
-            textureLod(u_sdf_atlas, atlas_uv_slice(uvw, z0 + 1), 0.0).r,
+            textureLod(atlas, atlas_uv_slice(uvw, z0), 0.0).r,
+            textureLod(atlas, atlas_uv_slice(uvw, z0 + 1), 0.0).r,
             fract(zf)
         );
     }
 
-    vec3 sample_rad(vec3 wp) {
-        float vs = max(0.25, vol_origin_vs.w);
-        vec3 uvw = (wp - vol_origin_vs.xyz) / (vec3(64.0, 32.0, 64.0) * vs);
+    vec3 sample_rad_tier(sampler2D atlas, vec3 origin, float vs, vec3 wp) {
+        vec3 uvw = (wp - origin) / (vec3(64.0, 32.0, 64.0) * vs);
         if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) return vec3(0.06, 0.08, 0.12);
         float zf = clamp(uvw.z * 64.0 - 0.5, 0.0, 62.999);
         int z0 = int(floor(zf));
         return mix(
-            textureLod(u_rad_atlas, atlas_uv_slice(uvw, z0), 0.0).rgb,
-            textureLod(u_rad_atlas, atlas_uv_slice(uvw, z0 + 1), 0.0).rgb,
+            textureLod(atlas, atlas_uv_slice(uvw, z0), 0.0).rgb,
+            textureLod(atlas, atlas_uv_slice(uvw, z0 + 1), 0.0).rgb,
             fract(zf)
         );
     }
 
+    // Dual-tier cascaded SDF sample: prefers crisp Near Clipmap, seamlessly widens to Far Clipmap!
+    float sample_sdf(vec3 wp, out int tier_hit) {
+        bool in_near = false;
+        float vs_n = max(0.25, vol_origin_vs.w);
+        float dn = sample_sdf_tier(u_sdf_atlas, vol_origin_vs.xyz, vs_n, wp, in_near);
+        if (in_near) { tier_hit = 0; return dn; }
+        if (far_origin_vs.w > 0.1) {
+            bool in_far = false;
+            float df = sample_sdf_tier(u_sdf_far, far_origin_vs.xyz, far_origin_vs.w, wp, in_far);
+            if (in_far) { tier_hit = 1; return df; }
+        }
+        tier_hit = -1;
+        return 32.0;
+    }
+
+    vec3 sample_rad(vec3 wp, int tier_hit) {
+        if (tier_hit == 0) return sample_rad_tier(u_rad_atlas, vol_origin_vs.xyz, max(0.25, vol_origin_vs.w), wp);
+        if (tier_hit == 1) return sample_rad_tier(u_rad_far, far_origin_vs.xyz, max(0.5, far_origin_vs.w), wp);
+        return vec3(0.06, 0.08, 0.12);
+    }
+
     float linearize_depth(float d, float zn, float zf) {
         return (zn * zf) / max(zf - d * (zf - zn), 0.0001);
+    }
+
+    // Fast 8-step Screen-Space Depth Trace First (catches thin sub-voxel geometry & crisp mirror reflections!)
+    bool trace_screen_space(vec3 org, vec3 dir, float max_d, out vec3 out_rad) {
+        float t = 0.12;
+        float step_s = max_d / 8.0;
+        for (int s = 0; s < 8; s++) {
+            vec3 sp = org + dir * t;
+            vec4 cp = view_proj * vec4(sp, 1.0);
+            if (cp.w <= 0.1) return false;
+            vec2 suv = vec2(cp.x / cp.w * 0.5 + 0.5, 0.5 - cp.y / cp.w * 0.5);
+            if (suv.x < 0.01 || suv.x > 0.99 || suv.y < 0.01 || suv.y > 0.99) return false;
+            float sd = textureLod(u_depth, suv, 0.0).r;
+            if (sd < 0.999) {
+                float sz = linearize_depth(sd, eye_near.w, screen_far.z);
+                float diff = cp.w - sz;
+                if (diff > 0.04 && diff < 0.55) {
+                    out_rad = min(textureLod(u_prev_hdr, suv, 0.0).rgb, vec3(8.0));
+                    return true;
+                }
+            }
+            t += step_s;
+        }
+        return false;
     }
 
     void main() {
@@ -400,36 +475,52 @@ let LUMEN_HYBRID_TRACE_CS = """
             float sin_t = sqrt(max(0.0, 1.0 - cos_t * cos_t));
             vec3 rdir = normalize(t0 * (cos(phi) * sin_t) + t1 * (sin(phi) * sin_t) + wn * cos_t);
 
-            float t = vs * 0.65;
             vec3 hit_rad = vec3(0.05, 0.07, 0.11);
             float occ = 1.0;
-            for (int st = 0; st < 24; st++) {
-                vec3 sp = wp + wn * (vs * 0.45) + rdir * t;
-                float sd = sample_sdf(sp);
-                if (t < vs * 4.0) occ = min(occ, clamp(sd / max(t, 0.15), 0.0, 1.0));
-                if (sd < vs * 0.35) { hit_rad = sample_rad(sp); break; }
-                t += max(vs * 0.35, sd * 0.85);
-                if (t > 28.0) break;
+            vec3 ss_rad = vec3(0.0);
+            if (trace_screen_space(wp + wn * 0.08, rdir, 2.4, ss_rad)) {
+                hit_rad = ss_rad;
+                occ = 0.45;
+            } else {
+                float t = vs * 0.65;
+                for (int st = 0; st < 28; st++) {
+                    vec3 sp = wp + wn * (vs * 0.45) + rdir * t;
+                    int tier = -1;
+                    float sd = sample_sdf(sp, tier);
+                    float step_vs = (tier == 1) ? max(0.5, far_origin_vs.w) : vs;
+                    if (t < vs * 4.0) occ = min(occ, clamp(sd / max(t, 0.15), 0.0, 1.0));
+                    if (sd < step_vs * 0.35) { hit_rad = sample_rad(sp, tier); break; }
+                    t += max(step_vs * 0.35, sd * 0.85);
+                    if (t > 64.0) break;
+                }
             }
             gi_sum += hit_rad;
             dfao_sum += occ;
         }
 
-        // Glossy Specular Reflection trace against Global SDF (captures off-screen mirror/glossy bounce!)
+        // Screen-Space First -> 2-Tier Cascaded Global SDF Glossy Specular Reflection trace!
         vec3 r_dir = reflect(-V, wn);
-        float rt = vs * 0.65;
         vec3 refl_rad = vec3(0.0);
         float refl_conf = 0.0;
-        for (int st = 0; st < 28; st++) {
-            vec3 sp = wp + wn * (vs * 0.45) + r_dir * rt;
-            float sd = sample_sdf(sp);
-            if (sd < vs * 0.35) {
-                refl_rad = sample_rad(sp);
-                refl_conf = clamp(1.0 - rough * 0.85, 0.1, 1.0);
-                break;
+        vec3 ss_refl = vec3(0.0);
+        if (rough < 0.45 && trace_screen_space(wp + wn * 0.06, r_dir, 6.0, ss_refl)) {
+            refl_rad = ss_refl;
+            refl_conf = clamp(1.0 - rough * 0.8, 0.15, 1.0);
+        } else {
+            float rt = vs * 0.65;
+            for (int st = 0; st < 32; st++) {
+                vec3 sp = wp + wn * (vs * 0.45) + r_dir * rt;
+                int tier = -1;
+                float sd = sample_sdf(sp, tier);
+                float step_vs = (tier == 1) ? max(0.5, far_origin_vs.w) : vs;
+                if (sd < step_vs * 0.35) {
+                    refl_rad = sample_rad(sp, tier);
+                    refl_conf = clamp(1.0 - rough * 0.85, 0.1, 1.0);
+                    break;
+                }
+                rt += max(step_vs * 0.35, sd * 0.85);
+                if (rt > 72.0) break;
             }
-            rt += max(vs * 0.35, sd * 0.85);
-            if (rt > 36.0) break;
         }
 
         vec3 gi = (gi_sum / 8.0) * screen_far.w;

@@ -24,6 +24,24 @@ fn valid_clipmap_tier(tier: i64) -> bool
     return tier >= 0 && tier < 2;
 }
 
+// Formal 2-tier cascaded Global SDF nesting invariant (native K SMT target):
+// Far clipmap voxel size must be at least 2x near clipmap so near volume is strictly nested inside far.
+fn valid_cascade_nesting(near_vs_cm: i64, far_vs_cm: i64) -> bool
+    ensures result == (near_vs_cm > 0 && near_vs_cm <= 400 && far_vs_cm <= 800 && far_vs_cm >= near_vs_cm * 2)
+{
+    return near_vs_cm > 0 && near_vs_cm <= 400 && far_vs_cm <= 800 && far_vs_cm >= near_vs_cm * 2;
+}
+
+// Formal deterministic cascade tier selector (native K SMT target):
+// Selects Tier 0 (fine near SDF) inside near half-extent, else Tier 1 (wide far SDF).
+fn select_cascade_tier(dist_cm: i64, near_half_cm: i64) -> i64
+    requires dist_cm >= 0 && near_half_cm > 0
+    ensures result == 0 || result == 1
+{
+    if dist_cm < near_half_cm { return 0; }
+    return 1;
+}
+
 let PRIM_NONE:         i32 = 0;
 let PRIM_BOX:          i32 = 1;
 let PRIM_SPHERE:       i32 = 2;

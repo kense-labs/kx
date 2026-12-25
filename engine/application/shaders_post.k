@@ -423,6 +423,7 @@ let DEFERRED_LIT_FS = """
     layout(set = 2, binding = 9) uniform samplerCube irrad_cube;
     layout(set = 2, binding = 10) uniform samplerCube prefilter_cube;
     layout(set = 2, binding = 11) uniform sampler2D froxel_accum;
+    layout(set = 2, binding = 12) uniform sampler2D vsm_shadow_tex;
 
     layout(set = 3, binding = 0) uniform DefUBO {
         mat4 view_proj;
@@ -572,8 +573,19 @@ let DEFERRED_LIT_FS = """
         vec3 Fms = FssEss * Favg / max(vec3(0.001), 1.0 - Ems * Favg);
         vec3 kD = max(vec3(0.0), 1.0 - FssEss - Fms * Ems) * (1.0 - metal);
 
-        // When Software Lumen is active (cam_up.w >= 10.0), `gi_s.a` carries world-space DFAO!
-        bool lumen_active = (cam_up.w >= 10.0);
+        // Bit-encoded UE5 mode flags in cam_up.w: +10 = Software Lumen active, +20 = VSM End-to-End Shadow active!
+        int q_enc = int(cam_up.w + 0.5);
+        bool vsm_active = (q_enc >= 20);
+        bool lumen_active = (q_enc >= 10 && q_enc < 20) || (q_enc >= 30);
+        vec4 vsm_s = vsm_active ? textureLod(vsm_shadow_tex, v_uv, 0.0) : vec4(1.0, 1.0, 0.0, 0.0);
+        if (dbg == 17) {
+            // DEBUG_VSM_PAGES: Green = static VSM cache hit, Red = fresh dirty page rendered, Blue = unmapped!
+            vec3 vc = (vsm_s.b < 0.5) ? vec3(0.12, 0.22, 0.55)
+                    : mix(vec3(0.15, 0.85, 0.30), vec3(0.95, 0.22, 0.15), vsm_s.a);
+            vc *= (0.35 + 0.65 * vsm_s.r);
+            out_lit = vec4(vc, 0.0);
+            return;
+        }
         float eff_ao = lumen_active ? (ao * clamp(gi_s.a, 0.15, 1.0)) : ao;
         float total_ao = clamp(eff_ao * baked_ao, 0.05, 1.0);
         vec3 mb_ao = gtao_multibounce(total_ao, albedo);
@@ -637,7 +649,8 @@ let DEFERRED_LIT_FS = """
             return;
         }
 
-        vec3 color = direct * contact_sh + (diff_ibl + ssgi_bounce + spec_ibl) * coat_att + coat_ibl;
+        float vsm_sh = vsm_active ? mix(1.0, min(vsm_s.r, vsm_s.g), 0.88) : 1.0;
+        vec3 color = direct * contact_sh * vsm_sh + (diff_ibl + ssgi_bounce + spec_ibl) * coat_att + coat_ibl;
 
         // 3. Apply 3D Froxel Volumetric Fog (0..160m) + Gentle Far Horizon Aerial Perspective (>65m only, zero milky veil!)
         color = color * vol.a + vol.rgb;
@@ -660,7 +673,8 @@ let DEFERRED_LIT_FS = """
             color = mix(color, aerial_col, clamp(aerial, 0.0, 0.62));
         }
 
-        out_lit = vec4(max(color, vec3(0.0)), 1.0);
+        // Alpha = 0.0 marks static opaque pixels for TSR Reactive Mask (Pass 5.5 particles/translucency write >0.0!)
+        out_lit = vec4(max(color, vec3(0.0)), 0.0);
     }
 """;
 
@@ -773,12 +787,13 @@ let TAA_FS = """
         vec3 h_clamped = ycocg_to_rgb(clamp(ht, cmin, cmax));
         vec3 ct = curr / (1.0 + max(max(curr.r, curr.g), curr.b));
 
-        // Reactive anti-ghosting for high-HDR emissive sparks/particles + velocity response
+        // Reactive anti-ghosting: combines Per-Pixel Reactive Mask (`curr_tex.a` from Niagara/Translucency) + HDR emissive + velocity!
+        float reactive_mask = clamp(textureLod(curr_tex, v_uv, 0.0).a, 0.0, 1.0);
         float luma_c = max(max(curr.r, curr.g), curr.b);
-        float reactive = smoothstep(2.5, 8.0, luma_c) * 0.45;
+        float reactive = clamp(max(smoothstep(2.5, 8.0, luma_c) * 0.45, reactive_mask * 0.90), 0.0, 0.95);
         float speed = length(vel / out_px);
         float base_alpha = is_upscale ? max(screen_px.z, 0.90) : screen_px.z;
-        float alpha = clamp(mix(base_alpha, 0.55, clamp(speed * 0.08 + reactive, 0.0, 1.0)), 0.45, 0.94);
+        float alpha = clamp(mix(base_alpha, 0.20, clamp(speed * 0.08 + reactive, 0.0, 1.0)), 0.18, 0.94);
         vec3 res_t = mix(ct, h_clamped, alpha);
         vec3 res = res_t / max(0.001, 1.0 - max(max(res_t.r, res_t.g), res_t.b));
 

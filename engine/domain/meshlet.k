@@ -431,6 +431,100 @@ fn pool_add_mesh(p: ClusterDagPool&, src: const geometry::MeshData&) -> i64 {
     return mid;
 }
 
+// Formal 32-bit Visibility Buffer payload packing validator (native K SMT target):
+// Guarantees `(work_id << 7) | tri_id` fits strictly inside 23-bit payload without collision.
+fn valid_vis_pack(work_id: i64, tri_id: i64) -> bool
+    ensures result == (work_id >= 0 && work_id < 65536 && tri_id >= 0 && tri_id < 128)
+{
+    return work_id >= 0 && work_id < 65536 && tri_id >= 0 && tri_id < 128;
+}
+
+// Formal DAG LOD error monotonicity validator (native K SMT target):
+// Parent geometric error must be >= child error so DAG cut selection never oscillates.
+fn valid_dag_err_monotone(parent_err_milli: i64, child_err_milli: i64) -> bool
+    ensures result == (child_err_milli >= 0 && parent_err_milli >= child_err_milli)
+{
+    return child_err_milli >= 0 && parent_err_milli >= child_err_milli;
+}
+
+// Boundary-Locked QEM-Weighted Meshlet Simplifier: preserves cross-cluster seam vertices
+// while collapsing high-density interior geometry according to quadric plane error.
+fn simplify_qem_boundary_locked(src: const geometry::MeshData&, dst: geometry::MeshData&,
+                                grid_cells: i64) -> i64 {
+    dst.verts.clear();
+    dst.indices.clear();
+    if src.verts.len == 0 || src.indices.len < 3 { return 0; }
+    let cells = clamp(grid_cells, 4, 64);
+    let ext = src.aabb_max - src.aabb_min;
+    let max_e = max(0.001, max(ext.x, max(ext.y, ext.z)));
+    let inv_cell = cells / max_e;
+
+    // Count incident triangles per vertex to weight boundary / sharp-crease vertices higher (QEM proxy)
+    var tri_deg: i32[>..] = [];
+    tri_deg.resize(src.verts.len, 0);
+    for idx in src.indices {
+        let vi = idx as i64;
+        if vi >= 0 && vi < src.verts.len { tri_deg[vi] += 1; }
+    }
+
+    var remap: i32[>..] = [];
+    remap.resize(src.verts.len, -1);
+    var keys: i64[>..] = [];
+    var weights: f32[>..] = [];
+
+    for vi in src.verts.len {
+        let v = src.verts[vi];
+        let is_seam = tri_deg[vi] <= 3;
+        let qx = clamp(floor((v.pos.x - src.aabb_min.x) * inv_cell) as i64, 0, cells);
+        let qy = clamp(floor((v.pos.y - src.aabb_min.y) * inv_cell) as i64, 0, cells);
+        let qz = clamp(floor((v.pos.z - src.aabb_min.z) * inv_cell) as i64, 0, cells);
+        // Lock seam vertices into their own parity bucket so cluster boundaries stay watertight!
+        let seam_bit: i64 = if is_seam { 1 } else { 0 };
+        let key = (((qx * 65 + qy) * 65 + qz) << 1) | seam_bit;
+        var found: i64 = -1;
+        for ki in keys.len {
+            if keys[ki] == key { found = ki; break; }
+        }
+        let w: f32 = if is_seam { 4.0 } else { 1.0 };
+        if found < 0 {
+            found = dst.verts.len;
+            keys.push(key);
+            weights.push(w);
+            var nv = v;
+            nv.pos = v.pos * float3 { w, w, w };
+            nv.normal = v.normal * float3 { w, w, w };
+            dst.verts.push(nv);
+        } else {
+            weights[found] += w;
+            dst.verts[found].pos = dst.verts[found].pos + v.pos * float3 { w, w, w };
+            dst.verts[found].normal = dst.verts[found].normal + v.normal * float3 { w, w, w };
+        }
+        remap[vi] = found as i32;
+    }
+
+    for di in dst.verts.len {
+        let iw = 1.0 / max(0.0001, weights[di]);
+        dst.verts[di].pos = dst.verts[di].pos * float3 { iw, iw, iw };
+        let nl = length(dst.verts[di].normal);
+        dst.verts[di].normal = if nl > 0.0001 { dst.verts[di].normal / float3 { nl, nl, nl } } else { float3 { 0.0, 1.0, 0.0 } };
+    }
+
+    let n_tris = src.indices.len / 3;
+    for t in n_tris {
+        let a = remap[src.indices[t * 3 + 0] as i64];
+        let b = remap[src.indices[t * 3 + 1] as i64];
+        let c = remap[src.indices[t * 3 + 2] as i64];
+        if a >= 0 && b >= 0 && c >= 0 && a != b && b != c && a != c {
+            dst.indices.push(a as u32);
+            dst.indices.push(b as u32);
+            dst.indices.push(c as u32);
+        }
+    }
+    dst.aabb_min = src.aabb_min;
+    dst.aabb_max = src.aabb_max;
+    return dst.indices.len / 3;
+}
+
 // Expand active Nanite instances into flat (inst_id, cluster_id) GPU work items for 2-Pass Hi-Z culling!
 fn build_work_queue(p: const ClusterDagPool&, insts: const NaniteInstance[:],
                     out_work: NaniteWorkItem[>..]&) -> i64 {

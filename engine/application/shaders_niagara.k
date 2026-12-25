@@ -190,6 +190,6 @@ let NIAGARA_DRAW_FS = """
         float r2 = dot(d, d);
         if (r2 > 1.0) discard;
         float soft = exp(-r2 * 2.6);
-        out_col = vec4(v_col.rgb * soft * 2.4, v_col.a * soft);
+        out_col = vec4(v_col.rgb * soft * 2.4, clamp(v_col.a * soft * 1.8, 0.0, 1.0));
     }
 """;

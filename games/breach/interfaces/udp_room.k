@@ -6,6 +6,9 @@ import std;
 import vec;
 import engine.domain.net_sync;
 import engine.domain.net_udp;
+import engine.domain.net_bitstream;
+import engine.domain.net_iris;
+import engine.domain.net_prediction;
 import engine.infrastructure.udp_transport;
 import games.breach.domain.scenarios;
 import games.breach.interfaces.sync_client;
@@ -13,6 +16,7 @@ import games.breach.interfaces.sync_client;
 let LOOPBACK = "127.0.0.1";
 let BATCH: i64 = 8;
 let SILENCE_NS: i64 = 3000000000;
+let IRIS_MAGIC: u32 = 1230129491; // "IRIS" framed inside >=24B UDP envelope (keeps CBMC R6 KXU1 untouched!)
 
 root struct Room {
     log:           net_sync::Log&,
@@ -298,4 +302,62 @@ fn poll(r: Room&, c: sync_client::Client&, events: net_sync::Event[>..]&, change
 fn converged(r: const Room&) -> bool {
     return r.ready && r.peer_seq == r.log.last_seq && r.peer_digest == r.log.digest &&
            r.peer_ack == (if r.hosting { r.log.last_seq } else { r.requests.len });
+}
+
+// --- Production UE5 Iris Delta Replication + 64-Tick Server Lag-Comp Rewind on Live UDP Room ---
+
+// Pack dirty Iris replicated objects for `conn_id` into a framed `IRIS_MAGIC` UDP packet and transmit to peer!
+fn send_iris_delta(r: const Room&, iris: net_iris::ReplicationState&, conn_id: i64) -> i64 {
+    if !r.ready || r.peer_port <= 0 { return 0; }
+    var bw = net_bitstream::BitWriter { .. };
+    let n_obj = net_iris::pack_delta(iris, conn_id, bw);
+    if n_obj <= 0 { return 0; }
+    let dbytes = net_bitstream::writer_bytes_used(bw);
+    if dbytes <= 0 || dbytes > 1100 { return 0; }
+    var pkt: u8[>..] = [];
+    net_udp::push_u32_le(pkt, IRIS_MAGIC);
+    net_udp::push_u32_le(pkt, dbytes as u32);
+    // Pad envelope header to net_udp::HEADER_BYTES (24B) so even 3-byte HP deltas satisfy transport framing!
+    while pkt.len < net_udp::HEADER_BYTES { pkt.push(0); }
+    for bi in dbytes { pkt.push(bw.bytes[bi]); }
+    if send(r, pkt[..]) {
+        net_iris::ack_conn(iris, conn_id);
+        return n_obj;
+    }
+    return 0;
+}
+
+// Poll UDP socket demuxing BOTH standard KXU1 lockstep/epoch packets AND `IRIS_MAGIC` bit-packed deltas!
+fn poll_with_iris(r: Room&, c: sync_client::Client&, iris: net_iris::ReplicationState&,
+                  events: net_sync::Event[>..]&, changed: bool&) -> i64 {
+    if r.socket.fd < 0 { return 0; }
+    changed = false;
+    events.clear();
+    var iris_applied: i64 = 0;
+    var packet: u8[>..] = [];
+    var host: u8[>..] = [];
+    var port: i32 = 0;
+    for _i in 64 {
+        if !udp_transport::recv(r.socket, packet, host, port) { break; }
+        if packet.len >= net_udp::HEADER_BYTES && net_udp::read_u32_le(packet[..], 0) == IRIS_MAGIC {
+            let dbytes = net_udp::read_u32_le(packet[..], 4) as i64;
+            if dbytes > 0 && net_udp::HEADER_BYTES + dbytes <= packet.len {
+                var rbw = net_bitstream::BitWriter { .. };
+                for bi in min(dbytes, 1400) { rbw.bytes[bi] = packet[net_udp::HEADER_BYTES + bi]; }
+                rbw.bit_pos = dbytes * 8;
+                iris_applied += net_iris::apply_delta(iris, rbw);
+            }
+        } else {
+            ingest(r, c, packet, host, port, events, changed);
+        }
+    }
+    expire(r, clock_ns());
+    broadcast(r, c);
+    return iris_applied;
+}
+
+// Authoritative server 64-tick lag-compensated hitscan validation!
+fn validate_rewound_hit(lag: net_prediction::LagCompServer&, fire_tick: i64,
+                        origin: float3, dir: float3, max_dist: f32) -> i64, f32 {
+    return net_prediction::raycast_rewound(lag, fire_tick, origin, dir, max_dist);
 }

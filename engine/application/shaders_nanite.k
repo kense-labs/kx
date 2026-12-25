@@ -508,7 +508,8 @@ let NANITE_MULTI_GBUF_FS = """
         vec4 m_cs = mat_data[mbase + 3];
         vec4 m_et = mat_data[mbase + 4];
 
-        vec3 albedo = (sun_dir_dbg.w > 0.5) ? hash_col(v_meta.y + v_meta.w * 17.0) : clamp(m_ar.rgb, 0.02, 0.98);
+        vec3 albedo = (sun_dir_dbg.w > 1.5) ? vec3(0.15, 0.85, 0.95)
+                    : ((sun_dir_dbg.w > 0.5) ? hash_col(v_meta.y + v_meta.w * 17.0) : clamp(m_ar.rgb, 0.02, 0.98));
         float rough = clamp(m_ar.w, 0.04, 1.0);
         float metal = clamp(m_mb.x, 0.0, 1.0);
 
@@ -534,5 +535,232 @@ let NANITE_MULTI_GBUF_FS = """
         out_norm_rough = vec4(N, rough);
         out_alb_metal  = vec4(albedo, metal);
         out_vel_extra  = vec4(vel, m_cs.x, 1.0);
+    }
+""";
+
+// Pass 1.5 (Multi-Instance Software Micro-Triangle Visibility Buffer Rasterizer):
+// Rasterizes every sub-pixel micro-cluster queued in `sw_queue` via `dispatch_indirect` directly into a
+// packed 32-bit `atomicMin` Visibility Buffer (`(depth16 << 16) | (work_id9 << 7) | tri_id7`) with ZERO
+// 2x2 quad overdraw! Runs portably on Metal, Vulkan, and D3D12 without requiring 64-bit image atomics!
+let NANITE_MULTI_SW_RAST_CS = """
+    layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+    layout(set = 0, binding = 0) readonly buffer ClusterList  { vec4 cl_data[]; };   // 4 vec4s/cluster
+    layout(set = 0, binding = 1) readonly buffer InstanceList { vec4 inst_data[]; }; // 4 vec4s/instance
+    layout(set = 0, binding = 2) readonly buffer WorkList     { uvec4 work_in[]; };  // (inst_id, cluster_id, 0, 0)
+    layout(set = 0, binding = 3) readonly buffer SwWorkQueue  { uint sw_queue[]; };  // [0]=sw_cnt, [1..]=work_idx
+    layout(set = 0, binding = 4) readonly buffer VertList     { vec4 verts[]; };     // 3 vec4s/vert: pos, norm, uv
+    layout(set = 0, binding = 5) readonly buffer IdxList      { uint indices[]; };
+    layout(set = 1, binding = 0) buffer VisBuf                { uint vis_words[]; }; // w * h uints
+    layout(set = 2, binding = 0) uniform NaniteSwRastUBO {
+        mat4 view_proj;
+        vec4 screen_info; // x: w, y: h, z: max_sw_work, w: unused
+    };
+
+    vec3 qrot(vec4 q, vec3 v) {
+        vec3 t = 2.0 * cross(q.xyz, v);
+        return v + q.w * t + cross(q.xyz, t);
+    }
+
+    float edge_fn(vec2 a, vec2 b, vec2 p) {
+        return (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x);
+    }
+
+    void main() {
+        uint qslot = gl_WorkGroupID.x;
+        uint sw_cnt = min(sw_queue[0u], uint(screen_info.z + 0.5));
+        if (qslot >= sw_cnt) return;
+
+        uint wid = sw_queue[1u + qslot];
+        uvec4 wi = work_in[wid];
+        uint iid = wi.x;
+        uint cid = wi.y;
+
+        vec4 meta  = cl_data[cid * 4u + 2u]; // x: idx_off, y: idx_cnt, z: tri_cnt, w: vert_base
+        uint tri_cnt = uint(meta.z + 0.5);
+        uint idx_off = uint(meta.x + 0.5);
+        uint v_base  = uint(meta.w + 0.5);
+
+        vec4 i_ps  = inst_data[iid * 4u + 0u];
+        vec4 i_rot = inst_data[iid * 4u + 1u];
+        float scl  = max(0.001, abs(i_ps.w));
+
+        int sw = int(screen_info.x + 0.5);
+        int sh = int(screen_info.y + 0.5);
+        uint wid_pack = (wid & 0x1FFu) << 7u;
+
+        // Each thread handles 2 triangles so 64 threads cover up to 124 micro-triangles per cluster!
+        for (uint pass = 0u; pass < 2u; pass++) {
+            uint tri = gl_LocalInvocationID.x + pass * 64u;
+            if (tri >= tri_cnt) continue;
+
+            uint i0 = v_base + indices[idx_off + tri * 3u + 0u];
+            uint i1 = v_base + indices[idx_off + tri * 3u + 1u];
+            uint i2 = v_base + indices[idx_off + tri * 3u + 2u];
+
+            vec3 w0 = i_ps.xyz + qrot(i_rot, verts[i0 * 3u].xyz * scl);
+            vec3 w1 = i_ps.xyz + qrot(i_rot, verts[i1 * 3u].xyz * scl);
+            vec3 w2 = i_ps.xyz + qrot(i_rot, verts[i2 * 3u].xyz * scl);
+
+            vec4 c0 = view_proj * vec4(w0, 1.0);
+            vec4 c1 = view_proj * vec4(w1, 1.0);
+            vec4 c2 = view_proj * vec4(w2, 1.0);
+            if (c0.w <= 0.05 || c1.w <= 0.05 || c2.w <= 0.05) continue;
+
+            vec3 n0 = c0.xyz / c0.w;
+            vec3 n1 = c1.xyz / c1.w;
+            vec3 n2 = c2.xyz / c2.w;
+
+            vec2 s0 = vec2(n0.x * 0.5 + 0.5, 0.5 - n0.y * 0.5) * vec2(float(sw), float(sh));
+            vec2 s1 = vec2(n1.x * 0.5 + 0.5, 0.5 - n1.y * 0.5) * vec2(float(sw), float(sh));
+            vec2 s2 = vec2(n2.x * 0.5 + 0.5, 0.5 - n2.y * 0.5) * vec2(float(sw), float(sh));
+
+            float area = edge_fn(s0, s1, s2);
+            if (abs(area) < 0.0001) continue;
+
+            int min_x = clamp(int(floor(min(s0.x, min(s1.x, s2.x)))), 0, sw - 1);
+            int max_x = clamp(int(ceil( max(s0.x, max(s1.x, s2.x)))), 0, sw - 1);
+            int min_y = clamp(int(floor(min(s0.y, min(s1.y, s2.y)))), 0, sh - 1);
+            int max_y = clamp(int(ceil( max(s0.y, max(s1.y, s2.y)))), 0, sh - 1);
+            if ((max_x - min_x) > 48 || (max_y - min_y) > 48) continue;
+
+            float inv_a = 1.0 / area;
+            for (int py = min_y; py <= max_y; py++) {
+                for (int px = min_x; px <= max_x; px++) {
+                    vec2 pt = vec2(float(px) + 0.5, float(py) + 0.5);
+                    float w_a = edge_fn(s1, s2, pt) * inv_a;
+                    float w_b = edge_fn(s2, s0, pt) * inv_a;
+                    float w_c = 1.0 - w_a - w_b;
+                    if (w_a >= -0.001 && w_b >= -0.001 && w_c >= -0.001) {
+                        float z = clamp(w_a * n0.z + w_b * n1.z + w_c * n2.z, 0.0, 1.0);
+                        uint z16 = uint(z * 65534.0 + 0.5);
+                        uint packed = (z16 << 16u) | wid_pack | (tri & 0x7Fu);
+                        atomicMin(vis_words[uint(py * sw + px)], packed);
+                    }
+                }
+            }
+        }
+    }
+""";
+
+// Pass 1.6 (Unified Deferred Visibility Buffer Material Resolve into active 4-MRT G-Buffer + Depth!):
+// Evaluates PBR shading + Material VM once per winning micro-triangle pixel and depth-tests against HW G-Buffer!
+let NANITE_MULTI_VIS_RESOLVE_VS = """
+    layout(location = 0) out vec2 v_uv;
+    void main() {
+        vec2 p = vec2((gl_VertexIndex == 1) ? 3.0 : -1.0, (gl_VertexIndex == 2) ? 3.0 : -1.0);
+        v_uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+        gl_Position = vec4(p, 0.0, 1.0);
+    }
+""";
+
+let NANITE_MULTI_VIS_RESOLVE_FS = """
+    layout(location = 0) in vec2 v_uv;
+
+    layout(set = 2, binding = 0) readonly buffer VisBuf       { uint vis_words[]; };
+    layout(set = 2, binding = 1) readonly buffer ClusterList  { vec4 cl_data[]; };
+    layout(set = 2, binding = 2) readonly buffer InstanceList { vec4 inst_data[]; };
+    layout(set = 2, binding = 3) readonly buffer WorkList     { uvec4 work_in[]; };
+    layout(set = 2, binding = 4) readonly buffer VertList     { vec4 verts[]; };
+    layout(set = 2, binding = 5) readonly buffer IdxList      { uint indices[]; };
+    layout(set = 2, binding = 6) readonly buffer MaterialList { vec4 mat_data[]; };
+    layout(set = 3, binding = 0) uniform NaniteVisResolveUBO {
+        mat4 view_proj;
+        mat4 prev_view_proj;
+        vec4 sun_dir_dbg; // xyz: sun, w: debug_mode (0=PBR, 1=Clusters, 2=HW/SW Split)
+        vec4 eye_pos;
+        vec4 screen_info; // x: w, y: h, z: work_count, w: unused
+    };
+
+    layout(location = 0) out vec4 out_direct;
+    layout(location = 1) out vec4 out_norm_rough;
+    layout(location = 2) out vec4 out_alb_metal;
+    layout(location = 3) out vec4 out_vel_extra;
+
+    vec3 qrot(vec4 q, vec3 v) {
+        vec3 t = 2.0 * cross(q.xyz, v);
+        return v + q.w * t + cross(q.xyz, t);
+    }
+
+    vec3 hash_col(float x) {
+        vec3 p = fract(vec3(x) * vec3(0.1031, 0.1030, 0.0973));
+        p += dot(p, p.yxz + 33.33);
+        return clamp(fract((p.xxy + p.yzz) * p.zyx) * 0.75 + 0.25, 0.0, 1.0);
+    }
+
+    void main() {
+        int sw = int(screen_info.x + 0.5);
+        int sh = int(screen_info.y + 0.5);
+        int px = clamp(int(gl_FragCoord.x), 0, sw - 1);
+        int py = clamp(int(gl_FragCoord.y), 0, sh - 1);
+        uint word = vis_words[uint(py * sw + px)];
+        if (word == 0xFFFFFFFFu) discard;
+
+        uint z16 = word >> 16u;
+        uint wid = (word >> 7u) & 0x1FFu;
+        uint tri = word & 0x7Fu;
+        uint max_w = uint(max(1.0, screen_info.z));
+        if (wid >= max_w) discard;
+
+        uvec4 wi = work_in[wid];
+        uint iid = wi.x;
+        uint cid = wi.y;
+        vec4 meta  = cl_data[cid * 4u + 2u];
+        uint idx_off = uint(meta.x + 0.5);
+        uint v_base  = uint(meta.w + 0.5);
+
+        vec4 i_ps  = inst_data[iid * 4u + 0u];
+        vec4 i_rot = inst_data[iid * 4u + 1u];
+        vec4 i_pm  = inst_data[iid * 4u + 2u];
+        float scl  = max(0.001, abs(i_ps.w));
+
+        uint i0 = v_base + indices[idx_off + tri * 3u + 0u];
+        uint i1 = v_base + indices[idx_off + tri * 3u + 1u];
+        uint i2 = v_base + indices[idx_off + tri * 3u + 2u];
+
+        vec3 p0 = i_ps.xyz + qrot(i_rot, verts[i0 * 3u].xyz * scl);
+        vec3 p1 = i_ps.xyz + qrot(i_rot, verts[i1 * 3u].xyz * scl);
+        vec3 p2 = i_ps.xyz + qrot(i_rot, verts[i2 * 3u].xyz * scl);
+        vec3 wp = (p0 + p1 + p2) * (1.0 / 3.0);
+        vec3 n_avg = normalize(qrot(i_rot, verts[i0 * 3u + 1u].xyz + verts[i1 * 3u + 1u].xyz + verts[i2 * 3u + 1u].xyz));
+
+        int mid = clamp(int(i_pm.w + 0.5), 0, 255);
+        int mbase = mid * 6;
+        vec4 m_ar = mat_data[mbase + 0];
+        vec4 m_mb = mat_data[mbase + 1];
+        vec4 m_cs = mat_data[mbase + 3];
+        vec4 m_et = mat_data[mbase + 4];
+
+        vec3 albedo = (sun_dir_dbg.w > 1.5) ? vec3(0.98, 0.18, 0.72) // Magenta = SW Micro-Triangle VisBuffer!
+                    : ((sun_dir_dbg.w > 0.5) ? hash_col(float(cid) + float(iid) * 17.0) : clamp(m_ar.rgb, 0.02, 0.98));
+        float rough = clamp(m_ar.w, 0.04, 1.0);
+        float metal = clamp(m_mb.x, 0.0, 1.0);
+
+        vec3 L = normalize(sun_dir_dbg.xyz);
+        vec3 V = normalize(eye_pos.xyz - wp);
+        vec3 H = normalize(V + L);
+        float ndl = max(dot(n_avg, L), 0.0);
+        float ndh = max(dot(n_avg, H), 0.0);
+        float ndv = max(dot(n_avg, V), 0.001);
+        float a2 = rough * rough * rough * rough;
+        float denom = (ndh * ndh * (a2 - 1.0) + 1.0);
+        float D = a2 / max(3.14159265 * denom * denom, 0.0001);
+        vec3 F0 = mix(vec3(0.04), albedo, metal);
+        vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+        vec3 spec = (D * F) / max(4.0 * ndv * ndl + 0.001, 0.001);
+        vec3 kd = (1.0 - F) * (1.0 - metal);
+        vec3 direct = (kd * albedo / 3.14159265 + spec) * ndl * vec3(3.2, 3.0, 2.7) + m_et.rgb;
+
+        vec4 c_clip = view_proj * vec4(wp, 1.0);
+        vec3 prev_wp = wp - i_ps.xyz + i_pm.xyz;
+        vec4 p_clip = prev_view_proj * vec4(prev_wp, 1.0);
+        vec2 c_uv = (c_clip.xy / max(abs(c_clip.w), 0.0001)) * vec2(0.5, -0.5) + 0.5;
+        vec2 p_uv = (p_clip.xy / max(abs(p_clip.w), 0.0001)) * vec2(0.5, -0.5) + 0.5;
+
+        gl_FragDepth = clamp(float(z16) / 65534.0, 0.0, 0.9999);
+        out_direct     = vec4(direct, 1.0);
+        out_norm_rough = vec4(n_avg, rough);
+        out_alb_metal  = vec4(albedo, metal);
+        out_vel_extra  = vec4(c_uv - p_uv, m_cs.x, 1.0);
     }
 """;

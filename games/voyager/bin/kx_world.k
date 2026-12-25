@@ -1755,16 +1755,20 @@ fn run_world_cli() -> i64 {
                 if ed_state.pie_active { let _ = editor_panel::pie_stop(ed_state); phys_play = false; }
                 else { let _ = editor_panel::pie_play(ed_state); phys_play = true; }
             }
+            if gfx::key_pressed("7") { debug_mode = render3d::DEBUG_VSM_PAGES; }
+            if gfx::key_pressed("8") { debug_mode = render3d::DEBUG_NANITE_SPLIT; }
             let ucfg = world_runtime::Ue5WorldConfig {
                 use_nanite: ed_state.use_nanite,
                 use_lumen: ed_state.use_lumen,
                 use_vsm: ed_state.use_vsm,
+                use_svt: ed_state.use_svt,
                 render_scale: ed_state.render_scale,
                 tsr_sharpness: 0.55, ..
             };
             world_runtime::render_camera_ue5(rt, world, gfx3d, tf, vfx, active_cam, time_sec, dt, debug_mode,
                                              ucfg, cam_pos, cam_pos + fwd, free_cam || walk_mode, true);
             let esz = gfx::screen_size();
+            editor_panel::sync_insights(ed_state, gfx3d);
             editor_panel::record_frame_us(ed_state, round(dt * 1000000.0) as i64);
             let _ = editor_panel::render_editor_overlay(ed_state, ed_ui, gfx3d, esz.x, esz.y);
         } else {

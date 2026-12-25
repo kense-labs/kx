@@ -35,6 +35,17 @@ fn needs_origin_rebase(abs_dx_m: i64, abs_dz_m: i64, thresh_m: i64) -> bool
     return abs_dx_m > thresh_m || abs_dz_m > thresh_m;
 }
 
+// Formal World Partition HLOD visibility selector (native K SMT target):
+// Full/Med tiers draw detailed cell meshes; Proxy tier draws merged HLOD imposters; Unloaded draws neither.
+fn hlod_batch_visible(hlod_tier: i64, is_proxy: bool) -> bool
+    requires hlod_tier >= 0 && hlod_tier <= 3
+    ensures result == ((hlod_tier <= 1 && !is_proxy) || (hlod_tier == 2 && is_proxy))
+{
+    if hlod_tier <= 1 { return !is_proxy; }
+    if hlod_tier == 2 { return is_proxy; }
+    return false;
+}
+
 struct CellId {
     cx: i64 = 0,
     cz: i64 = 0,

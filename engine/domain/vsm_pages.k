@@ -4,6 +4,7 @@
 namespace vsm_pages;
 
 import std;
+import vec;
 
 let VSM_PHYS_TILES_X: i64 = 32;
 let VSM_PHYS_TILES_Y: i64 = 32;
@@ -47,10 +48,11 @@ fn virtual_key(light_id: i64, vx: i64, vy: i64) -> i64
 }
 
 struct PhysPage {
-    allocated:   bool = false,
-    dirty:       bool = true,
-    virt_key:    i32  = -1,
-    last_frame:  i64  = 0,
+    allocated:      bool = false,
+    dirty:          bool = true,
+    virt_key:       i32  = -1,
+    last_frame:     i64  = 0,
+    rendered_frame: i64  = 0,
 }
 
 struct Pool {
@@ -89,7 +91,12 @@ fn request_page(p: Pool&, light_id: i64, vx: i64, vy: i64) -> i64, bool {
         p.pages[existing].last_frame = p.frame_idx;
         let need = p.pages[existing].dirty;
         p.pages[existing].dirty = false;
-        if !need { p.cache_hits += 1; } else { p.cache_miss += 1; }
+        if !need {
+            p.cache_hits += 1;
+        } else {
+            p.pages[existing].rendered_frame = p.frame_idx;
+            p.cache_miss += 1;
+        }
         return existing, need;
     }
 
@@ -120,6 +127,7 @@ fn request_page(p: Pool&, light_id: i64, vx: i64, vy: i64) -> i64, bool {
         dirty: false,
         virt_key: vk as i32,
         last_frame: p.frame_idx,
+        rendered_frame: p.frame_idx,
     };
     p.virt_to_phys[vk] = chosen as i32;
     p.cache_miss += 1;
@@ -187,6 +195,56 @@ struct VsmRenderJob {
     vx:        i32 = 0,
     vy:        i32 = 0,
     phys_page: i32 = 0,
+}
+
+// Formal VSM tile sub-frustum crop bounds validator (native K SMT target).
+fn valid_page_crop(vx: i64, vy: i64) -> bool
+    ensures result == (vx >= 0 && vx < 16 && vy >= 0 && vy < 16)
+{
+    return vx >= 0 && vx < 16 && vy >= 0 && vy < 16;
+}
+
+// Formal GPU page-table entry packer (native K SMT target):
+// Encodes `(valid << 16) | (phys_ty << 8) | phys_tx` strictly within [0, 131072).
+fn pack_page_table_entry(phys_tx: i64, phys_ty: i64, valid: i64) -> i64
+    requires phys_tx >= 0 && phys_tx < 32 && phys_ty >= 0 && phys_ty < 32 && valid >= 0 && valid <= 1
+    ensures result >= 0 && result < 131072
+{
+    return valid * 65536 + phys_ty * 256 + phys_tx;
+}
+
+// Return NDC sub-frustum crop `(sx, sy, ox, oy)` zooming exact 1/16 x 1/16 virtual page (vx, vy)
+// to full [-1, 1] clip space so every 128x128 physical tile delivers full 2048x2048 virtual resolution!
+fn page_crop_ndc(vx: i64, vy: i64) -> float4 {
+    let cx = clamp(vx, 0, VSM_VIRT_DIM - 1) as f32;
+    let cy = clamp(vy, 0, VSM_VIRT_DIM - 1) as f32;
+    let dim = VSM_VIRT_DIM as f32;
+    // UV [cx/dim .. (cx+1)/dim] -> NDC x = 2*u - 1, NDC y = 1 - 2*v
+    // Crop maps tile center to (0,0) and scales by `dim`:
+    // x' = dim * x - (2*cx + 1 - dim) = dim * x + (dim - 1 - 2*cx)
+    // y' = dim * y + (2*cy + 1 - dim)
+    return float4 { dim, dim, dim - 1.0 - 2.0 * cx, 2.0 * cy + 1.0 - dim };
+}
+
+// Build GPU Page Table (`out_table[vk]` for up to 17 lights * 256 pages = 4352 u32 entries):
+// Entry format: `(valid << 16) | (phys_ty << 8) | phys_tx`, plus bit 17 = rendered_this_frame (debug).
+fn build_gpu_page_table(p: const Pool&, max_lights: i64, out_table: u32[:]) -> i64 {
+    let lcnt = clamp(max_lights, 0, VSM_MAX_LIGHTS);
+    let total = min(out_table.len, lcnt * VSM_VIRT_DIM * VSM_VIRT_DIM);
+    var mapped: i64 = 0;
+    for vk in total {
+        let pid = p.virt_to_phys[vk] as i64;
+        if valid_phys_page(pid) && p.pages[pid].allocated && !p.pages[pid].dirty {
+            let ptx = pid - (pid / VSM_PHYS_TILES_X) * VSM_PHYS_TILES_X;
+            let pty = pid / VSM_PHYS_TILES_X;
+            let fresh: u32 = if p.pages[pid].rendered_frame == p.frame_idx { 131072 } else { 0 };
+            out_table[vk] = (pack_page_table_entry(ptx, pty, 1) as u32) | fresh;
+            mapped += 1;
+        } else {
+            out_table[vk] = 0;
+        }
+    }
+    return mapped;
 }
 
 fn process_gpu_request_bitset(p: Pool&, bitset: const u32[:], out_jobs: VsmRenderJob[>..]&) -> i64 {

@@ -33,7 +33,11 @@ let OP_OUT_ROUGH:   i32 = 15; // roughness = clamp(reg[a].x, 0.04, 1.0)
 let OP_OUT_METAL:   i32 = 16; // metallic = clamp(reg[a].x, 0.0, 1.0)
 let OP_OUT_EMISSIVE: i32 = 17; // emissive = max(reg[a], 0)
 let OP_OUT_COAT:    i32 = 18; // clearcoat = clamp(reg[a].x, 0.0, 1.0)
-let OP_MAX_VALID:   i32 = 18;
+let OP_SAMPLE_TEX:  i32 = 19; // dst = sample_tex_array(layer=p0, uv=reg[a].xy * p1)
+let OP_TRIPLANAR:   i32 = 20; // dst = triplanar_sample(layer=p0, world_pos=reg[a], scale=p1)
+let OP_SMOOTHSTEP:  i32 = 21; // dst = smoothstep(p0, p1, reg[a])
+let OP_OUT_NORM_STR: i32 = 22; // normal_perturb_str = clamp(reg[a].x, 0.0, 1.0)
+let OP_MAX_VALID:   i32 = 22;
 
 // Formal register bounds guard (native K SMT target).
 fn valid_reg(r: i64) -> bool
@@ -44,9 +48,16 @@ fn valid_reg(r: i64) -> bool
 
 // Formal opcode validator (native K SMT target).
 fn valid_opcode(op: i64) -> bool
-    ensures result == (op >= 0 && op <= 18)
+    ensures result == (op >= 0 && op <= 22)
 {
-    return op >= 0 && op <= 18;
+    return op >= 0 && op <= 22;
+}
+
+// Formal texture array layer bounds guard for OP_SAMPLE_TEX / OP_TRIPLANAR (native K SMT target).
+fn valid_tex_layer(layer: i64) -> bool
+    ensures result == (layer >= 0 && layer < 32)
+{
+    return layer >= 0 && layer < 32;
 }
 
 // Formal instruction stream slot offset proof: guarantees [slot*64 .. slot*64 + op_idx] < 2048 (native K SMT target).
@@ -86,11 +97,12 @@ struct CompiledProgram {
 }
 
 struct EvalResult {
-    albedo:    float3 = float3 { 0.5, 0.5, 0.5 },
-    roughness: f32    = 0.5,
-    metallic:  f32    = 0.0,
-    emissive:  float3 = float3 { 0.0, 0.0, 0.0 },
-    clearcoat: f32    = 0.0,
+    albedo:     float3 = float3 { 0.5, 0.5, 0.5 },
+    roughness:  f32    = 0.5,
+    metallic:   f32    = 0.0,
+    emissive:   float3 = float3 { 0.0, 0.0, 0.0 },
+    clearcoat:  f32    = 0.0,
+    normal_str: f32    = 0.0,
 }
 
 fn clear(g: Graph&) { g.nodes.clear(); }
@@ -227,6 +239,33 @@ fn eval_cpu(prog: const CompiledProgram&, uv: float2, wp: float3, wn: float3,
             res.emissive = float3 { max(0.0, a.x), max(0.0, a.y), max(0.0, a.z) };
         } else if op == OP_OUT_COAT {
             res.clearcoat = clamp(a.x, 0.0, 1.0);
+        } else if op == OP_SAMPLE_TEX {
+            let sc = if abs(ins.param.y) > 0.0001 { ins.param.y } else { 1.0 };
+            let u = fract(a.x * sc);
+            let v = fract(a.y * sc);
+            let ch = 0.35 + 0.55 * (0.5 + 0.5 * sin(u * 12.566 + ins.param.x) * cos(v * 12.566));
+            regs[dst] = float3 { ch, ch * 0.96, ch * 0.92 };
+        } else if op == OP_TRIPLANAR {
+            let sc = if abs(ins.param.y) > 0.0001 { ins.param.y } else { 0.5 };
+            let an = float3 { abs(wn.x), abs(wn.y), abs(wn.z) };
+            let s = max(0.0001, an.x + an.y + an.z);
+            let wx = an.x / s;
+            let wy = an.y / s;
+            let wz = an.z / s;
+            let cx = 0.5 + 0.5 * sin(a.y * sc * 6.28) * cos(a.z * sc * 6.28);
+            let cy = 0.5 + 0.5 * sin(a.x * sc * 6.28) * cos(a.z * sc * 6.28);
+            let cz = 0.5 + 0.5 * sin(a.x * sc * 6.28) * cos(a.y * sc * 6.28);
+            let v = clamp(cx * wx + cy * wy + cz * wz, 0.0, 1.0);
+            regs[dst] = float3 { v, v, v };
+        } else if op == OP_SMOOTHSTEP {
+            let e0 = ins.param.x;
+            let e1 = if abs(ins.param.y - e0) > 0.0001 { ins.param.y } else { e0 + 1.0 };
+            let tx = clamp((a.x - e0) / (e1 - e0), 0.0, 1.0);
+            let ty = clamp((a.y - e0) / (e1 - e0), 0.0, 1.0);
+            let tz = clamp((a.z - e0) / (e1 - e0), 0.0, 1.0);
+            regs[dst] = float3 { tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty), tz * tz * (3.0 - 2.0 * tz) };
+        } else if op == OP_OUT_NORM_STR {
+            res.normal_str = clamp(a.x, 0.0, 1.0);
         }
     }
     return res;

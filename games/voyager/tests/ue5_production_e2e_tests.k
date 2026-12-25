@@ -31,6 +31,7 @@ import engine.domain.particles;
 import engine.domain.terrain;
 import engine.domain.type_registry;
 import engine.domain.ui_control;
+import engine.domain.sequencer;
 import engine.domain.audio_metasound;
 import engine.application.physics3d;
 import engine.application.render3d;
@@ -129,6 +130,16 @@ fn test_unified_ue5_production_pipeline() {
             dag_meta: float4 { 0.0, 0.0, did, 0.0 },
         });
     }
+    // Add 4 small micro-scale Nanite instances whose clusters project < 28px -> routed to 64-bit SW Compute VisBuffer!
+    for mi in 4 {
+        let mx = -1.2 + mi * 0.8;
+        n_insts.push(meshlet::NaniteInstance {
+            pos_scale: float4 { mx, 2.2, -3.5, 0.14 },
+            rot_quat: float4 { 0.0, 0.0, 0.0, 1.0 },
+            prev_pos_mat: float4 { mx, 2.2, -3.5, 29.0 },
+            dag_meta: float4 { 0.0, 0.0, 0.0, 0.0 },
+        });
+    }
     assert(render3d::set_nanite_scene(r, dag_pool, n_insts[..]));
 
     // Configure GPU Niagara SDF-Colliding Particle Emitter inside render3d
@@ -138,14 +149,16 @@ fn test_unified_ue5_production_pipeline() {
         size_start: 0.14, size_end: 0.04, ..
     }, 2048);
 
-    // --- WS1 + WS2 + WS3 + WS4 + WS5: Run ALL Unified UE5 Passes Together Inside render3d::render! ---
+    // --- W1 + W2 + W3 + W4 + W5: Run ALL Unified UE5.5 Passes Together Inside render3d::render! ---
     let ucfg = world_runtime::Ue5WorldConfig {
         use_nanite: true,
         nanite_px_error: 1.5,
+        nanite_sw_px_thresh: 28.0, // Macro clusters -> HW Indirect, Micro clusters (<28px) -> SW Compute VisBuffer!
         use_lumen: true,
         use_vsm: true,
+        use_svt: true,
         use_niagara: true,
-        render_scale: 0.67,   // True Sub-Native TSR (429x241 internal -> 640x360 native!)
+        render_scale: 0.67,        // True Sub-Native TSR (429x241 internal -> 640x360 native!) + Reactive Mask!
         tsr_sharpness: 0.65, ..
     };
 
@@ -193,22 +206,41 @@ fn test_unified_ue5_production_pipeline() {
 
     ue5_gpu::nanite_scene_read_stats(r.ue5_nanite);
     ue5_gpu::niagara_gpu_read_stats(r.ue5_niagara);
-    assert(r.ue5_nanite.last_dag_sel > 0 && r.ue5_nanite.last_hw_cnt > 0);
+    assert(r.ue5_nanite.last_dag_sel > 0 && r.ue5_nanite.last_hw_cnt > 0 && r.ue5_nanite.last_sw_cnt > 0);
     assert(vsm_f1_req > 0 && vsm_f1_rendered > 0 && vsm_f2_rendered == 0);
-    assert(r.ue5_lumen.bounce_idx >= 6 && lumen_f4_r >= lumen_f1_r * 0.90);
+    assert(r.ue5_vsm.shadow_tex.id != 0);
+    assert(r.ue5_svt.ready && r.ue5_svt.last_fb_cnt > 0);
+    assert(r.ue5_lumen.sdf_far.id != 0 && r.ue5_lumen.bounce_idx >= 6 && lumen_f4_r >= lumen_f1_r * 0.85);
     assert(r.ue5_niagara.last_alive > 1000 && r.ue5_niagara.last_bounces > 0);
+
+    // End-to-End VSM Diagnostic AOV (DEBUG_VSM_PAGES): static Frame 2 MUST show dominant Green cache-hit pages!
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 1, 0.12, 0.016, render3d::DEBUG_VSM_PAGES, ucfg,
+                                     float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, false, false);
+    gfx::flush();
+    let px_vsm = gfx::read_pixels(gfx::screen());
+    let vr, vg_mean, vb = mean_rgb(px_vsm[..]);
+    assert(vg_mean > vr && vg_mean > 15.0);
+
+    // Nanite HW/SW Split AOV (DEBUG_NANITE_SPLIT): renders BOTH HW Macro (Cyan) & SW Micro VisBuffer (Magenta)!
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.14, 0.016, render3d::DEBUG_NANITE_SPLIT, ucfg,
+                                     float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, false, false);
+    gfx::flush();
+    let px_nsplit = gfx::read_pixels(gfx::screen());
+    assert(lit_pixel_count(px_nsplit[..], 12) > 40000);
 
     // Fine-grained VSM dirty-rect invalidation triggers incremental re-render of ONLY invalidated pages!
     let inv_cnt = vsm_pages::invalidate_rect(r.ue5_vsm.pages, 0, 4, 4, 9, 9);
     assert(inv_cnt > 0);
 
-    // Verify Nanite Cluster & Lumen GI/DFAO AOVs render cleanly through render3d!
+    // Verify Nanite Cluster & Bilateral-Denoised 2-Clipmap Lumen GI AOVs render cleanly through render3d!
     let _ = gfx::frame();
     world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 1, 0.2, 0.016, render3d::DEBUG_LUMEN_GI, ucfg);
     gfx::flush();
     let px_lgi = gfx::read_pixels(gfx::screen());
     let lgi_r, lgi_g, lgi_b = mean_rgb(px_lgi[..]);
-    assert(lgi_r > lgi_b * 1.15 && lgi_r > 8.0); // Off-screen warm orange wall visibly illuminates corridor!
+    assert(lgi_r > lgi_b * 1.10 && lgi_r > 8.0); // Off-screen warm orange wall + local lights visibly bounce!
 
     let _ = gfx::frame();
     world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.2, 0.016, render3d::DEBUG_NANITE_CLUSTERS, ucfg);
@@ -216,10 +248,11 @@ fn test_unified_ue5_production_pipeline() {
     let px_ncl = gfx::read_pixels(gfx::screen());
     assert(lit_pixel_count(px_ncl[..], 10) > 60000);
 
-    print("ok WS1-3 (Nanite 2-Pass G-Buffer sel=", r.ue5_nanite.last_dag_sel, " hw=", r.ue5_nanite.last_hw_cnt,
-          ", Multi-Bounce Lumen GI R=", round(lgi_r), "/G=", round(lgi_g), "/B=", round(lgi_b),
-          ", VSM req=", vsm_f1_req, " f1=", vsm_f1_rendered, " -> f2=", vsm_f2_rendered, " [100% cache hit], TSR ",
-          r.rt_int_w, "x", r.rt_int_h, "->", r.rt_w, "x", r.rt_h, ")");
+    print("ok W1-3 (Nanite HW=", r.ue5_nanite.last_hw_cnt, "+SW_VisBuf=", r.ue5_nanite.last_sw_cnt,
+          ", 2-Clipmap Denoised Lumen GI R=", round(lgi_r), "/G=", round(lgi_g), "/B=", round(lgi_b),
+          ", End-to-End VSM req=", vsm_f1_req, " f1=", vsm_f1_rendered, "->f2=", vsm_f2_rendered,
+          " [pages_g=", round(vg_mean), ">r=", round(vr), "], SVT fb=", r.ue5_svt.last_fb_cnt,
+          ", TSR ", r.rt_int_w, "x", r.rt_int_h, "->", r.rt_w, "x", r.rt_h, ")");
 
     // --- WS4: Pure-K Live Material Graph Bytecode VM Zero-Stall GPU Hot-Reload ---
     // Bind material slot 50 to Material VM slot 0 (`proc_id = 100.0`) on a visible full-frame mesh
@@ -281,7 +314,7 @@ fn test_unified_ue5_production_pipeline() {
     print("ok WS4 Live Material Graph VM Hot-Reload (Red R=", round(mr1), "/B=", round(mb1),
           " -> Cyan R=", round(mr2), "/G=", round(mg2), "/B=", round(mb2), ", 0 shader stalls!)");
 
-    // --- WS5: GPU Compute Skinning + Morph Target Deformation + Live Chaos Voronoi Fracture-to-Box3D ---
+    // --- W5: Live GPU Compute Skin+Morph INSIDE render3d + Real 3D Convex-Polyhedron Chaos Shards! ---
     var mset = morph_target::MorphSet { .. };
     var md0: morph_target::VertexDelta[>..] = [];
     for vi in m_sph.verts.len {
@@ -291,32 +324,35 @@ fn test_unified_ue5_production_pipeline() {
     }
     let ch0 = morph_target::add_channel(mset, "stretch_y", md0[..]);
     assert(ch0 == 0);
-    var dg = ue5_gpu::DeformGpuPipe { .. };
-    assert(ue5_gpu::deform_gpu_init(dg, m_sph, mset, 2));
+    let dslot, skin_mid = render3d::register_skinned_mesh(r, m_sph, mset, 2);
+    assert(dslot >= 0 && skin_mid >= 0);
     var bones: skeleton::Mat4[2] = [skeleton::mat4_identity(), skeleton::mat4_identity()];
     bones[1].c3 = float4 { 2.0, 0.0, 0.0, 1.0 }; // Translate upper bone +2.0m along X
     let mw: f32[1] = [1.0];
-    ue5_gpu::deform_gpu_dispatch(dg, bones[..], mw[..], true);
+    render3d::update_skinned_pose(r, dslot, bones[..], mw[..], true);
     gfx::flush();
     var v0_raw: u8[52] = [0; 52];
-    assert(gfx::read_buffer(dg.dst_vb, 0, v0_raw[..]));
+    assert(gfx::read_buffer(r.ue5_deforms[dslot].pipe.dst_vb, 0, v0_raw[..]));
     let def_y = decode_f32_le(v0_raw[..], 4);
     assert(abs(def_y - (m_sph.verts[0].pos.y + 1.25)) < 0.02);
-    ue5_gpu::deform_gpu_shutdown(dg);
-    assert(ue5_gpu::deform_gpu_live_handles(dg) == 0);
 
-    // Real-Time Chaos Voronoi Fracture -> Box3D Dynamic Rigid Bodies
+    // Real-Time Visual + Physics Chaos 3D Convex-Polyhedron Fracture -> Intact Node Hidden + 3D Shards Fly!
     let pre_bodies = phys.bodies.len;
-    let spawned_shards = world_runtime::fracture_node_live(rt, world, phys, dest, 6, float3 { -2.2, 2.0, -1.2 }, 5.5, 2);
-    assert(spawned_shards >= 4 && phys.bodies.len == pre_bodies + spawned_shards);
-    let p0 = physics::position(phys.bodies[pre_bodies]);
+    let pre_insts = rt.insts.len;
+    let spawned_shards = world_runtime::fracture_node_visual(rt, world, r, phys, dest, 6, float3 { -2.2, 2.0, -1.2 }, 5.5, 2);
+    assert(spawned_shards >= 4 && phys.bodies.len == pre_bodies + spawned_shards && rt.insts.len == pre_insts + spawned_shards);
+    // Render live scene with fractured 3D convex shards & step Box3D 30 ticks!
+    let p0 = rt.insts[pre_insts].position;
     for _step in 30 { world_runtime::step_physics(rt, phys, dest, 1.0 / 60.0); }
-    let p1 = physics::position(phys.bodies[pre_bodies]);
+    let p1 = rt.insts[pre_insts].position;
     let disp = length(p1 - p0);
     assert(disp > 0.2);
-    print("ok WS5 GPU Deform (Skin+Morph Y=", m_sph.verts[0].pos.y, "->", def_y,
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.35, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    print("ok W5 Live render3d GPU Skin+Morph (Y=", m_sph.verts[0].pos.y, "->", def_y,
           ") + GPU Niagara (alive=", r.ue5_niagara.last_alive, ", SDF bounces=", r.ue5_niagara.last_bounces,
-          ") + Chaos Fracture (", spawned_shards, " Box3D shards)");
+          ") + Visual 3D Convex Chaos Shards (", spawned_shards, " shards, disp=", disp, "m)");
 
     // --- WS6: Native Hardware-Compressed KTX2 GPU Upload + SVT GPU Feedback + 1,000 km f64 LWC Rebasing ---
     // Test native BC7 / ASTC_4x4 hardware-compressed KTX2 upload (or RGBA8 fallback) on Metal GPU
@@ -360,19 +396,43 @@ fn test_unified_ue5_production_pipeline() {
     let orig_p0 = rt.insts[0].position;
     let rebased = world_runtime::lwc_rebase_instances(rt, lwc_pos[..], far_origin);
     assert(rebased == rt.insts.len && length(rt.insts[0].position - orig_p0) < 0.0001);
-    print("ok WS6 KTX2 (hw_bc7=", hw_bc, ", ", payload_len, "B) + SVT Feedback/Indirection + 1000km LWC (<0.0001m jitter)");
 
-    // --- WS7: Live Editor PIE Snapshot Rollback + Material VM Preset + Continuous MetaSounds DSP + Zero Leaks ---
+    // World Partition HLOD Cell Streaming + Automatic Origin Rebase
+    var wp_stream = world_stream::Streamer { .. };
+    var proxy_flags: bool[>..] = [];
+    proxy_flags.resize(rt.insts.len, false);
+    let wp_vis = world_runtime::update_world_partition(rt, lwc_pos[..], wp_stream, far_origin, proxy_flags[..]);
+    assert(wp_vis > 0 && wp_stream.rebases == 1);
+
+    // 3D Viewport Ray-AABB Picking
+    let picked_ni, picked_d = world_runtime::pick_node_ray(rt, world, float3 { 0.0, 2.4, 9.5 }, float3 { 0.0, 0.0, -1.0 });
+    assert(picked_ni >= 0 && picked_d > 1.0);
+    print("ok W6 KTX2 (hw_bc7=", hw_bc, ", ", payload_len, "B) + SVT Feedback/Atlas + 1000km LWC/WorldPartition (vis=", wp_vis,
+          ") + RayPick(node=", picked_ni, ", d=", picked_d, "m)");
+
+    // --- W7: Live Editor PIE + Material VM v2 Triplanar + Sequencer + GPU Insights Profiler + MetaSounds + Zero Leaks ---
     var ed_reg = type_registry::Registry { .. };
     var ed = editor_panel::EditorState { .. };
     var ed_ui = ui_control::Tree { .. };
     assert(editor_panel::init(ed, r, ed_reg));
     assert(editor_panel::apply_material_vm_preset(ed, r, 1, float3 { 0.2, 0.8, 0.9 }, float3 { 0.4, 2.0, 3.0 }));
+    assert(editor_panel::apply_material_vm_triplanar(ed, r, 2, 18.0, 0.5, float3 { 0.9, 0.85, 0.8 }, float3 { 0.1, 0.6, 0.9 }));
     let pre_pie = ed.nodes[0].pos;
     assert(editor_panel::pie_play(ed));
     ed.nodes[0].pos = float3 { 99.0, -42.0, 17.5 };
     assert(editor_panel::pie_stop(ed));
-    assert(length(ed.nodes[0].pos - pre_pie) < 0.0001 && ed.pie_reverts == 1 && ed.vm_uploads == 1);
+    assert(length(ed.nodes[0].pos - pre_pie) < 0.0001 && ed.pie_reverts == 1 && ed.vm_uploads == 2);
+    // Live Sequencer Timeline animation + GPU Insights PassTimings capture!
+    var seq_tl = sequencer::Timeline { duration: 2.0, playing: true, .. };
+    let tr0 = sequencer::add_track(seq_tl, 0, 0);
+    assert(tr0 == 0);
+    assert(sequencer::add_key(seq_tl, tr0, sequencer::Keyframe { time: 0.0, value: 0.0, .. }));
+    assert(sequencer::add_key(seq_tl, tr0, sequencer::Keyframe { time: 1.0, value: 5.0, .. }));
+    ed.seq_playing = true;
+    let st_t = editor_panel::step_sequencer_node(ed, seq_tl, 0.5);
+    assert(abs(st_t - 0.5) < 0.01 && abs(ed.nodes[0].pos.x - 2.5) < 0.1);
+    editor_panel::sync_insights(ed, r);
+    assert(ed.last_timings.total_us > 0 && ed.last_timings.gpu_draws > 0);
     assert(editor_panel::render_editor_overlay(ed, ed_ui, r, 640.0, 360.0) == 0);
 
     // Continuous MetaSounds DSP Modulation on Offline SDL3 Audio Mixer

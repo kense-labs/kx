@@ -2370,8 +2370,35 @@ fn ue5_parity_domain_tests() {
     vsm_pages::begin_frame(vpool);
     assert(vsm_pages::process_gpu_request_bitset(vpool, vbits[..], vjobs) == 2 && vjobs.len == 2);
     assert(world_stream::needs_origin_rebase(300, 0, 256) && !world_stream::needs_origin_rebase(100, 200, 256));
+    assert(world_stream::hlod_batch_visible(0, false) && !world_stream::hlod_batch_visible(0, true));
+    assert(world_stream::hlod_batch_visible(2, true) && !world_stream::hlod_batch_visible(3, true));
 
-    print("ok ue5-parity domain (NaniteDAG/Pool, LumenSDF, VSM/Bitset, MaterialVM, NiagaraFX, MotionMatch, Retarget, KTX2/SVT, Iris, LagComp, Gizmo)");
+    // Wave 3 Deep Parity Domain Checks: QEM Simplifier, VSM Page Crop/Table, 2-Tier SDF Cascade, Material VM v2, 3D Convex Shard Mesh!
+    var qem_out = geometry::MeshData { .. };
+    assert(meshlet::simplify_qem_boundary_locked(sp, qem_out, 8) > 0 && qem_out.indices.len < sp.indices.len);
+    assert(meshlet::valid_vis_pack(42, 123) && !meshlet::valid_vis_pack(42, 128));
+    assert(meshlet::valid_dag_err_monotone(200, 100) && !meshlet::valid_dag_err_monotone(50, 100));
+    let crop0 = vsm_pages::page_crop_ndc(0, 0);
+    assert(abs(crop0.x - 16.0) < 0.01 && abs(crop0.z - 15.0) < 0.01);
+    var vpt: u32[4352] = [0; 4352];
+    assert(vsm_pages::build_gpu_page_table(vpool, 17, vpt[..]) >= 2);
+    assert(sdf_scene::valid_cascade_nesting(35, 160) && sdf_scene::select_cascade_tier(800, 1100) == 0 && sdf_scene::select_cascade_tier(1500, 1100) == 1);
+    assert(virtual_tex::valid_tile_border_px(64, 2) && virtual_tex::svt_atlas_offset_x(33) == 64);
+    var mg2 = material_graph::Graph { .. };
+    let gwp = material_graph::add_node(mg2, material_graph::OP_WORLD_POS);
+    let gtr = material_graph::add_node(mg2, material_graph::OP_TRIPLANAR, gwp, -1, -1, 0.0, 0.5, 0.0);
+    let gsm = material_graph::add_node(mg2, material_graph::OP_SMOOTHSTEP, gtr, -1, -1, 0.1, 0.9, 0.0);
+    let _   = material_graph::add_node(mg2, material_graph::OP_OUT_ALBEDO, gsm);
+    let _   = material_graph::add_node(mg2, material_graph::OP_OUT_NORM_STR, gsm);
+    var mp2 = material_graph::CompiledProgram { .. };
+    assert(material_graph::compile(mg2, mp2) && mp2.valid);
+    let ev2 = material_graph::eval_cpu(mp2, float2 { 0.5, 0.5 }, float3 { 1.2, 0.4, -0.8 }, float3 { 0.0, 1.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 0.0);
+    assert(ev2.normal_str >= 0.0 && ev2.normal_str <= 1.0);
+    var fpos: float3[>..] = []; var fnrm: float3[>..] = []; var fuv: float2[>..] = []; var fidx: u32[>..] = [];
+    let ftris = fracture::build_shard_convex_mesh(float3 { 0.4, 0.5, 0.4 }, 991, fpos, fnrm, fuv, fidx);
+    assert(ftris >= 8 && fidx.len == ftris * 3 && fpos.len == fnrm.len && fpos.len == fuv.len);
+
+    print("ok ue5-parity domain (NaniteDAG/QEM, 2-Clipmap LumenSDF, VSM/Crop/PT, MaterialVMv2, NiagaraFX, ConvexShard, KTX2/SVT, Iris, LagComp, HLOD, Gizmo)");
 }
 
 fn main() {

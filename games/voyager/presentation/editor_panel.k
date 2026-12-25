@@ -12,6 +12,7 @@ import engine.domain.undo_redo;
 import engine.domain.type_registry;
 import engine.domain.surface_shader;
 import engine.domain.material_graph;
+import engine.domain.sequencer;
 import engine.application.render3d;
 import engine.application.ui_renderer;
 
@@ -41,8 +42,12 @@ struct EditorState {
     use_nanite:     bool                    = true,
     use_lumen:      bool                    = true,
     use_vsm:        bool                    = true,
+    use_svt:        bool                    = true,
     render_scale:   f32                     = 0.67,
     vm_uploads:     i64                     = 0,
+    seq_playing:    bool                    = false,
+    seq_time:       f32                     = 0.0,
+    last_timings:   render3d::PassTimings   = render3d::PassTimings { .. },
     ready:          bool                    = false,
 }
 
@@ -102,6 +107,46 @@ fn undo_last(ed: EditorState&) -> bool {
         return true;
     }
     return false;
+}
+
+// Live Material Graph v2 Triplanar + Emissive + Smoothstep preset hot-reload onto GPU VM slot!
+fn apply_material_vm_triplanar(ed: EditorState&, r: render3d::Renderer3D&, vm_slot: i64,
+                               tex_layer: f32, uv_scale: f32, tint: float3,
+                               emissive_col: float3, rough: f32 = 0.42) -> bool {
+    var g = material_graph::Graph { .. };
+    let n_wp  = material_graph::add_node(g, material_graph::OP_WORLD_POS);
+    let n_tri = material_graph::add_node(g, material_graph::OP_TRIPLANAR, n_wp, -1, -1, tex_layer, uv_scale, 0.0);
+    let n_tnt = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, tint.x, tint.y, tint.z);
+    let n_alb = material_graph::add_node(g, material_graph::OP_MUL, n_tri, n_tnt);
+    let n_sm  = material_graph::add_node(g, material_graph::OP_SMOOTHSTEP, n_tri, -1, -1, 0.25, 0.85, 0.0);
+    let n_em  = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, emissive_col.x, emissive_col.y, emissive_col.z);
+    let n_e2  = material_graph::add_node(g, material_graph::OP_MUL, n_em, n_sm);
+    let n_r   = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, rough, rough, rough);
+    let _ = material_graph::add_node(g, material_graph::OP_OUT_ALBEDO, n_alb);
+    let _ = material_graph::add_node(g, material_graph::OP_OUT_EMISSIVE, n_e2);
+    let _ = material_graph::add_node(g, material_graph::OP_OUT_ROUGH, n_r);
+    var prog = material_graph::CompiledProgram { .. };
+    if !material_graph::compile(g, prog) { return false; }
+    let ok = render3d::upload_material_vm(r, vm_slot, prog);
+    if ok { ed.vm_uploads += 1; }
+    return ok;
+}
+
+// Step live Sequencer timeline and apply animated channel offset onto selected editor node!
+fn step_sequencer_node(ed: EditorState&, tl: sequencer::Timeline&, dt: f32) -> f32 {
+    if !ed.seq_playing { return ed.seq_time; }
+    let _ = sequencer::step(tl, dt);
+    ed.seq_time = tl.cursor;
+    if tl.track_count > 0 && ed.selected >= 0 && ed.selected < ed.node_count {
+        let vx = sequencer::eval_track(tl, 0, tl.cursor);
+        ed.nodes[ed.selected].pos.x = vx;
+    }
+    return ed.seq_time;
+}
+
+// Capture live GPU/CPU Insights PassTimings from `render3d::Renderer3D` into editor telemetry!
+fn sync_insights(ed: EditorState&, r: const render3d::Renderer3D&) {
+    ed.last_timings = r.pass_timings;
 }
 
 // Live Surface Shader snippet hot-reload check (sandboxed against UE5-style material graph security rules!)
@@ -222,7 +267,11 @@ fn render_editor_overlay(ed: EditorState&, ut: ui_control::Tree&, r: const rende
         kind: ui_control::CTRL_PROGRESS, flex: 1.0,
         slider_min: 0.0, slider_max: 32.0, slider_val: clamp(st.compute_dispatches, 0, 32), ..
     });
-    let _ = p_draw; let _ = p_comp;
+    let p_tot = ui_control::add_control(ut, ins, "ins_frame_ms", ui_control::Control {
+        kind: ui_control::CTRL_PROGRESS, flex: 1.0,
+        slider_min: 0.0, slider_max: 16.6, slider_val: clamp((r.pass_timings.total_us as f32) / 1000.0, 0.0, 16.6), ..
+    });
+    let _ = p_draw; let _ = p_comp; let _ = p_tot;
 
     ui_control::solve_layout(ut, width, height);
     let audit = ui_control::audit_layout(ut, width, height);

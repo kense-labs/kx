@@ -3,6 +3,8 @@ import os;
 import vec;
 import engine.domain.net_sync;
 import engine.domain.net_udp;
+import engine.domain.net_iris;
+import engine.domain.net_prediction;
 import engine.infrastructure.udp_transport;
 import games.breach.interfaces.sync_client;
 import games.breach.interfaces.udp_room;
@@ -101,8 +103,36 @@ fn main() {
         sleep_ms(1);
     }
     assert(udp_room::converged(host) && host.peer_id == 202);
+    // Live UE5 Iris Bit-Packed Delta + 64-Tick Server Lag-Comp Rewind inside Production `udp_room`!
+    var h_iris = net_iris::ReplicationState { .. };
+    var g_iris = net_iris::ReplicationState { .. };
+    assert(net_iris::spawn_obj(h_iris, 0, 777, float3 { 6.5, 1.0, -3.25 }, float4 { 0.0, 0.0, 0.0, 1.0 }, 100, 1));
+    assert(udp_room::send_iris_delta(host, h_iris, 0) == 1);
+    var iris_rx: i64 = 0;
+    for _t in 8 {
+        iris_rx += udp_room::poll_with_iris(guest, gc, g_iris, events, changed);
+        if iris_rx >= 1 { break; }
+        sleep_ms(1);
+    }
+    assert(iris_rx == 1 && abs(g_iris.objs[0].pos.x - 6.5) < 0.05 && g_iris.objs[0].health == 100);
+    net_iris::set_health(h_iris, 0, 33);
+    assert(udp_room::send_iris_delta(host, h_iris, 0) == 1);
+    for _t in 8 {
+        if udp_room::poll_with_iris(guest, gc, g_iris, events, changed) >= 1 { break; }
+        sleep_ms(1);
+    }
+    assert(g_iris.objs[0].health == 33);
+    var lag_srv = net_prediction::LagCompServer { .. };
+    for tk in 1..20 {
+        let ps: float3[1] = [float3 { tk * 0.25, 1.0, -6.0 }];
+        let rs: f32[1] = [0.65];
+        net_prediction::record_server_tick(lag_srv, tk, 1, ps[..], rs[..]);
+    }
+    let hid, hd = udp_room::validate_rewound_hit(lag_srv, 10, float3 { 2.5, 1.0, 0.0 }, float3 { 0.0, 0.0, -1.0 }, 20.0);
+    assert(hid == 0 && hd > 4.5 && hd < 6.5 && lag_srv.rewinds == 1);
+
     udp_room::close(guest);
     udp_room::close(host);
     assert(guest.socket.fd < 0 && host.socket.fd < 0);
-    print("ok udp_room: 3 ordered events digest=", digest, " loopback, retry, duplicates, positions and reset");
+    print("ok udp_room: 3 ordered events digest=", digest, " + Iris delta + 64-tick LagComp Rewind, loopback, retry, duplicates, positions and reset");
 }

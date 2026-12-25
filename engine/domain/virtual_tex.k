@@ -153,6 +153,24 @@ fn encode_feedback_word(k: TileKey) -> u32 {
     return (t << 24) | (m << 16) | (y << 8) | x;
 }
 
+// Formal SVT tile border-padding validator (native K SMT target):
+// Ensures bilinear border padding never eats more than half a physical tile width.
+fn valid_tile_border_px(tile_px: i64, border_px: i64) -> bool
+    ensures result == (tile_px >= 16 && tile_px <= 256 && border_px >= 0 && border_px <= 64 && border_px * 4 < tile_px)
+{
+    return tile_px >= 16 && tile_px <= 256 && border_px >= 0 && border_px <= 64 && border_px * 4 < tile_px;
+}
+
+// Formal SVT physical atlas pixel origin proof (native K SMT target):
+// For a 32x32 grid of 64px tiles (2048x2048 atlas), guarantees pixel offset lies strictly in [0, 2048).
+fn svt_atlas_offset_x(slot: i64) -> i64
+    requires slot >= 0 && slot < 1024
+    ensures result >= 0 && result < 2048
+{
+    let col = slot - (slot / 32) * 32;
+    return col * 64;
+}
+
 // Deduplicate GPU feedback words and schedule physical tile uploads within per-frame budget!
 fn consume_gpu_feedback(c: PageCache&, words: const u32[:], out_uploads: UploadTask[>..]&) -> i64 {
     out_uploads.clear();

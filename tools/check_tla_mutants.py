@@ -31,6 +31,9 @@ MUTANTS = [
     ("NaniteTwoPassHiZ", "drawnP2' = occQueue \\cap currVis", "drawnP2' = {}"),
     ("PieSnapshotLifecycle", "hasSnap' = FALSE", "hasSnap' = TRUE"),
     ("LwcOriginRebase", "physOrigin' = nextCam", "physOrigin' = physOrigin"),
+    ("NaniteVisBufferSplit", "hwSet' = vSet \\ microMask", "hwSet' = vSet"),
+    ("VsmShadowCacheCoherence", "dirty' = [dirty EXCEPT ![p] = TRUE]", "dirty' = dirty"),
+    ("SvtFeedbackBudget", "THEN [indSlot EXCEPT ![evicted] = 0, ![vt] = slot]", "THEN [indSlot EXCEPT ![vt] = slot]"),
 ]
 
 def main():

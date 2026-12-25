@@ -1049,8 +1049,28 @@ let PBR_FS = """
                 else if (op == 16) metal = clamp(a.x, 0.0, 1.0);
                 else if (op == 17) emissive_hdr = max(a, vec3(0.0));
                 else if (op == 18) clearcoat = clamp(a.x, 0.0, 1.0);
+                else if (op == 19) {
+                    float layer = clamp(prm.x, 0.0, 31.0);
+                    float sc = (abs(prm.y) > 0.0001) ? prm.y : 1.0;
+                    vm_r[dst] = pow(texture(tex_array, vec3(a.xy * sc, layer)).rgb, vec3(2.2));
+                }
+                else if (op == 20) {
+                    float layer = clamp(prm.x, 0.0, 31.0);
+                    float sc = (abs(prm.y) > 0.0001) ? prm.y : 0.5;
+                    vec3 bw = abs(N0);
+                    bw /= max(0.0001, bw.x + bw.y + bw.z);
+                    vec3 cx = pow(texture(tex_array, vec3(a.yz * sc, layer)).rgb, vec3(2.2));
+                    vec3 cy = pow(texture(tex_array, vec3(a.xz * sc, layer)).rgb, vec3(2.2));
+                    vec3 cz = pow(texture(tex_array, vec3(a.xy * sc, layer)).rgb, vec3(2.2));
+                    vm_r[dst] = cx * bw.x + cy * bw.y + cz * bw.z;
+                }
+                else if (op == 21) {
+                    float e0 = prm.x;
+                    float e1 = (abs(prm.y - e0) > 0.0001) ? prm.y : (e0 + 1.0);
+                    vm_r[dst] = smoothstep(vec3(e0), vec3(e1), a);
+                }
+                else if (op == 22) bump_str = clamp(a.x, 0.0, 1.0);
             }
-            bump_str = 0.0;
         }
 
         // --- Procedural Surface Synthesis (32 Materials covering Military, Nature, Automotive, Towns, Stylized) ---

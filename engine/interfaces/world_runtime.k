@@ -729,14 +729,16 @@ fn render_camera(rt: const Runtime&, world: const world_ir::World&, gfx3d: rende
 // --- Production UE5 Runtime Bridge (Auto-Lumen SDF, f64 LWC Origin Rebasing, Live Chaos Fracture, UE5 Camera) ---
 
 struct Ue5WorldConfig {
-    use_nanite:      bool                     = false,
-    nanite_px_error: f32                      = 1.0,
-    use_lumen:       bool                     = false,
-    use_vsm:         bool                     = false,
-    use_niagara:     bool                     = false,
-    render_scale:    f32                      = 1.0,
-    tsr_sharpness:   f32                      = 0.0,
-    origin_f64:      world_stream::WorldPos64 = world_stream::WorldPos64 { .. },
+    use_nanite:          bool                     = false,
+    nanite_px_error:     f32                      = 1.0,
+    nanite_sw_px_thresh: f32                      = 24.0,
+    use_lumen:           bool                     = false,
+    use_vsm:             bool                     = false,
+    use_svt:             bool                     = false,
+    use_niagara:         bool                     = false,
+    render_scale:        f32                      = 1.0,
+    tsr_sharpness:       f32                      = 0.0,
+    origin_f64:          world_stream::WorldPos64 = world_stream::WorldPos64 { .. },
 }
 
 // Automatically extract every live world node's AABB, linear albedo, and HDR emissive energy into
@@ -783,8 +785,72 @@ fn lwc_rebase_instances(rt: Runtime&, base_positions_f64: const world_stream::Wo
     return n;
 }
 
-// Live Chaos Destruction: shatter any world node via deterministic Voronoi/binary partitioning into live Box3D
-// dynamic rigid bodies with outward blast velocity and angular spin!
+// World Partition Cell Streaming + HLOD Tier Switching + Automatic f64 LWC Origin Rebasing!
+// Updates `streamer` around `focus_f64`, switches node visibility/scale by HLOD tier, and rebases instances on >256m drift.
+fn update_world_partition(rt: Runtime&, base_positions_f64: const world_stream::WorldPos64[:],
+                          streamer: world_stream::Streamer&, focus_f64: world_stream::WorldPos64,
+                          is_proxy_flags: const bool[:]) -> i64 {
+    let prev_rebases = streamer.rebases;
+    world_stream::update(streamer, focus_f64);
+    if streamer.rebases != prev_rebases {
+        let _ = lwc_rebase_instances(rt, base_positions_f64, streamer.origin);
+    }
+    let center = world_stream::cell_of(focus_f64);
+    let n = min(rt.insts.len, base_positions_f64.len);
+    var visible_cnt: i64 = 0;
+    for i in n {
+        let cid = world_stream::cell_of(base_positions_f64[i]);
+        let tier = world_stream::select_cell_hlod(world_stream::chebyshev(cid, center));
+        let is_proxy = i < is_proxy_flags.len && is_proxy_flags[i];
+        if world_stream::hlod_batch_visible(tier, is_proxy) {
+            if rt.insts[i].scale.x <= 0.0001 && rt.insts[i].scale.y <= 0.0001 {
+                rt.insts[i].scale = float3 { 1.0, 1.0, 1.0 };
+            }
+            visible_cnt += 1;
+        } else {
+            rt.insts[i].scale = float3 { 0.0, 0.0, 0.0 };
+        }
+    }
+    return visible_cnt;
+}
+
+// 3D Viewport Ray-AABB Picking across all live world nodes (returns `(node_idx, hit_dist)`).
+fn pick_node_ray(rt: const Runtime&, world: const world_ir::World&,
+                 origin: float3, dir_raw: float3) -> i64, f32 {
+    let dl = length(dir_raw);
+    if dl < 0.0001 { return -1, 0.0; }
+    let dir = dir_raw * float3 { 1.0 / dl, 1.0 / dl, 1.0 / dl };
+    var best_t: f32 = 250.0;
+    var best_ni: i64 = -1;
+    for ni in world.nodes.len {
+        let mn, mx, ok = node_world_aabb(rt, world, ni);
+        if !ok { continue; }
+        let oxs: f32[3] = [origin.x, origin.y, origin.z];
+        let dxs: f32[3] = [dir.x, dir.y, dir.z];
+        let mns: f32[3] = [mn.x, mn.y, mn.z];
+        let mxs: f32[3] = [mx.x, mx.y, mx.z];
+        var tmin: f32 = 0.05;
+        var tmax: f32 = best_t;
+        var hit = true;
+        for ax in 3 {
+            if abs(dxs[ax]) < 1e-6 {
+                if oxs[ax] < mns[ax] || oxs[ax] > mxs[ax] { hit = false; break; }
+            } else {
+                let inv = 1.0 / dxs[ax];
+                var t0 = (mns[ax] - oxs[ax]) * inv;
+                var t1 = (mxs[ax] - oxs[ax]) * inv;
+                if t0 > t1 { let tmp = t0; t0 = t1; t1 = tmp; }
+                tmin = max(tmin, t0);
+                tmax = min(tmax, t1);
+                if tmax < tmin { hit = false; break; }
+            }
+        }
+        if hit && tmin < best_t { best_t = tmin; best_ni = ni; }
+    }
+    return best_ni, if best_ni >= 0 { best_t } else { 0.0 };
+}
+
+// Live Chaos Destruction (Physics-Only Overload kept for compatibility + Visual 3D Convex-Hull Shard Spawner!):
 fn fracture_node_live(rt: const Runtime&, world: const world_ir::World&,
                       phys: physics3d::World3D&, dest: destruction::State&,
                       node_idx: i64, impact_world: float3, blast_speed: f32 = 5.0,
@@ -805,6 +871,84 @@ fn fracture_node_live(rt: const Runtime&, world: const world_ir::World&,
             physics::set_linear_velocity(b, sh.velocity + float3 { 0.0, 1.5, 0.0 });
             spawned += 1;
         }
+    }
+    return spawned;
+}
+
+// Full Visual + Physics Chaos Destruction: hides intact node instance, cuts REAL 3D beveled convex-polyhedron
+// shard meshes via `fracture::build_shard_convex_mesh`, uploads them to `render3d`, and binds each shard's
+// Box3D dynamic rigid body into `rt.phys_links` so jagged 3D concrete shards fly visibly across the scene!
+fn fracture_node_visual(rt: Runtime&, world: const world_ir::World&, gfx3d: render3d::Renderer3D&,
+                        phys: physics3d::World3D&, dest: destruction::State&,
+                        node_idx: i64, impact_world: float3, blast_speed: f32 = 5.0,
+                        levels: i64 = 2) -> i64 {
+    if node_idx < 0 || node_idx >= world.nodes.len { return 0; }
+    let bmin, bmax, ok = node_world_aabb(rt, world, node_idx);
+    if !ok { return 0; }
+    // 1. Hide intact visual instance so only the shattered 3D convex shards remain!
+    var mat_id_f: f32 = 0.0;
+    for lk in rt.node_links {
+        if lk.node_idx == node_idx && lk.inst_idx >= 0 && lk.inst_idx < rt.insts.len {
+            mat_id_f = rt.insts[lk.inst_idx].mat_flags.x;
+            rt.insts[lk.inst_idx].scale = float3 { 0.0, 0.0, 0.0 };
+        }
+    }
+    let ctr = (bmin + bmax) * float3 { 0.5, 0.5, 0.5 };
+    let half = (bmax - bmin) * float3 { 0.5, 0.5, 0.5 };
+    var shards: fracture::CellShard[>..] = [];
+    fracture::subdivide_block(ctr, half, impact_world, blast_speed, (node_idx as u32) * 2654435761 + 1337, shards, levels);
+
+    var spawned: i64 = 0;
+    var spos: float3[>..] = [];
+    var snrm: float3[>..] = [];
+    var suv:  float2[>..] = [];
+    var sidx: u32[>..] = [];
+    for si in shards.len {
+        let sh = shards[si];
+        let bi = physics3d::spawn_block(phys, dest, sh.center, sh.half, destruction::MAT_CONCRETE,
+                                        true, false, [185, 180, 172, 255]);
+        if bi < 0 || bi >= phys.bodies.len { continue; }
+        physics::set_linear_velocity(phys.bodies[bi], sh.velocity + float3 { 0.0, 1.5, 0.0 });
+        let tris = fracture::build_shard_convex_mesh(sh.half, (node_idx as u32) * 977 + (si as u32) * 131 + 19,
+                                                     spos, snrm, suv, sidx);
+        if tris > 0 {
+            var sm = geometry::MeshData { .. };
+            for vi in spos.len {
+                let n = snrm[vi];
+                let up_r = if abs(n.y) > 0.9 { float3 { 1.0, 0.0, 0.0 } } else { float3 { 0.0, 1.0, 0.0 } };
+                let tg = normalize(cross(up_r, n));
+                sm.verts.push(geometry::MeshVertex {
+                    pos: spos[vi], normal: n, tangent: float4 { tg.x, tg.y, tg.z, 1.0 },
+                    uv: suv[vi], color: [220, 215, 205, 255],
+                });
+            }
+            for ii in sidx.len { sm.indices.push(sidx[ii]); }
+            sm.aabb_min = float3 { -sh.half.x, -sh.half.y, -sh.half.z };
+            sm.aabb_max = sh.half;
+            let gh = render3d::register_mesh(gfx3d, sm);
+            if gh >= 0 {
+                let inst_idx = rt.insts.len;
+                rt.insts.push(render3d::MeshInstance {
+                    position: sh.center,
+                    scale: float3 { 1.0, 1.0, 1.0 },
+                    rotation: float4 { 0.0, 0.0, 0.0, 1.0 },
+                    color: [220, 215, 205, 255],
+                    mat_flags: float4 { mat_id_f, 0.0, 0.0, 0.0 },
+                    prev_pos: sh.center,
+                    prev_rot: float4 { 0.0, 0.0, 0.0, 1.0 },
+                });
+                rt.batches.push(render3d::MeshDrawBatch {
+                    mesh_id: gh, start: inst_idx, count: 1,
+                    cast_shadow: true, transparent: false, cutout: false,
+                    vis_begin: 0.0, vis_end: 0.0, lod_max_tier: 3,
+                });
+                rt.phys_links.push(NodePhysicsLink {
+                    node_idx: node_idx, inst_idx: inst_idx, body_idx: bi,
+                    aabb_offset: float3 { 0.0, 0.0, 0.0 },
+                });
+            }
+        }
+        spawned += 1;
     }
     return spawned;
 }
@@ -855,13 +999,15 @@ fn render_camera_ue5(rt: const Runtime&, world: const world_ir::World&, gfx3d: r
         use_scene_probe: env.use_scene_probe,
         probe_pos:       env.probe_pos,
         probe_exclude_r: env.probe_exclude_r,
-        use_nanite:      ucfg.use_nanite,
-        nanite_px_error: ucfg.nanite_px_error,
-        use_lumen:       ucfg.use_lumen,
-        use_vsm:         ucfg.use_vsm,
-        use_niagara:     ucfg.use_niagara,
-        render_scale:    ucfg.render_scale,
-        tsr_sharpness:   ucfg.tsr_sharpness, ..
+        use_nanite:          ucfg.use_nanite,
+        nanite_px_error:     ucfg.nanite_px_error,
+        nanite_sw_px_thresh: ucfg.nanite_sw_px_thresh,
+        use_lumen:           ucfg.use_lumen,
+        use_vsm:             ucfg.use_vsm,
+        use_svt:             ucfg.use_svt,
+        use_niagara:         ucfg.use_niagara,
+        render_scale:        ucfg.render_scale,
+        tsr_sharpness:       ucfg.tsr_sharpness, ..
     };
     let empty_b: render3d::BoxInstance[>..] = [];
     render3d::render_frame(gfx3d, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b,

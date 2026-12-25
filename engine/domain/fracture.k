@@ -220,6 +220,132 @@ fn slice_box_by_plane(half: float3, plane_n_in: float3, plane_d: f32) -> f32, f3
     return poly_volume(neg_faces[..]), poly_volume(pos_faces[..]);
 }
 
+// Formal 3D convex shard face-count validator (native K SMT target).
+fn valid_shard_faces(fcount: i64) -> bool
+    ensures result == (fcount >= 4 && fcount <= 16)
+{
+    return fcount >= 4 && fcount <= 16;
+}
+
+// Formal convex polygon fan triangulation count proof (native K SMT target).
+fn shard_face_tris(vcount: i64) -> i64
+    requires vcount >= 3 && vcount <= 32
+    ensures result == vcount - 2 && result >= 1 && result <= 30
+{
+    return vcount - 2;
+}
+
+// Generate a watertight 3D beveled convex-polyhedron fracture shard mesh by clipping a box
+// against 3 deterministic oblique fracture planes with Sutherland-Hodgman `clip_face_plane` + caps!
+// Outputs outward-oriented triangles into flat position/normal/uv/index arrays; returns triangle count.
+fn build_shard_convex_mesh(half: float3, seed: u32,
+                           out_pos: float3[>..]&, out_norm: float3[>..]&,
+                           out_uv: float2[>..]&, out_idx: u32[>..]&) -> i64 {
+    out_pos.clear();
+    out_norm.clear();
+    out_uv.clear();
+    out_idx.clear();
+    let hx = max(0.06, half.x);
+    let hy = max(0.06, half.y);
+    let hz = max(0.06, half.z);
+    var faces: PolyFace[>..] = [];
+    // 6 initial box faces (CCW outward)
+    var f0 = PolyFace { vcount: 4, normal: float3 { 1.0, 0.0, 0.0 }, .. };
+    f0.verts[0] = float3 { hx, -hy, -hz }; f0.verts[1] = float3 { hx,  hy, -hz };
+    f0.verts[2] = float3 { hx,  hy,  hz }; f0.verts[3] = float3 { hx, -hy,  hz };
+    faces.push(f0);
+    var f1 = PolyFace { vcount: 4, normal: float3 { -1.0, 0.0, 0.0 }, .. };
+    f1.verts[0] = float3 { -hx, -hy,  hz }; f1.verts[1] = float3 { -hx,  hy,  hz };
+    f1.verts[2] = float3 { -hx,  hy, -hz }; f1.verts[3] = float3 { -hx, -hy, -hz };
+    faces.push(f1);
+    var f2 = PolyFace { vcount: 4, normal: float3 { 0.0, 1.0, 0.0 }, .. };
+    f2.verts[0] = float3 { -hx, hy, -hz }; f2.verts[1] = float3 { -hx, hy,  hz };
+    f2.verts[2] = float3 {  hx, hy,  hz }; f2.verts[3] = float3 {  hx, hy, -hz };
+    faces.push(f2);
+    var f3 = PolyFace { vcount: 4, normal: float3 { 0.0, -1.0, 0.0 }, .. };
+    f3.verts[0] = float3 { -hx, -hy,  hz }; f3.verts[1] = float3 { -hx, -hy, -hz };
+    f3.verts[2] = float3 {  hx, -hy, -hz }; f3.verts[3] = float3 {  hx, -hy,  hz };
+    faces.push(f3);
+    var f4 = PolyFace { vcount: 4, normal: float3 { 0.0, 0.0, 1.0 }, .. };
+    f4.verts[0] = float3 { -hx, -hy, hz }; f4.verts[1] = float3 {  hx, -hy, hz };
+    f4.verts[2] = float3 {  hx,  hy, hz }; f4.verts[3] = float3 { -hx,  hy, hz };
+    faces.push(f4);
+    var f5 = PolyFace { vcount: 4, normal: float3 { 0.0, 0.0, -1.0 }, .. };
+    f5.verts[0] = float3 {  hx, -hy, -hz }; f5.verts[1] = float3 { -hx, -hy, -hz };
+    f5.verts[2] = float3 { -hx,  hy, -hz }; f5.verts[3] = float3 {  hx,  hy, -hz };
+    faces.push(f5);
+
+    // 3 deterministic oblique bevel cuts -> jagged realistic concrete/rock Voronoi convex hull!
+    let min_h = min(hx, min(hy, hz));
+    for ci in 3 {
+        let s0 = hash_u32(seed + (ci as u32) * 374761393 + 17);
+        let nx = hash_f32(s0) * 2.0 - 1.0;
+        let ny = hash_f32(s0 ^ 1664525) * 2.0 - 1.0;
+        let nz = hash_f32(s0 ^ 1013904223) * 2.0 - 1.0;
+        let nl = length(float3 { nx, ny, nz });
+        let n = if nl > 0.05 { float3 { nx / nl, ny / nl, nz / nl } } else { float3 { 0.577, 0.577, 0.577 } };
+        let support = abs(n.x) * hx + abs(n.y) * hy + abs(n.z) * hz;
+        let d = max(min_h * 0.45, support * (0.62 + 0.22 * hash_f32(s0 + 91)));
+
+        // Clip existing faces & construct cap polygon clipped by all existing half-spaces
+        var next_faces: PolyFace[>..] = [];
+        for fi in faces.len {
+            var clipped = PolyFace { .. };
+            clip_face_plane(faces[fi], n, d, clipped);
+            if clipped.vcount >= 3 { next_faces.push(clipped); }
+        }
+        let up_ref = if abs(n.y) > 0.9 { float3 { 1.0, 0.0, 0.0 } } else { float3 { 0.0, 1.0, 0.0 } };
+        let u = normalize(cross(up_ref, n));
+        let v = cross(n, u);
+        let big = (hx + hy + hz) * 3.0;
+        let org = n * float3 { d, d, d };
+        var cap = PolyFace { vcount: 4, normal: n, .. };
+        cap.verts[0] = org - u * float3 { big, big, big } - v * float3 { big, big, big };
+        cap.verts[1] = org + u * float3 { big, big, big } - v * float3 { big, big, big };
+        cap.verts[2] = org + u * float3 { big, big, big } + v * float3 { big, big, big };
+        cap.verts[3] = org - u * float3 { big, big, big } + v * float3 { big, big, big };
+        var tmp = PolyFace { .. };
+        for fi in faces.len {
+            let fn0 = faces[fi].normal;
+            let fd0 = dot(fn0, faces[fi].verts[0]);
+            clip_face_plane(cap, fn0, fd0, tmp);
+            cap = tmp;
+            if cap.vcount < 3 { break; }
+        }
+        if cap.vcount >= 3 && next_faces.len < 16 { next_faces.push(cap); }
+        if valid_shard_faces(next_faces.len) {
+            faces.clear();
+            for nf in next_faces { faces.push(nf); }
+        }
+    }
+
+    // Fan-triangulate every convex face with outward normals and planar UV projection
+    var tris: i64 = 0;
+    for fi in faces.len {
+        let f = faces[fi];
+        if f.vcount < 3 || f.vcount > 32 { continue; }
+        let n = normalize(f.normal);
+        let up_ref = if abs(n.y) > 0.9 { float3 { 1.0, 0.0, 0.0 } } else { float3 { 0.0, 1.0, 0.0 } };
+        let tu = normalize(cross(up_ref, n));
+        let tv = cross(n, tu);
+        let base_v = out_pos.len as u32;
+        for vi in f.vcount {
+            let p = f.verts[vi];
+            out_pos.push(p);
+            out_norm.push(n);
+            out_uv.push(float2 { dot(p, tu) * 1.5 + 0.5, dot(p, tv) * 1.5 + 0.5 });
+        }
+        let n_ft = shard_face_tris(f.vcount);
+        for k in n_ft {
+            out_idx.push(base_v);
+            out_idx.push(base_v + ((k + 1) as u32));
+            out_idx.push(base_v + ((k + 2) as u32));
+            tris += 1;
+        }
+    }
+    return tris;
+}
+
 // Structural Stress-Graph BFS Island Solver: marks every chunk reachable from ground-anchored chunks (`anchored[i]`)
 // as supported; returns count of detached/unsupported chunks that must convert to dynamic falling Box3D bodies!
 fn solve_support_islands(count: i64, anchored: const u8[:], edges_a: const i32[:], edges_b: const i32[:],

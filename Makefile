@@ -254,7 +254,13 @@ verify-tla-ai:
 		"specs/tla/PieSnapshotLifecycle.tla:specs/tla/PieSnapshotLifecycle.cfg" \
 		"specs/tla/PieSnapshotLifecycle.tla:specs/tla/PieSnapshotLifecycleLarger.cfg" \
 		"specs/tla/LwcOriginRebase.tla:specs/tla/LwcOriginRebase.cfg" \
-		"specs/tla/LwcOriginRebase.tla:specs/tla/LwcOriginRebaseLarger.cfg"; do \
+		"specs/tla/LwcOriginRebase.tla:specs/tla/LwcOriginRebaseLarger.cfg" \
+		"specs/tla/NaniteVisBufferSplit.tla:specs/tla/NaniteVisBufferSplit.cfg" \
+		"specs/tla/NaniteVisBufferSplit.tla:specs/tla/NaniteVisBufferSplitLarger.cfg" \
+		"specs/tla/VsmShadowCacheCoherence.tla:specs/tla/VsmShadowCacheCoherence.cfg" \
+		"specs/tla/VsmShadowCacheCoherence.tla:specs/tla/VsmShadowCacheCoherenceLarger.cfg" \
+		"specs/tla/SvtFeedbackBudget.tla:specs/tla/SvtFeedbackBudget.cfg" \
+		"specs/tla/SvtFeedbackBudget.tla:specs/tla/SvtFeedbackBudgetLarger.cfg"; do \
 		spec="$${pair%%:*}"; cfg="$${pair#*:}"; \
 		JAVA="$$JAVA_BIN" TLA2TOOLS_JAR="$$JAR" bash "$$MCD" "$$spec" --config "$$cfg"; \
 	done
