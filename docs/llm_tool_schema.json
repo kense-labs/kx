@@ -1,0 +1,538 @@
+{
+  "name": "kx-voyager",
+  "version": "7.0.0",
+  "description": "Universal Pure-K LLM 3D World & Formally Verified Godot-Aligned Game Engine supporting native MCP JSON-RPC 2.0 over stdio (`./build/kx_world --mcp`, 40 tools) and NDJSON (`./build/kx_world --session`). Boots GPU, 1024^2 PBR texture compiler, 512^2 live typography decal canvas, 6-face real-scene reflection probe, SceneTree/Groups/Signals/ProcessMode/Area3D, UndoRedo, Tweens/AnimationTree, PackedScene prefabs, Multi-Layer NavigationServer3D + NavLink3D + NavObstacle3D + RVO2, and AudioBus DSP once for sub-25ms closed-loop authoring.",
+  "mcpServers": {
+    "kx-voyager": {
+      "command": "./build/kx_world",
+      "args": ["--mcp", "--width", "1280", "--height", "720"]
+    }
+  },
+  "ndjson_session": {
+    "command": "./build/kx_world",
+    "args": ["--session", "--width", "1280", "--height", "720"],
+    "ready_event": { "ok": true, "event": "ready" }
+  },
+  "tools": [
+    {
+      "name": "catalog",
+      "description": "List all 45 built-in mesh kits, 9 typography/canvas texture presets, 5 animation kinds, 35 procedural OpenPBR materials, 6 environment presets, 3 filmic tonemappers, 12 diagnostic AOVs, and 14 Godot-aligned runtime subsystems.",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "load_world",
+      "description": "Load a declarative `.kxworld` JSON file from disk into the persistent GPU session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "description": "Path to .kxworld file" },
+          "physics": { "type": "number", "description": "1 to enable Box3D rigid-body physics, 0 otherwise", "default": 0 }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "load_world_inline",
+      "description": "Load an inline `.kxworld` JSON world object directly without writing a file.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "world": { "type": "object", "description": "Complete .kxworld scene object" },
+          "physics": { "type": "number", "default": 0 }
+        },
+        "required": ["world"]
+      }
+    },
+    {
+      "name": "patch_world",
+      "description": "Apply a Turing-complete incremental JSON patch (partial-field upsert of environment/cameras/textures/materials/meshes/nodes/animations + cascading `remove_nodes` + `clear_scatters`) and rebuild GPU instances in <25ms.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "patch": { "type": "object", "description": "Partial .kxworld patch object" },
+          "physics": { "type": "number", "default": 0 }
+        },
+        "required": ["patch"]
+      }
+    },
+    {
+      "name": "create_texture",
+      "description": "Generate and upload a live 512x512 anti-aliased vector & typography canvas decal texture on GPU (`eu_plate`, `rally_door`, `rally_banner`, `rally_chevron`, `cafe_sign`, `shop_sign`, `street_plaque`, `container_stencil`, `custom`).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "preset": { "type": "string", "enum": ["eu_plate", "rally_door", "rally_banner", "rally_chevron", "cafe_sign", "shop_sign", "street_plaque", "container_stencil", "custom"] },
+          "title": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "bg_color": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
+          "accent": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
+          "text_color": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
+          "weathering": { "type": "number", "default": 0.08 },
+          "seed": { "type": "integer", "default": 1337 }
+        },
+        "required": ["name", "preset"]
+      }
+    },
+    {
+      "name": "add_node",
+      "description": "Add or replace a named 3D scene node.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "parent": { "type": "string" },
+          "mesh": { "type": "string" },
+          "material": { "type": "string" },
+          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "physics": { "type": "string", "enum": ["none", "static", "dynamic", "destructible"] },
+          "group": { "type": "string", "description": "Optional comma-separated Godot SceneTree group tags" },
+          "process_mode": { "type": "string", "enum": ["inherit", "pausable", "when_paused", "always", "disabled"] },
+          "area_radius": { "type": "number", "description": "Optional Area3D trigger sphere radius (>0 enables body_entered/exited signals)" },
+          "cast_shadow": { "type": "boolean", "default": true }
+        },
+        "required": ["id", "mesh", "material"]
+      }
+    },
+    {
+      "name": "update_node",
+      "description": "Partially update transform, material, parent, or physics of an existing named node while preserving omitted fields.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "parent": { "type": "string" },
+          "mesh": { "type": "string" },
+          "material": { "type": "string" },
+          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "scale": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "physics": { "type": "string", "enum": ["none", "static", "dynamic", "destructible"] },
+          "cast_shadow": { "type": "boolean" }
+        },
+        "required": ["id"]
+      }
+    },
+    {
+      "name": "delete_node",
+      "description": "Cascadingly remove a named node and all of its parented children.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }
+        },
+        "required": ["id"]
+      }
+    },
+    {
+      "name": "set_material",
+      "description": "Create or partially update an OpenPBR material (base_color, roughness, metallic, clearcoat, sss, sheen, emissive, transmission, ior, procedural, albedo_tex).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "base_color": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "roughness": { "type": "number" },
+          "metallic": { "type": "number" },
+          "clearcoat": { "type": "number" },
+          "sss": { "type": "number" },
+          "sheen": { "type": "number" },
+          "emissive": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "transmission": { "type": "number" },
+          "ior": { "type": "number" },
+          "procedural": { "type": "string" },
+          "albedo_tex": { "type": "string" }
+        },
+        "required": ["name"]
+      }
+    },
+    {
+      "name": "set_environment",
+      "description": "Update atmosphere preset, sun angle, fog, wetness, wind, exposure, filmic tonemapper, GI/SSR/bloom, or reflection probe position.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "preset": { "type": "string", "enum": ["golden", "storm", "dusk", "wet_forest", "sunny_town", "studio"] },
+          "sun_elevation": { "type": "number" },
+          "sun_azimuth": { "type": "number" },
+          "sun_intensity": { "type": "number" },
+          "fog_density": { "type": "number" },
+          "wetness": { "type": "number" },
+          "wind": { "type": "number" },
+          "exposure_ev": { "type": "number" },
+          "tonemapper": { "type": "string", "enum": ["agx", "pbr_neutral", "aces"] },
+          "probe_pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "probe_exclude_r": { "type": "number" }
+        }
+      }
+    },
+    {
+      "name": "set_animation",
+      "description": "Attach or update a live procedural animation channel (`spin`, `bob`, `sway`, `orbit`, `wave`) on a named node.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string" },
+          "kind": { "type": "string", "enum": ["spin", "bob", "sway", "orbit", "wave"], "default": "spin" },
+          "axis": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "amp": { "type": "number", "default": 1.0 },
+          "speed": { "type": "number", "default": 1.0 },
+          "phase": { "type": "number", "default": 0.0 }
+        },
+        "required": ["target"]
+      }
+    },
+    {
+      "name": "capture_probe",
+      "description": "Re-capture the live 6-face 256x256 3D scene local reflection probe and 5-mip GGX PMREM cubemap.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "exclude_r": { "type": "number" }
+        }
+      }
+    },
+    {
+      "name": "raycast",
+      "description": "Cast a ground-truth world-space ray against all named scene nodes to verify clearance, placement, and surface hits.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "origin": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "dir": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "max_dist": { "type": "number", "default": 200.0 }
+        },
+        "required": ["origin", "dir"]
+      }
+    },
+    {
+      "name": "check_overlaps",
+      "description": "Detect unwanted 3D AABB overlaps between unrelated named root nodes for automatic anti-clipping QA.",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "snap_to_ground",
+      "description": "Snap a named root node (or all grounded root nodes when id is omitted) flush onto exact terrain/road surface elevation.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "Optional root node id; omit to snap all grounded root nodes" }
+        }
+      }
+    },
+    {
+      "name": "frame_nodes",
+      "description": "Automatically position a camera around a target node and its parented children using exact bounding-sphere cinema framing.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "Target root node id" },
+          "camera": { "type": "integer", "minimum": 0, "default": 0 },
+          "azimuth": { "type": "number", "default": 35.0 },
+          "elevation": { "type": "number", "default": 18.0 },
+          "margin": { "type": "number", "default": 1.35 }
+        },
+        "required": ["id"]
+      }
+    },
+    {
+      "name": "step_physics",
+      "description": "Advance Box3D rigid-body dynamics for dynamic/destructible nodes.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "frames": { "type": "integer", "minimum": 1, "maximum": 600, "default": 10 },
+          "dt": { "type": "number", "minimum": 0.002, "maximum": 0.033, "default": 0.01667 }
+        }
+      }
+    },
+    {
+      "name": "physics_state",
+      "description": "Read back exact live post-physics 3D world positions and quaternion rotations of every dynamic Box3D body.",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "render_view",
+      "description": "Render a camera viewpoint and AOV (`beauty`, `albedo`, `normal`, `shadow`, `gtao`, `ssgi`, `ssr`, `volumetric`, `depth`, `rough_metal`, `wireframe`) to a PNG file.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "camera": { "type": "integer", "minimum": 0, "default": 0 },
+          "aov": { "type": "string", "enum": ["beauty", "albedo", "normal", "shadow", "gtao", "ssgi", "ssr", "volumetric", "depth", "rough_metal", "wireframe"], "default": "beauty" },
+          "warmup": { "type": "integer", "minimum": 1, "maximum": 64, "default": 12 },
+          "out": { "type": "string", "description": "Output PNG path" }
+        },
+        "required": ["out"]
+      }
+    },
+    {
+      "name": "render_sequence",
+      "description": "Advance live procedural animations, Godot Tweens, NavigationAgent3D RVO2 agents, and optional Box3D physics across N keyframes and save `seq_0..N.png` for multimodal LLM motion verification.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "camera": { "type": "integer", "minimum": 0, "default": 0 },
+          "frames": { "type": "integer", "minimum": 2, "maximum": 12, "default": 4 },
+          "step_dt": { "type": "number", "minimum": 0.016, "maximum": 2.0, "default": 0.25 },
+          "physics": { "type": "boolean", "default": false },
+          "out_dir": { "type": "string" }
+        },
+        "required": ["out_dir"]
+      }
+    },
+    {
+      "name": "inspect_camera",
+      "description": "Project all named scene nodes into normalized 2D camera screen bounds `[x0,y0,x1,y1]`, detect near-camera occluders, and measure live framebuffer exposure (`mean_luma`, `black_frac`, `clip_frac`) plus frustum culling (`drawn_instances`, `culled_instances`).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "camera": { "type": "integer", "minimum": 0, "default": 0 }
+        }
+      }
+    },
+    {
+      "name": "render_turntable",
+      "description": "Render an N-view 360-degree orbital turntable around a 3D target point.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "radius": { "type": "number", "minimum": 1.0, "default": 8.0 },
+          "height": { "type": "number", "default": 2.6 },
+          "views": { "type": "integer", "minimum": 2, "maximum": 16, "default": 6 },
+          "out_dir": { "type": "string" }
+        },
+        "required": ["out_dir"]
+      }
+    },
+    {
+      "name": "export_world",
+      "description": "Export the live patched `.kxworld` scene cleanly back to a portable JSON file on disk.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "out": { "type": "string", "description": "Output .kxworld JSON path" }
+        },
+        "required": ["out"]
+      }
+    },
+    {
+      "name": "scene_tree",
+      "description": "Inspect the live Godot-style SceneTree hierarchy (generational slots, parent links, depths, RIDs, group counts, ProcessMode status, global transforms, and Area3D count).",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "query_group",
+      "description": "Query all live SceneTree nodes belonging to a named Godot group tag.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "group": { "type": "string" }
+        },
+        "required": ["group"]
+      }
+    },
+    {
+      "name": "set_pause",
+      "description": "Toggle SceneTree.paused (respecting per-node ProcessMode: inherit, pausable, when_paused, always, disabled).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "paused": { "type": "boolean" }
+        },
+        "required": ["paused"]
+      }
+    },
+    {
+      "name": "emit_signal",
+      "description": "Optionally connect an observer target node and emit a Godot Signal on a named SceneTree node.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "emitter": { "type": "string" },
+          "signal": { "type": "string" },
+          "connect_target": { "type": "string" },
+          "handler": { "type": "integer", "default": 1 },
+          "arg_i64": { "type": "integer", "default": 0 },
+          "arg_f32": { "type": "number", "default": 0.0 }
+        },
+        "required": ["emitter", "signal"]
+      }
+    },
+    {
+      "name": "add_tween",
+      "description": "Add a Godot Tweener with 12 TransitionTypes x 4 EaseTypes (`bounce`, `back`, `elastic`, `spring`, `cubic`, ...) targeting a node pos/rot/scale.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string" },
+          "prop": { "type": "string", "enum": ["pos", "rot", "scale"], "default": "pos" },
+          "from": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "to": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "duration": { "type": "number", "default": 1.0 },
+          "trans": { "type": "string", "enum": ["linear", "sine", "quint", "quart", "quad", "expo", "elastic", "cubic", "circ", "bounce", "back", "spring"], "default": "cubic" },
+          "ease": { "type": "string", "enum": ["in", "out", "in_out", "out_in"], "default": "out" },
+          "delay": { "type": "number", "default": 0.0 },
+          "loops": { "type": "integer", "default": 1 },
+          "ping_pong": { "type": "boolean", "default": false },
+          "parallel": { "type": "boolean", "default": true }
+        },
+        "required": ["target", "to"]
+      }
+    },
+    {
+      "name": "bake_navmesh",
+      "description": "Bake a 2.5D walkable NavigationServer3D NavMap grid from all static scene obstacles (exact cell-center AABBs + circular obstacles).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "cell_size": { "type": "number", "default": 0.40 },
+          "agent_radius": { "type": "number", "default": 0.35 },
+          "half_extent": { "type": "number", "default": 22.0 }
+        }
+      }
+    },
+    {
+      "name": "find_path",
+      "description": "Compute a funnel-smoothed A* navigation path around baked static obstacles from start to goal.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "start": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "goal": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+        },
+        "required": ["start", "goal"]
+      }
+    },
+    {
+      "name": "spawn_agent",
+      "description": "Spawn a NavigationAgent3D with RVO2 reciprocal crowd avoidance bound to a named scene node.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string" },
+          "start": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "goal": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "speed": { "type": "number", "default": 3.2 },
+          "radius": { "type": "number", "default": 0.45 }
+        },
+        "required": ["target", "goal"]
+      }
+    },
+    {
+      "name": "step_agents",
+      "description": "Advance all RVO2 NavigationAgent3D agents along their A* funnel paths and update live GPU transforms.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "steps": { "type": "integer", "minimum": 1, "maximum": 300, "default": 10 },
+          "dt": { "type": "number", "minimum": 0.005, "maximum": 0.2, "default": 0.05 }
+        }
+      }
+    },
+    {
+      "name": "instantiate_prefab",
+      "description": "Instantiate a `.kxworld` PackedScene prefab into the live world under a unique prefix and offset transform.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "prefix": { "type": "string" },
+          "pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "rot": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "scale": { "type": "number", "default": 1.0 }
+        },
+        "required": ["path", "prefix"]
+      }
+    },
+    {
+      "name": "undo",
+      "description": "Revert the most recent recorded node transform mutation via Godot UndoRedo transaction history.",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "redo",
+      "description": "Re-apply the most recently undone node transform mutation via Godot UndoRedo transaction history.",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "name": "add_nav_link",
+      "description": "Add a Godot NavigationLink3D off-mesh transition (and optional Layer-1 elevated walkable deck) between 3D coordinates.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "to": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "from_layer": { "type": "integer", "default": -1 },
+          "to_layer": { "type": "integer", "default": -1 },
+          "bidirectional": { "type": "boolean", "default": true },
+          "cost_mul": { "type": "number", "default": 1.0 },
+          "deck_min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "deck_max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "deck_y": { "type": "number", "default": 3.0 }
+        },
+        "required": ["from", "to"]
+      }
+    },
+    {
+      "name": "add_nav_obstacle",
+      "description": "Dynamically carve or remove a live NavigationObstacle3D without rebaking the static NavMesh.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "center": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "radius": { "type": "number", "default": 1.0 },
+          "layer": { "type": "integer", "default": 0 },
+          "remove_idx": { "type": "integer", "default": -1 }
+        }
+      }
+    },
+    {
+      "name": "set_state_machine",
+      "description": "Configure and cross-fade a Godot AnimationTree StateMachine clip on a named node and apply its blended pose live on GPU.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string" },
+          "from_pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "to_pos": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "duration": { "type": "number", "default": 1.0 },
+          "blend_sec": { "type": "number", "default": 0.25 },
+          "step_dt": { "type": "number", "default": 0.25 }
+        },
+        "required": ["target", "to_pos"]
+      }
+    },
+    {
+      "name": "query_overlap_sphere",
+      "description": "Execute a PhysicsDirectSpaceState3D 3D sphere overlap query against all named scene nodes and Box3D rigid bodies.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "center": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "radius": { "type": "number", "default": 2.0 }
+        },
+        "required": ["center"]
+      }
+    },
+    {
+      "name": "set_audio_bus",
+      "description": "Configure Godot AudioServer bus dB gain, mute, solo, cycle-safe send routing, and live DSP (`reverb_wet`, `lp_cutoff_hz`).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "bus": { "type": "string", "default": "SFX" },
+          "volume_db": { "type": "number" },
+          "mute": { "type": "boolean" },
+          "solo": { "type": "boolean" },
+          "send_to": { "type": "string" },
+          "reverb_wet": { "type": "number" },
+          "lp_cutoff_hz": { "type": "number" }
+        }
+      }
+    }
+  ]
+}

@@ -35,6 +35,12 @@ ty_glb_hdr = unique(r"^typedef struct (gltf_GlbHeader_\w+) \1;\nstruct \1 \{\n(?
 fn_glb_read32 = unique(r"^static k_u32 (gltf_read_u32_le_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 fn_glb_hdr = unique(r"^static gltf_GlbHeader_\w+ (gltf_parse_glb_header_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 fn_select_lod = unique(r"^static k_i64 (culling_select_lod_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_scene_slot = unique(r"^static uint8_t (scene_tree_validate_slot_gen_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_nav_cell = unique(r"^static k_i64 (nav3d_layer_cell_index_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_nav_mask = unique(r"^static uint8_t (nav3d_layer_mask_allows_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_audio_route = unique(r"^static uint8_t (audio_bus_can_route_bus_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_undo_step = unique(r"^static k_i64 (undo_redo_step_cursor_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
+fn_proc_mode = unique(r"^static k_i64 (world_ir_parse_process_mode_code_\w+)\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}")
 
 if fn_obj.group(0).count("K_IDX(") < 2:
     raise SystemExit("Expected checked slice reads in mesh_obj_parse_face_index")
@@ -46,6 +52,10 @@ if fn_udp_read32.group(0).count("K_IDX(") < 4:
     raise SystemExit("Expected checked slice reads in net_udp_read_u32_le")
 if fn_glb_read32.group(0).count("K_IDX(") < 4:
     raise SystemExit("Expected checked slice reads in gltf_read_u32_le")
+if fn_audio_route.group(0).count("K_IDX(") < 1:
+    raise SystemExit("Expected checked slice reads in audio_bus_can_route_bus")
+if fn_proc_mode.group(0).count("K_IDX(") < 40:
+    raise SystemExit("Expected checked slice reads in world_ir_parse_process_mode_code")
 
 k_idx = unique(r"^#define K_IDX\(i, n, f, l\) \\\n.*\\\n.*").group(0)
 k_add = unique(r"^static int64_t k_add_i64\([^;\n]+\) \{\n(?:[^\n]*\n)*?^\}").group(0)
@@ -63,6 +73,7 @@ parts = [
     "typedef uint32_t k_u32;",
     "typedef k_i64 *r_i64;",
     "typedef struct { uint8_t *data; int64_t len; } sl_u8;",
+    "typedef struct { k_i64 *data; int64_t len; } sl_i64;",
     "typedef struct { const char *file; int line; } k_loc;",
     "#ifndef K_RANGE\n#define K_RANGE(v, lo, hi, t, f, l) (v)\n#endif",
     k_idx,
@@ -87,6 +98,12 @@ parts = [
     fn_glb_read32.group(0),
     fn_glb_hdr.group(0),
     fn_select_lod.group(0),
+    fn_scene_slot.group(0),
+    fn_nav_cell.group(0),
+    fn_nav_mask.group(0),
+    fn_audio_route.group(0),
+    fn_undo_step.group(0),
+    fn_proc_mode.group(0),
     "#define k_terrain_cell_index " + fn_terrain.group(1),
     "#define k_obj_parse_face_index " + fn_obj.group(1),
     "#define k_net_parse_i64_field " + fn_net.group(1),
@@ -98,8 +115,16 @@ parts = [
     "#define k_glb_header_t " + ty_glb_hdr.group(1),
     "#define k_gltf_parse_glb_header " + fn_glb_hdr.group(1),
     "#define k_culling_select_lod " + fn_select_lod.group(1),
+    "#define k_scene_validate_slot_gen " + fn_scene_slot.group(1),
+    "#define k_nav3d_layer_cell_index " + fn_nav_cell.group(1),
+    "#define k_nav3d_layer_mask_allows " + fn_nav_mask.group(1),
+    "#define k_audio_can_route_bus " + fn_audio_route.group(1),
+    "#define k_undo_step_cursor " + fn_undo_step.group(1),
+    "#define k_world_ir_parse_process_mode " + fn_proc_mode.group(1),
 ]
 (ROOT / "extracted.h").write_text("\n\n".join(parts) + "\n")
 print("extracted:", fn_terrain.group(1), fn_obj.group(1), fn_net.group(1),
       fn_valid.group(1), fn_gltf.group(1), fn_udp_hdr.group(1),
-      fn_glb_hdr.group(1), fn_select_lod.group(1))
+      fn_glb_hdr.group(1), fn_select_lod.group(1), fn_scene_slot.group(1),
+      fn_nav_cell.group(1), fn_nav_mask.group(1), fn_audio_route.group(1),
+      fn_undo_step.group(1), fn_proc_mode.group(1))

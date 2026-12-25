@@ -1,0 +1,17 @@
+{
+  "version":1, "name":"conveyor", "eye":[4.1,3.8,4.8], "look":[0,0.46,0.2],
+  "bodies":[
+    {"id":"floor","pos":[0,-0.1,0],"half":[4,0.1,3]},
+    {"id":"belt","pos":[0,0.35,0],"half":[2.5,0.35,0.6],"friction":1.0,"rgb":[46,81,99]},
+    {"id":"bay","pos":[0,0.34,1.2],"half":[0.6,0.35,0.6],"rgb":[39,170,155]},
+    {"id":"base","pos":[0,0.6,-1.1],"half":[0.22,0.6,0.22],"rgb":[65,91,118]},
+    {"id":"ram","pos":[0,0.9,-0.74],"half":[0.34,0.18,0.12],"dynamic":true,"rgb":[250,176,36]},
+    {"id":"crate","pos":[-1.8,0.92,0],"half":[0.2,0.2,0.2],"dynamic":true,"friction":0.8,"rgb":[238,105,41]}
+  ],
+  "drives":[
+    {"id":"belt_speed","type":"belt","a":"belt","axis":[1,0,0],"high":2},
+    {"id":"push","type":"slide","a":"base","b":"ram","anchor":[0,0.9,-0.74],"axis":[0,0,1],"low":0,"high":1.6,"rate":0.7,"effort":200}
+  ],
+  "rays":[{"id":"gate","link":"ram","start":[0,0,0.13],"axis":[0,0,1],"range":2.4}],
+  "goal":{"link":"crate","point":[0,0.9,1.1],"radius":0.22,"max_speed":0.1,"hold":20}
+}

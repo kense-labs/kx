@@ -1,0 +1,4 @@
+interface:
+  display_name: "KX Scene Author"
+  short_description: "Edit and playtest KX Breach scenes by object ID"
+  default_prompt: "Use $kx-scene-author to edit a KX scene, verify the requested change, and render a playable preview."

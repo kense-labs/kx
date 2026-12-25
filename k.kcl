@@ -2,7 +2,7 @@ package {
     name = "kx"
     version = "0.2.0"
     license = "MIT"
-    description = "Deterministic 2D and Frostbite-aligned 3D game engine in pure K"
+    description = "KX game engine with Voyager worlds and simulated Robot Use"
     edition = "2026"
 }
 toolchain { version = ">=0.8.5" }
@@ -20,6 +20,22 @@ tasks {
     dev = {
         desc = "Build and launch KX Breach 3D destruction sandbox"
         run = ["make build/breach", "./build/breach {{ARGS}}"]
+    }
+    voyager = {
+        desc = "Build and launch KX Voyager Live-Reload LLM 3D World Studio"
+        run = ["make build/kx_world", "./build/kx_world {{ARGS}}"]
+    }
+    agent = {
+        desc = "Build both local runtimes for the KX MCP server"
+        run = "make agent"
+    }
+    robot = {
+        desc = "Simulate a machine with the KX Robot Use JSON Lines interface"
+        run = ["make robot", "./build/kx robot {{ARGS}}"]
+    }
+    use = {
+        desc = "Run an instruction through the local Robot Use policy and verify the hold"
+        run = ["make robot", "python3 tools/robot_use.py {{ARGS}}"]
     }
     server = {
         desc = "Start KX Breach LAN multiplayer server (with KRun kernel)"

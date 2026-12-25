@@ -1,5 +1,5 @@
 // Automated zero-leak & anti-zombie stress suite for KX games:
-//   1. GPU (49 handles across resizes & double-init) + Nuklear UI zero-leak proof
+//   1. GPU (119 handles across resizes & double-init) + Nuklear UI zero-leak proof
 //   2. Box3D world/crater/shard/C4/RPG/vehicle churn & hard capacity caps
 //   3. Offline HDR audio sound/voice saturation & clean release
 //   4. Managed subprocess timeout kill-escalation, double-start reap, & anti-zombie proof
@@ -8,9 +8,13 @@ import vec;
 import os;
 import net;
 import gfx;
+import gfx.audio;
 import engine.domain.destruction;
 import engine.domain.particles;
 import engine.domain.terrain;
+import engine.domain.geometry;
+import engine.domain.char_body;
+import engine.domain.audio_bus;
 import engine.infrastructure.transport;
 import engine.infrastructure.udp_transport;
 import engine.application.physics3d;
@@ -29,8 +33,16 @@ fn test_gpu_and_ui_zero_leak() {
     render3d::init(gfx3d);
     hud::init(ui_state);
     let baseline = render3d::live_handles(gfx3d);
-    assert(baseline == 69);
+    assert(baseline == 119);
     assert(hud::live_handles(ui_state) == 1);
+
+    // Custom mesh register + release must be strictly zero-leak.
+    var cm = geometry::MeshData { .. };
+    geometry::build_bevel_box(cm, float3 { 1.0, 1.0, 1.0 }, 0.08, 2);
+    let mid = render3d::register_mesh(gfx3d, cm);
+    assert(mid >= 0 && render3d::live_handles(gfx3d) == baseline + 2);
+    render3d::release_mesh(gfx3d, mid);
+    assert(render3d::live_handles(gfx3d) == baseline);
 
     // Repeated viewport resizes must release old RTs and keep live GPU handle count constant.
     render3d::ensure_targets(gfx3d, 640, 360);
@@ -42,8 +54,55 @@ fn test_gpu_and_ui_zero_leak() {
     render3d::ensure_targets(gfx3d, 1280, 720);
     assert(render3d::live_handles(gfx3d) == baseline);
 
+    // Real Headless GPU Breach HUD composited over live 3D Watchtower scene + non-zero pixel check!
+    var b_dest = destruction::State { .. };
+    var b_tf = terrain::Field { .. };
+    var b_phys = physics3d::World3D { .. };
+    var b_vfx = particles::Pool { .. };
+    var b_bp = scenarios::Blueprint { .. };
+    var b_boxes: render3d::BoxInstance[>..] = [];
+    var b_cfg = engine3d::Config { .. };
+    scenarios::build(b_bp, scenarios::WATCHTOWER);
+    engine3d::reset_world(b_dest, b_tf, b_phys, b_vfx, 2048, 4);
+    for blk in b_bp.blocks {
+        let _ = physics3d::spawn_block(b_phys, b_dest, blk.pos, blk.half, blk.mat, blk.dynamic, blk.load_bearing, blk.tint);
+    }
+    physics3d::spawn_vehicle(b_phys, b_bp.vehicle_pos, -0.62);
+    if b_phys.bodies.len > 0 {
+        b_phys.transforms.resize(b_phys.bodies.len, physics::transform_identity);
+        physics::transforms(b_phys.bodies, b_phys.transforms);
+    }
+    let _ = gfx::frame();
+    engine3d::render(b_cfg, b_dest, b_tf, b_phys, b_vfx, gfx3d, b_boxes,
+                     b_bp.cam_pos, float3 { 0.0, 3.0, 0.0 }, 1.0 / 60.0);
+    let tel = hud::Telemetry {
+        fps: 60.0, total_bodies: b_phys.blocks.len, awake_bodies: 12, intact_welds: 251, total_welds: 251,
+        draw_calls: gfx3d.last_draw_calls, drawn_inst: gfx3d.last_drawn, culled_inst: gfx3d.last_culled,
+        integrity_pct: 100, master_vu_pct: 72, sfx_vu_pct: 64, amb_vu_pct: 28, reverb_pct: 48, ..
+    };
+    let _ = hud::draw(ui_state, tel, 1.0 / 60.0);
+    gfx::flush();
+    let hud_px = gfx::read_pixels(gfx::screen());
+    var hud_lit: i64 = 0;
+    var pi: i64 = 0;
+    while pi + 3 < hud_px.len {
+        if hud_px[pi] > 12 || hud_px[pi + 1] > 12 || hud_px[pi + 2] > 12 { hud_lit += 1; }
+        pi += 4;
+    }
+    assert(hud_lit > 150000);
+    let _ = gfx::screenshot("build/breach_hud_e2e.png");
+    physics3d::shutdown(b_phys);
+    assert(physics3d::live_handles(b_phys) == 0);
+
+    // A queued burst and the prior frame's temporal state belong to the old scene.
+    render3d::queue_gpu_burst(gfx3d, float3 { 1.0, 2.0, 3.0 }, 100.0);
+    assert(gfx3d.pending_burst && gfx3d.burst_count > 0);
     // Double-init must cleanly release prior GPU & UI handles before re-creating.
     render3d::init(gfx3d);
+    assert(!gfx3d.pending_burst && gfx3d.burst_count == 0 && gfx3d.gpu_cursor == 0);
+    assert(!gfx3d.has_history && !gfx3d.hist_flip && gfx3d.taa_frame == 0);
+    assert(gfx3d.prev_jitter.x == 0.0 && gfx3d.prev_jitter.y == 0.0);
+    assert(gfx3d.last_draw_calls == 0 && gfx3d.last_drawn == 0);
     hud::init(ui_state);
     assert(render3d::live_handles(gfx3d) == baseline);
     assert(hud::live_handles(ui_state) == 1);
@@ -101,6 +160,15 @@ fn test_physics_and_audio_zero_leak() {
             assert(phys.c4s.len <= 64);
         }
         physics3d::step(phys, dest, 1.0 / 60.0);
+        if cycle == 0 {
+            var cb = char_body::Body { pos: float3 { 0.0, 2.0, 14.0 }, .. };
+            for _s in 6 { physics3d::step_character_body(phys, tf, cb, float3 { 4.0, 0.0, -3.0 }, false, 1.0 / 60.0); }
+            assert(cb.pos.x > 0.1 && cb.pos.y >= 1.5);
+            var ov_s: i64[>..] = [];
+            var ov_b: i64[>..] = [];
+            assert(physics3d::overlap_sphere(phys, float3 { 0.0, 2.0, 0.0 }, 6.0, ov_s) > 0);
+            assert(physics3d::overlap_box(phys, float3 { 0.0, 2.0, 0.0 }, float3 { 6.0, 6.0, 6.0 }, ov_b) > 0);
+        }
         assert(physics3d::live_handles(phys) == 4);
     }
     physics3d::shutdown(phys);
@@ -111,12 +179,23 @@ fn test_physics_and_audio_zero_leak() {
     // Audio double-init/close & voice saturation test.
     let expected_audio = audio_mix::SFX_COUNT + 1;
     for round in 3 {
+        mix.muted = round == 1;
         assert(audio_mix::init(mix, true));
         assert(audio_mix::live_handles(mix) == expected_audio);
+        assert(mix.reverb_zone_count == 0 && mix.active_reverb_wet == 0.0 && mix.active_lp_hz == 18000.0);
+        if mix.muted {
+            var pcm: f32[512] = [1.0; 512];
+            assert(audio::render(pcm[..]));
+            for sample in pcm { assert(sample == 0.0); }
+        }
+        assert(audio_mix::add_reverb_zone(mix, float3 { 0.0, 2.0, 5.0 }, 8.0, 0.55, 3200.0) == 0);
+        audio_bus::set_bus_volume_db(mix.bus_rack, audio_bus::BUS_SFX, -6.0);
+        audio_bus::set_bus_solo(mix.bus_rack, audio_bus::BUS_AMB, round == 1);
         for s in 60 {
             audio_mix::trigger(mix, audio_mix::SFX_RIFLE, float3 { 0.0, 1.0, 0.0 }, 96.0, 2.0);
         }
         audio_mix::update(mix, 0.016, float3 { 0.0, 2.0, 5.0 }, float3 { 1.0, 0.0, 0.0 });
+        assert(mix.active_reverb_wet > 0.35);
         audio_mix::close(mix);
         audio_mix::close(mix);
         assert(audio_mix::live_handles(mix) == 0);

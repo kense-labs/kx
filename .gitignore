@@ -2,3 +2,5 @@
 /.bmc/
 /.k-state/
 /feedback/
+
+__pycache__/

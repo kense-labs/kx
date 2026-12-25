@@ -49,10 +49,10 @@ fn deform_crater(f: Field&, wx: f32, wz: f32, radius: f32, depth: f32) -> i64 {
     let r = clamp(radius, 0.5, 16.0);
     let d = clamp(depth, 0.05, 2.8);
     let rim_r = r * 1.32;
-    let gx0 = clamp(((wx - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
-    let gx1 = clamp(((wx + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
-    let gz0 = clamp(((wz - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
-    let gz1 = clamp(((wz + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
+    let gx0 = clamp(trunc((wx - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
+    let gx1 = clamp(trunc((wx + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
+    let gz0 = clamp(trunc((wz - rim_r + HALF_SPAN) / CELL_SIZE) as i64 - 1, 0, GRID - 1);
+    let gz1 = clamp(trunc((wz + rim_r + HALF_SPAN) / CELL_SIZE) as i64 + 1, 0, GRID - 1);
 
     var modified: i64 = 0;
     var gz = gz0;
@@ -104,8 +104,8 @@ fn sample_height(f: const Field&, wx: f32, wz: f32) -> f32 {
     if f.heights.len != CELLS { return 0.0; }
     let fx = clamp((wx + HALF_SPAN) / CELL_SIZE, 0.0, GRID - 1);
     let fz = clamp((wz + HALF_SPAN) / CELL_SIZE, 0.0, GRID - 1);
-    let x0 = clamp(fx as i64, 0, GRID - 2);
-    let z0 = clamp(fz as i64, 0, GRID - 2);
+    let x0 = clamp(floor(fx) as i64, 0, GRID - 2);
+    let z0 = clamp(floor(fz) as i64, 0, GRID - 2);
     let tx = clamp(fx - x0, 0.0, 1.0);
     let tz = clamp(fz - z0, 0.0, 1.0);
     let h00 = height_at_grid(f, x0, z0);

@@ -1,0 +1,13 @@
+# model-check-design freeze: spec=AudioBusRouting.tla config=AudioBusRoutingLarger.cfg at 2026-12-22T00:53Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv c8055ad066ea225427d02d2bf52ce6360f1faa001ebc6727b9428df8204aa152 TypeOK
+inv cb82185d2d9ced56c602b9afdf5a1e5f747f5576d398cbc373d5b3d99e4983dc SendGraphAcyclic
+inv 564141dce9702f54ef12430a5c259c65db86f3a4a6bcf3efdee0010044422cbc MasterSinkOnly
+inv 41510e4b51e923dacfeb53f19ffdd2b09f43ddbf6ab016cbf5f7021919b1031d SoloExcludesNonSolo
+const Buses {0, 1, 2, 3, 4}
+const MaxOps 5
+action Done
+action SetBusSend
+action ToggleMute
+action ToggleSolo
+deadlock on

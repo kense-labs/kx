@@ -34,6 +34,24 @@ struct FlashLight {
     life:      f32    = 0.35,
 }
 
+// Glass-local metres relative to the driver's neutral eye. Each bead stores
+// (x, y, radius, age). CPU sweep tests and the GPU use this same array.
+let WIPER_BASE: f32 = -0.219;
+let WIPER_INNER: f32 = 0.075;
+let WIPER_OUTER: f32 = 0.516;
+let WIPER_HALF: f32 = 0.006;
+struct Windshield {
+    beads: float4[64] = [float4 { 0.0, 0.0, 0.0, 0.0 }; 64],
+    count: i64 = 0,
+    hits: i64 = 0,
+    wiped: i64 = 0,
+    drained: i64 = 0,
+    angle: f32 = -1.39,
+    phase: f32 = 0.0,
+    reversing: bool = false,
+    seed: u64 = 20261220 ^ 0x51460315,
+}
+
 root struct Pool {
     items:          Particle[>..] = [],
     lights:         FlashLight[4] = [FlashLight { .. }; 4],
@@ -41,25 +59,101 @@ root struct Pool {
     trauma:         f32           = 0.0,
     exposure_flash: f32           = 0.0,
     seed:           u64           = 20261220,
+    weather_seed:   u64           = 20261220 ^ 0x31415926,
+    audio_seed:     u64           = 20261220 ^ 0x27182818,
+    glass:          Windshield    = Windshield { .. },
 }
 
-fn reset(p: Pool&) {
+fn reset(p: Pool&, seed: u64 = 20261220) {
     p.items.clear();
     for i in MAX_LIGHTS { p.lights[i] = FlashLight { .. }; }
     p.next_light = 0;
     p.trauma = 0.0;
     p.exposure_flash = 0.0;
+    p.seed = seed;
+    p.weather_seed = seed ^ 0x31415926;
+    p.audio_seed = seed ^ 0x27182818;
+    p.glass = Windshield { seed: seed ^ 0x51460315, .. };
 }
 
-fn next_u32(p: Pool&) -> u32 {
+fn advance(seed: u64&) -> u32 {
     // Deterministic xorshift64*
-    var x = p.seed;
+    var x = seed;
     if x == 0 { x = 88172645463325252; }
     x ^= x >> 12;
     x ^= x << 25;
     x ^= x >> 27;
-    p.seed = x;
+    seed = x;
     return ((x * 2685821657736338717) >> 32) as u32;
+}
+
+fn next_u32(p: Pool&) -> u32 {
+    return advance(p.seed);
+}
+
+// Separate streams let weather edits preserve particle paths and audio pitch.
+fn weather_random(p: Pool&) -> f32 {
+    return (advance(p.weather_seed) & 16777215) as f32 / 16777215.0;
+}
+
+fn audio_random(p: Pool&) -> f32 {
+    return (advance(p.audio_seed) & 16777215) as f32 / 16777215.0;
+}
+
+fn glass_random(g: Windshield&) -> f32 {
+    return (advance(g.seed) & 16777215) as f32 / 16777215.0;
+}
+
+// Use the entire swept angle, including the width of the blade. Testing just
+// the final blade segment would skip beads near its tip at high angular speed.
+fn swept(bead: float4, a: f32, b: f32) -> bool {
+    let y = bead.y - WIPER_BASE;
+    let distance = sqrt(bead.x * bead.x + y * y);
+    if distance < WIPER_INNER - bead.z || distance > WIPER_OUTER + bead.z { return false; }
+    let margin = asin(clamp((WIPER_HALF + bead.z) / distance, 0.0, 1.0));
+    let theta = atan2(bead.x, y);
+    return theta >= min(a, b) - margin && theta <= max(a, b) + margin;
+}
+
+// Returns this tick's new impact for the mixer. No second audio RNG draw.
+fn step_glass(g: Windshield&, dt: f32, rain: bool) -> float4 {
+    let none = float4 { 0.0, 0.0, 0.0, 0.0 };
+    g.reversing = false;
+    if dt <= 0.0 { return none; }
+    if !rain {
+        g.drained += g.count;
+        g.count = 0;
+        g.phase = 0.0;
+        g.angle = -1.39;
+        return none;
+    }
+    let last = g.angle;
+    let prev = g.phase;
+    g.phase += dt * 4.8;
+    if g.phase >= 6.2831853 { g.phase -= 6.2831853; }
+    g.reversing = g.phase < prev || (prev < 3.14159265 && g.phase >= 3.14159265);
+    g.angle = -1.39 * cos(g.phase);
+    var kept: i64 = 0;
+    for i in g.count {
+        var b = g.beads[i];
+        b.w += dt;
+        b.y -= dt * (0.006 + b.z * b.z * 850.0) * min(1.0, b.w * 4.0);
+        if b.y <= -0.21 || b.w > 1.2 { g.drained += 1; continue; }
+        if swept(b, last, g.angle) { g.wiped += 1; continue; }
+        g.beads[kept] = b;
+        kept += 1;
+    }
+    g.count = kept;
+    if kept == g.beads.len { return none; }
+    let x = glass_random(g) * 0.96 - 0.48;
+    let y = glass_random(g) * 0.49 - 0.20;
+    let r = 0.0018 + glass_random(g) * 0.0054;
+    let hit = float4 { x, y, r, 0.0 };
+    if swept(hit, g.angle, g.angle) { return none; }
+    g.beads[g.count] = hit;
+    g.count += 1;
+    g.hits += 1;
+    return hit;
 }
 
 fn randf(p: Pool&, lo: f32, hi: f32) -> f32 {
@@ -99,87 +193,87 @@ fn add_trauma(p: Pool&, amount: f32) {
 
 fn emit_explosion(p: Pool&, origin: float3, power: f32) {
     let scale = clamp(power / 100.0, 0.4, 2.5);
-    // Punchy warm-orange Frostbite dynamic point light illuminating surrounding walls & wet ground
-    add_flash(p, origin + float3 { 0.0, 1.4, 0.0 }, float3 { 1.0, 0.48, 0.14 },
-              38.0 * scale, 24.0 * scale, 0.68);
+    // Punchy warm-orange Frostbite dynamic point light illuminating surrounding walls, rubble, IFV & pad!
+    add_flash(p, origin + float3 { 0.0, 1.6, 0.0 }, float3 { 1.0, 0.46, 0.12 },
+              95.0 * scale, 26.0 * scale, 0.72);
     add_trauma(p, 0.55 * scale);
-    p.exposure_flash = min(0.75, p.exposure_flash + 0.28 * scale);
+    p.exposure_flash = min(0.32, p.exposure_flash + 0.08 * scale);
 
-    // Multi-layered turbulent incandescent fireball core (shorter intense flash, organic clustered lobes)
-    for i in 24 {
-        var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.78 + 0.14;
-        let spd = randf(p, 1.0, 5.4) * scale;
-        spawn(p, Particle {
-            pos: origin + dir * float3 { 0.55, 0.45, 0.55 },
-            vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 1.05, 2.15) * scale,
-            grow: 2.1 * scale,
-            age: 0.0,
-            life: randf(p, 0.22, 0.52),
-            color: float4 { 4.4, randf(p, 1.3, 2.3), 0.36, 0.94 },
-            kind: KIND_FIRE,
-        });
-    }
-    // Soft dusty expanding ground-hug pressure wave (no crisp wireframe ring!)
+    // 1. Expanding broken ground-hug dirt shockwave (linear HDR dark soil dust!)
     spawn(p, Particle {
-        pos: float3 { origin.x, max(0.16, min(origin.y, 0.85)), origin.z },
-        vel: float3 { 0.0, 0.18, 0.0 },
-        size: 1.4 * scale,
-        grow: 14.5 * scale,
+        pos: float3 { origin.x, max(0.20, min(origin.y, 0.90)), origin.z },
+        vel: float3 { 0.0, 0.20, 0.0 },
+        size: 1.8 * scale,
+        grow: 16.5 * scale,
         age: 0.0,
-        life: 0.55,
-        color: float4 { 0.42, 0.37, 0.31, 0.34 },
+        life: 0.65,
+        color: float4 { 0.055, 0.044, 0.032, 0.56 },
         kind: KIND_RING,
     });
-    // Sparse realistic hot embers (avoid confetti spam!)
-    for i in 12 {
+    // 2. Ground-hugging gritty concrete & rubble shockwave dust skirt (expands across helipad!)
+    for i in 26 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.85 + 0.15;
-        let spd = randf(p, 5.5, 14.0) * scale;
+        dir.y = abs(dir.y) * 0.22 + 0.06;
+        let spd = randf(p, 3.0, 8.2) * scale;
+        let shade = randf(p, 0.032, 0.068);
         spawn(p, Particle {
-            pos: origin,
-            vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 0.06, 0.13),
-            grow: -0.04,
+            pos: float3 { origin.x + dir.x * 1.4, max(0.45, origin.y * 0.45), origin.z + dir.z * 1.4 },
+            vel: dir * float3 { spd, spd * 0.40, spd },
+            size: randf(p, 1.35, 2.55) * scale,
+            grow: randf(p, 1.55, 2.65) * scale,
             age: 0.0,
-            life: randf(p, 0.28, 0.65),
-            color: float4 { 4.8, 2.1, 0.5, 0.95 },
-            kind: KIND_SPARK,
+            life: randf(p, 2.2, 3.8),
+            color: float4 { shade, shade * 0.88, shade * 0.72, 0.84 },
+            kind: KIND_DUST,
         });
     }
-    // Dense opaque billowing dark-charcoal volcanic smoke column + underlit blast soot
+    // 3. Towering rising Frostbite sunlit charcoal combat smoke column (rises cleanly above the scorched crater!)
     for i in 38 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.95 + 0.25;
-        let spd = randf(p, 0.8, 3.8) * scale;
-        let shade = randf(p, 0.07, 0.18);
+        dir.y = abs(dir.y) * 1.45 + 0.65;
+        let spd = randf(p, 2.2, 6.4) * scale;
+        let shade = randf(p, 0.05, 0.12);
         spawn(p, Particle {
-            pos: origin + dir * float3 { 0.75, 0.65, 0.75 },
-            vel: dir * float3 { spd, spd, spd },
-            size: randf(p, 1.25, 2.45) * scale,
-            grow: randf(p, 1.05, 1.85) * scale,
+            pos: origin + float3 { dir.x * 1.05, 1.2 + abs(dir.y) * 1.15, dir.z * 1.05 },
+            vel: float3 { dir.x * spd * 0.56, dir.y * spd * 1.22, dir.z * spd * 0.56 },
+            size: randf(p, 1.25, 2.35) * scale,
+            grow: randf(p, 1.45, 2.45) * scale,
             age: 0.0,
-            life: randf(p, 2.0, 3.8),
-            color: float4 { shade, shade * 0.94, shade * 0.88, 0.88 },
+            life: randf(p, 3.2, 5.4),
+            color: float4 { shade, shade * 0.96, shade * 0.92, 0.84 },
             kind: KIND_SMOKE,
         });
     }
-    // Ground-hugging concrete dust cloud expanding across the rubble base
+    // 4. Fierce turbulent inner incandescent fire tongues bursting visibly through the charcoal smoke column!
     for i in 18 {
         var dir = rand_dir(p);
-        dir.y = abs(dir.y) * 0.25 + 0.05;
-        let spd = randf(p, 2.2, 6.2) * scale;
-        let shade = randf(p, 0.34, 0.48);
+        dir.y = abs(dir.y) * 0.95 + 0.25;
+        let spd = randf(p, 1.4, 4.8) * scale;
         spawn(p, Particle {
-            pos: float3 { origin.x + dir.x * 1.1, max(0.35, origin.y * 0.5), origin.z + dir.z * 1.1 },
-            vel: dir * float3 { spd, spd * 0.45, spd },
-            size: randf(p, 1.1, 2.0) * scale,
-            grow: randf(p, 1.2, 2.0) * scale,
+            pos: origin + float3 { dir.x * 0.72, 0.55 + abs(dir.y) * 0.65, dir.z * 0.72 },
+            vel: dir * float3 { spd, spd, spd },
+            size: randf(p, 0.82, 1.48) * scale,
+            grow: 1.35 * scale,
             age: 0.0,
-            life: randf(p, 1.4, 2.8),
-            color: float4 { shade, shade * 0.92, shade * 0.82, 0.62 },
-            kind: KIND_DUST,
+            life: randf(p, 0.55, 0.95),
+            color: float4 { 1.0, 1.0, 1.0, 0.94 },
+            kind: KIND_FIRE,
+        });
+    }
+    // 5. Crisp flying molten sparks & glowing embers
+    for i in 24 {
+        var dir = rand_dir(p);
+        dir.y = abs(dir.y) * 0.85 + 0.15;
+        let spd = randf(p, 5.5, 16.0) * scale;
+        spawn(p, Particle {
+            pos: origin + float3 { 0.0, 0.4, 0.0 },
+            vel: dir * float3 { spd, spd, spd },
+            size: randf(p, 0.07, 0.15),
+            grow: -0.04,
+            age: 0.0,
+            life: randf(p, 0.35, 0.85),
+            color: float4 { 6.5, 2.8, 0.55, 0.98 },
+            kind: KIND_SPARK,
         });
     }
 }
@@ -209,14 +303,14 @@ fn emit_chip(p: Pool&, point: float3, normal: float3) {
             grow: 0.85,
             age: 0.0,
             life: randf(p, 0.45, 0.95),
-            color: float4 { 0.66, 0.64, 0.60, 0.55 },
+            color: float4 { 0.036, 0.032, 0.027, 0.48 },
             kind: KIND_DUST,
         });
     }
 }
 
 fn emit_collapse_dust(p: Pool&, point: float3, intensity: f32) {
-    let count = clamp((intensity * 1.5) as i64, 1, 3);
+    let count = clamp(floor(intensity * 1.5) as i64, 1, 3);
     for i in count {
         var dir = rand_dir(p);
         dir.y = abs(dir.y) * 0.5 + 0.15;
@@ -228,7 +322,7 @@ fn emit_collapse_dust(p: Pool&, point: float3, intensity: f32) {
             grow: 0.55,
             age: 0.0,
             life: randf(p, 0.5, 1.1),
-            color: float4 { 0.54, 0.52, 0.48, 0.18 },
+            color: float4 { 0.028, 0.024, 0.020, 0.30 },
             kind: KIND_DUST,
         });
     }

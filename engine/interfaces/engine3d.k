@@ -15,6 +15,8 @@ import engine.domain.terrain;
 import engine.domain.skeleton;
 import engine.application.physics3d;
 import engine.application.render3d;
+import engine.application.scenery;
+import engine.domain.world_stream;
 import engine.application.audio_mix;
 
 struct Config {
@@ -27,11 +29,15 @@ struct Config {
     taa_enabled:           bool   = true,
     quality_tier:          i32    = 3,    // 0=Low, 1=Med, 2=High, 3=Ultra
     show_viewmodel:        bool   = false,
+    cockpit:               bool   = false,
+    battlefield_props:     bool   = true,
     weapon_id:             i64    = 1,
     recoil:                f32    = 0.0,
     walk_bob:              f32    = 0.0,
     strafe_tilt:           f32    = 0.0,
     c4_armed:              i64    = 0,
+    peer_visible:          bool   = false,
+    peer_pos:              float3 = float3 { 0.0, 0.0, 0.0 },
     editor_preview_active: bool   = false,
     editor_preview_pos:    float3 = float3 { 0.0, 0.0, 0.0 },
     editor_preview_half:   float3 = float3 { 0.75, 0.75, 0.75 },
@@ -53,12 +59,12 @@ fn init(dest: destruction::State&, tf: terrain::Field&, phys: physics3d::World3D
 }
 
 fn reset_world(dest: destruction::State&, tf: terrain::Field&, phys: physics3d::World3D&,
-               vfx: particles::Pool&, max_bodies: i32 = 4096, workers: i32 = 4) {
+               vfx: particles::Pool&, max_bodies: i32 = 4096, workers: i32 = 4, seed: u64 = 20261220) {
     terrain::init(tf);
     physics3d::init(phys, max_bodies, workers);
     physics3d::sync_terrain_collider(phys, tf);
     destruction::clear(dest);
-    particles::reset(vfx);
+    particles::reset(vfx, seed);
 }
 
 fn shutdown(phys: physics3d::World3D&, gfx3d: render3d::Renderer3D&, mix: audio_mix::Mixer&) {
@@ -76,17 +82,54 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
         phys: physics3d::World3D&, vfx: particles::Pool&,
         gfx3d: render3d::Renderer3D&, mix: audio_mix::Mixer&,
         raw_dt: f32, listener_pos: float3, listener_right: float3) {
-    let dt = clamp(raw_dt, 0.0, 0.05) * clamp(cfg.time_scale, 0.05, 2.0);
-    cfg.time_sec += dt;
+    let elapsed = clamp(raw_dt, 0.0, 0.05) * clamp(cfg.time_scale, 0.05, 2.0);
+    let ticks = physics3d::begin_frame(phys, elapsed);
+    if phys.ticks == 0 {
+        cfg.time_sec = 0.0;
+        cfg.lightning = 0.0;
+        cfg.fire_cursor = 0;
+        for i in 4 { cfg.crater_fires[i].w = 0.0; }
+    }
     cfg.recoil = max(0.0, cfg.recoil - raw_dt * 4.5);
-    cfg.lightning = max(0.0, cfg.lightning - raw_dt * 3.8);
+    for tick in ticks {
+        step_tick(cfg, dest, tf, phys, vfx, gfx3d, mix, listener_pos);
+    }
+    audio_mix::update(mix, raw_dt, listener_pos, listener_right);
+}
+
+fn glass_point(veh: const physics3d::Vehicle&, x: f32, y: f32) -> float3 {
+    return veh.chassis_tf.p + physics3d::rotate_quat(veh.chassis_tf.q, float3 { x - 0.48, y + 1.06, -2.38 });
+}
+
+fn step_tick(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
+             phys: physics3d::World3D&, vfx: particles::Pool&,
+             gfx3d: render3d::Renderer3D&, mix: audio_mix::Mixer&, listener_pos: float3) {
+    let dt = physics3d::TICK_DT;
+    cfg.time_sec = (phys.ticks + 1) * dt;
+    cfg.lightning = max(0.0, cfg.lightning - dt * 3.8);
     if cfg.weather == render3d::WEATHER_STORM {
-        if particles::randf(vfx, 0.0, 1.0) < dt * 0.25 {
+        if particles::weather_random(vfx) < dt * 0.25 {
             cfg.lightning = 1.0;
         }
+    } else {
+        cfg.lightning = 0.0;
     }
-    physics3d::step(phys, dest, dt);
+    // Consume just this tick's events, preserving the whole frame for the host.
+    let blast_start = phys.blasts.len;
+    let fracture_start = phys.fractures.len;
+    let impact_start = phys.impacts.len;
+    physics3d::step_tick(phys, dest);
     particles::step(vfx, dt);
+    let wet = cfg.cockpit && phys.vehicle.active && cfg.weather == render3d::WEATHER_STORM;
+    let drop = particles::step_glass(vfx.glass, dt, wet);
+    if drop.z > 0.0 {
+        let point = glass_point(phys.vehicle, drop.x, drop.y);
+        let size = clamp(drop.z / 0.0072, 0.0, 1.0);
+        audio_mix::trigger(mix, audio_mix::SFX_DROP, point, 48.0 + 12.0 * size, 1.0, 1.52 - 0.8 * size);
+    }
+    if vfx.glass.reversing {
+        audio_mix::trigger(mix, audio_mix::SFX_WIPER, glass_point(phys.vehicle, 0.0, particles::WIPER_BASE), 59.0, 1.0);
+    }
 
     // Emit glowing rocket exhaust smoke & incandescent plume along flying RPG trajectories.
     for pr in phys.projectiles {
@@ -95,7 +138,7 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
             pos: pr.pos,
             vel: float3 { particles::randf(vfx, -0.7, 0.7), particles::randf(vfx, 0.2, 1.2), particles::randf(vfx, -0.7, 0.7) },
             size: 0.34, grow: 1.25, age: 0.0, life: 0.65,
-            color: float4 { 0.62, 0.60, 0.58, 0.44 },
+            color: float4 { 0.028, 0.025, 0.022, 0.44 },
             kind: particles::KIND_SMOKE,
         });
         particles::spawn(vfx, particles::Particle {
@@ -108,15 +151,16 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
     }
 
     // Bridge physics events -> crater deformation, GPU compute burst, persistent blast decals, VFX & occluded HDR audio.
-    for bl in phys.blasts {
+    for bl in phys.blasts[blast_start..] {
         particles::emit_explosion(vfx, bl.point, bl.power);
         render3d::queue_gpu_burst(gfx3d, bl.point, bl.power);
-        // Project persistent charred blast scorch decals directly onto terrain pad & adjacent walls
-        let sc_rad = clamp(3.4 + bl.power * 0.022, 2.8, 6.2);
+        // Project persistent charred blast scorch craters directly onto terrain pad, helipad apron & adjacent bunker walls!
+        let sc_rad = clamp(5.2 + bl.power * 0.028, 4.5, 8.8);
         let gy = terrain::sample_height(tf, bl.point.x, bl.point.z);
         render3d::add_decal(gfx3d, float3 { bl.point.x, gy + 0.08, bl.point.z }, float3 { 0.0, 1.0, 0.0 }, sc_rad, 1);
-        render3d::add_decal(gfx3d, bl.point, float3 { 0.0, 0.0, 1.0 }, sc_rad * 0.80, 1);
-        render3d::add_decal(gfx3d, bl.point, float3 { 1.0, 0.0, 0.0 }, sc_rad * 0.80, 1);
+        render3d::add_decal(gfx3d, float3 { bl.point.x * 0.5, gy + 0.08, bl.point.z + 2.4 }, float3 { 0.0, 1.0, 0.0 }, sc_rad * 0.72, 1);
+        render3d::add_decal(gfx3d, bl.point, float3 { 0.0, 0.0, 1.0 }, sc_rad * 0.85, 1);
+        render3d::add_decal(gfx3d, bl.point, float3 { 1.0, 0.0, 0.0 }, sc_rad * 0.85, 1);
         if bl.point.y < 4.2 {
             let r = clamp(2.8 + bl.power * 0.018, 2.5, 6.5);
             let d = clamp(bl.power * 0.0085, 0.45, 1.55);
@@ -129,7 +173,7 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
         }
         let occ = physics3d::measure_occlusion_db(phys, bl.point, listener_pos);
         audio_mix::trigger(mix, audio_mix::SFX_EXPLOSION, bl.point, 116.0, 5.5,
-                           0.92 + particles::randf(vfx, 0.0, 0.16), true, occ * 0.5);
+                           0.92 + particles::audio_random(vfx) * 0.16, true, occ * 0.5);
     }
     if tf.dirty { physics3d::sync_terrain_collider(phys, tf); }
 
@@ -148,12 +192,12 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
                 kind: particles::KIND_SPARK,
             });
         }
-        if particles::randf(vfx, 0.0, 1.0) < dt * 4.5 {
+        if particles::randf(vfx, 0.0, 1.0) < dt * 9.0 {
             particles::spawn(vfx, particles::Particle {
-                pos: fp + float3 { particles::randf(vfx, -0.6, 0.6), 0.18, particles::randf(vfx, -0.6, 0.6) },
-                vel: float3 { particles::randf(vfx, -0.35, 0.35), particles::randf(vfx, 1.0, 2.0), particles::randf(vfx, -0.35, 0.35) },
-                size: 0.55, grow: 0.65, age: 0.0, life: 2.1,
-                color: float4 { 0.16, 0.14, 0.13, 0.42 },
+                pos: fp + float3 { particles::randf(vfx, -0.8, 0.8), 0.25, particles::randf(vfx, -0.8, 0.8) },
+                vel: float3 { particles::randf(vfx, -0.45, 0.45), particles::randf(vfx, 1.8, 3.6), particles::randf(vfx, -0.45, 0.45) },
+                size: 0.95, grow: 1.15, age: 0.0, life: 3.0,
+                color: float4 { 0.007, 0.006, 0.006, 0.88 },
                 kind: particles::KIND_SMOKE,
             });
         }
@@ -169,27 +213,26 @@ fn step(cfg: Config&, dest: destruction::State&, tf: terrain::Field&,
     }
 
     var snaps: i64 = 0;
-    for fr in phys.fractures {
-        if snaps < 6 { particles::emit_collapse_dust(vfx, fr.point, 1.3); }
+    for fr in phys.fractures[fracture_start..] {
+        if snaps < 12 { particles::emit_collapse_dust(vfx, fr.point, 2.2); }
         if snaps < 4 {
             let occ = physics3d::measure_occlusion_db(phys, fr.point, listener_pos);
             audio_mix::trigger(mix, audio_mix::SFX_SNAP, fr.point, 91.0, 3.5,
-                               0.88 + particles::randf(vfx, 0.0, 0.25), true, occ);
+                               0.88 + particles::audio_random(vfx) * 0.25, true, occ);
         }
         snaps += 1;
     }
     var rumbles: i64 = 0;
-    for imp in phys.impacts {
-        if imp.speed > 4.5 { particles::emit_collapse_dust(vfx, imp.point, imp.speed * 0.25); }
+    for imp in phys.impacts[impact_start..] {
+        if imp.speed > 3.2 { particles::emit_collapse_dust(vfx, imp.point, imp.speed * 0.42); }
         if rumbles < 3 {
             let db = clamp(66.0 + imp.speed * 2.2, 68.0, 94.0);
             let occ = physics3d::measure_occlusion_db(phys, imp.point, listener_pos);
             audio_mix::trigger(mix, audio_mix::SFX_RUBBLE, imp.point, db, 3.0,
-                               0.75 + particles::randf(vfx, 0.0, 0.4), true, occ);
+                               0.75 + particles::audio_random(vfx) * 0.4, true, occ);
             rumbles += 1;
         }
     }
-    audio_mix::update(mix, raw_dt, listener_pos, listener_right);
 }
 
 fn tint_channel(base: u8, tint: u8) -> u8 {
@@ -241,6 +284,64 @@ fn push_rel_cyl(cyls: render3d::BoxInstance[>..]&, base_p: float3, base_q: physi
     });
 }
 
+// Interior geometry stays on the chassis while the camera moves on its mount.
+fn emit_cockpit(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstance[>..]&,
+                veh: const physics3d::Vehicle&, glass: const particles::Windshield&) {
+    let q = veh.chassis_tf.q;
+    let base = veh.chassis_tf.p + physics3d::rotate_quat(q, float3 { -0.48, 1.06, -1.61 });
+    let id = physics::quat_identity;
+    let axis = float3 { 0.0, 0.0, 1.0 };
+    let face = physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, 1.5707963);
+    let paint: u8[4] = [63, 76, 66, render3d::MAT_TAG_ARMOR];
+    let trim: u8[4] = [24, 27, 29, render3d::MAT_TAG_TIRE];
+    let green: u8[4] = [76, 212, 167, render3d::MAT_TAG_GLASS];
+    let amber: u8[4] = [255, 152, 44, render3d::MAT_TAG_GLASS];
+    let metal = float4 { 0.52, 0.4, 0.0, 0.0 };
+    let rubber = float4 { 0.8, 0.03, 0.0, 0.0 };
+    let lit = float4 { 0.2, 0.1, 0.0, 1.1 };
+    // The pivot, swept radii and angle come from the same plane that receives drops.
+    let pivot = glass_point(veh, 0.0, particles::WIPER_BASE);
+    let blade = mul_quat(q, physics::quat_axis_angle(axis, -glass.angle));
+    let mid = 0.5 * (particles::WIPER_INNER + particles::WIPER_OUTER);
+    let span = 0.5 * (particles::WIPER_OUTER - particles::WIPER_INNER);
+    push_rel_box(boxes, pivot, blade, float3 { 0.0, mid, 0.006 },
+                 float3 { particles::WIPER_HALF, span, 0.004 }, id, trim, rubber);
+    push_rel_box(boxes, pivot, blade, float3 { 0.0, mid * 0.5, 0.015 },
+                 float3 { 0.004, mid * 0.5, 0.004 }, id, paint, metal);
+    push_rel_cyl(cyls, pivot, q, float3 { 0.0, 0.0, 0.012 }, float3 { 0.021, 0.013, 0.021 }, face, trim, rubber);
+    push_rel_box(boxes, base, q, float3 { 0.0, 0.39, -0.77 }, float3 { 1.25, 0.075, 0.06 }, id, paint, metal);
+    push_rel_box(boxes, base, q, float3 { 0.0, -0.39, -0.74 }, float3 { 1.25, 0.15, 0.09 }, id, paint, metal);
+    push_rel_box(boxes, base, q, float3 { 0.0, -0.235, -0.74 }, float3 { 1.25, 0.012, 0.10 }, id, trim, rubber);
+    for side in 2 {
+        let sx: f32 = if side == 0 { -1.0 } else { 1.0 };
+        let tilt = physics::quat_axis_angle(axis, sx * 0.16);
+        push_rel_box(boxes, base, q, float3 { sx * 0.62, 0.0, -0.77 }, float3 { 0.054, 0.49, 0.06 }, tilt, paint, metal);
+        push_rel_box(boxes, base, q, float3 { sx * 0.565, 0.0, -0.77 }, float3 { 0.009, 0.49, 0.06 }, tilt, trim, rubber);
+        // A pair of instruments shows opposite wheel speeds.
+        let dial = base + physics3d::rotate_quat(q, float3 { sx * 0.20, -0.308, -0.64 });
+        push_rel_cyl(cyls, dial, q, float3 { 0.0, 0.0, 0.0 }, float3 { 0.075, 0.018, 0.075 }, face, trim, rubber);
+        for j in 11 {
+            let a: f32 = 3.66 - j * 0.4189;
+            push_rel_box(boxes, dial, q, float3 { 0.058 * cos(a), 0.058 * sin(a), 0.021 },
+                         float3 { 0.006, 0.0018, 0.002 }, physics::quat_axis_angle(axis, a), green, lit);
+        }
+        let needle = 3.66 - 4.189 * clamp(abs(physics::spin_speed(veh.joints[side])) / 35.0, 0.0, 1.0);
+        push_rel_box(boxes, dial, q, float3 { 0.026 * cos(needle), 0.026 * sin(needle), 0.024 },
+                     float3 { 0.030, 0.002, 0.002 }, physics::quat_axis_angle(axis, needle), amber, lit);
+    }
+    let hub = base + physics3d::rotate_quat(q, float3 { 0.0, -0.273, -0.48 });
+    let steer = physics::steering_angle(veh.joints[0]) * 2.8;
+    for i in 24 {
+        let a: f32 = steer + i * 0.2617994;
+        push_rel_box(boxes, hub, q, float3 { 0.145 * cos(a), 0.145 * sin(a), 0.0 },
+                     float3 { 0.012, 0.021, 0.014 }, physics::quat_axis_angle(axis, a),
+                     if i == 6 { amber } else { trim }, rubber);
+    }
+    push_rel_box(boxes, hub, q, float3 { 0.0, 0.0, 0.0 }, float3 { 0.14, 0.014, 0.012 },
+                 physics::quat_axis_angle(axis, steer), paint, metal);
+    push_rel_cyl(cyls, hub, q, float3 { 0.0, 0.0, 0.0 }, float3 { 0.048, 0.025, 0.048 }, face, trim, rubber);
+}
+
 // Render detailed 28-part NATO armored IFV / battle tank from Box3D chassis & wheel transforms.
 fn emit_armored_vehicle(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstance[>..]&,
                         veh: const physics3d::Vehicle&) {
@@ -250,8 +351,8 @@ fn emit_armored_vehicle(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxI
     let armor_col: u8[4] = [74, 86, 68, render3d::MAT_TAG_ARMOR];
     let armor_dk:  u8[4] = [56, 66, 54, render3d::MAT_TAG_ARMOR];
     let steel_col: u8[4] = [62, 68, 70, render3d::MAT_TAG_STEEL];
-    let armor_mat = float4 { 0.44, 0.58, 0.0, 0.0 };
-    let steel_mat = float4 { 0.30, 0.86, 0.0, 0.0 };
+    let armor_mat = float4 { 0.78, 0.08, 0.0, 0.0 };
+    let steel_mat = float4 { 0.36, 0.82, 0.0, 0.0 };
 
     // Main armored lower hull + sloped upper deck + sloped front glacis plate (front = -Z!)
     push_rel_box(boxes, cp, cq, float3 { 0.0, 0.04, 0.0 }, float3 { 1.24, 0.44, 2.28 }, id_q, armor_col, armor_mat);
@@ -284,17 +385,33 @@ fn emit_armored_vehicle(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxI
     push_rel_box(boxes, cp, cq, float3 { -0.96, 0.22,  2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.8 });
     push_rel_box(boxes, cp, cq, float3 {  0.96, 0.22,  2.31 }, float3 { 0.13, 0.07, 0.04 }, id_q, tl_col, float4 { 0.1, 0.1, 0.0, 1.8 });
 
-    // 4 lugged rubber armored wheels with procedural recessed metallic hubs (MAT_TAG_TIRE)
+    // 4 heavy armored wheels with 3D matte CARC olive beadlock rims + planetary steel hubs!
     let wheel_align = physics::quat_axis_angle(float3 { 0.0, 0.0, 1.0 }, 1.5707963);
     for i in 4 {
         let wtf = veh.wheel_tfs[i];
         let wq = mul_quat(wtf.q, wheel_align);
+        let q4 = float4 { wq.x, wq.y, wq.z, wq.w };
         cyls.push(render3d::BoxInstance {
             position: wtf.p,
             half: float3 { 0.58, 0.34, 0.58 },
-            rotation: float4 { wq.x, wq.y, wq.z, wq.w },
-            color: [30, 32, 34, render3d::MAT_TAG_TIRE],
-            material: float4 { 0.90, 0.06, 0.0, 0.0 },
+            rotation: q4,
+            color: [36, 38, 40, render3d::MAT_TAG_TIRE],
+            material: float4 { 0.88, 0.04, 0.0, 0.0 },
+        });
+        // Matte olive beadlock wheel rim ring + armored steel planetary axle hub
+        cyls.push(render3d::BoxInstance {
+            position: wtf.p,
+            half: float3 { 0.33, 0.356, 0.33 },
+            rotation: q4,
+            color: armor_col,
+            material: armor_mat,
+        });
+        cyls.push(render3d::BoxInstance {
+            position: wtf.p,
+            half: float3 { 0.16, 0.378, 0.16 },
+            rotation: q4,
+            color: steel_col,
+            material: steel_mat,
         });
     }
 
@@ -374,16 +491,16 @@ fn push_iso_container(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxIns
     let q = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, yaw);
     let steel: u8[4] = [74, 80, 88, render3d::MAT_TAG_STEEL];
     let steel_dk: u8[4] = [44, 48, 54, render3d::MAT_TAG_STEEL];
-    push_rel_box(boxes, pos, q, float3 { 0.0, 0.0, 0.0 }, float3 { 1.24, 1.32, 3.05 }, id_q, body_col, float4 { 0.44, 0.62, 0.0, 0.0 });
-    push_rel_box(boxes, pos, q, float3 { 0.0, 1.32, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.38, 0.84, 0.0, 0.0 });
-    push_rel_box(boxes, pos, q, float3 { 0.0, -1.26, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.38, 0.84, 0.0, 0.0 });
+    push_rel_box(boxes, pos, q, float3 { 0.0, 0.0, 0.0 }, float3 { 1.24, 1.32, 3.05 }, id_q, body_col, float4 { 0.78, 0.08, 0.0, 0.0 });
+    push_rel_box(boxes, pos, q, float3 { 0.0, 1.32, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.74, 0.28, 0.0, 0.0 });
+    push_rel_box(boxes, pos, q, float3 { 0.0, -1.26, 0.0 }, float3 { 1.29, 0.08, 3.10 }, id_q, steel_dk, float4 { 0.74, 0.28, 0.0, 0.0 });
     // 4 vertical steel corner posts + 8 corner castings
     let corners: float2[4] = [
         float2 { -1.24, -3.04 }, float2 {  1.24, -3.04 },
         float2 {  1.24,  3.04 }, float2 { -1.24,  3.04 },
     ];
     for c in corners {
-        push_rel_box(boxes, pos, q, float3 { c.x, 0.0, c.y }, float3 { 0.09, 1.34, 0.09 }, id_q, steel_dk, float4 { 0.36, 0.86, 0.0, 0.0 });
+        push_rel_box(boxes, pos, q, float3 { c.x, 0.0, c.y }, float3 { 0.09, 1.34, 0.09 }, id_q, steel_dk, float4 { 0.72, 0.30, 0.0, 0.0 });
     }
     // Double-door vertical locking bars on +Z face
     for b in 4 {
@@ -392,18 +509,16 @@ fn push_iso_container(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxIns
     }
 }
 
-// Render AAA battlefield environment: 4 truss floodlight towers, corrugated ISO containers,
-// rounded sandbag pillboxes, distant hilltop parabolic radar array, 64-tree alpine forest,
-// sculpted granite boulders, and 280 clumped wind-swaying 3D tactical grass tufts.
+// Always-resident battlefield fixtures. The forest, boulders and grass
+// are populated separately when their streaming cells become resident.
 fn emit_battlefield_props(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstance[>..]&,
-                          rocks: render3d::BoxInstance[>..]&, pines: render3d::BoxInstance[>..]&,
-                          grass: render3d::BoxInstance[>..]&, time_sec: f32, weather: i32) {
+                          time_sec: f32, weather: i32) {
     let id_q = physics::Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
     let steel: u8[4] = [70, 76, 84, render3d::MAT_TAG_STEEL];
     let steel_dk: u8[4] = [44, 48, 54, render3d::MAT_TAG_STEEL];
     let conc:  u8[4] = [148, 146, 140, render3d::MAT_TAG_CONCRETE];
     let lamp:  u8[4] = [255, 232, 185, render3d::MAT_TAG_GLASS];
-    let lamp_em: f32 = if weather == render3d::WEATHER_DUSK { 5.2 } else if weather == render3d::WEATHER_STORM { 3.6 } else { 2.4 };
+    let lamp_em: f32 = if weather == render3d::WEATHER_DUSK { 4.2 } else if weather == render3d::WEATHER_STORM { 2.8 } else { 0.55 };
     let strobe_on: f32 = if sin(time_sec * 4.5) > 0.35 { 4.2 } else { 0.15 };
 
     // 4 Corner Steel Lattice Floodlight Towers (4-legged truss frame + transformer + triple halogen head)
@@ -548,119 +663,6 @@ fn emit_battlefield_props(boxes: render3d::BoxInstance[>..]&, cyls: render3d::Bo
         rotation: float4 { 0.0, 0.0, 0.0, 1.0 },
         color: [255, 34, 22, render3d::MAT_TAG_GLASS], material: float4 { 0.1, 0.1, 0.0, strobe_on },
     });
-
-    // 64-Tree Dense Full-Bodied Alpine Spruce Forest Groves (wide overlapping boughs, natural stands!)
-    let trunk_col: u8[4] = [72, 50, 34, render3d::MAT_TAG_WOOD];
-    let pine_pal: u8[4][3] = [
-        [34, 58, 30, render3d::MAT_TAG_FOLIAGE],
-        [44, 68, 35, render3d::MAT_TAG_FOLIAGE],
-        [26, 48, 26, render3d::MAT_TAG_FOLIAGE],
-    ];
-    let trees: float2[64] = [
-        // Dense western woodland stand
-        float2 { -38.0, -42.0 }, float2 { -43.0, -47.0 }, float2 { -34.0, -52.0 }, float2 { -47.0, -34.0 },
-        float2 { -51.0, -23.0 }, float2 { -45.0, -14.0 }, float2 { -55.0,  -5.0 }, float2 { -47.0,   7.0 },
-        float2 { -42.0,  21.0 }, float2 { -53.0,  17.0 }, float2 { -58.0, -44.0 }, float2 { -54.0, -58.0 },
-        float2 { -41.0, -36.0 }, float2 { -49.0, -40.0 }, float2 { -37.0, -28.0 }, float2 { -50.0, -10.0 },
-        // Northern alpine ridge grove framing the watchtower & radar hill
-        float2 { -27.0, -47.0 }, float2 { -22.0, -55.0 }, float2 { -16.0, -46.0 }, float2 { -10.0, -53.0 },
-        float2 {  -4.0, -60.0 }, float2 {   4.0, -51.0 }, float2 {  15.0, -55.0 }, float2 {  22.0, -47.0 },
-        float2 {  28.0, -53.0 }, float2 {  34.0, -45.0 }, float2 { -30.0, -70.0 }, float2 { -18.0, -76.0 },
-        float2 {  -6.0, -74.0 }, float2 {   6.0, -80.0 }, float2 {  24.0, -72.0 }, float2 {  38.0, -66.0 },
-        float2 { -42.0, -78.0 }, float2 { -12.0, -92.0 }, float2 {  18.0, -90.0 }, float2 {  46.0, -76.0 },
-        float2 { -24.0, -50.0 }, float2 { -13.0, -58.0 }, float2 {  -1.0, -54.0 }, float2 {  10.0, -50.0 },
-        float2 {  19.0, -52.0 }, float2 {  26.0, -49.0 }, float2 {  32.0, -58.0 }, float2 { -33.0, -62.0 },
-        // Dense eastern ridge grove
-        float2 {  41.0, -38.0 }, float2 {  47.0, -30.0 }, float2 {  53.0, -18.0 }, float2 {  45.0,  -8.0 },
-        float2 {  51.0,   4.0 }, float2 {  43.0,  16.0 }, float2 {  57.0,  14.0 }, float2 {  55.0, -46.0 },
-        float2 {  63.0, -34.0 }, float2 {  61.0, -58.0 }, float2 {  34.0, -84.0 }, float2 { -50.0, -66.0 },
-        float2 {  39.0, -42.0 }, float2 {  44.0, -24.0 }, float2 {  49.0, -14.0 }, float2 {  42.0,   6.0 },
-        // Mid-ground framing accents just outside perimeter fence
-        float2 { -34.0, -32.0 }, float2 {  36.0, -34.0 }, float2 { -38.0,  -5.0 }, float2 {  38.0,   2.0 },
-    ];
-    for i in 64 {
-        let tx = trees[i].x;
-        let tz = trees[i].y;
-        let ty = render3d::outer_terrain_h(tx, tz);
-        let h_var: f32 = 0.70 + ((i * 37 + 11) % 7) * 0.13;
-        let w_var: f32 = 1.05 + ((i * 23 + 5) % 5) * 0.13;
-        let fi: f32 = i;
-        let yaw: f32 = (fi * 1.37) % 6.2831853;
-        let lean_x: f32 = (((i * 19) % 7) - 3) * 0.016;
-        let tq = mul_quat(physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, yaw),
-                          physics::quat_axis_angle(float3 { 1.0, 0.0, 0.0 }, lean_x));
-        cyls.push(render3d::BoxInstance {
-            position: float3 { tx, ty + 1.6 * h_var, tz },
-            half: float3 { 0.24 * w_var, 1.8 * h_var, 0.24 * w_var },
-            rotation: float4 { tq.x, tq.y, tq.z, tq.w },
-            color: trunk_col, material: float4 { 0.92, 0.0, 0.0, 0.0 },
-        });
-        pines.push(render3d::BoxInstance {
-            position: float3 { tx, ty + 5.2 * h_var, tz },
-            half: float3 { 2.85 * w_var, 3.85 * h_var, 2.85 * w_var },
-            rotation: float4 { tq.x, tq.y, tq.z, tq.w },
-            color: pine_pal[i % 3], material: float4 { 0.88, 0.0, 0.0, 0.0 },
-        });
-    }
-
-    // 22 Organic Sculpted Multi-Lobe Alpine Granite Boulders (smooth rocky silhouettes, zero pyramids!)
-    let rock_col: u8[4] = [122, 118, 110, render3d::MAT_TAG_ROCK];
-    let rocks_xy: float2[22] = [
-        float2 { -34.0, -18.0 }, float2 { -37.0,  10.0 }, float2 {  35.0, -20.0 }, float2 {  36.0,  12.0 },
-        float2 { -26.0, -34.0 }, float2 {  26.0, -36.0 }, float2 {  -8.0, -40.0 }, float2 {  12.0, -38.0 },
-        float2 { -42.0, -30.0 }, float2 {  44.0, -26.0 }, float2 { -28.0,  26.0 }, float2 {  28.0,  24.0 },
-        float2 { -18.0, -44.0 }, float2 {  20.0, -44.0 }, float2 { -46.0,   2.0 }, float2 {  46.0,  -4.0 },
-        float2 {  -2.0, -48.0 }, float2 {  32.0, -42.0 }, float2 { -32.0, -22.0 }, float2 {  33.0, -16.0 },
-        float2 { -15.0, -38.0 }, float2 {  16.0, -36.0 },
-    ];
-    for i in 22 {
-        let bx = rocks_xy[i].x;
-        let bz = rocks_xy[i].y;
-        let by = render3d::outer_terrain_h(bx, bz);
-        let sx: f32 = 1.35 + ((i * 29) % 5) * 0.45;
-        let sy: f32 = 0.72 + ((i * 17) % 4) * 0.28;
-        let sz: f32 = 1.20 + ((i * 41) % 5) * 0.40;
-        let fi: f32 = i;
-        let rq = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, fi * 1.13);
-        rocks.push(render3d::BoxInstance {
-            position: float3 { bx, by + sy * 0.35, bz },
-            half: float3 { sx, sy, sz },
-            rotation: float4 { rq.x, rq.y, rq.z, rq.w },
-            color: rock_col, material: float4 { 0.92, 0.02, 0.0, 0.0 },
-        });
-    }
-
-    // 280 Instanced Clumped 3D Battlefield Scrub Grass Tufts (70 natural 4-tuft clusters!)
-    let grass_pal: u8[4][3] = [
-        [72, 86, 44, render3d::MAT_TAG_FOLIAGE],
-        [94, 92, 50, render3d::MAT_TAG_FOLIAGE],
-        [58, 74, 38, render3d::MAT_TAG_FOLIAGE],
-    ];
-    for cl in 70 {
-        let fcl: f32 = cl;
-        let ang: f32 = fcl * 2.3999632;
-        let ring: f32 = 11.4 + (fcl / 70.0) * 24.0;
-        let cx0: f32 = cos(ang) * ring * 1.16;
-        let cz0: f32 = sin(ang) * ring * 0.96;
-        if abs(cx0 + 11.5) < 2.2 && cz0 > -2.0 && cz0 < 18.0 { continue; }
-        if abs(cz0 + 14.0) < 3.6 && abs(abs(cx0) - 19.0) < 4.2 { continue; }
-        for sub in 4 {
-            let fs: f32 = sub;
-            let sa: f32 = fcl * 1.7 + fs * 1.57;
-            let sr: f32 = 0.45 + fs * 0.38;
-            let gx: f32 = cx0 + cos(sa) * sr;
-            let gz: f32 = cz0 + sin(sa) * sr;
-            let gy = render3d::outer_terrain_h(gx, gz);
-            let gs: f32 = 0.52 + (((cl * 5 + sub * 13) % 5)) * 0.14;
-            let gq = physics::quat_axis_angle(float3 { 0.0, 1.0, 0.0 }, sa * 1.3);
-            grass.push(render3d::BoxInstance {
-                position: float3 { gx, gy + gs * 0.38, gz },
-                half: float3 { gs * 0.85, gs * 0.44, gs * 0.85 },
-                rotation: float4 { gq.x, gq.y, gq.z, gq.w },
-                color: grass_pal[(cl + sub) % 3], material: float4 { 0.90, 0.0, 0.0, 0.0 },
-            });
-        }
-    }
 }
 
 // Render tactile First-Person 3D Weapon Viewmodel + GPU-Skinned 2-Bone IK Operator Arms!
@@ -863,7 +865,8 @@ fn emit_viewmodel(boxes: render3d::BoxInstance[>..]&, cyls: render3d::BoxInstanc
 fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Field&,
           phys: const physics3d::World3D&, vfx: particles::Pool&,
           gfx3d: render3d::Renderer3D&, boxes: render3d::BoxInstance[>..]&,
-          eye: float3, target: float3, dt: f32) {
+          eye: float3, target: float3, dt: f32, landscape: const scenery::Cache? = null,
+          replaced_block: i64 = -1, replaced_blocks: const i64[:] = []) {
     boxes.clear();
     var cylinders: render3d::BoxInstance[>..] = [];
     var cones: render3d::BoxInstance[>..] = [];
@@ -875,10 +878,17 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
     let n = phys.blocks.len;
     for i in n {
         let bm = phys.blocks[i];
-        if bm.mat == destruction::MAT_GROUND { continue; }
+        if bm.mat == destruction::MAT_GROUND || bm.fragmented || i == replaced_block { continue; }
+        var replaced = false;
+        for host in replaced_blocks { if host == i { replaced = true; break; } }
+        if replaced { continue; }
         let tfb = phys.transforms[i];
         let mat = destruction::material(bm.mat);
-        let dmg = destruction::damage_ratio(dest, i);
+        var dmg = destruction::damage_ratio(dest, i);
+        // Falling/tilted fractured watchtower chunks & concrete bunkers show realistic spalling cracks & rebar!
+        let tilted = abs(tfb.q.w) < 0.992;
+        if tilted { dmg = max(dmg, 0.78); }
+        else if bm.mat == destruction::MAT_CONCRETE { dmg = max(dmg, 0.22); }
         let col: u8[4] = [
             tint_channel(mat.albedo[0], bm.color_tint[0]),
             tint_channel(mat.albedo[1], bm.color_tint[1]),
@@ -895,13 +905,36 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         if bm.mat == destruction::MAT_EXPLOSIVE {
             cylinders.push(inst);
         } else {
-            boxes.push(inst);
+            let max_h = max(bm.half.x, max(bm.half.y, bm.half.z));
+            let min_h = max(0.05, min(bm.half.x, min(bm.half.y, bm.half.z)));
+            // Only convert compact blocks (aspect <= 2.2) into jagged fractured shards; keep long beams/slabs crisp with battle cracks & rebar!
+            if tilted && (bm.mat == destruction::MAT_CONCRETE || bm.mat == destruction::MAT_BRICK) && max_h <= 0.95 && (max_h / min_h) <= 2.2 {
+                shards.push(inst);
+            } else {
+                boxes.push(inst);
+            }
         }
     }
 
-    // Pre-fractured convex hull debris rendered via CBMC-verified OBJ shard mesh.
+    // Structural pieces use their own collider geometry, tint and material.
+    // The OBJ mesh remains available for explicitly spawned loose rock.
     for sh in phys.shards {
         let stf = physics::transform(sh.body);
+        if sh.source >= 0 {
+            let mat = destruction::material(sh.mat);
+            let inst = render3d::BoxInstance {
+                position: stf.p,
+                half: sh.scale,
+                rotation: float4 { stf.q.x, stf.q.y, stf.q.z, stf.q.w },
+                color: [tint_channel(mat.albedo[0], sh.color[0]),
+                        tint_channel(mat.albedo[1], sh.color[1]),
+                        tint_channel(mat.albedo[2], sh.color[2]), mat_tag_for(sh.mat)],
+                material: float4 { mat.roughness, mat.metallic, 0.65, 0.0 },
+            };
+            if sh.mat == destruction::MAT_EXPLOSIVE { cylinders.push(inst); }
+            else { boxes.push(inst); }
+            continue;
+        }
         shards.push(render3d::BoxInstance {
             position: stf.p,
             half: sh.scale,
@@ -911,11 +944,39 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         });
     }
 
-    if phys.vehicle.active {
+    gfx3d.glass_origin.w = 0.0;
+    if phys.vehicle.active && cfg.cockpit {
+        emit_cockpit(boxes, cylinders, phys.vehicle, vfx.glass);
+        let point = glass_point(phys.vehicle, 0.0, 0.0);
+        let x = physics3d::rotate_quat(phys.vehicle.chassis_tf.q, float3 { 1.0, 0.0, 0.0 });
+        let y = physics3d::rotate_quat(phys.vehicle.chassis_tf.q, float3 { 0.0, 1.0, 0.0 });
+        gfx3d.glass_origin = float4 { point.x, point.y, point.z, 1.0 };
+        gfx3d.glass_x = float4 { x.x, x.y, x.z, vfx.glass.count };
+        gfx3d.glass_y = float4 { y.x, y.y, y.z, 0.0 };
+    } else if phys.vehicle.active {
         emit_armored_vehicle(boxes, cylinders, phys.vehicle);
     }
 
-    emit_battlefield_props(boxes, cylinders, rocks, pines, grass, cfg.time_sec, cfg.weather);
+    if cfg.battlefield_props { emit_battlefield_props(boxes, cylinders, cfg.time_sec, cfg.weather); }
+    if cfg.peer_visible {
+        // The remote observer is a visual marker only, with no local collider.
+        boxes.push(render3d::BoxInstance {
+            position: cfg.peer_pos,
+            half: float3 { 0.18, 0.65, 0.18 },
+            rotation: float4 { 0.0, 0.0, 0.0, 1.0 },
+            color: [64, 220, 255, render3d::MAT_TAG_GLASS],
+            material: float4 { 0.2, 0.1, 0.0, 1.2 },
+        });
+    }
+    if landscape {
+        scenery::emit(landscape, cylinders, cones, pines, rocks, grass);
+    } else {
+        // Compatibility for callers that do not retain a streaming cache.
+        var stream = world_stream::Streamer { .. };
+        var local = scenery::Cache { .. };
+        scenery::update(local, stream, eye);
+        scenery::emit(local, cylinders, cones, pines, rocks, grass);
+    }
 
     if cfg.show_viewmodel {
         emit_viewmodel(boxes, cylinders, cones, gfx3d, cfg, eye, target);
@@ -956,16 +1017,16 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         });
     }
 
-    // Lingering smoldering crater fire lights (flickering warm orange glow illuminating collapsed rubble & puddles!)
+    // Lingering smoldering crater fire lights (vivid flickering orange firelight washing across collapsed rubble, walls & pad!)
     for i in 4 {
         let cf = cfg.crater_fires[i];
         if cf.w <= 0.0 { continue; }
         let fade = clamp(cf.w / 4.0, 0.0, 1.0);
-        let flk = 0.78 + 0.22 * sin(cfg.time_sec * 11.3 + i * 2.1) * cos(cfg.time_sec * 7.1);
-        let fpwr = 22.0 * fade * flk;
+        let flk = 0.80 + 0.20 * sin(cfg.time_sec * 11.3 + i * 2.1) * cos(cfg.time_sec * 7.1);
+        let fpwr = 44.0 * fade * flk;
         extra_lights.push(render3d::GpuLight {
-            pos_rad: float4 { cf.x, cf.y + 0.55, cf.z, 14.0 },
-            color_kind: float4 { 1.0 * fpwr, 0.38 * fpwr, 0.08 * fpwr, 1.0 },
+            pos_rad: float4 { cf.x, cf.y + 0.75, cf.z, 16.5 },
+            color_kind: float4 { 1.0 * fpwr, 0.36 * fpwr, 0.07 * fpwr, 1.0 },
             dir_cone: float4 { 0.0, -1.0, 0.0, 0.0 },
         });
     }
@@ -1005,7 +1066,7 @@ fn render(cfg: const Config&, dest: const destruction::State&, tf: terrain::Fiel
         });
     }
 
-    let shake = particles::shake_offset(vfx, cfg.time_sec);
+    let shake = if cfg.cockpit { float3 { 0.0, 0.0, 0.0 } } else { particles::shake_offset(vfx, cfg.time_sec) };
     render3d::render(gfx3d, boxes, cylinders, cones, shards, pines, grass, rocks, tf, vfx,
                      eye + shake, target + shake * float3 { 0.4, 0.4, 0.4 },
                      cfg.sun_elev, cfg.debug_mode, cfg.time_sec, dt,

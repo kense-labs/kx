@@ -1,0 +1,4 @@
+interface:
+  display_name: "KX Robot Use"
+  short_description: "Operate KX robots via CLI or MCP and verify replays"
+  default_prompt: "Use $kx-robot-use to simulate a robot in KX, run a sensor-driven policy, and independently verify the actions and final hold."

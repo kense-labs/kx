@@ -1,9 +1,9 @@
-# model-check-design freeze: spec=ResourceLifecycle.tla config=ResourceLifecycle.cfg at 2026-12-20T14:41Z
+# model-check-design freeze: spec=ResourceLifecycle.tla config=ResourceLifecycle.cfg at 2026-12-22T00:53Z
 # Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
-inv a496c097c470748688375192bd48522fd252e72ca56059f9aa2baa653e61e082 TypeOK
+inv 2619de8a488cf5004ca6ab906c4a7aba1b786ceb251a20a7941d14e9000acd3d TypeOK
 inv 9d756310ff3c3059524339da5edac05f97074e8e176fe264b6e917f8893a0ff0 NoZombieAfterShutdown
-inv 3eab36eb79bab2212f56feab890374ee1997f4212c7c1353e66c8b6f39af6ad2 ZeroLeaksAfterShutdown
-inv 535ec37f4a94411be4215c9af055662bb283841aa1cbd717d6c1349233108218 BoundedHandles
+inv 8289b3ec6f32bbe7953e9e67e096272f001f83dcf03adbe9f4d1f3fd40a78f11 ZeroLeaksAfterShutdown
+inv 168c3ecce4ecf7d8fc31edbe50f0a3376d376a576d3e20283ba399e5636db627 BoundedHandles
 inv f569e34252e0c96be860e2fe8136e5f258f03a369599a9e2818d23a7724ed276 NoDoubleRelease
 const Slots {1, 2}
 const MaxOps 4

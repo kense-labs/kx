@@ -1,0 +1,21 @@
+# model-check-design freeze: spec=SceneTreeLifecycle.tla config=SceneTreeLifecycle.cfg at 2026-12-22T00:53Z
+# Do not edit. Weakening any line needs the user's approval and a fresh judge (references/judge.md).
+inv 4f5a9bc1624742a30a04c5c2b40c40d6df82692dbf770d09af96d41b0a275939 TypeOK
+inv 4c74d5a2eeee5259734c073fed9341e18105b79473adb9e82df85b913870ba62 NoStaleHandleDereference
+inv d572bd4b4e05dbcee0961dd940b8e1e9a202e1666daeeac7cd623f58c52a5124 AcyclicHierarchy
+inv c01cf34a89178f794c8a7c5ccd8ed1de52d6b31558237f172eac1ca622395857 PausedRespectsProcessMode
+inv 9b995469ff8610d7cbcdea2bc4eec9b0071344a7b5bf7941d75362deaddbf192 AreaEnterExitBalanced
+const Slots {0, 1, 2}
+const MaxGen 2
+const MaxOps 4
+size ProcessModes 5
+action AccessHandle
+action AddNode
+action AreaStep
+action Done
+action FlushFreed
+action QueueFree
+action Reparent
+action TickProcess
+action TogglePause
+deadlock on
