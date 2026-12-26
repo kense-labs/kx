@@ -22,6 +22,9 @@ import engine.domain.geometry;
 import engine.domain.meshlet;
 import engine.domain.ai_goap;
 import engine.domain.procgen_wfc;
+import engine.domain.mass_crowd;
+import engine.domain.state_tree;
+import engine.domain.chaos_vehicle;
 import engine.infrastructure.task_graph;
 import engine.infrastructure.vec_env;
 
@@ -243,4 +246,32 @@ fn main() {
 
     print("bench kx wave-c: meshlet500cull=", dt_meshlet, "ms (clusters=", m_cnt,
           ") goap1k=", dt_goap, "ms wfc16x16=", dt_wfc, "ms");
+
+    // 8. Wave 6 AAA Benchmarks: Mass Entity 32,768 Crowd, StateTree 1k Eval, Chaos Vehicle Pacejka 1k Steps!
+    var cw_b = mass_crowd::CrowdWorld { .. };
+    assert(mass_crowd::spawn_grid(cw_b, 32768, 220.0) == 32768);
+    let t15 = clock_ns();
+    let mc_ticked = mass_crowd::step_crowd(cw_b, float2 { 0.0, 0.0 }, float2 { 40.0, -25.0 }, 0.016);
+    let dt_mass = (clock_ns() - t15) / 1000000.0;
+    assert(mc_ticked > 4000);
+
+    var st_b = state_tree::Tree { .. };
+    let r_st = state_tree::add_state(st_b, -1, 0, 0, 1, 0);
+    let _ = state_tree::add_state(st_b, r_st as i32, 1, 0, 2, 10);
+    let _ = state_tree::add_state(st_b, r_st as i32, 0, 1, 3, 5);
+    var sr_b = state_tree::Runner { .. };
+    let t16 = clock_ns();
+    var st_acc: i64 = 0;
+    for i in 1000 { st_acc += state_tree::tick(st_b, sr_b, i & 1); }
+    let dt_st = (clock_ns() - t16) / 1000000.0;
+    assert(st_acc == 2500);
+
+    var cv_b = chaos_vehicle::VehicleState { .. };
+    let vcfg_b = chaos_vehicle::VehicleConfig { .. };
+    let t17 = clock_ns();
+    for _i in 1000 { chaos_vehicle::step_vehicle(cv_b, vcfg_b, 0.85, 0.0, 0.15, 0.0, 1.0 / 60.0); }
+    let dt_veh = (clock_ns() - t17) / 1000000.0;
+    assert(cv_b.speed_mps > 10.0);
+    print("bench kx wave-6: mass32k_crowd=", dt_mass, "ms (ticked=", mc_ticked,
+          ") statetree1k=", dt_st, "ms chaos_vehicle1k=", dt_veh, "ms");
 }

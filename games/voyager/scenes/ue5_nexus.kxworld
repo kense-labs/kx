@@ -62,6 +62,34 @@
       "base_color": [0.72, 0.70, 0.66],
       "roughness": 0.72,
       "metallic": 0.04
+    },
+    {
+      "name": "declarative_vm_crystal",
+      "base_color": [0.95, 0.95, 0.95],
+      "roughness": 0.18,
+      "metallic": 0.85,
+      "vm_slot": 3
+    },
+    {
+      "name": "svt_virtual_plaza",
+      "base_color": [0.85, 0.85, 0.85],
+      "roughness": 0.45,
+      "metallic": 0.05,
+      "svt": true
+    }
+  ],
+  "material_graphs": [
+    {
+      "name": "nexus_crystal_graph",
+      "vm_slot": 3,
+      "nodes": [
+        { "op": 1, "p0": 0.18, "p1": 0.72, "p2": 0.95 },
+        { "op": 6, "p0": 2.5 },
+        { "op": 1, "p0": 0.4, "p1": 2.2, "p2": 3.5 },
+        { "op": 9, "a": 2, "b": 1 },
+        { "op": 14, "a": 0 },
+        { "op": 17, "a": 3 }
+      ]
     }
   ],
   "meshes": [
@@ -79,7 +107,19 @@
     { "id": "left_wall", "mesh": "side_wall", "material": "gallery_concrete", "pos": [-5.2, 2.8, -0.5], "physics": "static" },
     { "id": "right_wall", "mesh": "side_wall", "material": "gallery_concrete", "pos": [5.2, 2.8, -0.5], "physics": "static" },
     { "id": "hero_pillar", "mesh": "pillar_col", "material": "destructible_pillar", "pos": [-2.2, 2.2, -1.5], "physics": "destructible" },
-    { "id": "chrome_sphere", "mesh": "mirror_orb", "material": "chrome_mirror", "pos": [2.2, 1.15, -1.8], "physics": "static" }
+    { "id": "chrome_sphere", "mesh": "mirror_orb", "material": "chrome_mirror", "pos": [2.2, 1.15, -1.8], "physics": "static", "data_layer": "showcase_props" }
+  ],
+  "blueprints": [
+    {
+      "name": "nexus_alert_bp",
+      "event": 2,
+      "insts": [
+        { "op": 8, "dst": 7 },
+        { "op": 10, "dst": 0, "a": 8, "imm": 25.0 },
+        { "op": 13, "dst": 42, "a": 1 },
+        { "op": 0 }
+      ]
+    }
   ],
   "lights": [
     { "kind": "spot", "pos": [-3.0, 4.6, 1.5], "dir": [0.2, -0.85, -0.45], "color": [1.0, 0.85, 0.65], "intensity": 38.0, "range": 18.0, "cone_deg": 42.0, "cast_shadow": true },

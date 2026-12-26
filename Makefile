@@ -21,7 +21,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-tla-ai verify-tla-mutants bench mcp-smoke mcp-daemon-test gpu-vnext-test ue5-parity-test ue5-production-test agent mcp mcp-test
+.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-tla-ai verify-tla-mutants bench mcp-smoke mcp-daemon-test gpu-vnext-test ue5-parity-test ue5-production-test net-ue5-test agent mcp mcp-test
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -196,7 +196,50 @@ verify-k:
 		engine/domain/audio_metasound.k \
 		engine/domain/net_iris.k \
 		engine/domain/net_prediction.k \
-		engine/domain/gizmo.k; do \
+		engine/domain/gizmo.k \
+		engine/domain/pcg_graph.k \
+		engine/domain/blueprint_vm.k \
+		engine/domain/pak_archive.k \
+		engine/domain/groom_hair.k \
+		engine/domain/landscape_lod.k \
+		engine/domain/mass_crowd.k \
+		engine/domain/state_tree.k \
+		engine/domain/chaos_vehicle.k \
+		engine/domain/chaos_field.k \
+		engine/domain/save_game.k \
+		engine/domain/enhanced_input.k \
+		engine/domain/loc_table.k \
+		engine/domain/bvh_gpu.k \
+		engine/domain/audio_acoustics.k \
+		engine/domain/world_ofpa.k \
+		engine/domain/asset_cooker.k \
+		engine/domain/camera_rig.k \
+		engine/domain/smart_object.k \
+		engine/domain/water_buoyancy.k \
+		engine/domain/spline_mesh.k \
+		engine/domain/replay_stream.k \
+		engine/domain/pso_cache.k \
+		engine/domain/node_graph_ui.k \
+		engine/domain/usd_ascii.k \
+		engine/domain/irradiance_probe.k \
+		engine/domain/gas_abilities.k \
+		engine/domain/time_of_day.k \
+		engine/domain/pose_warp.k \
+		engine/domain/biome_foliage.k \
+		engine/domain/narrative_graph.k \
+		engine/domain/inventory_craft.k \
+		engine/domain/audio_synth.k \
+		engine/domain/anim_montage.k \
+		engine/domain/xpbd_joints.k \
+		engine/domain/net_lobby.k \
+		engine/domain/squad_tactics.k \
+		engine/domain/data_curves.k \
+		engine/domain/post_volume.k \
+		engine/domain/mesh_slice.k \
+		engine/domain/ballistics.k \
+		engine/domain/voice_chat.k \
+		engine/domain/patch_manifest.k \
+		engine/domain/gameplay_meta.k; do \
 		echo "==> k verify $$f"; \
 		$(K) verify "$$f" $(KFLAGS) --solver builtin --stats; \
 	done
@@ -260,7 +303,67 @@ verify-tla-ai:
 		"specs/tla/VsmShadowCacheCoherence.tla:specs/tla/VsmShadowCacheCoherence.cfg" \
 		"specs/tla/VsmShadowCacheCoherence.tla:specs/tla/VsmShadowCacheCoherenceLarger.cfg" \
 		"specs/tla/SvtFeedbackBudget.tla:specs/tla/SvtFeedbackBudget.cfg" \
-		"specs/tla/SvtFeedbackBudget.tla:specs/tla/SvtFeedbackBudgetLarger.cfg"; do \
+		"specs/tla/SvtFeedbackBudget.tla:specs/tla/SvtFeedbackBudgetLarger.cfg" \
+		"specs/tla/PcgGraphDeterminism.tla:specs/tla/PcgGraphDeterminism.cfg" \
+		"specs/tla/PcgGraphDeterminism.tla:specs/tla/PcgGraphDeterminismLarger.cfg" \
+		"specs/tla/StructuralCollapseGraph.tla:specs/tla/StructuralCollapseGraph.cfg" \
+		"specs/tla/StructuralCollapseGraph.tla:specs/tla/StructuralCollapseGraphLarger.cfg" \
+		"specs/tla/FroxelTemporalSync.tla:specs/tla/FroxelTemporalSync.cfg" \
+		"specs/tla/FroxelTemporalSync.tla:specs/tla/FroxelTemporalSyncLarger.cfg" \
+		"specs/tla/BlueprintVmFuelSafety.tla:specs/tla/BlueprintVmFuelSafety.cfg" \
+		"specs/tla/BlueprintVmFuelSafety.tla:specs/tla/BlueprintVmFuelSafetyLarger.cfg" \
+		"specs/tla/PakAssetIntegrity.tla:specs/tla/PakAssetIntegrity.cfg" \
+		"specs/tla/PakAssetIntegrity.tla:specs/tla/PakAssetIntegrityLarger.cfg" \
+		"specs/tla/AutoExposureAdapt.tla:specs/tla/AutoExposureAdapt.cfg" \
+		"specs/tla/AutoExposureAdapt.tla:specs/tla/AutoExposureAdaptLarger.cfg" \
+		"specs/tla/LumenTemporalReproj.tla:specs/tla/LumenTemporalReproj.cfg" \
+		"specs/tla/LumenTemporalReproj.tla:specs/tla/LumenTemporalReprojLarger.cfg" \
+		"specs/tla/StateTreeTransition.tla:specs/tla/StateTreeTransition.cfg" \
+		"specs/tla/StateTreeTransition.tla:specs/tla/StateTreeTransitionLarger.cfg" \
+		"specs/tla/LandscapeLodStitch.tla:specs/tla/LandscapeLodStitch.cfg" \
+		"specs/tla/LandscapeLodStitch.tla:specs/tla/LandscapeLodStitchLarger.cfg" \
+		"specs/tla/PakOverlayPriority.tla:specs/tla/PakOverlayPriority.cfg" \
+		"specs/tla/PakOverlayPriority.tla:specs/tla/PakOverlayPriorityLarger.cfg" \
+		"specs/tla/SaveGameMigration.tla:specs/tla/SaveGameMigration.cfg" \
+		"specs/tla/SaveGameMigration.tla:specs/tla/SaveGameMigrationLarger.cfg" \
+		"specs/tla/EnhancedInputStack.tla:specs/tla/EnhancedInputStack.cfg" \
+		"specs/tla/EnhancedInputStack.tla:specs/tla/EnhancedInputStackLarger.cfg" \
+		"specs/tla/GpuBvhTraversal.tla:specs/tla/GpuBvhTraversal.cfg" \
+		"specs/tla/GpuBvhTraversal.tla:specs/tla/GpuBvhTraversalLarger.cfg" \
+		"specs/tla/AssetCookReachability.tla:specs/tla/AssetCookReachability.cfg" \
+		"specs/tla/AssetCookReachability.tla:specs/tla/AssetCookReachabilityLarger.cfg" \
+		"specs/tla/OfpaActorMerge.tla:specs/tla/OfpaActorMerge.cfg" \
+		"specs/tla/OfpaActorMerge.tla:specs/tla/OfpaActorMergeLarger.cfg" \
+		"specs/tla/SmartObjectLease.tla:specs/tla/SmartObjectLease.cfg" \
+		"specs/tla/SmartObjectLease.tla:specs/tla/SmartObjectLeaseLarger.cfg" \
+		"specs/tla/ReplayScrubDeterminism.tla:specs/tla/ReplayScrubDeterminism.cfg" \
+		"specs/tla/ReplayScrubDeterminism.tla:specs/tla/ReplayScrubDeterminismLarger.cfg" \
+		"specs/tla/TlasBlasTraversal.tla:specs/tla/TlasBlasTraversal.cfg" \
+		"specs/tla/TlasBlasTraversal.tla:specs/tla/TlasBlasTraversalLarger.cfg" \
+		"specs/tla/NodeGraphAcyclic.tla:specs/tla/NodeGraphAcyclic.cfg" \
+		"specs/tla/NodeGraphAcyclic.tla:specs/tla/NodeGraphAcyclicLarger.cfg" \
+		"specs/tla/GasAbilityCooldown.tla:specs/tla/GasAbilityCooldown.cfg" \
+		"specs/tla/GasAbilityCooldown.tla:specs/tla/GasAbilityCooldownLarger.cfg" \
+		"specs/tla/ClothTearConstraint.tla:specs/tla/ClothTearConstraint.cfg" \
+		"specs/tla/ClothTearConstraint.tla:specs/tla/ClothTearConstraintLarger.cfg" \
+		"specs/tla/InventoryCraftAtomicity.tla:specs/tla/InventoryCraftAtomicity.cfg" \
+		"specs/tla/InventoryCraftAtomicity.tla:specs/tla/InventoryCraftAtomicityLarger.cfg" \
+		"specs/tla/QuestDagProgression.tla:specs/tla/QuestDagProgression.cfg" \
+		"specs/tla/QuestDagProgression.tla:specs/tla/QuestDagProgressionLarger.cfg" \
+		"specs/tla/FootLockHysteresis.tla:specs/tla/FootLockHysteresis.cfg" \
+		"specs/tla/FootLockHysteresis.tla:specs/tla/FootLockHysteresisLarger.cfg" \
+		"specs/tla/LobbyHostMigration.tla:specs/tla/LobbyHostMigration.cfg" \
+		"specs/tla/LobbyHostMigration.tla:specs/tla/LobbyHostMigrationLarger.cfg" \
+		"specs/tla/MontageNotifyOrder.tla:specs/tla/MontageNotifyOrder.cfg" \
+		"specs/tla/MontageNotifyOrder.tla:specs/tla/MontageNotifyOrderLarger.cfg" \
+		"specs/tla/XpbdJointBreakMonotonic.tla:specs/tla/XpbdJointBreakMonotonic.cfg" \
+		"specs/tla/XpbdJointBreakMonotonic.tla:specs/tla/XpbdJointBreakMonotonicLarger.cfg" \
+		"specs/tla/BallisticsEnergyBound.tla:specs/tla/BallisticsEnergyBound.cfg" \
+		"specs/tla/BallisticsEnergyBound.tla:specs/tla/BallisticsEnergyBoundLarger.cfg" \
+		"specs/tla/VoiceJitterOrder.tla:specs/tla/VoiceJitterOrder.cfg" \
+		"specs/tla/VoiceJitterOrder.tla:specs/tla/VoiceJitterOrderLarger.cfg" \
+		"specs/tla/PatchAtomicCommit.tla:specs/tla/PatchAtomicCommit.cfg" \
+		"specs/tla/PatchAtomicCommit.tla:specs/tla/PatchAtomicCommitLarger.cfg"; do \
 		spec="$${pair%%:*}"; cfg="$${pair#*:}"; \
 		JAVA="$$JAVA_BIN" TLA2TOOLS_JAR="$$JAR" bash "$$MCD" "$$spec" --config "$$cfg"; \
 	done
@@ -287,6 +390,11 @@ ue5-production-test:
 	@mkdir -p build
 	$(K) build games/voyager/tests/ue5_production_e2e_tests.k $(KFLAGS) -o build/ue5_production_e2e_tests
 	./build/ue5_production_e2e_tests
+
+net-ue5-test:
+	@mkdir -p build
+	$(K) build games/voyager/tests/net_ue5_udp_e2e_tests.k $(KFLAGS) -o build/net_ue5_udp_e2e_tests
+	./build/net_ue5_udp_e2e_tests
 
 mcp-daemon-test:
 	@mkdir -p build

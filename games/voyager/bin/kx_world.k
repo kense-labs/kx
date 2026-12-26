@@ -38,6 +38,9 @@ import engine.infrastructure.asset_io;
 import engine.interfaces.world_runtime;
 import engine.domain.type_registry;
 import engine.domain.ui_control;
+import engine.domain.material_graph;
+import engine.domain.pcg_graph;
+import engine.domain.ai_grid;
 import games.voyager.presentation.studio_hud;
 import games.voyager.presentation.editor_panel;
 
@@ -1052,6 +1055,111 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
         } else {
             out_js.append("{\"ok\":false,\"error\":\"missing_path\"}");
         }
+    } else if op_name == "set_ue5_pipeline" {
+        let ucfg = world_runtime::Ue5WorldConfig {
+            use_nanite:      world_ir::prop_bool(line, a0, a1, "use_nanite", true),
+            use_lumen:       world_ir::prop_bool(line, a0, a1, "use_lumen", true),
+            use_vsm:         world_ir::prop_bool(line, a0, a1, "use_vsm", true),
+            use_svt:         world_ir::prop_bool(line, a0, a1, "use_svt", true),
+            use_niagara:     world_ir::prop_bool(line, a0, a1, "use_niagara", false),
+            use_fluid_smoke: world_ir::prop_bool(line, a0, a1, "use_fluid_smoke", false),
+            render_scale:    clamp(world_ir::prop_f32(line, a0, a1, "render_scale", 0.67), 0.5, 1.0),
+            tsr_sharpness:   clamp(world_ir::prop_f32(line, a0, a1, "tsr_sharpness", 0.55), 0.0, 1.0), ..
+        };
+        let _ = world_runtime::sync_lumen_sdf(rt, world, mat_lib, gfx3d);
+        if ucfg.use_nanite && !gfx3d.ue5_nanite.ready {
+            let _ = world_runtime::auto_build_nanite_scene(rt, world, gfx3d, 12);
+        }
+        world_runtime::render_camera_ue5(rt, world, gfx3d, tf, vfx, 0, sim_t, 0.016, render3d::DEBUG_PBR, ucfg);
+        format(out_js, "{\"ok\":true,\"render_scale\":", ucfg.render_scale,
+               ",\"int_w\":", gfx3d.rt_int_w, ",\"int_h\":", gfx3d.rt_int_h,
+               ",\"out_w\":", gfx3d.rt_w, ",\"out_h\":", gfx3d.rt_h, "}");
+    } else if op_name == "compile_material_graph" {
+        let vm_slot = clamp(round(world_ir::prop_f32(line, a0, a1, "vm_slot", 0.0)) as i64, 0, 31);
+        let col = world_ir::prop_vec3(line, a0, a1, "base_color", float3 { 0.2, 0.75, 0.95 });
+        let em  = world_ir::prop_vec3(line, a0, a1, "emissive", float3 { 0.1, 1.5, 2.2 });
+        let rgh = clamp(world_ir::prop_f32(line, a0, a1, "roughness", 0.28), 0.04, 1.0);
+        var g = material_graph::Graph { .. };
+        let nc = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, col.x, col.y, col.z);
+        let nf = material_graph::add_node(g, material_graph::OP_FRESNEL, -1, -1, -1, 2.5, 0.0, 0.0);
+        let ne = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, em.x, em.y, em.z);
+        let nm = material_graph::add_node(g, material_graph::OP_MUL, ne, nf);
+        let nr = material_graph::add_node(g, material_graph::OP_CONST_VEC3, -1, -1, -1, rgh, rgh, rgh);
+        let _  = material_graph::add_node(g, material_graph::OP_OUT_ALBEDO, nc);
+        let _  = material_graph::add_node(g, material_graph::OP_OUT_EMISSIVE, nm);
+        let _  = material_graph::add_node(g, material_graph::OP_OUT_ROUGH, nr);
+        var prog = material_graph::CompiledProgram { .. };
+        let ok = material_graph::compile(g, prog) && render3d::upload_material_vm(gfx3d, vm_slot, prog);
+        format(out_js, "{\"ok\":", if ok { "true" } else { "false" },
+               ",\"vm_slot\":", vm_slot, ",\"op_count\":", prog.op_count, "}");
+    } else if op_name == "run_pcg_graph" {
+        let sp = max(0.5, world_ir::prop_f32(line, a0, a1, "spacing", 2.0));
+        let seed = round(world_ir::prop_f32(line, a0, a1, "seed", 1337.0)) as u32;
+        let pr = max(0.2, world_ir::prop_f32(line, a0, a1, "prune_radius", 1.1));
+        let spec = pcg_graph::GraphSpec {
+            area_min: float2 { -12.0, -12.0 }, area_max: float2 { 12.0, 12.0 },
+            cell_spacing: sp, seed: seed, prune_radius: pr, ..
+        };
+        let no_sp: pcg_graph::SplineSeg[>..] = [];
+        var mid: i64 = -1;
+        for b in rt.batches { if b.mesh_id >= 0 { mid = b.mesh_id; break; } }
+        let placed = if mid >= 0 { world_runtime::execute_pcg_graph(rt, spec, no_sp[..], mid, 0.0) } else { 0 };
+        format(out_js, "{\"ok\":true,\"spawned\":", placed, ",\"total_insts\":", rt.insts.len, "}");
+    } else if op_name == "fracture_node" {
+        var ni: i64 = round(world_ir::prop_f32(line, a0, a1, "node_idx", -1.0)) as i64;
+        let idk = world_ir::find_prop(line, a0, a1, "id");
+        if ni < 0 && idk >= 0 && world_ir::read_str_val(line, idk, a1, s_buf) {
+            ni = find_world_node_idx(world, s_buf);
+        }
+        let imp = world_ir::prop_vec3(line, a0, a1, "impact", float3 { 0.0, 1.5, 0.0 });
+        let spd = max(1.0, world_ir::prop_f32(line, a0, a1, "blast_speed", 5.0));
+        if phys.world.id == 0 { physics3d::init(phys); }
+        let sh = if ni >= 0 { world_runtime::fracture_node_visual(rt, world, gfx3d, phys, dest, ni, imp, spd, 2) } else { 0 };
+        format(out_js, "{\"ok\":", if sh > 0 { "true" } else { "false" }, ",\"node_idx\":", ni, ",\"shards\":", sh, "}");
+    } else if op_name == "get_gpu_insights" {
+        let pt = gfx3d.pass_timings;
+        format(out_js, "{\"ok\":true,\"nanite_us\":", pt.nanite_us,
+               ",\"vsm_us\":", pt.vsm_us, ",\"svt_us\":", pt.svt_us,
+               ",\"lumen_us\":", pt.lumen_us, ",\"deferred_us\":", pt.deferred_us,
+               ",\"total_us\":", pt.total_us, ",\"gpu_draws\":", pt.gpu_draws,
+               ",\"gpu_computes\":", pt.gpu_computes, "}");
+    } else if op_name == "set_data_layer" {
+        let lk = world_ir::find_prop(line, a0, a1, "layer");
+        let act = world_ir::prop_bool(line, a0, a1, "active", true);
+        if lk >= 0 && world_ir::read_str_val(line, lk, a1, s_buf) && s_buf.len > 0 {
+            let cnt = world_runtime::set_data_layer_active(rt, world, s_buf, act);
+            format(out_js, "{\"ok\":true,\"op\":\"set_data_layer\",\"toggled\":", cnt,
+                   ",\"active\":", if act { "true" } else { "false" }, "}");
+        } else {
+            out_js.append("{\"ok\":false,\"error\":\"missing_layer\"}");
+        }
+    } else if op_name == "step_blueprint" {
+        var gr = world_runtime::GameplayRuntime { .. };
+        var vis_g = ai_grid::VisibilityGrid { .. };
+        ai_grid::vis_init(vis_g, 16, 16, 2.0, -16.0, -16.0);
+        let n_bp = world_runtime::init_gameplay_runtime(gr, world);
+        let ran = world_runtime::step_gameplay_runtime(
+            gr, rt, world, gfx3d, phys, dest, vis_g,
+            float3 { 0.0, 0.0, 4.0 }, float3 { 0.0, 0.0, -1.0 }, float3 { 0.0, 0.0, -1.0 }, 0.016);
+        format(out_js, "{\"ok\":true,\"op\":\"step_blueprint\",\"programs\":", n_bp,
+               ",\"executed\":", ran, ",\"signals\":", gr.signals_emitted,
+               ",\"last_signal\":", gr.last_signal_code, ",\"attr0\":", gr.gas.attrs[0].curr_val, "}");
+    } else if op_name == "export_patch" {
+        var pjs: u8[>..] = [];
+        let nw = world_ir::serialize_nodes_patch(world, pjs);
+        format(out_js, "{\"ok\":true,\"op\":\"export_patch\",\"nodes\":", nw, ",\"bytes\":", pjs.len, "}");
+    } else if op_name == "export_chrome_trace" {
+        var tjs: u8[>..] = [];
+        let nsp = world_runtime::export_gpu_chrome_trace(gfx3d, tjs);
+        format(out_js, "{\"ok\":true,\"op\":\"export_chrome_trace\",\"spans\":", nsp, ",\"trace\":", tjs, "}");
+    } else if op_name == "run_mrq" {
+        let nf = clamp(round(world_ir::prop_f32(line, a0, a1, "frames", 3.0)) as i64, 1, 16);
+        let ucfg = world_runtime::Ue5WorldConfig {
+            use_nanite: true, use_lumen: true, use_vsm: true, use_svt: true, render_scale: 0.67, ..
+        };
+        let rail: float3[2] = [float3 { -2.0, 2.2, 7.0 }, float3 { 2.0, 2.2, 7.0 }];
+        let done = world_runtime::run_movie_render_queue(rt, world, gfx3d, tf, vfx, rail[..], float3 { 0.0, 1.5, -2.0 }, ucfg, nf, 60.0);
+        format(out_js, "{\"ok\":true,\"op\":\"run_mrq\",\"frames\":", done, "}");
     } else {
         out_js.append("{\"ok\":false,\"error\":\"unknown_op\"}");
     }

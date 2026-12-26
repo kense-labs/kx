@@ -433,9 +433,36 @@ let DEFERRED_LIT_FS = """
         vec4 eye_pos;     // xyz: eye, w: near_z (0.12)
         vec4 sun_dir;     // xyz: sun, w: debug_mode
         vec4 env_params;  // x: weather, y: gi_strength, z: ssr_strength, w: froxel_far (160.0)
-        vec4 fog_params;  // x: fog_density, y: fog_height, z: far_z (280.0), w: sun_intensity
-        vec4 ambient_cfg; // rgb: ambient_tint, w: froxel_near (0.25)
+        vec4 fog_params;       // x: fog_density, y: fog_height, z: far_z (280.0), w: sun_intensity
+        vec4 ambient_cfg;      // rgb: ambient_tint, w: froxel_near (0.25)
+        vec4 cloud_shadow_cfg; // x: cloud_shadow_str, yz: wind offset, w: cloud_coverage (Wave 11 V1)
     };
+
+    float cs_hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    }
+
+    float cs_noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = cs_hash(i);
+        float b = cs_hash(i + vec2(1.0, 0.0));
+        float c = cs_hash(i + vec2(0.0, 1.0));
+        float d = cs_hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+
+    float cs_fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.55;
+        for (int k = 0; k < 3; k++) {
+            v += a * cs_noise(p);
+            p = p * 2.03 + vec2(7.3, -4.1);
+            a *= 0.48;
+        }
+        return v;
+    }
 
     float lin_depth(float d) {
         float n = eye_pos.w;
@@ -650,7 +677,17 @@ let DEFERRED_LIT_FS = """
         }
 
         float vsm_sh = vsm_active ? mix(1.0, min(vsm_s.r, vsm_s.g), 0.88) : 1.0;
-        vec3 color = direct * contact_sh * vsm_sh + (diff_ibl + ssgi_bounce + spec_ibl) * coat_att + coat_ibl;
+        // Wave 11 V1: Optional GPU Volumetric Cloud Shadow Projection (0 new handles; 1.0 when disabled!)
+        float cloud_sh = 1.0;
+        if (cloud_shadow_cfg.x > 0.001 && L.y > 0.05) {
+            float h_cloud = max(12.0, 65.0 - wpos.y);
+            vec2 c_proj = wpos.xz + L.xz * (h_cloud / max(L.y, 0.12)) + cloud_shadow_cfg.yz;
+            float cn = cs_fbm(c_proj * 0.14);
+            float cov = clamp(cloud_shadow_cfg.w, 0.15, 0.95);
+            float dens = smoothstep(0.66 - cov * 0.52, 0.86 - cov * 0.36, cn);
+            cloud_sh = 1.0 - dens * clamp(cloud_shadow_cfg.x, 0.0, 0.88);
+        }
+        vec3 color = direct * contact_sh * vsm_sh * cloud_sh + (diff_ibl + ssgi_bounce + spec_ibl) * coat_att + coat_ibl;
 
         // 3. Apply 3D Froxel Volumetric Fog (0..160m) + Gentle Far Horizon Aerial Perspective (>65m only, zero milky veil!)
         color = color * vol.a + vol.rgb;
@@ -970,10 +1007,14 @@ let TONEMAP_FS = """
     layout(set = 2, binding = 1) uniform sampler2D bloom_tex;
 
     layout(set = 2, binding = 2) uniform sampler2D depth_tex;
+    layout(set = 2, binding = 3) uniform sampler2D vel_tex;
     layout(set = 3, binding = 0) uniform Post {
         vec4 params;      // x: exposure, y: bloom_strength, z: flash_boost, w: debug_mode
         vec4 screen_info; // x: 1/w, y: 1/h, z: weather, w: time_sec
-        vec4 grade_cfg;   // x: tonemapper (0=AgX, 1=PBRNeutral, 2=ACES), y: cas_str, z: vignette, w: unused
+        vec4 grade_cfg;   // x: tonemapper (0=AgX, 1=PBRNeutral, 2=ACES), y: cas_str, z: vignette, w: motion_blur_str
+        vec4 cine_cfg;    // x: chromatic_aberration, y: lens_distortion, z: film_grain, w: lens_flare_strength (Wave 9 T2 + Wave 12 X1)
+        vec4 grade_bal;   // x: temperature (-1..1), y: tint (-1..1), z: saturation (0..2), w: contrast (0.5..2) (Wave 13 Y1)
+        vec4 grade_gain;  // xyz: gain_rgb (0.2..2.0), w: grade_enabled (>0.5 active, 0.0 bit-identical off) (Wave 13 Y1)
         vec4 cam_fwd;
         vec4 cam_right;
         vec4 cam_up;
@@ -1057,8 +1098,11 @@ let TONEMAP_FS = """
         vec2 px = screen_info.xy;
         vec2 centered = v_uv * 2.0 - 1.0;
         float r2 = dot(centered, centered);
+        vec2 uv_s = (dbg == 0 && abs(cine_cfg.y) > 0.0001)
+            ? clamp(vec2(0.5) + (v_uv - vec2(0.5)) * (1.0 + cine_cfg.y * r2), vec2(0.001), vec2(0.999))
+            : v_uv;
 
-        vec3 cM = textureLod(hdr_tex, v_uv, 0.0).rgb;
+        vec3 cM = textureLod(hdr_tex, uv_s, 0.0).rgb;
         if (dbg >= 1) {
             // Pure diagnostic AOV display (sRGB gamma only, un-bloomed & un-graded!)
             out_ldr = vec4(pow(clamp(cM, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
@@ -1165,14 +1209,69 @@ let TONEMAP_FS = """
             }
         }
 
-        // Subtle radial lens chromatic dispersion at frame corners (<= 0.36px) + warm film halation!
-        vec2 ca_off = centered * r2 * px * 0.36;
-        hdr.r = mix(hdr.r, textureLod(hdr_tex, clamp(v_uv + ca_off, vec2(0.001), vec2(0.999)), 0.0).r, 0.45);
-        hdr.b = mix(hdr.b, textureLod(hdr_tex, clamp(v_uv - ca_off, vec2(0.001), vec2(0.999)), 0.0).b, 0.45);
-        vec3 bloom = textureLod(bloom_tex, v_uv, 0.0).rgb;
+        // Optional Velocity-Buffer Per-Object Motion Blur (opt-in via grade_cfg.w > 0.001, zero impact when disabled!)
+        if (grade_cfg.w > 0.001) {
+            vec2 vel = textureLod(vel_tex, v_uv, 0.0).xy * grade_cfg.w;
+            float vlen = length(vel);
+            float max_v = max(px.x, px.y) * 24.0;
+            if (vlen > max(px.x, px.y) * 0.35) {
+                vec2 vdir = vel * min(1.0, max_v / max(vlen, 0.00001));
+                vec3 mb_acc = hdr;
+                for (int k = 1; k <= 7; k++) {
+                    float t_s = (float(k) / 7.0 - 0.5);
+                    mb_acc += textureLod(hdr_tex, clamp(v_uv + vdir * t_s, vec2(0.001), vec2(0.999)), 0.0).rgb;
+                }
+                hdr = mb_acc * 0.125;
+            }
+        }
+
+        // Subtle radial lens chromatic dispersion (+ opt-in CineCamera optical dispersion via cine_cfg.x) + warm film halation!
+        float ca_px = 0.36 + max(0.0, cine_cfg.x) * 8.0;
+        float ca_mix = (cine_cfg.x > 0.001) ? clamp(0.45 + cine_cfg.x * 0.55, 0.45, 1.0) : 0.45;
+        vec2 ca_off = centered * r2 * px * ca_px;
+        hdr.r = mix(hdr.r, textureLod(hdr_tex, clamp(uv_s + ca_off, vec2(0.001), vec2(0.999)), 0.0).r, ca_mix);
+        hdr.b = mix(hdr.b, textureLod(hdr_tex, clamp(uv_s - ca_off, vec2(0.001), vec2(0.999)), 0.0).b, ca_mix);
+        vec3 bloom = textureLod(bloom_tex, uv_s, 0.0).rgb;
         vec3 halation = bloom * vec3(1.18, 0.94, 0.78);
+        vec3 lens_flare = vec3(0.0);
+        if (cine_cfg.w > 0.001) {
+            // Wave 12 X1: Zero-handle 5-ghost symmetric chromatic flare + 7-tap horizontal anamorphic streak from bloom_tex
+            vec2 ghost_vec = (vec2(0.5) - uv_s) * 0.36;
+            vec2 ghost_dir = normalize(ghost_vec + vec2(1e-5, 0.0));
+            vec3 ghosts = vec3(0.0);
+            for (int g = 0; g < 5; g++) {
+                float gf = float(g) + 0.65;
+                vec2 g_uv = clamp(uv_s + ghost_vec * gf, vec2(0.002), vec2(0.998));
+                float gw = pow(clamp(1.0 - length(vec2(0.5) - g_uv) * 1.35, 0.0, 1.0), 1.8);
+                vec3 gc;
+                gc.r = textureLod(bloom_tex, clamp(g_uv + ghost_dir * px * 5.0, vec2(0.002), vec2(0.998)), 0.0).r;
+                gc.g = textureLod(bloom_tex, g_uv, 0.0).g;
+                gc.b = textureLod(bloom_tex, clamp(g_uv - ghost_dir * px * 5.0, vec2(0.002), vec2(0.998)), 0.0).b;
+                vec3 tint = mix(vec3(0.75, 0.95, 1.30), vec3(1.25, 0.92, 0.68), float(g) * 0.25);
+                ghosts += max(gc - vec3(0.05), vec3(0.0)) * gw * tint;
+            }
+            vec3 streak = vec3(0.0);
+            for (int s = -3; s <= 3; s++) {
+                vec2 s_uv = clamp(uv_s + vec2(float(s) * 0.045, 0.0), vec2(0.002), vec2(0.998));
+                float sw = exp(-abs(float(s)) * 0.42);
+                streak += max(textureLod(bloom_tex, s_uv, 0.0).rgb - vec3(0.04), vec3(0.0)) * sw;
+            }
+            lens_flare = (ghosts * 0.55 + streak * vec3(0.58, 0.92, 1.38) * 0.28) * cine_cfg.w;
+        }
         float exp_mult = params.x + params.z * 0.30;
-        vec3 col = (hdr + mix(bloom, halation, 0.38) * params.y + rain_add) * exp_mult;
+        vec3 col = (hdr + mix(bloom, halation, 0.38) * params.y + lens_flare + rain_add) * exp_mult;
+
+        if (grade_gain.w > 0.5) {
+            // Wave 13 Y1: Zero-handle Filmic Color Grading (White Balance + ACEScc 0.18 Pivot Contrast + Luma Saturation + Color Wheel Gain)
+            vec3 wb = vec3(1.0 + grade_bal.x * 0.32 + grade_bal.y * 0.12,
+                           1.0 - grade_bal.y * 0.18,
+                           1.0 - grade_bal.x * 0.32 + grade_bal.y * 0.12);
+            col = max(vec3(0.0), col * max(wb, vec3(0.25)));
+            col = max(vec3(0.0), (col - vec3(0.18)) * grade_bal.w + vec3(0.18));
+            float gluma = luma_of(col);
+            col = max(vec3(0.0), mix(vec3(gluma), col, grade_bal.z));
+            col *= max(grade_gain.xyz, vec3(0.1));
+        }
 
         int tm = int(grade_cfg.x + 0.5);
         if (tm == 1) { col = pbr_neutral_tonemap(col); }
@@ -1182,8 +1281,113 @@ let TONEMAP_FS = """
         // Subtle physical camera vignette + blue-noise anti-banding dither (zero lifted blacks!)
         float vig = 1.0 - r2 * (grade_cfg.z + params.z * 0.10);
         col *= clamp(vig, 0.55, 1.0);
-        float grain = (hash12(gl_FragCoord.xy + fract(screen_info.w) * 97.0) - 0.5) * 0.0028;
+        float grain_amp = 0.0028 + max(0.0, cine_cfg.z) * 0.085;
+        float grain = (hash12(gl_FragCoord.xy + fract(screen_info.w) * 97.0) - 0.5) * grain_amp;
         col = clamp(pow(max(col, vec3(0.0)), vec3(1.0 / 2.2)) + grain, 0.0, 1.0);
         out_ldr = vec4(col, 1.0);
+    }
+""";
+
+// --- 9. GPU 64-Bin Log-Luminance Histogram + Exponential Eye Adaptation (Auto-Exposure) ---
+let AUTO_EXPOSURE_HIST_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+    layout(set = 0, binding = 0) uniform sampler2D u_hdr;
+    layout(set = 1, binding = 0) buffer HistBuf { uint bins[]; }; // 64 bins
+    layout(set = 2, binding = 0) uniform AutoExpHistUBO {
+        vec4 cfg; // x: w, y: h, z: min_log2 (-8.0), w: inv_log_range (1/14.0)
+    };
+
+    void main() {
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy) * 2;
+        int w = int(cfg.x + 0.5);
+        int h = int(cfg.y + 0.5);
+        if (px.x >= w || px.y >= h) return;
+        vec2 uv = (vec2(px) + 0.5) / vec2(float(w), float(h));
+        vec3 c = textureLod(u_hdr, uv, 0.0).rgb;
+        float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        uint bin = 0u;
+        if (lum > 0.0005) {
+            float log_l = clamp((log2(lum) - cfg.z) * cfg.w, 0.0, 1.0);
+            bin = min(63u, 1u + uint(log_l * 62.0));
+        }
+        atomicAdd(bins[bin], 1u);
+    }
+""";
+
+let AUTO_EXPOSURE_ADAPT_CS = """
+    layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+    layout(set = 0, binding = 0) readonly buffer HistBuf { uint bins[]; };
+    layout(set = 1, binding = 0) buffer ExpState { vec4 state[]; }; // [0]: x=ev, y=mult, z=avg_lum, w=frames
+    layout(set = 2, binding = 0) uniform AutoExpAdaptUBO {
+        vec4 cfg;   // x: min_log2, y: log_range, z: dt, w: adapt_speed
+        vec4 clamp_cfg; // x: min_ev, y: max_ev, z: key_val (0.18), w: unused
+    };
+
+    void main() {
+        float w_sum = 0.0;
+        float bin_sum = 0.0;
+        for (uint i = 1u; i < 64u; i++) {
+            float cnt = float(bins[i]);
+            w_sum += cnt * float(i);
+            bin_sum += cnt;
+        }
+        // Safe all-black fallback (never divides by zero!)
+        float avg_lum = (bin_sum > 0.5)
+                      ? exp2(((w_sum / bin_sum) - 1.0) / 62.0 * cfg.y + cfg.x)
+                      : clamp_cfg.z;
+        float target_mult = clamp_cfg.z / max(avg_lum, 0.001);
+        float target_ev = clamp(log2(max(target_mult, 0.001)), clamp_cfg.x, clamp_cfg.y);
+
+        vec4 prev = state[0u];
+        float cur_ev = (prev.w < 0.5)
+                     ? target_ev
+                     : mix(prev.x, target_ev, clamp(1.0 - exp(-cfg.z * cfg.w), 0.02, 1.0));
+        cur_ev = clamp(cur_ev, clamp_cfg.x, clamp_cfg.y);
+        state[0u] = vec4(cur_ev, exp2(cur_ev), avg_lum, prev.w + 1.0);
+    }
+""";
+
+// --- 10. Separable Screen-Space Burley Subsurface Scattering (SSSS Skin Diffusion Profile, Q1) ---
+let SSSS_BURLEY_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+    layout(set = 0, binding = 0) uniform sampler2D u_hdr;
+    layout(set = 0, binding = 1) uniform sampler2D u_depth;
+    layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_out_hdr;
+    layout(set = 2, binding = 0) uniform SsssUBO {
+        vec4 cfg; // x: w, y: h, z: dir_x (1/0), w: dir_y (0/1)
+    };
+
+    void main() {
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+        int w = int(cfg.x + 0.5);
+        int h = int(cfg.y + 0.5);
+        if (px.x >= w || px.y >= h) return;
+
+        vec2 inv = vec2(1.0 / float(w), 1.0 / float(h));
+        vec2 uv = (vec2(px) + 0.5) * inv;
+        vec4 c0 = textureLod(u_hdr, uv, 0.0);
+        float d0 = textureLod(u_depth, uv, 0.0).r;
+        if (d0 >= 0.999) {
+            imageStore(u_out_hdr, px, c0);
+            return;
+        }
+        // Burley skin diffusion profile: wider red channel falloff than green/blue!
+        vec3 acc = c0.rgb * vec3(0.42, 0.54, 0.66);
+        vec3 wsum = vec3(0.42, 0.54, 0.66);
+        vec2 step_uv = vec2(cfg.z, cfg.w) * inv;
+        for (int k = -3; k <= 3; k++) {
+            if (k == 0) continue;
+            vec2 suv = clamp(uv + step_uv * (float(k) * 1.5), vec2(0.001), vec2(0.999));
+            float ds = textureLod(u_depth, suv, 0.0).r;
+            if (abs(ds - d0) > 0.004) continue; // Strict depth-edge guard prevents silhouette bleed!
+            float ak = abs(float(k));
+            vec3 bk = exp(-vec3(0.55, 1.05, 1.65) * ak);
+            acc += textureLod(u_hdr, suv, 0.0).rgb * bk;
+            wsum += bk;
+        }
+        imageStore(u_out_hdr, px, vec4(acc / max(wsum, vec3(0.0001)), c0.a));
     }
 """;

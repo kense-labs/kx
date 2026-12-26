@@ -456,10 +456,20 @@ let NANITE_MULTI_GBUF_VS = """
         vec4 i_ps  = inst_data[iid * 4u + 0u];
         vec4 i_rot = inst_data[iid * 4u + 1u];
         vec4 i_pm  = inst_data[iid * 4u + 2u];
+        vec4 i_dm  = inst_data[iid * 4u + 3u]; // x: disp_amp, y: wind_wpo_amp, z: dag_id, w: unused
 
+        vec3 wn = normalize(qrot(i_rot, a_normal));
         vec3 wp = i_ps.xyz + qrot(i_rot, a_pos * i_ps.w);
         vec3 prev_wp = i_pm.xyz + qrot(i_rot, a_pos * i_ps.w);
-        vec3 wn = normalize(qrot(i_rot, a_normal));
+        // Optional Nanite Procedural Displacement + Wind WPO!
+        if (i_dm.x > 0.0005) {
+            float d_h = sin(wp.x * 7.5 + wp.z * 6.3 + eye_pos.w * 1.5) * cos(wp.y * 8.1);
+            wp += wn * (d_h * i_dm.x);
+        }
+        if (i_dm.y > 0.0005) {
+            float sway = sin(eye_pos.w * 2.4 + wp.x * 0.7 + wp.z * 0.5) * i_dm.y * max(0.0, a_pos.y);
+            wp.x += sway;
+        }
 
         vec4 c_clip = view_proj * vec4(wp, 1.0);
         gl_Position = c_clip;
@@ -468,7 +478,8 @@ let NANITE_MULTI_GBUF_VS = """
         v_uv = a_uv;
         v_curr_clip = c_clip;
         v_prev_clip = prev_view_proj * vec4(prev_wp, 1.0);
-        v_meta = vec4(float(wid), float(cid), i_pm.w, float(iid));
+        // Negative v_meta.w encodes UE5.1+ Nanite Programmable Alpha-Masked Foliage Cutout!
+        v_meta = vec4(float(wid), float(cid), i_pm.w, (i_dm.w > 0.5) ? -1.0 : float(iid));
     }
 """;
 
@@ -481,9 +492,11 @@ let NANITE_MULTI_GBUF_FS = """
     layout(location = 5) in vec4 v_meta;
 
     layout(set = 2, binding = 0) readonly buffer MaterialList { vec4 mat_data[]; };
+    layout(set = 2, binding = 1) readonly buffer LightList    { vec4 light_data[]; };
     layout(set = 3, binding = 0) uniform NaniteGbufFragUBO {
-        vec4 sun_dir_dbg; // xyz: sun, w: debug_mode (0=PBR, 1=Clusters, 2=LOD)
-        vec4 eye_pos;
+        vec4 sun_dir_dbg; // xyz: sun, w: debug_mode (0=PBR, 1=Clusters, 2=HW/SW Split)
+        vec4 eye_pos;     // xyz: eye, w: time_sec
+        vec4 light_cfg;   // x: light_count, yzw: unused
     };
 
     layout(location = 0) out vec4 out_direct;
@@ -497,25 +510,46 @@ let NANITE_MULTI_GBUF_FS = """
         return clamp(fract((p.xxy + p.yzz) * p.zyx) * 0.75 + 0.25, 0.0, 1.0);
     }
 
-    void main() {
-        vec3 N = normalize(v_norm);
-        vec3 L = normalize(sun_dir_dbg.xyz);
-        vec3 V = normalize(eye_pos.xyz - v_world);
-        int mid = clamp(int(v_meta.z + 0.5), 0, 255);
-        int mbase = mid * 6;
-        vec4 m_ar = mat_data[mbase + 0];
-        vec4 m_mb = mat_data[mbase + 1];
-        vec4 m_cs = mat_data[mbase + 3];
-        vec4 m_et = mat_data[mbase + 4];
+    void eval_nanite_vm(int proc_id, vec2 uv, vec3 wp, vec3 wn, vec3 V, float time_sec,
+                        inout vec3 albedo, inout float rough, inout float metal, inout vec3 emissive, inout float coat) {
+        if (proc_id < 100 || proc_id >= 132) return;
+        int vm_base = 1536 + (proc_id - 100) * 128;
+        vec3 r[16];
+        for (int i = 0; i < 16; i++) r[i] = vec3(0.0);
+        for (int ip = 0; ip < 64; ip++) {
+            vec4 hdr = mat_data[vm_base + ip * 2 + 0];
+            int op = int(hdr.x + 0.5);
+            if (op <= 0) break;
+            vec4 prm = mat_data[vm_base + ip * 2 + 1];
+            int dst = clamp(int(hdr.y + 0.5), 0, 15);
+            vec3 a = r[clamp(int(hdr.z + 0.5), 0, 15)];
+            vec3 b = r[clamp(int(hdr.w + 0.5), 0, 15)];
+            if (op == 1)      r[dst] = prm.xyz;
+            else if (op == 2) r[dst] = vec3(uv, 0.0);
+            else if (op == 3) r[dst] = wp;
+            else if (op == 4) r[dst] = wn;
+            else if (op == 5) r[dst] = vec3(time_sec, sin(time_sec), cos(time_sec));
+            else if (op == 6) r[dst] = vec3(pow(1.0 - clamp(dot(wn, V), 0.0, 1.0), max(0.5, prm.x)));
+            else if (op == 7) r[dst] = a + b;
+            else if (op == 8) r[dst] = a - b;
+            else if (op == 9) r[dst] = a * b;
+            else if (op == 10) r[dst] = mix(a, b, clamp(r[clamp(int(prm.x + 0.5), 0, 15)].x, 0.0, 1.0));
+            else if (op == 11) r[dst] = sin(a * ((abs(prm.x) > 0.0001) ? prm.x : 1.0) + prm.y);
+            else if (op == 12) r[dst] = clamp(a, vec3(0.0), vec3(1.0));
+            else if (op == 13) { float sc = max(0.01, prm.x); r[dst] = vec3(0.5 + 0.5 * sin(a.x * sc * 3.1 + cos(a.y * sc * 2.7 + sin(a.z * sc * 2.3)))); }
+            else if (op == 14) albedo = clamp(a, vec3(0.0), vec3(1.0));
+            else if (op == 15) rough = clamp(a.x, 0.04, 1.0);
+            else if (op == 16) metal = clamp(a.x, 0.0, 1.0);
+            else if (op == 17) emissive = max(a, vec3(0.0));
+            else if (op == 18) coat = clamp(a.x, 0.0, 1.0);
+            else if (op == 21) { float e0 = prm.x; float e1 = (abs(prm.y - e0) > 0.0001) ? prm.y : (e0 + 1.0); r[dst] = smoothstep(vec3(e0), vec3(e1), a); }
+        }
+    }
 
-        vec3 albedo = (sun_dir_dbg.w > 1.5) ? vec3(0.15, 0.85, 0.95)
-                    : ((sun_dir_dbg.w > 0.5) ? hash_col(v_meta.y + v_meta.w * 17.0) : clamp(m_ar.rgb, 0.02, 0.98));
-        float rough = clamp(m_ar.w, 0.04, 1.0);
-        float metal = clamp(m_mb.x, 0.0, 1.0);
-
-        // Direct PBR Sun GGX + Diffuse into HDR Direct target
-        vec3 H = normalize(V + L);
+    vec3 eval_nanite_pbr(vec3 N, vec3 V, vec3 L, vec3 rad, vec3 albedo, float rough, float metal) {
         float ndl = max(dot(N, L), 0.0);
+        if (ndl <= 0.0001) return vec3(0.0);
+        vec3 H = normalize(V + L);
         float ndh = max(dot(N, H), 0.0);
         float ndv = max(dot(N, V), 0.001);
         float a2 = rough * rough * rough * rough;
@@ -525,7 +559,48 @@ let NANITE_MULTI_GBUF_FS = """
         vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
         vec3 spec = (D * F) / max(4.0 * ndv * ndl + 0.001, 0.001);
         vec3 kd = (1.0 - F) * (1.0 - metal);
-        vec3 direct = (kd * albedo / 3.14159265 + spec) * ndl * vec3(3.2, 3.0, 2.7) + m_et.rgb;
+        return (kd * albedo / 3.14159265 + spec) * ndl * rad;
+    }
+
+    void main() {
+        vec3 N = normalize(v_norm);
+        vec3 L = normalize(sun_dir_dbg.xyz);
+        vec3 V = normalize(eye_pos.xyz - v_world);
+        // R1: UE5.1+ Nanite Programmable Alpha-Masked Foliage/Lattice Cutout (`i_dm.w > 0.5`)!
+        if (v_meta.w < -0.5) {
+            float cut = sin(v_uv.x * 24.0) * sin(v_uv.y * 24.0);
+            if (cut < -0.25) discard;
+        }
+        int mid = clamp(int(v_meta.z + 0.5), 0, 255);
+        int mbase = mid * 6;
+        vec4 m_ar  = mat_data[mbase + 0];
+        vec4 m_mb  = mat_data[mbase + 1];
+        vec4 m_sss = mat_data[mbase + 2];
+        vec4 m_cs  = mat_data[mbase + 3];
+        vec4 m_et  = mat_data[mbase + 4];
+
+        vec3 albedo = clamp(m_ar.rgb, 0.02, 0.98);
+        float rough = clamp(m_ar.w, 0.04, 1.0);
+        float metal = clamp(m_mb.x, 0.0, 1.0);
+        vec3 emissive = m_et.rgb * m_sss.y;
+        float coat = m_cs.x;
+        eval_nanite_vm(int(m_sss.w + 0.5), v_uv, v_world, N, V, eye_pos.w, albedo, rough, metal, emissive, coat);
+
+        if (sun_dir_dbg.w > 1.5) albedo = vec3(0.15, 0.85, 0.95);
+        else if (sun_dir_dbg.w > 0.5) albedo = hash_col(v_meta.y + v_meta.w * 17.0);
+
+        vec3 direct = eval_nanite_pbr(N, V, L, vec3(3.2, 3.0, 2.7), albedo, rough, metal) + emissive;
+        uint lcnt = min(uint(light_cfg.x + 0.5), 16u);
+        for (uint li = 0u; li < lcnt; li++) {
+            vec4 pr = light_data[li * 3u + 0u];
+            vec4 ck = light_data[li * 3u + 1u];
+            vec3 to_l = pr.xyz - v_world;
+            float d = length(to_l);
+            if (d > 0.05 && d < max(0.5, pr.w)) {
+                float att = clamp(1.0 - d / pr.w, 0.0, 1.0);
+                direct += eval_nanite_pbr(N, V, to_l / d, ck.rgb * (att * att / (1.0 + d * d)), albedo, rough, metal);
+            }
+        }
 
         vec2 c_uv = (v_curr_clip.xy / max(abs(v_curr_clip.w), 0.0001)) * vec2(0.5, -0.5) + 0.5;
         vec2 p_uv = (v_prev_clip.xy / max(abs(v_prev_clip.w), 0.0001)) * vec2(0.5, -0.5) + 0.5;
@@ -534,7 +609,7 @@ let NANITE_MULTI_GBUF_FS = """
         out_direct     = vec4(direct, 1.0);
         out_norm_rough = vec4(N, rough);
         out_alb_metal  = vec4(albedo, metal);
-        out_vel_extra  = vec4(vel, m_cs.x, 1.0);
+        out_vel_extra  = vec4(vel, coat, 1.0);
     }
 """;
 
@@ -664,12 +739,13 @@ let NANITE_MULTI_VIS_RESOLVE_FS = """
     layout(set = 2, binding = 4) readonly buffer VertList     { vec4 verts[]; };
     layout(set = 2, binding = 5) readonly buffer IdxList      { uint indices[]; };
     layout(set = 2, binding = 6) readonly buffer MaterialList { vec4 mat_data[]; };
+    layout(set = 2, binding = 7) readonly buffer LightList    { vec4 light_data[]; };
     layout(set = 3, binding = 0) uniform NaniteVisResolveUBO {
         mat4 view_proj;
         mat4 prev_view_proj;
         vec4 sun_dir_dbg; // xyz: sun, w: debug_mode (0=PBR, 1=Clusters, 2=HW/SW Split)
-        vec4 eye_pos;
-        vec4 screen_info; // x: w, y: h, z: work_count, w: unused
+        vec4 eye_pos;     // xyz: eye, w: time_sec
+        vec4 screen_info; // x: w, y: h, z: work_count, w: light_count
     };
 
     layout(location = 0) out vec4 out_direct;
@@ -726,18 +802,50 @@ let NANITE_MULTI_VIS_RESOLVE_FS = """
 
         int mid = clamp(int(i_pm.w + 0.5), 0, 255);
         int mbase = mid * 6;
-        vec4 m_ar = mat_data[mbase + 0];
-        vec4 m_mb = mat_data[mbase + 1];
-        vec4 m_cs = mat_data[mbase + 3];
-        vec4 m_et = mat_data[mbase + 4];
+        vec4 m_ar  = mat_data[mbase + 0];
+        vec4 m_mb  = mat_data[mbase + 1];
+        vec4 m_sss = mat_data[mbase + 2];
+        vec4 m_cs  = mat_data[mbase + 3];
+        vec4 m_et  = mat_data[mbase + 4];
 
-        vec3 albedo = (sun_dir_dbg.w > 1.5) ? vec3(0.98, 0.18, 0.72) // Magenta = SW Micro-Triangle VisBuffer!
-                    : ((sun_dir_dbg.w > 0.5) ? hash_col(float(cid) + float(iid) * 17.0) : clamp(m_ar.rgb, 0.02, 0.98));
+        vec3 albedo = clamp(m_ar.rgb, 0.02, 0.98);
         float rough = clamp(m_ar.w, 0.04, 1.0);
         float metal = clamp(m_mb.x, 0.0, 1.0);
+        vec3 emissive = m_et.rgb * m_sss.y;
+        float coat = m_cs.x;
+        vec3 V = normalize(eye_pos.xyz - wp);
+        int proc_id = int(m_sss.w + 0.5);
+        if (proc_id >= 100 && proc_id < 132) {
+            int vm_base = 1536 + (proc_id - 100) * 128;
+            vec3 vr[16];
+            for (int i = 0; i < 16; i++) vr[i] = vec3(0.0);
+            for (int ip = 0; ip < 64; ip++) {
+                vec4 hdr = mat_data[vm_base + ip * 2 + 0];
+                int op = int(hdr.x + 0.5);
+                if (op <= 0) break;
+                vec4 prm = mat_data[vm_base + ip * 2 + 1];
+                int dst = clamp(int(hdr.y + 0.5), 0, 15);
+                vec3 a = vr[clamp(int(hdr.z + 0.5), 0, 15)];
+                vec3 b = vr[clamp(int(hdr.w + 0.5), 0, 15)];
+                if (op == 1)      vr[dst] = prm.xyz;
+                else if (op == 3) vr[dst] = wp;
+                else if (op == 4) vr[dst] = n_avg;
+                else if (op == 5) vr[dst] = vec3(eye_pos.w, sin(eye_pos.w), cos(eye_pos.w));
+                else if (op == 6) vr[dst] = vec3(pow(1.0 - clamp(dot(n_avg, V), 0.0, 1.0), max(0.5, prm.x)));
+                else if (op == 7) vr[dst] = a + b;
+                else if (op == 9) vr[dst] = a * b;
+                else if (op == 10) vr[dst] = mix(a, b, clamp(vr[clamp(int(prm.x + 0.5), 0, 15)].x, 0.0, 1.0));
+                else if (op == 14) albedo = clamp(a, vec3(0.0), vec3(1.0));
+                else if (op == 15) rough = clamp(a.x, 0.04, 1.0);
+                else if (op == 16) metal = clamp(a.x, 0.0, 1.0);
+                else if (op == 17) emissive = max(a, vec3(0.0));
+                else if (op == 18) coat = clamp(a.x, 0.0, 1.0);
+            }
+        }
+        if (sun_dir_dbg.w > 1.5) albedo = vec3(0.98, 0.18, 0.72); // Magenta = SW Micro-Triangle VisBuffer!
+        else if (sun_dir_dbg.w > 0.5) albedo = hash_col(float(cid) + float(iid) * 17.0);
 
         vec3 L = normalize(sun_dir_dbg.xyz);
-        vec3 V = normalize(eye_pos.xyz - wp);
         vec3 H = normalize(V + L);
         float ndl = max(dot(n_avg, L), 0.0);
         float ndh = max(dot(n_avg, H), 0.0);
@@ -749,7 +857,19 @@ let NANITE_MULTI_VIS_RESOLVE_FS = """
         vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
         vec3 spec = (D * F) / max(4.0 * ndv * ndl + 0.001, 0.001);
         vec3 kd = (1.0 - F) * (1.0 - metal);
-        vec3 direct = (kd * albedo / 3.14159265 + spec) * ndl * vec3(3.2, 3.0, 2.7) + m_et.rgb;
+        vec3 direct = (kd * albedo / 3.14159265 + spec) * ndl * vec3(3.2, 3.0, 2.7) + emissive;
+        uint lcnt = min(uint(screen_info.w + 0.5), 16u);
+        for (uint li = 0u; li < lcnt; li++) {
+            vec4 pr = light_data[li * 3u + 0u];
+            vec4 ck = light_data[li * 3u + 1u];
+            vec3 to_l = pr.xyz - wp;
+            float d = length(to_l);
+            if (d > 0.05 && d < max(0.5, pr.w)) {
+                float att = clamp(1.0 - d / pr.w, 0.0, 1.0);
+                float lndl = max(dot(n_avg, to_l / d), 0.0);
+                direct += (albedo / 3.14159265) * lndl * ck.rgb * (att * att / (1.0 + d * d));
+            }
+        }
 
         vec4 c_clip = view_proj * vec4(wp, 1.0);
         vec3 prev_wp = wp - i_ps.xyz + i_pm.xyz;
@@ -763,4 +883,42 @@ let NANITE_MULTI_VIS_RESOLVE_FS = """
         out_alb_metal  = vec4(albedo, metal);
         out_vel_extra  = vec4(c_uv - p_uv, m_cs.x, 1.0);
     }
+""";
+
+// Pass 1.7 (Nanite Direct VSM Physical Shadow Pool Depth Rasterizer):
+// Projects surviving Multi-Instance Nanite clusters directly into dirty 128x128 VSM physical shadow tiles!
+let NANITE_VSM_SHADOW_VS = """
+    layout(location = 0) in vec3 a_pos;
+    layout(location = 1) in vec3 a_normal;
+    layout(location = 2) in vec4 a_tangent;
+    layout(location = 3) in vec2 a_uv;
+    layout(location = 4) in vec4 a_color;
+
+    layout(set = 0, binding = 0) readonly buffer InstanceList { vec4 inst_data[]; };
+    layout(set = 0, binding = 1) readonly buffer WorkList     { uvec4 work_in[]; };
+    layout(set = 1, binding = 0) uniform VsmPageUBO {
+        mat4 page_vp;
+        vec4 tile_crop; // x: sx(16), y: sy(16), z: ox, w: oy
+    };
+
+    vec3 qrot(vec4 q, vec3 v) {
+        vec3 t = 2.0 * cross(q.xyz, v);
+        return v + q.w * t + cross(q.xyz, t);
+    }
+
+    void main() {
+        uint wid = uint(gl_InstanceIndex);
+        uvec4 wi = work_in[wid];
+        uint iid = wi.x;
+        vec4 i_ps  = inst_data[iid * 4u + 0u];
+        vec4 i_rot = inst_data[iid * 4u + 1u];
+        vec3 wp = i_ps.xyz + qrot(i_rot, a_pos * i_ps.w);
+        vec4 cp = page_vp * vec4(wp, 1.0);
+        cp.xy = cp.xy * tile_crop.xy + tile_crop.zw * cp.w;
+        gl_Position = cp;
+    }
+""";
+
+let NANITE_VSM_SHADOW_FS = """
+    void main() {}
 """;

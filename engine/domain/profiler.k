@@ -154,3 +154,65 @@ fn to_json(t: const Tracker&, out: u8[>..]&) {
     out.append(",\"upload_count\":"); format(out, s.upload_count);
     out.push('}');
 }
+
+// --- R5: Perfetto / Chrome-Tracing (`chrome://tracing`) Scoped Pass Timeline Exporter ---
+
+let MAX_TRACE_SPANS: i64 = 256;
+
+fn valid_trace_span_idx(idx: i64, count: i64) -> bool
+    requires count >= 0 && count <= 256
+    ensures result == (idx >= 0 && idx < count)
+{
+    return idx >= 0 && idx < count;
+}
+
+fn valid_trace_dur_us(dur_us: i64) -> bool
+    ensures result == (dur_us >= 0 && dur_us <= 10000000)
+{
+    return dur_us >= 0 && dur_us <= 10000000;
+}
+
+struct TraceSpan {
+    name:     u8[32] = [0; 32],
+    name_len: i64    = 0,
+    ts_us:    i64    = 0,
+    dur_us:   i64    = 0,
+    tid:      i64    = 1,
+}
+
+struct TraceLog {
+    spans: TraceSpan[256] = [TraceSpan { .. }; 256],
+    count: i64            = 0,
+}
+
+fn trace_clear(tl: TraceLog&) { tl.count = 0; }
+
+fn record_span(tl: TraceLog&, name: const u8[:], ts_us: i64, dur_us: i64, tid: i64 = 1) -> bool {
+    if tl.count >= MAX_TRACE_SPANS || name.len <= 0 { return false; }
+    let dur = clamp(dur_us, 0, 10000000);
+    if !valid_trace_dur_us(dur) { return false; }
+    var sp = TraceSpan { ts_us: max(0, ts_us), dur_us: dur, tid: max(1, tid), .. };
+    let n = min(name.len, 32);
+    for i in n { sp.name[i] = name[i]; }
+    sp.name_len = n;
+    tl.spans[tl.count] = sp;
+    tl.count += 1;
+    return true;
+}
+
+// Export Chrome Trace Event Format (`chrome://tracing` & Perfetto UI compatible JSON!)
+fn export_chrome_trace_json(tl: const TraceLog&, out: u8[>..]&) -> i64 {
+    out.clear();
+    out.append("{\"traceEvents\":[");
+    let n = min(tl.count, MAX_TRACE_SPANS);
+    for i in n {
+        if i > 0 { out.push(','); }
+        let sp = tl.spans[i];
+        out.append("{\"name\":\"");
+        out.append(sp.name[..sp.name_len]);
+        format(out, "\",\"cat\":\"gpu\",\"ph\":\"X\",\"ts\":", sp.ts_us,
+               ",\"dur\":", sp.dur_us, ",\"pid\":1,\"tid\":", sp.tid, "}");
+    }
+    out.append("]}");
+    return n;
+}

@@ -550,7 +550,8 @@ let FROXEL_INJECT_CS = """
     layout(set = 0, binding = 2) uniform sampler2D csm_c2;
     layout(set = 0, binding = 3) uniform sampler2D spot_shadow;
     layout(set = 0, binding = 4) uniform samplerCube irrad_cube;
-    layout(set = 0, binding = 5) readonly buffer LightList {
+    layout(set = 0, binding = 5) uniform sampler2D prev_scatter;
+    layout(set = 0, binding = 6) readonly buffer LightList {
         vec4 light_data[];
     };
 
@@ -561,6 +562,7 @@ let FROXEL_INJECT_CS = """
         mat4 light_vp1;
         mat4 light_vp2;
         mat4 spot_vp;
+        mat4 prev_vp;
         vec4 cam_fwd;    // xyz: fwd, w: tan_half_fov
         vec4 cam_right;  // xyz: right, w: aspect
         vec4 cam_up;     // xyz: up, w: time_sec
@@ -568,6 +570,7 @@ let FROXEL_INJECT_CS = """
         vec4 sun_dir;    // xyz: sun, w: far_z (160.0)
         vec4 fog_params; // x: base_dens, y: height_falloff, z: vol_strength, w: weather
         vec4 light_info; // x: light_count, y: spot_shadow_idx, z: sun_intensity, w: grid_z (48)
+        vec4 temp_cfg;   // x: temporal_reproject_alpha (0.0..0.82), yzw: unused
     };
 
     float hash31(vec3 p) {
@@ -696,8 +699,23 @@ let FROXEL_INJECT_CS = """
             }
         }
 
+        vec4 cur_vol = vec4(min(scatter, vec3(1.8)), density);
+        // 3D Temporal Froxel Reprojection (eliminates volumetric god-ray shimmering on static & moving cameras!)
+        if (temp_cfg.x > 0.01) {
+            vec4 pclip = prev_vp * vec4(wpos, 1.0);
+            if (pclip.w > z_near && pclip.w < z_far) {
+                vec2 puv = vec2(pclip.x / pclip.w * 0.5 + 0.5, 0.5 - pclip.y / pclip.w * 0.5);
+                if (puv.x > 0.01 && puv.x < 0.99 && puv.y > 0.01 && puv.y < 0.99) {
+                    float pz_slice = log(max(pclip.w, z_near) / z_near) / log(z_far / z_near) * (light_info.w - 1.0);
+                    int s0 = clamp(int(floor(pz_slice)), 0, 47);
+                    vec2 a_uv = (vec2(float(s0 & 7) + puv.x, float(s0 >> 3) + puv.y)) / vec2(8.0, 6.0);
+                    vec4 prev_vol = textureLod(prev_scatter, clamp(a_uv, vec2(0.001), vec2(0.999)), 0.0);
+                    cur_vol = mix(cur_vol, prev_vol, clamp(temp_cfg.x, 0.0, 0.82));
+                }
+            }
+        }
         ivec2 atlas_xy = ivec2((gid.z & 7) * 96 + gid.x, (gid.z >> 3) * 54 + gid.y);
-        imageStore(out_scatter, atlas_xy, vec4(min(scatter, vec3(1.8)), density));
+        imageStore(out_scatter, atlas_xy, cur_vol);
     }
 """;
 

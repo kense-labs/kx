@@ -60,6 +60,13 @@ fn valid_tex_layer(layer: i64) -> bool
     return layer >= 0 && layer < 32;
 }
 
+// Formal VM slot bounds guard (0..31) (native K SMT target).
+fn valid_vm_slot(slot: i64) -> bool
+    ensures result == (slot >= 0 && slot < 32)
+{
+    return slot >= 0 && slot < 32;
+}
+
 // Formal instruction stream slot offset proof: guarantees [slot*64 .. slot*64 + op_idx] < 2048 (native K SMT target).
 fn vm_instruction_offset(slot: i64, op_idx: i64) -> i64
     requires slot >= 0 && slot < 32 && op_idx >= 0 && op_idx < 64

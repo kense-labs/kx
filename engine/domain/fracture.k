@@ -346,6 +346,22 @@ fn build_shard_convex_mesh(half: float3, seed: u32,
     return tris;
 }
 
+// Formal structural stress-graph edge validator (native K SMT target).
+fn valid_support_edge(a: i64, b: i64, count: i64) -> bool
+    requires count >= 0 && count <= 128
+    ensures result == (a >= 0 && a < count && b >= 0 && b < count && a != b)
+{
+    return a >= 0 && a < count && b >= 0 && b < count && a != b;
+}
+
+// Formal detached collapse island count bound guard (native K SMT target).
+fn valid_detached_count(detached: i64, total: i64) -> bool
+    requires total >= 0 && total <= 128
+    ensures result == (detached >= 0 && detached <= total)
+{
+    return detached >= 0 && detached <= total;
+}
+
 // Structural Stress-Graph BFS Island Solver: marks every chunk reachable from ground-anchored chunks (`anchored[i]`)
 // as supported; returns count of detached/unsupported chunks that must convert to dynamic falling Box3D bodies!
 fn solve_support_islands(count: i64, anchored: const u8[:], edges_a: const i32[:], edges_b: const i32[:],

@@ -39,6 +39,7 @@ import engine.domain.meshlet;
 import engine.domain.morph_target;
 import engine.domain.sdf_scene;
 import engine.domain.niagara_fx;
+import engine.domain.bvh_gpu;
 import engine.application.shaders_cluster;
 import engine.application.shaders_hiz;
 import engine.application.ue5_gpu;
@@ -271,10 +272,40 @@ struct RenderSettings {
     nanite_sw_px_thresh:  f32    = 24.0,  // Projected cluster diameter (px) below which SW compute VisBuffer rasterizes
     use_lumen:            bool   = false, // true = Screen-Space First + 2-Clipmap Cascaded Lumen + Bilateral Denoise
     use_vsm:              bool   = false, // true = End-to-End GPU VSM Page-Marking + Sub-Frustum Tile Render + 16-Tap Shadow
-    use_svt:              bool   = false, // true = Closed-Loop Streaming Virtual Texturing GPU Feedback + Physical Tile Atlas
+    use_svt:              bool   = false, // true = Closed-Loop Streaming Virtual Texturing GPU Feedback + 3D Mesh Sampling
     use_niagara:          bool   = false, // true = GPU Compute Niagara Particles colliding with Lumen SDF -> Indirect Draw
+    niagara_ribbon:       bool   = false, // true = Kinetic Ribbon / Velocity-Trail particle stretch mode
+    use_fluid_smoke:      bool   = false, // true = GPU Compute 64x64 Eulerian Smoke/Fire Fluid Plume Solver
+    fluid_origin:         float3 = float3 { 0.0, 0.2, -2.5 },
+    fluid_scale:          f32    = 1.6,
     render_scale:         f32    = 1.0,   // 0.50..1.0 internal resolution scale for True Sub-Native TSR
     tsr_sharpness:        f32    = 0.0,   // 0.0..1.0 FidelityFX RCAS contrast-adaptive sharpening in TSR pass
+    water_enabled:        bool   = false, // true = UE5 Single-Layer Physical Water (Gerstner + Beer-Lambert + Caustics)
+    water_level:          f32    = 0.0,
+    water_half_extent:    f32    = 28.0,
+    auto_exposure:        bool   = false, // true = GPU 64-Bin Log-Luminance Histogram + Exponential Eye Adaptation
+    motion_blur_strength: f32    = 0.0,   // 0.0 = off; >0.0 = 8-tap velocity-buffer per-object motion blur
+    use_groom_hair:       bool   = false, // true = UE5 Groom Strand Ribbon Expander + Marschner Specular
+    use_ssss:             bool   = false, // true = Separable Screen-Space Burley Subsurface Scattering
+    use_landscape:        bool   = false, // true = UE5 CDLOD Terrain + 4-Layer Height-Blended PBR Splatting
+    use_landscape_grass:  bool   = false, // true = 4,096 GPU-instanced heightfield-conforming grass blades
+    landscape_amp:        f32    = 1.8,
+    use_decals_area:      bool   = false, // true = Deferred Screen-Space Decals + Physical RectLight Area Lights
+    use_oit:              bool   = false, // true = Weighted Blended Order-Independent Transparency (McGuire-Bavoil)
+    use_path_tracer:      bool   = false, // true = GPU Compute SAH-BVH 3-Bounce Monte Carlo Reference Path Tracer (S1)
+    pt_bounces:           i64    = 3,     // 1..6 Monte Carlo bounces for GPU Path Tracer
+    chromatic_aberration:  f32    = 0.0,   // 0.0 = off; >0.0 = CineCamera lateral RGB dispersion (Wave 9 T2)
+    lens_distortion:       f32    = 0.0,   // 0.0 = off; -0.5..0.5 Brown-Conrady barrel/pincushion warp (Wave 9 T2)
+    film_grain:            f32    = 0.0,   // 0.0 = off; 0..1 CineCamera temporal film grain (Wave 9 T2)
+    lens_flare_strength:   f32    = 0.0,   // 0.0 = off; 0..2 GPU cinematic ghost lens flare & anamorphic streaks (Wave 12 X1)
+    color_grade_enabled:   bool   = false, // false = bit-identical off; true = GPU Filmic Color Grading (Wave 13 Y1)
+    grade_temperature:     f32    = 0.0,   // -1.0 cool .. +1.0 warm
+    grade_tint:            f32    = 0.0,   // -1.0 green .. +1.0 magenta
+    grade_saturation:      f32    = 1.0,   // 0.0..2.0
+    grade_contrast:        f32    = 1.0,   // 0.5..2.0 around 0.18 pivot
+    grade_gain:            float3 = float3 { 1.0, 1.0, 1.0 },
+    cloud_shadow_strength: f32    = 0.0,   // 0.0 = off; 0..1 GPU volumetric cloud shadow projection (Wave 11 V1)
+    cloud_shadow_offset:   float2 = float2 { 0.0, 0.0 },
 }
 
 struct TransDrawItem {
@@ -388,6 +419,7 @@ struct FroxelUBO {
     light_vp1:  gfx::mat4,
     light_vp2:  gfx::mat4,
     spot_vp:    gfx::mat4,
+    prev_vp:    gfx::mat4,
     cam_fwd:    float4,
     cam_right:  float4,
     cam_up:     float4,
@@ -395,6 +427,7 @@ struct FroxelUBO {
     sun_dir:    float4,
     fog_params: float4,
     light_info: float4,
+    temp_cfg:   float4,
 }
 
 struct AccumUBO { z_params: float4 }
@@ -429,8 +462,9 @@ struct DefUBO {
     eye_pos:     float4,
     sun_dir:     float4,
     env_params:  float4,
-    fog_params:  float4,
-    ambient_cfg: float4,
+    fog_params:       float4,
+    ambient_cfg:      float4,
+    cloud_shadow_cfg: float4,
 }
 
 struct TaaUBO   { screen_px: float4, tsr_cfg: float4 }
@@ -448,6 +482,9 @@ struct PostUBO {
     params:      float4,
     screen_info: float4,
     grade_cfg:   float4,
+    cine_cfg:    float4,
+    grade_bal:   float4,
+    grade_gain:  float4,
     cam_fwd:     float4,
     cam_right:   float4,
     cam_up:      float4,
@@ -647,7 +684,19 @@ root struct Renderer3D {
     ue5_vsm:          ue5_gpu::VsmGpuPipe      = ue5_gpu::VsmGpuPipe { .. },
     ue5_svt:          ue5_gpu::SvtGpuPipe      = ue5_gpu::SvtGpuPipe { .. },
     ue5_niagara:      ue5_gpu::NiagaraGpuPipe  = ue5_gpu::NiagaraGpuPipe { .. },
+    ue5_fluid:        ue5_gpu::NiagaraFluidPipe = ue5_gpu::NiagaraFluidPipe { .. },
+    ue5_water:        ue5_gpu::WaterPipe        = ue5_gpu::WaterPipe { .. },
+    ue5_auto_exp:     ue5_gpu::AutoExposurePipe = ue5_gpu::AutoExposurePipe { .. },
+    ue5_groom:        ue5_gpu::GroomHairPipe    = ue5_gpu::GroomHairPipe { .. },
+    ue5_ssss:         ue5_gpu::SsssPipe         = ue5_gpu::SsssPipe { .. },
+    ue5_landscape:    ue5_gpu::LandscapePipe    = ue5_gpu::LandscapePipe { .. },
+    ue5_decal_area:   ue5_gpu::DecalAreaPipe    = ue5_gpu::DecalAreaPipe { .. },
+    ue5_oit:          ue5_gpu::OitPipe          = ue5_gpu::OitPipe { .. },
+    ue5_pathtrace:    ue5_gpu::PathTracerPipe   = ue5_gpu::PathTracerPipe { .. },
     ue5_deforms:      DeformSlot[8]            = [DeformSlot { .. }; 8],
+    froxel_prev:      gfx::Texture             = gfx::Texture { 0 },
+    froxel_flip:      bool                     = false,
+    froxel_has_hist:  bool                     = false,
     ue5_sdf_prims:    sdf_scene::SdfPrim[>..]  = [],
     ue5_sdf_origin:   float3                   = float3 { -32.0, -4.0, -32.0 },
     ue5_sdf_vs:       f32                      = 1.0,
@@ -1477,6 +1526,33 @@ fn update_skinned_pose(r: Renderer3D&, deform_slot: i64, bones: const skeleton::
     ue5_gpu::deform_gpu_dispatch(r.ue5_deforms[deform_slot].pipe, bones, morph_weights, use_skin);
 }
 
+// Stream updated vertices directly into an existing CustomMesh GPU vertex buffer (for live Verlet cloth!).
+fn update_custom_mesh_verts(r: Renderer3D&, mesh_id: i64, verts: const geometry::MeshVertex[:]) -> bool {
+    if !r.ready || mesh_id < 0 || mesh_id >= MAX_CUSTOM_MESHES || !r.custom_meshes[mesh_id].used || verts.len == 0 {
+        return false;
+    }
+    return gfx::update_buffer(r.custom_meshes[mesh_id].vb, 0, bytes_of(verts));
+}
+
+fn upload_path_trace_scene(r: Renderer3D&, sc: const bvh_gpu::BvhScene&) -> bool {
+    if !r.ready { return false; }
+    return ue5_gpu::path_tracer_upload_scene(r.ue5_pathtrace, sc);
+}
+
+fn upload_path_trace_tlas(r: Renderer3D&, ts: const bvh_gpu::TlasScene&) -> bool {
+    if !r.ready { return false; }
+    return ue5_gpu::path_tracer_upload_tlas(r.ue5_pathtrace, ts);
+}
+
+fn upload_niagara_vortex_field(r: Renderer3D&, center: float3, size: float3,
+                               swirl_speed: f32, updraft: f32,
+                               strength: f32 = 4.5, tightness: f32 = 0.55) -> bool {
+    if !r.ready { return false; }
+    if !r.ue5_niagara.ready { ue5_gpu::niagara_gpu_init(r.ue5_niagara, 4096); }
+    return ue5_gpu::niagara_gpu_upload_vector_field_vortex(
+        r.ue5_niagara, center, size, swirl_speed, updraft, strength, tightness);
+}
+
 fn clear_skinned_meshes(r: Renderer3D&) {
     for si in MAX_DEFORM_SLOTS {
         if r.ue5_deforms[si].used {
@@ -1841,6 +1917,18 @@ fn shutdown(r: Renderer3D&) {
     ue5_gpu::vsm_gpu_shutdown(r.ue5_vsm);
     ue5_gpu::svt_gpu_shutdown(r.ue5_svt);
     ue5_gpu::niagara_gpu_shutdown(r.ue5_niagara);
+    ue5_gpu::niagara_fluid_shutdown(r.ue5_fluid);
+    ue5_gpu::water_pipe_shutdown(r.ue5_water);
+    ue5_gpu::auto_exposure_shutdown(r.ue5_auto_exp);
+    ue5_gpu::groom_hair_shutdown(r.ue5_groom);
+    ue5_gpu::ssss_shutdown(r.ue5_ssss);
+    ue5_gpu::landscape_pipe_shutdown(r.ue5_landscape);
+    ue5_gpu::decal_area_shutdown(r.ue5_decal_area);
+    ue5_gpu::oit_shutdown(r.ue5_oit);
+    ue5_gpu::path_tracer_shutdown(r.ue5_pathtrace);
+    release_tex(r.froxel_prev);
+    r.froxel_flip = false;
+    r.froxel_has_hist = false;
 
     release_buf(r.cube_vb);       release_buf(r.cube_ib);
     release_buf(r.cyl_vb);        release_buf(r.cyl_ib);
@@ -1976,6 +2064,16 @@ fn live_handles(r: const Renderer3D&) -> i64 {
     n += ue5_gpu::vsm_gpu_live_handles(r.ue5_vsm);
     n += ue5_gpu::svt_gpu_live_handles(r.ue5_svt);
     n += ue5_gpu::niagara_gpu_live_handles(r.ue5_niagara);
+    n += ue5_gpu::niagara_fluid_live_handles(r.ue5_fluid);
+    n += ue5_gpu::water_pipe_live_handles(r.ue5_water);
+    n += ue5_gpu::auto_exposure_live_handles(r.ue5_auto_exp);
+    n += ue5_gpu::groom_hair_live_handles(r.ue5_groom);
+    n += ue5_gpu::ssss_live_handles(r.ue5_ssss);
+    n += ue5_gpu::landscape_pipe_live_handles(r.ue5_landscape);
+    n += ue5_gpu::decal_area_live_handles(r.ue5_decal_area);
+    n += ue5_gpu::oit_live_handles(r.ue5_oit);
+    n += ue5_gpu::path_tracer_live_handles(r.ue5_pathtrace);
+    if r.froxel_prev.id != 0 { n += 1; }
     for si in MAX_DEFORM_SLOTS {
         n += ue5_gpu::deform_gpu_live_handles(r.ue5_deforms[si].pipe);
     }
@@ -3247,6 +3345,10 @@ fn render_frame(r: Renderer3D&,
     gfx::bind_texture(gfx::FRAGMENT, 3, r.spot_shadow, r.nearest_clamp);
     gfx::bind_texture(gfx::FRAGMENT, 4, r.tex_array,   r.linear_repeat);
     gfx::bind_texture(gfx::FRAGMENT, 5, r.decal_array, r.decal_sampler);
+    let svt_ind = if cfg.use_svt && r.ue5_svt.ready { r.ue5_svt.indirection_tex } else { r.gtao_tex };
+    let svt_atl = if cfg.use_svt && r.ue5_svt.ready { r.ue5_svt.phys_atlas_tex } else { r.gtao_tex };
+    gfx::bind_texture(gfx::FRAGMENT, 6, svt_ind, r.nearest_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 7, svt_atl, r.linear_clamp);
     gfx::bind_storage_buffer(gfx::FRAGMENT, 0, r.mat_buf);
     gfx::bind_storage_buffer(gfx::FRAGMENT, 1, r.light_buf);
     gfx::bind_storage_buffer(gfx::FRAGMENT, 2, r.decal_buf);
@@ -3377,8 +3479,8 @@ fn render_frame(r: Renderer3D&,
         let ndbg: f32 = if cfg.debug_mode == DEBUG_NANITE_SPLIT { 2.0 }
                         else if cfg.debug_mode == DEBUG_NANITE_CLUSTERS { 1.0 }
                         else { 0.0 };
-        ue5_gpu::nanite_scene_draw_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg);
-        ue5_gpu::nanite_scene_resolve_vis_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg);
+        ue5_gpu::nanite_scene_draw_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg, r.light_buf, lcount, time_sec);
+        ue5_gpu::nanite_scene_resolve_vis_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg, r.light_buf, lcount, time_sec);
         draws += 2;
         nanite_us += gfx::ticks_us() - tn1;
     }
@@ -3406,8 +3508,8 @@ fn render_frame(r: Renderer3D&,
             let ndbg: f32 = if cfg.debug_mode == DEBUG_NANITE_SPLIT { 2.0 }
                             else if cfg.debug_mode == DEBUG_NANITE_CLUSTERS { 1.0 }
                             else { 0.0 };
-            ue5_gpu::nanite_scene_draw_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg);
-            ue5_gpu::nanite_scene_resolve_vis_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg);
+            ue5_gpu::nanite_scene_draw_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg, r.light_buf, lcount, time_sec);
+            ue5_gpu::nanite_scene_resolve_vis_into_active_gbuf(r.ue5_nanite, r.mat_buf, view_proj, prev_vp, sun, eye, ndbg, r.light_buf, lcount, time_sec);
             gfx::end_pass();
         }
         nanite_us += gfx::ticks_us() - tn2;
@@ -3440,9 +3542,10 @@ fn render_frame(r: Renderer3D&,
                 });
             }
         }
-        let _, _ = ue5_gpu::vsm_gpu_mark_and_shade_batches(
+        let _, _ = ue5_gpu::vsm_gpu_mark_and_shade_with_nanite(
             r.ue5_vsm, r.hdr_depth, int_w, int_h, eye, fwd, cam_r, cam_u, tan_hf, aspect, near_z, far_z,
-            vsm_vps[..], vsm_batches[..], r.mesh_inst_vb, time_sec);
+            vsm_vps[..], vsm_batches[..], r.mesh_inst_vb, time_sec,
+            r.ue5_nanite, cfg.use_nanite && r.ue5_nanite.ready);
         vsm_us += gfx::ticks_us() - tv0;
     }
 
@@ -3526,7 +3629,7 @@ fn render_frame(r: Renderer3D&,
         ue5_gpu::lumen_multi_update_and_trace_prims(
             r.ue5_lumen, r.ue5_sdf_prims[..], r.ue5_sdf_origin, r.ue5_sdf_vs, sun, r.hdr_depth, r.gbuf_norm_rough,
             eye, fwd, cam_r, cam_u, tan_hf, aspect, near_z, far_z, time_sec, max(0.5, cfg.gi_strength * 1.4),
-            view_proj_unjit, lumen_prev_hdr, r.light_buf, lcount);
+            view_proj_unjit, lumen_prev_hdr, r.light_buf, lcount, r.prefilter_cube, r.gbuf_vel_extra);
         lumen_us += gfx::ticks_us() - tl0;
     } else {
         var gissr_pd = gfx::PassDesc { clear_color: true, clear_depth: false };
@@ -3619,11 +3722,26 @@ fn render_frame(r: Renderer3D&,
     gfx::draw(3);
     gfx::end_pass();
 
-    // Pass 4: 3D Froxel Volumetric Fog & True 3D CSM-Shadowed God-Rays (2 Compute Passes!)
+    // Pass 4: 3D Temporal Reprojected Froxel Volumetric Fog & True 3D CSM-Shadowed God-Rays!
     let froxel_near: f32 = 0.25;
     let froxel_far:  f32 = 160.0;
+    let want_temp_froxel = (cfg.use_lumen || cfg.use_vsm) && sv_id < 0;
+    if want_temp_froxel && r.froxel_prev.id == 0 {
+        r.froxel_prev = gfx::texture(gfx::TextureDesc {
+            kind: gfx::TEXTURE_2D, format: gfx::RGBA16F,
+            usage: gfx::SAMPLED | gfx::COMPUTE_WRITE,
+            width: FROXEL_X * 8, height: FROXEL_Y * 6, depth: 1, mips: 1, samples: 1,
+        });
+    }
+    let froxel_dst = if want_temp_froxel && r.froxel_flip { r.froxel_prev } else { r.froxel_scatter };
+    let froxel_src = if want_temp_froxel && r.froxel_has_hist {
+        if r.froxel_flip { r.froxel_scatter } else { r.froxel_prev }
+    } else {
+        r.gtao_tex
+    };
+    let froxel_alpha: f32 = if want_temp_froxel && r.froxel_has_hist && r.has_history { 0.78 } else { 0.0 };
     let no_bufs: gfx::Buffer[>..] = [];
-    let inj_tex: gfx::Texture[1] = [r.froxel_scatter];
+    let inj_tex: gfx::Texture[1] = [froxel_dst];
     if gfx::begin_compute(no_bufs, inj_tex[..]) {
         gfx::bind(r.froxel_inj_comp);
         gfx::bind_texture(gfx::COMPUTE, 0, r.csm_c0,      r.nearest_clamp);
@@ -3631,9 +3749,10 @@ fn render_frame(r: Renderer3D&,
         gfx::bind_texture(gfx::COMPUTE, 2, r.csm_c2,      r.nearest_clamp);
         gfx::bind_texture(gfx::COMPUTE, 3, r.spot_shadow, r.nearest_clamp);
         gfx::bind_texture(gfx::COMPUTE, 4, r.irrad_cube,  r.linear_clamp);
+        gfx::bind_texture(gfx::COMPUTE, 5, froxel_src,    r.linear_clamp);
         gfx::bind_storage_buffer(gfx::COMPUTE, 0, r.light_buf);
         gfx::uniforms(gfx::COMPUTE, 0, FroxelUBO {
-            light_vp0: vp0, light_vp1: vp1, light_vp2: vp2, spot_vp: spot_vp,
+            light_vp0: vp0, light_vp1: vp1, light_vp2: vp2, spot_vp: spot_vp, prev_vp: prev_vp,
             cam_fwd:    float4 { fwd.x, fwd.y, fwd.z, tan_hf },
             cam_right:  float4 { cam_r.x, cam_r.y, cam_r.z, aspect },
             cam_up:     float4 { cam_u.x, cam_u.y, cam_u.z, time_sec },
@@ -3641,6 +3760,7 @@ fn render_frame(r: Renderer3D&,
             sun_dir:    float4 { sun.x, sun.y, sun.z, froxel_far },
             fog_params: float4 { cfg.fog_density, cfg.fog_height, cfg.volumetric_str, cfg.weather },
             light_info: float4 { lcount, best_spot_idx, cfg.sun_intensity, FROXEL_Z },
+            temp_cfg:   float4 { froxel_alpha, 0.0, 0.0, 0.0 },
         });
         gfx::dispatch((FROXEL_X + 7) / 8, (FROXEL_Y + 7) / 8, (FROXEL_Z + 3) / 4);
         gfx::end_compute();
@@ -3648,10 +3768,14 @@ fn render_frame(r: Renderer3D&,
     let acc_tex: gfx::Texture[1] = [r.froxel_accum];
     if gfx::begin_compute(no_bufs, acc_tex[..]) {
         gfx::bind(r.froxel_acc_comp);
-        gfx::bind_texture(gfx::COMPUTE, 0, r.froxel_scatter, r.linear_clamp);
+        gfx::bind_texture(gfx::COMPUTE, 0, froxel_dst, r.linear_clamp);
         gfx::uniforms(gfx::COMPUTE, 0, AccumUBO { z_params: float4 { froxel_near, froxel_far, FROXEL_Z, 0.0 } });
         gfx::dispatch((FROXEL_X + 7) / 8, (FROXEL_Y + 7) / 8, 1);
         gfx::end_compute();
+    }
+    if want_temp_froxel {
+        r.froxel_flip = !r.froxel_flip;
+        r.froxel_has_hist = true;
     }
 
     // Pass 5: Deferred Physical PMREM IBL + Clearcoat IBL + Denoised Lumen/SSGI + VSM Shadow Mask + 3D Froxel Fog!
@@ -3682,8 +3806,9 @@ fn render_frame(r: Renderer3D&,
         eye_pos:     float4 { eye.x, eye.y, eye.z, near_z },
         sun_dir:     float4 { sun.x, sun.y, sun.z, cfg.debug_mode },
         env_params:  float4 { cfg.weather, cfg.gi_strength, cfg.ssr_strength, froxel_far },
-        fog_params:  float4 { cfg.fog_density, cfg.fog_height, far_z, cfg.sun_intensity },
-        ambient_cfg: float4 { cfg.ambient_tint.x, cfg.ambient_tint.y, cfg.ambient_tint.z, froxel_near },
+        fog_params:       float4 { cfg.fog_density, cfg.fog_height, far_z, cfg.sun_intensity },
+        ambient_cfg:      float4 { cfg.ambient_tint.x, cfg.ambient_tint.y, cfg.ambient_tint.z, froxel_near },
+        cloud_shadow_cfg: float4 { clamp(cfg.cloud_shadow_strength, 0.0, 1.0), cfg.cloud_shadow_offset.x + time_sec * 0.8, cfg.cloud_shadow_offset.y + time_sec * 0.35, cfg.cloud_coverage },
     });
     gfx::draw(3);
     gfx::end_pass();
@@ -3850,21 +3975,46 @@ fn render_frame(r: Renderer3D&,
         gfx::uniforms(gfx::FRAGMENT, 0, pfrag);
         gfx::bind_storage_buffer(gfx::VERTEX, 0, r.gpu_part_buf);
         gfx::draw_indexed_instanced(6, GPU_PARTICLES);
-        // GPU Compute Niagara Particles (with Lumen SDF Collision) drawn indirectly inside Pass 5.5!
+        // GPU Compute Niagara Particles (with Lumen SDF Collision + optional Ribbon stretch) & GPU Fluid Smoke Plume!
         if cfg.use_niagara && r.ue5_niagara.ready {
+            let sz_end: f32 = if cfg.niagara_ribbon { -abs(r.ue5_niagara_desc.size_end) } else { r.ue5_niagara_desc.size_end };
             ue5_gpu::niagara_gpu_draw_active(r.ue5_niagara, view_proj, cam_r, cam_u,
-                                             r.ue5_niagara_desc.size_start, r.ue5_niagara_desc.size_end);
+                                             r.ue5_niagara_desc.size_start, sz_end);
+        }
+        if cfg.use_fluid_smoke && r.ue5_fluid.ready {
+            ue5_gpu::niagara_fluid_draw_active(r.ue5_fluid, view_proj, cfg.fluid_origin, cfg.fluid_scale, cam_r, cam_u, 0.85);
+        }
+        // P2: UE5 Single-Layer Physical Water (Gerstner + Beer-Lambert Depth Absorption + Refraction + Caustics + Fresnel!)
+        if cfg.water_enabled {
+            if !r.ue5_water.ready { ue5_gpu::water_pipe_init(r.ue5_water); }
+            ue5_gpu::water_pipe_draw_active(
+                r.ue5_water, view_proj, float3 { eye.x, cfg.water_level, eye.z }, cfg.water_half_extent,
+                time_sec, eye, sun, near_z, far_z, r.hdr_direct, r.hdr_depth, r.prefilter_cube);
+        }
+        // Q1: UE5 Groom Hair Strand Ribbons (Marschner R + TRT Dual-Lobe Specular)
+        if cfg.use_groom_hair && r.ue5_groom.ready && r.ue5_groom.seg_count > 0 {
+            ue5_gpu::groom_hair_draw_active(r.ue5_groom, view_proj, eye, sun);
+        }
+        // Q3+R2: UE5 CDLOD Landscape Terrain + 4-Layer Height-Blended PBR Splatting + 4,096 GPU Grass Blades
+        if cfg.use_landscape {
+            if !r.ue5_landscape.ready { ue5_gpu::landscape_pipe_init(r.ue5_landscape); }
+            ue5_gpu::landscape_pipe_draw_active(r.ue5_landscape, view_proj, float3 { 0.0, -1.2, -14.0 },
+                                                22.0, cfg.landscape_amp, eye, sun, time_sec, cfg.use_landscape_grass);
         }
         gfx::end_pass();
     }
 
-    // Step GPU Niagara Compute Simulator for next frame (colliding with live Software Lumen Global SDF!)
+    // Step GPU Niagara Compute Simulator & GPU Eulerian Fluid Smoke Solver for next frame!
     if cfg.use_niagara && sv_id < 0 {
         if !r.ue5_niagara.ready { ue5_gpu::niagara_gpu_init(r.ue5_niagara, 4096); }
         let sdf_tex = if r.ue5_lumen.ready { r.ue5_lumen.sdf_atlas } else { r.csm_c0 };
         let sdf_vs: f32 = if r.ue5_lumen.ready { r.ue5_sdf_vs } else { 0.0 };
         ue5_gpu::niagara_gpu_step(r.ue5_niagara, r.ue5_niagara_desc, dt, time_sec,
                                   sdf_tex, r.ue5_sdf_origin, sdf_vs);
+    }
+    if cfg.use_fluid_smoke && sv_id < 0 {
+        if !r.ue5_fluid.ready { ue5_gpu::niagara_fluid_init(r.ue5_fluid); }
+        ue5_gpu::niagara_fluid_step(r.ue5_fluid, dt, time_sec);
     }
 
     // Pass 6a: True Sub-Native TSR / Motion-Vector Catmull-Rom TAA Resolve (int_w x int_h -> 100% native sz.x x sz.y!)
@@ -3979,13 +4129,40 @@ fn render_frame(r: Renderer3D&,
     gfx::uniforms(gfx::FRAGMENT, 0, BloomUBO { info: float4 { 1.25 / w1, 1.25 / h1, 0.64, 0.0 } });
     gfx::draw(3); gfx::end_pass();
 
-    // Pass 6d: AgX Punchy / Khronos PBR Neutral / ACES Filmic Grading + CAS -> Screen!
+    // R1: Deferred Screen-Space Decals + Physical Rectangular Area Lights (opt-in via cfg.use_decals_area)
+    if cfg.use_decals_area && sv_id < 0 && cfg.debug_mode == DEBUG_PBR {
+        post_hdr = ue5_gpu::decal_area_apply(r.ue5_decal_area, post_hdr, r.hdr_depth,
+                                             r.gbuf_norm_rough, r.gbuf_alb_metal, r.rt_w, r.rt_h,
+                                             eye, fwd, cam_r, cam_u, tan_hf, aspect, near_z, far_z);
+    }
+    // R2: Weighted Blended Order-Independent Transparency (opt-in via cfg.use_oit)
+    if cfg.use_oit && sv_id < 0 && cfg.debug_mode == DEBUG_PBR {
+        post_hdr = ue5_gpu::oit_render_and_resolve(r.ue5_oit, post_hdr, r.hdr_depth,
+                                                   view_proj_unjit, cam_r, cam_u, int_w, int_h, r.rt_w, r.rt_h, time_sec);
+    }
+    // S1: GPU Compute SAH-BVH Monte Carlo Reference Path Tracer (opt-in via cfg.use_path_tracer)
+    if cfg.use_path_tracer && sv_id < 0 && cfg.debug_mode == DEBUG_PBR && r.ue5_pathtrace.tri_count > 0 {
+        post_hdr = ue5_gpu::path_tracer_step(r.ue5_pathtrace, r.rt_w, r.rt_h,
+                                             eye, fwd, cam_r, cam_u, tan_hf, aspect,
+                                             sun, max(1.0, cfg.sun_intensity), cfg.pt_bounces);
+    }
+    // Q1: Separable Screen-Space Burley Subsurface Scattering (opt-in via cfg.use_ssss)
+    if cfg.use_ssss && sv_id < 0 && cfg.debug_mode == DEBUG_PBR {
+        post_hdr = ue5_gpu::ssss_apply(r.ue5_ssss, post_hdr, r.hdr_depth, r.rt_w, r.rt_h);
+    }
+
+    // Pass 6d: GPU Auto-Exposure Histogram (opt-in) + AgX Punchy / Khronos PBR Neutral / ACES + Motion Blur -> Screen!
+    var auto_exp_mult: f32 = 1.0;
+    if cfg.auto_exposure && sv_id < 0 && cfg.debug_mode == DEBUG_PBR {
+        if !r.ue5_auto_exp.ready { ue5_gpu::auto_exposure_init(r.ue5_auto_exp); }
+        auto_exp_mult = ue5_gpu::auto_exposure_step(r.ue5_auto_exp, post_hdr, r.rt_w, r.rt_h, dt);
+    }
     let two_f: f32 = 2.0;
     let base_exp: f32 = if cfg.weather == WEATHER_STORM { 1.15 }
                         else if cfg.weather == WEATHER_DUSK { 0.92 }
                         else if cfg.weather == WEATHER_WET_FOREST { 1.10 }
                         else { 1.02 };
-    let exp_val = base_exp * pow(two_f, cfg.exposure_ev);
+    let exp_val = base_exp * pow(two_f, cfg.exposure_ev) * auto_exp_mult;
     let bloom_str: f32 = if cfg.debug_mode == DEBUG_PBR { cfg.bloom_strength } else { 0.0 };
 
     let out_inv_w = if sv_id >= 0 { 1.0 / max(1, r.subviewports[sv_id].w) } else { 1.0 / sz.x };
@@ -3996,13 +4173,17 @@ fn render_frame(r: Renderer3D&,
         gfx::begin_screen(float4 { 0.0, 0.0, 0.0, 1.0 });
     }
     gfx::bind(r.tonemap_pipe);
-    gfx::bind_texture(gfx::FRAGMENT, 0, post_hdr,     r.linear_clamp);
-    gfx::bind_texture(gfx::FRAGMENT, 1, r.bloom_up_0, r.linear_clamp);
-    gfx::bind_texture(gfx::FRAGMENT, 2, r.hdr_depth,  r.nearest_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 0, post_hdr,          r.linear_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 1, r.bloom_up_0,      r.linear_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 2, r.hdr_depth,       r.nearest_clamp);
+    gfx::bind_texture(gfx::FRAGMENT, 3, r.gbuf_vel_extra,  r.nearest_clamp);
     gfx::uniforms(gfx::FRAGMENT, 0, PostUBO {
         params:      float4 { exp_val, bloom_str, pool.exposure_flash + cfg.lightning * 0.45, cfg.debug_mode },
         screen_info: float4 { out_inv_w, out_inv_h, cfg.weather, time_sec },
-        grade_cfg:   float4 { cfg.tonemapper, 0.14, 0.11, 0.0 },
+        grade_cfg:   float4 { cfg.tonemapper, 0.14, 0.11, clamp(cfg.motion_blur_strength, 0.0, 2.0) },
+        cine_cfg:    float4 { clamp(cfg.chromatic_aberration, 0.0, 2.0), clamp(cfg.lens_distortion, -0.5, 0.5), clamp(cfg.film_grain, 0.0, 1.0), clamp(cfg.lens_flare_strength, 0.0, 2.0) },
+        grade_bal:   float4 { clamp(cfg.grade_temperature, -1.0, 1.0), clamp(cfg.grade_tint, -1.0, 1.0), clamp(cfg.grade_saturation, 0.0, 2.0), clamp(cfg.grade_contrast, 0.5, 2.0) },
+        grade_gain:  float4 { clamp(cfg.grade_gain.x, 0.2, 2.0), clamp(cfg.grade_gain.y, 0.2, 2.0), clamp(cfg.grade_gain.z, 0.2, 2.0), if cfg.color_grade_enabled { 1.0 } else { 0.0 } },
         cam_fwd:   float4 { fwd.x, fwd.y, fwd.z, tan_hf },
         cam_right: float4 { cam_r.x, cam_r.y, cam_r.z, aspect },
         cam_up:    float4 { cam_u.x, cam_u.y, cam_u.z, 0.0 },

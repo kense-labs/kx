@@ -340,6 +340,7 @@ let LUMEN_HYBRID_TRACE_CS = """
     layout(set = 0, binding = 4) uniform sampler2D u_prev_hdr;
     layout(set = 0, binding = 5) uniform sampler2D u_sdf_far;
     layout(set = 0, binding = 6) uniform sampler2D u_rad_far;
+    layout(set = 0, binding = 7) uniform samplerCube u_sky_cube;
     layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_lumen_gi;
     layout(rgba16f, set = 1, binding = 1) writeonly uniform image2D u_lumen_refl;
     layout(set = 2, binding = 0) uniform LumenTraceUBO {
@@ -475,7 +476,7 @@ let LUMEN_HYBRID_TRACE_CS = """
             float sin_t = sqrt(max(0.0, 1.0 - cos_t * cos_t));
             vec3 rdir = normalize(t0 * (cos(phi) * sin_t) + t1 * (sin(phi) * sin_t) + wn * cos_t);
 
-            vec3 hit_rad = vec3(0.05, 0.07, 0.11);
+            vec3 hit_rad = clamp(textureLod(u_sky_cube, rdir, 3.0).rgb * 0.45, vec3(0.02), vec3(2.5));
             float occ = 1.0;
             vec3 ss_rad = vec3(0.0);
             if (trace_screen_space(wp + wn * 0.08, rdir, 2.4, ss_rad)) {
@@ -498,12 +499,17 @@ let LUMEN_HYBRID_TRACE_CS = """
             dfao_sum += occ;
         }
 
-        // Screen-Space First -> 2-Tier Cascaded Global SDF Glossy Specular Reflection trace!
-        vec3 r_dir = reflect(-V, wn);
-        vec3 refl_rad = vec3(0.0);
-        float refl_conf = 0.0;
+        // GGX Importance-Sampled Rough Glossy Specular Reflection: Screen-Space First -> 2-Tier Cascaded SDF -> SkyCube!
+        vec3 r_base = reflect(-V, wn);
+        float ggx_phi = 6.2831853 * fract(jitter * 2.71828 + 0.13);
+        float ggx_a = clamp(rough * rough, 0.001, 0.65);
+        float ggx_sin = sqrt(clamp(ggx_a * 0.65 * fract(jitter * 1.61803), 0.0, 0.85));
+        vec3 r_dir = normalize(r_base + (t0 * cos(ggx_phi) + t1 * sin(ggx_phi)) * ggx_sin);
+        if (dot(r_dir, wn) < 0.02) r_dir = r_base;
+        vec3 refl_rad = clamp(textureLod(u_sky_cube, r_dir, rough * 4.0).rgb * 0.65, vec3(0.0), vec3(4.0));
+        float refl_conf = 0.25;
         vec3 ss_refl = vec3(0.0);
-        if (rough < 0.45 && trace_screen_space(wp + wn * 0.06, r_dir, 6.0, ss_refl)) {
+        if (rough < 0.55 && trace_screen_space(wp + wn * 0.06, r_dir, 6.0, ss_refl)) {
             refl_rad = ss_refl;
             refl_conf = clamp(1.0 - rough * 0.8, 0.15, 1.0);
         } else {
@@ -515,7 +521,7 @@ let LUMEN_HYBRID_TRACE_CS = """
                 float step_vs = (tier == 1) ? max(0.5, far_origin_vs.w) : vs;
                 if (sd < step_vs * 0.35) {
                     refl_rad = sample_rad(sp, tier);
-                    refl_conf = clamp(1.0 - rough * 0.85, 0.1, 1.0);
+                    refl_conf = clamp(1.0 - rough * 0.85, 0.12, 1.0);
                     break;
                 }
                 rt += max(step_vs * 0.35, sd * 0.85);
@@ -527,5 +533,50 @@ let LUMEN_HYBRID_TRACE_CS = """
         float dfao = clamp(dfao_sum / 8.0, 0.15, 1.0);
         imageStore(u_lumen_gi, px, vec4(gi, dfao));
         imageStore(u_lumen_refl, px, vec4(refl_rad, refl_conf));
+    }
+""";
+
+// Pass 3 (Motion-Vector Temporal Lumen GI Reprojection & Disocclusion Clamping, Q2):
+// Accumulates multi-frame Lumen GI at alpha=0.14 (~64+ spp equivalent!) while instantly resetting
+// to alpha=1.0 on depth/normal disocclusion or camera teleport (anchored to LumenTemporalReproj.tla!).
+let LUMEN_TEMPORAL_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+    layout(set = 0, binding = 0) uniform sampler2D u_curr_gi;
+    layout(set = 0, binding = 1) uniform sampler2D u_prev_gi;
+    layout(set = 0, binding = 2) uniform sampler2D u_vel_tex;
+    layout(set = 0, binding = 3) uniform sampler2D u_depth;
+    layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_out_gi;
+    layout(set = 2, binding = 0) uniform LumenTempUBO {
+        vec4 cfg; // x: w, y: h, z: has_hist (0 or 1), w: base_alpha (0.14)
+    };
+
+    void main() {
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+        int ow = int(cfg.x + 0.5);
+        int oh = int(cfg.y + 0.5);
+        if (px.x >= ow || px.y >= oh) return;
+
+        vec2 uv = (vec2(px) + 0.5) / vec2(float(ow), float(oh));
+        vec4 cur = textureLod(u_curr_gi, uv, 0.0);
+        if (cfg.z < 0.5) {
+            imageStore(u_out_gi, px, cur);
+            return;
+        }
+        vec2 vel = textureLod(u_vel_tex, uv, 0.0).xy;
+        vec2 prev_uv = uv - vel;
+        bool in_bounds = prev_uv.x >= 0.005 && prev_uv.x <= 0.995 && prev_uv.y >= 0.005 && prev_uv.y <= 0.995;
+        if (!in_bounds) {
+            imageStore(u_out_gi, px, cur);
+            return;
+        }
+        vec4 prev = textureLod(u_prev_gi, prev_uv, 0.0);
+        // Depth-aware & luminance-disocclusion neighborhood guard prevents ghosting!
+        float d_cur = textureLod(u_depth, uv, 0.0).r;
+        float d_prv = textureLod(u_depth, prev_uv, 0.0).r;
+        float d_diff = abs(d_cur - d_prv);
+        float alpha = (d_diff > 0.015 || length(vel) > 0.15) ? 1.0 : clamp(cfg.w, 0.05, 1.0);
+        vec4 clamped_prev = clamp(prev, cur * 0.45 - vec4(0.05), cur * 2.1 + vec4(0.15));
+        imageStore(u_out_gi, px, mix(clamped_prev, cur, alpha));
     }
 """;

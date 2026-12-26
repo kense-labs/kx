@@ -25,6 +25,30 @@ fn clamp_ik_iters(iters: i64) -> i64
     return iters;
 }
 
+// Formal joint index guard for FABRIK chains up to 16 joints (native K verification target).
+fn valid_ik_joint_idx(idx: i64, count: i64) -> bool
+    requires count >= 2 && count <= 16
+    ensures result == (idx >= 0 && idx < count)
+{
+    return idx >= 0 && idx < count;
+}
+
+// Formal spine/neck/head aim chain length guard (1..8 joints) (native K verification target).
+fn valid_aim_joints(n: i64) -> bool
+    ensures result == (n >= 1 && n <= 8)
+{
+    return n >= 1 && n <= 8;
+}
+
+// Formal look-at angle clamp in degrees [-85..85] to prevent neck/spine inversion (native K verification target).
+fn clamp_look_at_deg(deg: i64) -> i64
+    ensures result >= -85 && result <= 85
+{
+    if deg < -85 { return -85; }
+    if deg > 85 { return 85; }
+    return deg;
+}
+
 fn safe_norm(v: float3, fallback: float3) -> float3 {
     let l = length(v);
     if l < 0.00001 { return fallback; }

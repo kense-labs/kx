@@ -3,15 +3,23 @@
 namespace shaders_niagara;
 
 let MAX_GPU_PARTICLES: i64 = 16384;
+let VF_NX: i64             = 16;
+let VF_NY: i64             = 8;
+let VF_NZ: i64             = 16;
+let VF_CELLS: i64          = 2048;
 
 // GPU Niagara Compute Pass:
 // Simulates up to 16,384 programmable particles with 3D divergence-free curl-noise, gravity, drag,
+// 16x8x16 3D Vector Field volume steering (S3),
 // AND real-time collision + elastic bounce against Software Lumen's 64x32x64 Global SDF Atlas!
 // Atomically emits `IndirectDrawCmd` ([alive * 6, 1, 0, 0]) for zero-CPU-readback rendering!
 let NIAGARA_SIM_CS = """
     layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
     layout(set = 0, binding = 0) uniform sampler2D u_sdf_atlas;
+    layout(set = 0, binding = 1) readonly buffer VectorFieldBuf {
+        vec4 vf_cells[]; // 16x8x16 = 2,048 3D velocity cells (xyz = force/vel, w = weight)
+    };
     layout(set = 1, binding = 0) buffer NiagaraParticles {
         vec4 p_data[]; // 3 vec4s per particle: [pos.xyz, age], [vel.xyz, max_age], [color.rgba]
     };
@@ -28,7 +36,37 @@ let NIAGARA_SIM_CS = """
         vec4 vol_origin_vs; // xyz: Lumen SDF clipmap origin, w: voxel_size (0 = disable SDF collision)
         vec4 col_start;     // rgba
         vec4 col_end;       // rgba
+        vec4 vf_min_str;    // xyz: 3D Vector Field world min, w: field strength (0 = disabled)
+        vec4 vf_inv_size;   // xyz: 1.0 / world size, w: tightness (0..1)
     };
+
+    vec3 vf_cell(int x, int y, int z) {
+        int cx = clamp(x, 0, 15);
+        int cy = clamp(y, 0, 7);
+        int cz = clamp(z, 0, 15);
+        return vf_cells[uint((cz * 8 + cy) * 16 + cx)].xyz;
+    }
+
+    vec3 sample_vector_field(vec3 wp) {
+        vec3 uvw = (wp - vf_min_str.xyz) * vf_inv_size.xyz;
+        if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) return vec3(0.0);
+        vec3 g = uvw * vec3(15.0, 7.0, 15.0);
+        ivec3 i0 = ivec3(floor(g));
+        vec3 f = fract(g);
+        vec3 c000 = vf_cell(i0.x,     i0.y,     i0.z);
+        vec3 c100 = vf_cell(i0.x + 1, i0.y,     i0.z);
+        vec3 c010 = vf_cell(i0.x,     i0.y + 1, i0.z);
+        vec3 c110 = vf_cell(i0.x + 1, i0.y + 1, i0.z);
+        vec3 c001 = vf_cell(i0.x,     i0.y,     i0.z + 1);
+        vec3 c101 = vf_cell(i0.x + 1, i0.y,     i0.z + 1);
+        vec3 c011 = vf_cell(i0.x,     i0.y + 1, i0.z + 1);
+        vec3 c111 = vf_cell(i0.x + 1, i0.y + 1, i0.z + 1);
+        vec3 c00 = mix(c000, c100, f.x);
+        vec3 c10 = mix(c010, c110, f.x);
+        vec3 c01 = mix(c001, c101, f.x);
+        vec3 c11 = mix(c011, c111, f.x);
+        return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+    }
 
     vec2 atlas_uv_slice(vec3 uvw, int z) {
         int cz = clamp(z, 0, 63);
@@ -90,6 +128,14 @@ let NIAGARA_SIM_CS = """
                 cos(p.x * 1.5 - p.y * 0.8 + params1.w) * cs
             );
             v += (curl + vec3(0.0, params0.y, 0.0)) * dt;
+            if (vf_min_str.w > 0.001) {
+                vec3 vf = sample_vector_field(p);
+                v += vf * vf_min_str.w * dt;
+                float tight = clamp(vf_inv_size.w * dt * 2.5, 0.0, 0.45);
+                if (dot(vf, vf) > 0.0001 && tight > 0.001) {
+                    v = mix(v, vf, tight);
+                }
+            }
             v *= max(0.0, 1.0 - params0.w * dt);
             vec3 np = p + v * dt;
 
@@ -171,9 +217,10 @@ let NIAGARA_DRAW_VS = """
         );
         vec2 q = c_pos[corner];
         float lt = clamp(pa.w / max(0.05, vm.w), 0.0, 1.0);
-        float sz = mix(cam_right.w, cam_up.w, lt);
-        // Stretch subtly along velocity for realistic kinetic sparks/trails
-        vec3 wp = pa.xyz + cam_right.xyz * (q.x * sz) + cam_up.xyz * (q.y * sz) + vm.xyz * (q.y * 0.015);
+        float sz = mix(cam_right.w, abs(cam_up.w), lt);
+        // Stretch along velocity: negative cam_up.w enables kinetic Ribbon / Trail mode!
+        float vel_stretch = (cam_up.w < 0.0) ? 0.095 : 0.015;
+        vec3 wp = pa.xyz + cam_right.xyz * (q.x * sz) + cam_up.xyz * (q.y * sz) + vm.xyz * (q.y * vel_stretch);
         gl_Position = view_proj * vec4(wp, 1.0);
         v_uv = q * 0.5 + 0.5;
         v_col = col;

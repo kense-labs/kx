@@ -497,16 +497,18 @@ let PBR_FS = """
     layout(set = 2, binding = 3) uniform sampler2D spot_shadow;
     layout(set = 2, binding = 4) uniform sampler2DArray tex_array;
     layout(set = 2, binding = 5) uniform sampler2DArray decal_array;
-    layout(set = 2, binding = 6) readonly buffer MaterialTable {
+    layout(set = 2, binding = 6) uniform sampler2D svt_indirection;
+    layout(set = 2, binding = 7) uniform sampler2D svt_atlas;
+    layout(set = 2, binding = 8) readonly buffer MaterialTable {
         vec4 mat_data[]; // 6 vec4s per material (256 materials max)
     };
-    layout(set = 2, binding = 7) readonly buffer LightList {
+    layout(set = 2, binding = 9) readonly buffer LightList {
         vec4 light_data[]; // 3 vec4s per light (1024 lights max)
     };
-    layout(set = 2, binding = 8) readonly buffer DecalList {
+    layout(set = 2, binding = 10) readonly buffer DecalList {
         vec4 decal_data[]; // 2 vec4s per decal (512 decals max)
     };
-    layout(set = 2, binding = 9) readonly buffer ClusterGrid {
+    layout(set = 2, binding = 11) readonly buffer ClusterGrid {
         uint cluster_data[]; // 16x9x24x32 clustered Forward+ light grid
     };
 
@@ -1071,6 +1073,48 @@ let PBR_FS = """
                 }
                 else if (op == 22) bump_str = clamp(a.x, 0.0, 1.0);
             }
+        }
+
+        // --- Live 3D Mesh Streaming Virtual Texturing (proc_id == 132 -> Indirection -> 2048^2 Physical Atlas!) ---
+        if (proc_id == 132) {
+            vec2 vuv = fract(v_world.xz * 0.0625 + 0.5);
+            vec4 ind = textureLod(svt_indirection, vuv, 0.0);
+            if (ind.a > 0.1) {
+                float ptx = floor(ind.r * 255.0 + 0.5);
+                float pty = floor(ind.g * 255.0 + 0.5);
+                vec2 local_uv = clamp(fract(vuv * 16.0), vec2(0.04), vec2(0.96)); // 2px border-safe bilinear clamp!
+                vec2 atlas_uv = (vec2(ptx, pty) + local_uv) / 32.0;
+                albedo = pow(textureLod(svt_atlas, atlas_uv, 0.0).rgb, vec3(2.2));
+            }
+            bump_str = 0.0;
+        }
+
+        // --- UE5.5 Substrate Optical BSDFs (proc_id 133=Thin-Film Iridescence, 134=Anisotropic Brushed Metal, 135=Metallic Micro-Flake Glint) ---
+        if (proc_id == 133) {
+            // Physical Airy Thin-Film Interference (soap-bubble / oil-slick / anodized titanium spectral phase shift)
+            float nv_tf = clamp(abs(dot(N0, V)), 0.02, 1.0);
+            float opd = 2.0 * 1.48 * (380.0 + 180.0 * sin(v_world.x * 2.4 + v_world.z * 2.1)) * nv_tf;
+            vec3 airy = 0.5 + 0.5 * cos(opd * vec3(0.0155, 0.0185, 0.0228) + vec3(0.0, 2.094, 4.188));
+            albedo = mix(albedo, albedo * (0.55 + 0.85 * airy), 0.78);
+            metal = max(metal, 0.82);
+            rough = clamp(rough * 0.45, 0.06, 0.24);
+            clearcoat = max(clearcoat, 0.90);
+            coat_rough = 0.04;
+            bump_str = 0.0;
+        } else if (proc_id == 134) {
+            // Brushed Anisotropic Metal micro-grooves along tangent axis T0
+            float brush = noise2(vec2(dot(v_world, T0) * 6.0, dot(v_world, B0) * 68.0));
+            albedo *= (0.86 + 0.28 * brush);
+            metal = max(metal, 0.92);
+            rough = clamp(rough, 0.16, 0.55);
+            bump_str = 0.0;
+        } else if (proc_id == 135) {
+            // Dual-Layer Substrate Metallic Car Paint + Clearcoat + Stochastic Micro-Flake Glint
+            clearcoat = max(clearcoat, 0.95);
+            coat_rough = 0.035;
+            metal = clamp(max(metal, 0.55), 0.35, 0.85);
+            rough = clamp(rough, 0.18, 0.42);
+            bump_str = 0.0;
         }
 
         // --- Procedural Surface Synthesis (32 Materials covering Military, Nature, Automotive, Towns, Stylized) ---
@@ -2002,6 +2046,40 @@ let PBR_FS = """
         sun_col *= max(decal_info.y, 0.2);
 
         vec3 color = eval_principled_brdf(N, V, L, albedo, rough, metal, clearcoat, coat_rough, sheen, sun_col * shadow);
+
+        // UE5.5 Substrate Optical Specular Lobes (proc_id 133 Thin-Film / 134 Anisotropic GGX / 135 Micro-Flake Glint)
+        if (proc_id == 133) {
+            vec3 H_tf = normalize(V + L);
+            float nh_tf = max(dot(N, H_tf), 0.0);
+            float vh_tf = clamp(dot(V, H_tf), 0.0, 1.0);
+            vec3 irid = 0.5 + 0.5 * cos((1.0 - vh_tf) * 14.0 * vec3(1.0, 1.22, 1.48) + vec3(0.0, 2.094, 4.188));
+            float spec_tf = pow(nh_tf, 48.0) * max(dot(N, L), 0.0);
+            color += irid * sun_col * shadow * spec_tf * 1.45;
+        } else if (proc_id == 134) {
+            vec3 H_an = normalize(V + L);
+            float nl_an = max(dot(N, L), 0.0);
+            float nv_an = max(dot(N, V), 0.001);
+            float nh_an = max(dot(N, H_an), 0.0);
+            float ht_an = dot(H_an, T0);
+            float hb_an = dot(H_an, B0);
+            float ax = clamp(rough * 1.85, 0.08, 0.98);
+            float ay = clamp(rough * 0.24, 0.03, 0.65);
+            float denom = (ht_an * ht_an) / (ax * ax) + (hb_an * hb_an) / (ay * ay) + nh_an * nh_an;
+            float d_aniso = 1.0 / max(3.14159265 * ax * ay * denom * denom, 0.001);
+            vec3 f0_an = mix(vec3(0.04), albedo, metal);
+            vec3 f_an = f0_an + (1.0 - f0_an) * pow(1.0 - max(dot(H_an, V), 0.0), 5.0);
+            float g_an = 0.25 / max(nl_an * nv_an + 0.25, 0.01);
+            color += d_aniso * f_an * g_an * sun_col * shadow * nl_an * 0.55;
+        } else if (proc_id == 135) {
+            vec3 fl_cell = floor(v_world * 85.0);
+            float h1 = hash21(fl_cell.xy + fl_cell.z * 19.3);
+            float h2 = hash21(fl_cell.yz + fl_cell.x * 31.7);
+            float h3 = hash21(fl_cell.zx + fl_cell.y * 47.1);
+            vec3 fl_n = normalize(N + T0 * ((h1 - 0.5) * 0.65) + B0 * ((h2 - 0.5) * 0.65));
+            vec3 H_fl = normalize(V + L);
+            float glint = pow(max(dot(fl_n, H_fl), 0.0), 96.0) * smoothstep(0.62, 0.96, h3);
+            color += mix(vec3(1.0), albedo * 1.6, 0.5) * sun_col * shadow * glint * 3.8;
+        }
 
         // Wrapped + Two-Sided Backlit Subsurface Scattering (SSS) for porous pine/oak/fern foliage & stylized characters!
         if (sss_str > 0.01) {

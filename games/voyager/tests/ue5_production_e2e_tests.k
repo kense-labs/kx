@@ -33,6 +33,45 @@ import engine.domain.type_registry;
 import engine.domain.ui_control;
 import engine.domain.sequencer;
 import engine.domain.audio_metasound;
+import engine.domain.pcg_graph;
+import engine.domain.verlet_sim;
+import engine.domain.anim_motion_match;
+import engine.domain.pak_archive;
+import engine.domain.ai_grid;
+import engine.domain.gameplay_tags;
+import engine.domain.groom_hair;
+import engine.domain.chaos_field;
+import engine.domain.bvh_gpu;
+import engine.domain.audio_acoustics;
+import engine.domain.world_ofpa;
+import engine.domain.asset_cooker;
+import engine.domain.camera_rig;
+import engine.domain.smart_object;
+import engine.domain.water_buoyancy;
+import engine.domain.spline_mesh;
+import engine.domain.replay_stream;
+import engine.domain.pso_cache;
+import engine.domain.node_graph_ui;
+import engine.domain.usd_ascii;
+import engine.domain.irradiance_probe;
+import engine.domain.gas_abilities;
+import engine.domain.time_of_day;
+import engine.domain.pose_warp;
+import engine.domain.biome_foliage;
+import engine.domain.narrative_graph;
+import engine.domain.inventory_craft;
+import engine.domain.audio_synth;
+import engine.domain.anim_montage;
+import engine.domain.xpbd_joints;
+import engine.domain.net_lobby;
+import engine.domain.squad_tactics;
+import engine.domain.data_curves;
+import engine.domain.post_volume;
+import engine.domain.mesh_slice;
+import engine.domain.ballistics;
+import engine.domain.voice_chat;
+import engine.domain.patch_manifest;
+import engine.domain.gameplay_meta;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.application.ue5_gpu;
@@ -103,8 +142,55 @@ fn test_unified_ue5_production_pipeline() {
     var vfx = particles::Pool { .. };
     assert(world_runtime::load_world_file(rt, world, mat_lib, "games/voyager/scenes/ue5_nexus.kxworld",
                                           r, phys, dest, tf, vfx, true));
+    // W5 Declarative `.kxworld` Material Graph Auto-Compilation + SVT Virtual Material + Blueprints + Data Layers
+    assert(world.mat_graphs.len >= 1 && world.mat_graphs[0].vm_slot == 3);
+    assert(world.blueprints.len >= 1);
+    let dl_off = world_runtime::set_data_layer_active(rt, world, "showcase_props", false);
+    let dl_on  = world_runtime::set_data_layer_active(rt, world, "showcase_props", true);
+    assert(dl_off == 1 && dl_on == 1);
+
+    // P3 Live Blueprint VM + GAS + AI Perception Runtime Integration!
+    var gr = world_runtime::GameplayRuntime { .. };
+    var vis_g = ai_grid::VisibilityGrid { .. };
+    ai_grid::vis_init(vis_g, 16, 16, 2.0, -16.0, -16.0);
+    assert(world_runtime::init_gameplay_runtime(gr, world) == 1);
+    let bp_exec = world_runtime::step_gameplay_runtime(
+        gr, rt, world, r, phys, dest, vis_g,
+        float3 { 0.0, 0.0, 4.0 }, float3 { 0.0, 0.0, -1.0 }, float3 { 0.0, 0.0, -1.0 }, 0.016);
+    assert(bp_exec == 1 && gr.signals_emitted == 1 && gr.last_signal_code == 42);
+    assert(gameplay_tags::has_tag(gr.gas.eff_tags, 7) && abs(gr.gas.attrs[0].curr_val - 125.0) < 0.01);
+
+    // P5 ZenLoader .kxpak Cooked Binary Archive Pack + Mount + Extract + Tamper Rejection!
+    var pbuilder = pak_archive::Builder { .. };
+    let mini_world = "{\"title\":\"PakMount\",\"cameras\":[{\"name\":\"c0\",\"pos\":[0,2,5],\"target\":[0,1,0]}],\"meshes\":[{\"name\":\"b0\",\"kind\":\"bevel_box\",\"size\":[1,1,1]}],\"nodes\":[{\"id\":\"n0\",\"mesh\":\"b0\",\"pos\":[0,1,0]}]}";
+    assert(pak_archive::builder_add(pbuilder, "worlds/pak_test.kxworld", mini_world));
+    var pak_bin: u8[>..] = [];
+    assert(pak_archive::builder_finish(pbuilder, pak_bin));
+    var pak_arc = pak_archive::Archive { .. };
+    assert(pak_archive::mount(pak_bin[..], pak_arc));
+    var pak_doc: u8[>..] = [];
+    assert(pak_archive::extract(pak_bin[..], pak_arc, "worlds/pak_test.kxworld", pak_doc) && pak_doc == mini_world);
     let sdf_cnt = world_runtime::sync_lumen_sdf(rt, world, mat_lib, r, float3 { 0.0, 2.0, 0.0 }, 0.75);
     assert(sdf_cnt >= 8);
+
+    // W1 Pure-K UE5 PCG Graph: deterministic non-overlapping biome scatter with spline corridor exclusion
+    var pcg_rock = geometry::MeshData { .. };
+    geometry::build_bevel_box(pcg_rock, float3 { 0.25, 0.35, 0.25 }, 0.04, 1);
+    let pcg_mid = render3d::register_mesh(r, pcg_rock);
+    let pcg_spec = pcg_graph::GraphSpec {
+        area_min: float2 { -5.0, -5.0 }, area_max: float2 { 5.0, 1.0 },
+        cell_spacing: 1.4, seed: 4242, noise_freq: 0.35, noise_thresh: 0.20, prune_radius: 1.1,
+        scale_min: 0.7, scale_max: 1.1, ..
+    };
+    let pcg_road: pcg_graph::SplineSeg[1] = [pcg_graph::SplineSeg {
+        a: float3 { 0.0, 0.0, -6.0 }, b: float3 { 0.0, 0.0, 4.0 }, half_width: 1.8,
+    }];
+    let pcg_start = rt.insts.len;
+    let pcg_cnt = world_runtime::execute_pcg_graph(rt, pcg_spec, pcg_road[..], pcg_mid, 1.0, false);
+    assert(pcg_cnt >= 4);
+    for pi in pcg_cnt {
+        assert(abs(rt.insts[pcg_start + pi].position.x) >= 1.79); // Road corridor excluded!
+    }
 
     // --- WS1: Multi-Instance Nanite Cluster DAG + 2-Pass Hi-Z inside render3d's 4-MRT G-Buffer ---
     var m_sph = geometry::MeshData { .. };
@@ -142,12 +228,37 @@ fn test_unified_ue5_production_pipeline() {
     }
     assert(render3d::set_nanite_scene(r, dag_pool, n_insts[..]));
 
-    // Configure GPU Niagara SDF-Colliding Particle Emitter inside render3d
+    // Configure GPU Niagara SDF-Colliding Particle Emitter + Q1 Groom Hair Strands inside render3d
     render3d::set_niagara_emitter(r, niagara_fx::EmitterDesc {
         origin: float3 { 0.0, 0.35, -4.8 },
         init_speed: 3.5, gravity: -18.0, curl_strength: 1.8, bounce_rest: 0.65, ground_y: 0.05,
         size_start: 0.14, size_end: 0.04, ..
     }, 2048);
+    var groom = groom_hair::GroomAsset { .. };
+    assert(groom_hair::build_scalp_groom(groom, float3 { 1.4, 2.0, -2.2 }, 0.22, 48, 0.08) == 48);
+    let _ = groom_hair::step(groom, 0.016, 0.1);
+    var g_segs: float4[>..] = [];
+    assert(groom_hair::pack_gpu_segments(groom, g_segs) == 48 * 7);
+    assert(ue5_gpu::groom_hair_upload(r.ue5_groom, g_segs[..]));
+
+    // R1: Upload Deferred Decal Boxes + Physical RectLight Area Light & R2: Weighted Blended OIT Quads!
+    let decals_data: float4[3] = [
+        float4 { 0.0, 0.0, -2.5, 1.0 },   // center + kind=1 (scorch)
+        float4 { 1.4, 0.8, 1.4, 0.75 },   // half_ext + opacity
+        float4 { 0.15, 0.12, 0.10, 0.8 }, // scorch tint
+    ];
+    let rlights_data: float4[4] = [
+        float4 { 0.0, 3.8, -1.0, 1.4 },   // pos + half_w
+        float4 { 1.0, 0.0, 0.0, 0.6 },    // right + half_h
+        float4 { 0.0, 0.0, 1.0, 14.0 },   // up + range
+        float4 { 4.2, 4.6, 5.2, 1.0 },    // cool softbox radiance + two_sided
+    ];
+    assert(ue5_gpu::decal_area_upload(r.ue5_decal_area, decals_data[..], rlights_data[..]));
+    let oit_quads: float4[4] = [
+        float4 { -0.8, 1.6, -2.4, 0.75 }, float4 { 0.2, 0.85, 1.0, 0.55 },
+        float4 { -0.4, 1.6, -2.1, 0.75 }, float4 { 1.0, 0.35, 0.2, 0.55 },
+    ];
+    assert(ue5_gpu::oit_upload_quads(r.ue5_oit, oit_quads[..]));
 
     // --- W1 + W2 + W3 + W4 + W5: Run ALL Unified UE5.5 Passes Together Inside render3d::render! ---
     let ucfg = world_runtime::Ue5WorldConfig {
@@ -158,8 +269,24 @@ fn test_unified_ue5_production_pipeline() {
         use_vsm: true,
         use_svt: true,
         use_niagara: true,
+        niagara_ribbon: true,      // W4: Kinetic Ribbon/Trail Stretch Mode!
+        use_fluid_smoke: true,     // W4: GPU 64x64 Eulerian Fluid/Smoke Solver + TSR Reactive!
+        fluid_origin: float3 { -1.8, 0.4, -2.8 },
+        fluid_scale: 1.35,
         render_scale: 0.67,        // True Sub-Native TSR (429x241 internal -> 640x360 native!) + Reactive Mask!
-        tsr_sharpness: 0.65, ..
+        tsr_sharpness: 0.65,
+        water_enabled: true,       // P2: UE5 Single-Layer Physical Water (Gerstner + Beer-Lambert + Caustics + Fresnel!)
+        water_level: 0.08,
+        water_half_extent: 8.0,
+        auto_exposure: true,       // P2: GPU 64-Bin Log-Luminance Histogram + Eye Adaptation!
+        motion_blur_strength: 0.5,
+        use_groom_hair: true,      // Q1: UE5 Groom Strand Ribbon Expander + Marschner Specular!
+        use_ssss: true,            // Q1: Separable Screen-Space Burley Subsurface Scattering!
+        use_landscape: true,       // Q3: UE5 CDLOD Terrain + 4-Layer Height-Blended PBR Splatting!
+        use_landscape_grass: true, // R2: 4,096 GPU-Instanced Heightfield-Conforming Grass Blades!
+        landscape_amp: 1.6,
+        use_decals_area: true,     // R1: Deferred Decals + Physical RectLight Area Lights!
+        use_oit: true, ..          // R2: Weighted Blended Order-Independent Transparency!
     };
 
     var vsm_f1_rendered: i64 = 0;
@@ -211,6 +338,20 @@ fn test_unified_ue5_production_pipeline() {
     assert(r.ue5_vsm.shadow_tex.id != 0);
     assert(r.ue5_svt.ready && r.ue5_svt.last_fb_cnt > 0);
     assert(r.ue5_lumen.sdf_far.id != 0 && r.ue5_lumen.bounce_idx >= 6 && lumen_f4_r >= lumen_f1_r * 0.85);
+    assert(r.ue5_lumen.dummy_cube.id != 0); // W3: Physical SkyCube Lumen fallback/binding live!
+    assert(r.froxel_prev.id != 0 && r.froxel_has_hist); // W3: 3D Temporal Froxel Reprojection active!
+    assert(r.ue5_fluid.ready && r.ue5_fluid.step_count >= 6); // W4: GPU 64x64 Eulerian Fluid Solver active!
+    assert(r.ue5_nanite.vsm_pipe.id != 0);                    // P1: Nanite Direct VSM Shadow Rasterizer live!
+    assert(r.ue5_water.ready && r.ue5_water.draws >= 6);      // P2: UE5 Single-Layer Physical Water rendered!
+    assert(r.ue5_auto_exp.ready && r.ue5_auto_exp.steps >= 6 && r.ue5_auto_exp.last_mult > 0.12 && r.ue5_auto_exp.last_mult < 8.1);
+    assert(r.ue5_lumen.temporal_steps >= 6);                  // Q2: Motion-Vector Temporal Lumen GI Reprojection active!
+    assert(r.ue5_groom.ready && r.ue5_groom.draws >= 6);      // Q1: Groom Hair Strand Marschner rendered!
+    assert(r.ue5_ssss.ready && r.ue5_ssss.passes >= 6);       // Q1: Separable Burley SSSS active!
+    assert(r.ue5_landscape.ready && r.ue5_landscape.draws >= 6 && r.ue5_landscape.grass_draws >= 6); // Q3+R2: CDLOD Landscape + 4096 Grass!
+    assert(r.ue5_decal_area.ready && r.ue5_decal_area.passes >= 6); // R1: Deferred Decals + Physical RectLight active!
+    assert(r.ue5_oit.ready && r.ue5_oit.passes >= 6);               // R2: Weighted Blended OIT active!
+    var chrome_tr: u8[>..] = [];
+    assert(world_runtime::export_gpu_chrome_trace(r, chrome_tr) == 5 && chrome_tr.len > 100); // R5: Perfetto Chrome-Tracing!
     assert(r.ue5_niagara.last_alive > 1000 && r.ue5_niagara.last_bounces > 0);
 
     // End-to-End VSM Diagnostic AOV (DEBUG_VSM_PAGES): static Frame 2 MUST show dominant Green cache-hit pages!
@@ -350,9 +491,414 @@ fn test_unified_ue5_production_pipeline() {
     let _ = gfx::frame();
     world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.35, 0.016, render3d::DEBUG_PBR, ucfg);
     gfx::flush();
-    print("ok W5 Live render3d GPU Skin+Morph (Y=", m_sph.verts[0].pos.y, "->", def_y,
-          ") + GPU Niagara (alive=", r.ue5_niagara.last_alive, ", SDF bounces=", r.ue5_niagara.last_bounces,
-          ") + Visual 3D Convex Chaos Shards (", spawned_shards, " shards, disp=", disp, "m)");
+
+    // W2 Auto-Naniteization + W5 Live Verlet Cloth + Motion-Matched Character + Structural Stress Collapse!
+    let auto_nan = world_runtime::auto_build_nanite_scene(rt, world, r, 12);
+    assert(auto_nan >= 5);
+    var cloth_solver = verlet_sim::Solver { wind: float3 { 3.2, 0.2, 1.4 }, .. };
+    let cloth_rig = world_runtime::init_cloth_mesh(rt, r, cloth_solver, float3 { 2.8, 3.2, -3.5 }, 6, 6, 0.22, 2.0);
+    assert(cloth_rig.ready);
+    var cloth_disp: f32 = 0.0;
+    for cs in 8 { cloth_disp = world_runtime::step_cloth_mesh(cloth_rig, r, cloth_solver, 0.016, cs * 0.016); }
+    assert(cloth_disp > 0.0005);
+
+    var mdb = anim_motion_match::Database { .. };
+    for k in 20 {
+        let spd = if k < 10 { 1.5 } else { 5.2 };
+        let _ = anim_motion_match::add_frame(mdb, anim_motion_match::PoseFeature {
+            clip_id: if k < 10 { 0 } else { 1 }, frame_in_clip: (k % 10) as i32,
+            fut02_pos: float2 { 0.0, spd * 0.2 }, fut05_pos: float2 { 0.0, spd * 0.5 },
+            hip_speed: spd, ..
+        });
+    }
+    var mst = anim_motion_match::MatcherState { .. };
+    let mm_frame = world_runtime::step_motion_matched_character(
+        r, dslot, mdb, mst,
+        anim_motion_match::PoseFeature { fut02_pos: float2 { 0.0, 1.04 }, fut05_pos: float2 { 0.0, 2.6 }, hip_speed: 5.2, .. },
+        float3 { 0.25, 0.12, 0.35 }, 0.75, 0.016);
+    assert(mm_frame >= 10);
+
+    // P4: Full-Body Control Rig (4-Bone FABRIK + Spine/Head LookAt + Motion Matching -> GPU Skin/Morph!)
+    var cr_chain: float3[16] = [float3 { 0.0, 0.0, 0.0 }; 16];
+    cr_chain[0] = float3 { 0.0, 0.0, 0.0 }; cr_chain[1] = float3 { 0.0, 0.4, 0.0 };
+    cr_chain[2] = float3 { 0.0, 0.8, 0.0 }; cr_chain[3] = float3 { 0.0, 1.2, 0.0 };
+    let cr_f, cr_reach = world_runtime::step_control_rig_character(
+        r, dslot, mdb, mst,
+        anim_motion_match::PoseFeature { fut02_pos: float2 { 0.0, 1.04 }, fut05_pos: float2 { 0.0, 2.6 }, hip_speed: 5.2, .. },
+        cr_chain, 4, float3 { 0.65, 0.75, 0.2 }, float3 { 0.4, 0.2, 1.0 }, 0.85, 0.016);
+    assert(cr_f >= 10 && cr_reach);
+
+    // Structural Stress-Graph Cascading Collapse: ground_plaza(0) is anchored, chrome_sphere(7) loses support edge -> collapses!
+    let sup_nodes: i64[2] = [0, 7];
+    let sup_anch:  u8[2]  = [1, 0];
+    let empty_e:   i32[>..] = [];
+    let col_shards = world_runtime::collapse_unsupported_nodes(rt, world, r, phys, dest, sup_nodes[..], sup_anch[..], empty_e[..], empty_e[..]);
+    assert(col_shards >= 2);
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.40, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+
+    // Q5 Unified Chaos Field Dispatch (simultaneously pushes live Verlet cloth + applies rigid-body impulse!)
+    var cfields = chaos_field::FieldSet { .. };
+    let _ = chaos_field::add_field(cfields, chaos_field::FieldDesc {
+        kind: chaos_field::FIELD_DIRECTIONAL_WIND, origin: float3 { 2.8, 3.2, -3.5 },
+        direction: float3 { 1.0, 0.2, 0.5 }, radius: 12.0, magnitude: 18.0, ..
+    });
+    let cf_cloth, _ = world_runtime::apply_chaos_field(rt, world, r, phys, dest, cloth_solver, cfields, 99.0);
+    assert(cf_cloth >= 20);
+
+    // Q6 Movie Render Queue (MRQ) Deterministic Fixed-Timestep Camera Rail Multi-Frame Capture!
+    let rail: float3[3] = [float3 { -2.5, 2.2, 7.5 }, float3 { 0.0, 2.5, 6.2 }, float3 { 2.5, 2.2, 7.5 }];
+    let mrq_frames = world_runtime::run_movie_render_queue(rt, world, r, tf, vfx, rail[..], float3 { 0.0, 1.5, -2.0 }, ucfg, 3, 60.0);
+    assert(mrq_frames == 3);
+
+    // --- Wave 8 Full-Stack GPU & Runtime Verification (S1 Path Tracer, S2 Substrate BSDFs, S3 Niagara 3D Vector Field, S4 World Acoustics, S5 OFPA, S6 Asset Cooker -> .kxpak) ---
+    // S3: Bake & upload 16x8x16 3D tornado/vortex vector field into GPU Niagara compute simulator & step!
+    assert(render3d::upload_niagara_vortex_field(r, float3 { 0.0, 2.0, -2.0 }, float3 { 12.0, 8.0, 12.0 }, 5.5, 2.2, 4.5, 0.55));
+    assert(r.ue5_niagara.vf_strength > 4.0);
+    // S2: Verify UE5.5 Substrate optical materials (proc_id 133 Thin-Film / 134 Anisotropic Brushed Metal / 135 Micro-Flake Glint) render live on Metal!
+    let sub_base_mat = mat_lib.entries[51];
+    mat_lib.entries[51] = materials::make_principled(float3 { 0.85, 0.90, 0.98 }, 0.14, 0.88, 0.0, 133.0); // Thin-Film Iridescence
+    mat_lib.entries[52] = materials::make_principled(float3 { 0.82, 0.84, 0.88 }, 0.28, 0.95, 0.0, 134.0); // Anisotropic Brushed Metal GGX
+    mat_lib.entries[53] = materials::make_principled(float3 { 0.12, 0.35, 0.85 }, 0.22, 0.65, 0.0, 135.0); // Metallic Micro-Flake Car Paint Glint
+    render3d::upload_materials(r, mat_lib);
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.44, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    mat_lib.entries[51] = sub_base_mat;
+    render3d::upload_materials(r, mat_lib);
+
+    // S1: Build Cornell-Box + Metallic Cube SAH Linear BVH & run 3-frame progressive Monte Carlo GPU Path Tracer on Metal!
+    var pt_bvh = bvh_gpu::BvhScene { .. };
+    let _ = bvh_gpu::add_box(pt_bvh, float3 { -5.0, -0.5, -5.0 }, float3 {  5.0,  0.0,  5.0 }, float3 { 0.72, 0.72, 0.70 }, 0.75, 0.0, 0.0); // floor
+    let _ = bvh_gpu::add_box(pt_bvh, float3 { -5.5,  0.0, -5.0 }, float3 { -5.0,  5.0,  5.0 }, float3 { 0.85, 0.18, 0.14 }, 0.70, 0.0, 0.0); // red wall
+    let _ = bvh_gpu::add_box(pt_bvh, float3 {  5.0,  0.0, -5.0 }, float3 {  5.5,  5.0,  5.0 }, float3 { 0.16, 0.82, 0.24 }, 0.70, 0.0, 0.0); // green wall
+    let _ = bvh_gpu::add_box(pt_bvh, float3 { -1.2,  4.4, -1.2 }, float3 {  1.2,  4.8,  1.2 }, float3 { 1.00, 0.95, 0.85 }, 0.50, 0.0, 8.0); // area emitter
+    let _ = bvh_gpu::add_box(pt_bvh, float3 { -1.0,  0.0, -1.5 }, float3 {  1.0,  2.0,  0.5 }, float3 { 0.88, 0.74, 0.36 }, 0.15, 0.9, 0.0); // gold metal cube
+    let pt_nodes = bvh_gpu::build_bvh(pt_bvh);
+    assert(pt_nodes >= 7 && pt_bvh.tris.len == 60);
+    assert(render3d::upload_path_trace_scene(r, pt_bvh));
+    var pt_cfg = ucfg;
+    pt_cfg.use_path_tracer = true;
+    pt_cfg.pt_bounces = 3;
+    for pti in 3 {
+        let _ = gfx::frame();
+        world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.50 + pti * 0.016, 0.016, render3d::DEBUG_PBR, pt_cfg);
+        gfx::flush();
+    }
+    assert(r.ue5_pathtrace.passes == 3 && r.ue5_pathtrace.frame_idx == 3);
+    let pt_px = gfx::read_pixels(gfx::screen());
+    let ptr, ptg, ptb = mean_rgb(pt_px[..]);
+    assert(pt_px.len == 640 * 360 * 4 && (ptr + ptg + ptb) > 25.0);
+
+    // S4: Live 24-Ray 3D Acoustic Ray-Tracing & Sabine RT60 Probe on the active `.kxworld` scene!
+    let w_ac = world_runtime::probe_world_acoustics(rt, world, float3 { 0.0, 1.8, 3.0 }, float3 { 0.0, 1.8, -4.0 }, 35.0);
+    assert(w_ac.hit_rays > 0 && w_ac.rt60_sec >= 0.05 && w_ac.lpf_cutoff_hz >= 400.0);
+
+    // S5 + S6: OFPA 3-Way Concurrent World Merge + Asset Cooker BFS Tree-Shaker -> Live `.kxpak` Mount!
+    let ofpa_b: world_ofpa::OfpaActor[1] = [world_ofpa::OfpaActor { guid: 42, pos: float3 { 0.0, 0.0, 0.0 }, mat_id: 1, .. }];
+    let ofpa_o: world_ofpa::OfpaActor[1] = [world_ofpa::OfpaActor { guid: 42, pos: float3 { 3.0, 0.0, 0.0 }, mat_id: 1, .. }];
+    let ofpa_t: world_ofpa::OfpaActor[1] = [world_ofpa::OfpaActor { guid: 42, pos: float3 { 0.0, 0.0, 0.0 }, mat_id: 133, .. }];
+    var ofpa_m: world_ofpa::OfpaActor[>..] = [];
+    var ofpa_c: i64[>..] = [];
+    let ofpa_sum = world_ofpa::merge_worlds_3way(ofpa_b[..], ofpa_o[..], ofpa_t[..], ofpa_m, ofpa_c);
+    assert(ofpa_sum.merged_count == 1 && ofpa_sum.clean_count == 1 && ofpa_sum.conflict_count == 0 && ofpa_m[0].mat_id == 133);
+    var cook_g = asset_cooker::CookGraph { .. };
+    let ca0 = asset_cooker::add_asset(cook_g, 10, asset_cooker::ASSET_SCENE, 512, true, true);
+    let ca1 = asset_cooker::add_asset(cook_g, 11, asset_cooker::ASSET_MAT,   256, true, false);
+    let _ca2 = asset_cooker::add_asset(cook_g, 12, asset_cooker::ASSET_TEX,  9999, true, false); // unreferenced orphan!
+    assert(asset_cooker::add_dep(cook_g, ca0, ca1));
+    var cook_list: i64[>..] = [];
+    let cook_rep = asset_cooker::collect_cooked_indices(cook_g, cook_list);
+    assert(cook_rep.ok && cook_rep.reachable_count == 2 && cook_rep.pruned_count == 1);
+    var cook_pb = pak_archive::Builder { .. };
+    assert(pak_archive::builder_add(cook_pb, "world/main.kxworld", "{\"cooked\":true}"));
+    assert(pak_archive::builder_add(cook_pb, "mat/substrate_133.json", "{\"proc_id\":133}"));
+    var cook_pak: u8[>..] = [];
+    assert(pak_archive::builder_finish(cook_pb, cook_pak));
+    var cook_arch = pak_archive::Archive { .. };
+    assert(pak_archive::mount(cook_pak[..], cook_arch) && cook_arch.entry_count == 2);
+
+    print("ok W1-W8 Wave8 Full-Stack (PathTracer=", r.ue5_pathtrace.passes, "f RGB=", round(ptr), "/", round(ptg), "/", round(ptb),
+          ", Substrate=133..135, VectorField=", r.ue5_niagara.vf_strength, ", AcousticsRays=", w_ac.hit_rays, " RT60=", w_ac.rt60_sec, "s",
+          ", OFPA=clean, CookPak=", cook_arch.entry_count, "/pruned=", cook_rep.pruned_count,
+          ", DecalArea=", r.ue5_decal_area.passes, ", OIT=", r.ue5_oit.passes, ", MRQ=", mrq_frames, "f)");
+
+    // --- Wave 9 Full-Stack GPU, Physics & Runtime E2E Verification (T1..T6) ---
+    // T1: Real Apple Metal GPU Two-Level TLAS -> BLAS Instanced Monte Carlo Path Tracer (4 instances sharing 1 unit BLAS!)
+    var blas_box = bvh_gpu::BvhScene { .. };
+    let _ = bvh_gpu::add_box(blas_box, float3 { -0.5, -0.5, -0.5 }, float3 { 0.5, 0.5, 0.5 }, float3 { 0.9, 0.9, 0.9 }, 0.35, 0.0, 0.0);
+    var tlas_sc = bvh_gpu::TlasScene { .. };
+    let b0 = bvh_gpu::tlas_register_blas(tlas_sc, blas_box);
+    assert(b0 == 0 && tlas_sc.tris.len == 12);
+    let _ = bvh_gpu::tlas_add_instance(tlas_sc, b0, float3 {  0.0, -0.25, -2.0 }, float3 { 12.0, 0.5, 12.0 }, float3 { 0.72, 0.72, 0.70 }, 0.0, 0.0); // floor
+    let _ = bvh_gpu::tlas_add_instance(tlas_sc, b0, float3 { -2.2,  1.2,  -2.0 }, float3 {  1.8, 2.4,  1.8 }, float3 { 0.92, 0.22, 0.18 }, 0.1, 0.0); // crimson pillar
+    let _ = bvh_gpu::tlas_add_instance(tlas_sc, b0, float3 {  1.8,  1.0,  -1.5 }, float3 {  1.6, 2.0,  1.6 }, float3 { 0.95, 0.78, 0.32 }, 0.9, 0.0); // metallic gold cube
+    let _ = bvh_gpu::tlas_add_instance(tlas_sc, b0, float3 {  0.0,  4.2,  -1.8 }, float3 {  2.5, 0.3,  2.5 }, float3 { 1.00, 0.95, 0.85 }, 0.0, 6.0); // emissive softbox
+    assert(render3d::upload_path_trace_tlas(r, tlas_sc) && r.ue5_pathtrace.tlas_count == 4);
+    for tli in 2 {
+        let _ = gfx::frame();
+        world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.60 + tli * 0.016, 0.016, render3d::DEBUG_PBR, pt_cfg);
+        gfx::flush();
+    }
+    assert(r.ue5_pathtrace.passes == 5 && r.ue5_pathtrace.frame_idx == 2);
+    let tl_px = gfx::read_pixels(gfx::screen());
+    let tlr, tlg, tlb = mean_rgb(tl_px[..]);
+    assert(tl_px.len == 640 * 360 * 4 && (tlr + tlg + tlb) > 25.0);
+
+    // T2: Real Apple Metal GPU CineCamera Optical Post-Process (Chromatic Aberration + Brown-Conrady Lens Distortion + Film Grain) + CameraShake!
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.65, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_cine0 = gfx::read_pixels(gfx::screen());
+    var cine_cfg = ucfg;
+    cine_cfg.chromatic_aberration = 0.85;
+    cine_cfg.lens_distortion = -0.18;
+    cine_cfg.film_grain = 0.25;
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.65, 0.016, render3d::DEBUG_PBR, cine_cfg);
+    gfx::flush();
+    let px_cine1 = gfx::read_pixels(gfx::screen());
+    var cine_diff: i64 = 0;
+    for pi in (px_cine0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_cine0[o];
+        let r1: i64 = px_cine1[o];
+        if abs(r0 - r1) > 2 { cine_diff += 1; }
+    }
+    assert(cine_diff > 5000);
+    var cam_sh = camera_rig::CameraShake { .. };
+    camera_rig::add_trauma(cam_sh, 0.75);
+    let cam_off = camera_rig::step_camera_shake(cam_sh, 0.016);
+    assert(cam_off.intensity > 0.5);
+
+    // T4: Live Box3D Rigid-Body Buoyancy on Exact GPU-Matched 4-Wave Gerstner Water Surface!
+    let boat_bidx = physics3d::spawn_block(phys, dest, float3 { 14.0, 3.6, 2.0 }, float3 { 0.8, 0.4, 1.4 },
+                                           destruction::MAT_WOOD, true, false, [160, 120, 80, 255]);
+    assert(boat_bidx >= 0 && boat_bidx < phys.bodies.len);
+    let boat_body = phys.bodies[boat_bidx];
+    let boat_cfg = water_buoyancy::default_hull_config(0.8, 1.4, 320.0);
+    var buoy_subs: i64 = 0;
+    for bt in 20 {
+        let bres = world_runtime::step_buoyant_body(phys, boat_bidx, boat_cfg, 4.0, bt * 0.016, 0.14, 0.016);
+        if bres.submerged_count > 0 { buoy_subs += 1; }
+        world_runtime::step_physics(rt, phys, dest, 1.0 / 60.0);
+    }
+    let boat_y_end = physics::position(boat_body).y;
+    assert(buoy_subs >= 10 && boat_y_end > 3.2 && boat_y_end < 5.0);
+
+    // T5: Procedural 3D Catmull-Rom Spline Road Ribbon -> Live Metal GPU Mesh Registration!
+    var road_sp = spline_mesh::Spline3D { .. };
+    assert(spline_mesh::add_point(road_sp, float3 { -4.0, 0.1, 2.0 }) && spline_mesh::add_point(road_sp, float3 { 0.0, 0.3, -2.0 })
+        && spline_mesh::add_point(road_sp, float3 { 4.0, 0.1, -6.0 }));
+    var road_gpu_mesh = geometry::MeshData { .. };
+    assert(spline_mesh::build_spline_road_ribbon(road_sp, 12, 1.2, road_gpu_mesh));
+    let spline_mid = render3d::register_mesh(r, road_gpu_mesh);
+    assert(spline_mid >= 0);
+
+    // T3 + T6: Smart Objects + ZoneGraph + Killcam Replay Scrub + PSO Pre-Warming Cache E2E
+    var so_reg = smart_object::Registry { .. };
+    let so_s = smart_object::register_slot(so_reg, 1, float3 { 1.0, 0.0, -2.0 }, float3 { 0.0, 0.0, -1.0 }, 0x1);
+    assert(smart_object::claim_slot(so_reg, so_s, 7, 5.0) && smart_object::occupy_slot(so_reg, so_s, 7) && smart_object::release_slot(so_reg, so_s, 7));
+    var rep_s = replay_stream::Stream { .. };
+    var af_init: replay_stream::ActorFrame[1] = [replay_stream::ActorFrame { pos: float3 { 0.0, 0.0, 0.0 }, hp: 100, active: true, .. }];
+    assert(replay_stream::record_keyframe(rep_s, 0, af_init[..]) && replay_stream::record_delta(rep_s, 400, 0, float3 { 3.0, 0.0, 0.0 }, 0.0, -40));
+    let rep_kc = replay_stream::step_killcam(rep_s, 1600, 25); // 0.25x -> 400ms
+    assert(rep_kc.valid && rep_kc.actors[0].hp == 60);
+    var pso_c = pso_cache::Cache { .. };
+    let _, _ = pso_cache::record_or_hit(pso_c, pso_cache::PsoKey { vs_hash: 0x1001, fs_hash: 0x2002, .. });
+    let _, pso_hit = pso_cache::record_or_hit(pso_c, pso_cache::PsoKey { vs_hash: 0x1001, fs_hash: 0x2002, .. });
+    assert(pso_hit && pso_c.count == 1);
+
+    print("ok W1-W9 Wave9 Full-Stack (TLAS_PathTracer=", r.ue5_pathtrace.tlas_count, "inst/1BLAS RGB=", round(tlr), "/", round(tlg), "/", round(tlb),
+          ", CineOpticsDiff=", cine_diff, ", BuoyancyY=", boat_y_end, ", SplineMeshID=", spline_mid,
+          ", SmartObj=OK, KillcamHP=", rep_kc.actors[0].hp, ", PsoCache=", pso_c.count, ")");
+
+    // --- Wave 10 Full-Stack GPU, Editor, OpenUSD, SH9, TearCloth & GAS E2E Verification (U1..U6) ---
+    // U1: Real Apple Metal GPU 45-deg Rotated 3x4 Affine TLAS -> BLAS Path Tracer + Octahedral Impostor!
+    let _ = bvh_gpu::tlas_add_instance(tlas_sc, b0, float3 { 0.0, 1.3, -1.8 }, float3 { 1.5, 1.5, 1.5 },
+                                       float3 { 0.25, 0.85, 0.95 }, 0.85, 0.0, float3 { 15.0, 45.0, 0.0 });
+    assert(render3d::upload_path_trace_tlas(r, tlas_sc) && r.ue5_pathtrace.tlas_count == 5);
+    for _ in 2 {
+        let _ = gfx::frame();
+        world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.72, 0.016, render3d::DEBUG_PBR, pt_cfg);
+        gfx::flush();
+    }
+    let rot_px = gfx::read_pixels(gfx::screen());
+    let rtr, rtg, rtb = mean_rgb(rot_px[..]);
+    assert(rot_px.len == 640 * 360 * 4 && (rtr + rtg + rtb) > 25.0);
+
+    // U3: Real `.kxworld` <-> OpenUSD (`.usda`) Industrial Stage Round-Trip!
+    var usda_txt: u8[>..] = [];
+    let usd_exp_n = world_runtime::export_scene_usda(world, usda_txt);
+    assert(usd_exp_n == world.nodes.len && usda_txt.len > 200);
+    var w_usd = world_ir::World { .. };
+    assert(world_runtime::import_scene_usda(usda_txt[..], w_usd) && w_usd.nodes.len == world.nodes.len);
+
+    // U4: Real Live Scene 3D 4x2x4 SH9 Volumetric Lightmap Bake & Directional Sampling!
+    var vol_lm = irradiance_probe::IrradianceGrid { .. };
+    assert(world_runtime::bake_world_volumetric_lightmap(world, vol_lm) == 32 && vol_lm.baked);
+    let sh_up = irradiance_probe::sample_irradiance_grid(vol_lm, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0,  1.0, 0.0 });
+    let sh_dn = irradiance_probe::sample_irradiance_grid(vol_lm, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 });
+    assert(sh_up.x > sh_dn.x);
+
+    // U5 + U6: Tearable Cloth + Full GAS Cooldown/Cost/DOT Loop
+    var tear_cl = verlet_sim::Solver { gravity: float3 { 0.0, -180.0, 0.0 }, self_collision_radius: 0.03, .. };
+    let _ = verlet_sim::build_cloth(tear_cl, float3 { 0.0, 3.0, 0.0 }, 4, 4, 0.25, true, 1.25);
+    for _ in 8 { verlet_sim::step(tear_cl, 0.02, 4, 0.0); }
+    assert(tear_cl.broken_count > 0);
+    var gas_e2e = gas_abilities::AbilitySystem { hp: 100, max_hp: 100, resource: 80, max_resource: 100, .. };
+    let ab_i = gas_abilities::grant_ability(gas_e2e, gas_abilities::AbilitySpec {
+        ability_id: 7, cost_resource: 30, cooldown_ms: 1000, effect_duration_ms: 1000, effect_period_ms: 500, effect_hp_delta: -15, ..
+    });
+    assert(gas_abilities::try_activate(gas_e2e, ab_i) && gas_abilities::tick_abilities(gas_e2e, 1000) == 2 && gas_e2e.hp == 70);
+
+    print("ok W1-W10 Wave10 Full-Stack (RotatedTLAS3x4=", r.ue5_pathtrace.tlas_count, "inst RGB=", round(rtr), "/", round(rtg), "/", round(rtb),
+          ", OpenUSD=", w_usd.nodes.len, "prims/", usda_txt.len, "B, SH9Up=", sh_up.x, ", TornLinks=", tear_cl.broken_count, ", GAS_HP=", gas_e2e.hp, ")");
+
+    // --- Wave 11 Full-Stack GPU Cloud Shadows, 24h Ephemeris, PoseWarp, Biome, Narrative, Craft & FM Synth E2E (V1..V6) ---
+    let saved_env = world.env;
+    var tod_c = time_of_day::Clock { time_sec: 46800, cloud_cover: 0.85, cloud_shadow: 0.85, .. }; // 13:00 sunny cumulus
+    let sky_v11 = world_runtime::apply_time_of_day(world, tod_c);
+    assert(sky_v11.phase == time_of_day::PHASE_DAY && world.env.sun_intensity > 0.8);
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.80, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_cld0 = gfx::read_pixels(gfx::screen());
+    var cld_cfg = ucfg;
+    cld_cfg.cloud_shadow_strength = 0.85;
+    cld_cfg.cloud_shadow_offset = sky_v11.cloud_offset;
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.80, 0.016, render3d::DEBUG_PBR, cld_cfg);
+    gfx::flush();
+    let px_cld1 = gfx::read_pixels(gfx::screen());
+    world.env = saved_env;
+    var cld_diff: i64 = 0;
+    for pi in (px_cld0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_cld0[o]; let r1: i64 = px_cld1[o];
+        if abs(r0 - r1) > 2 { cld_diff += 1; }
+    }
+    assert(cld_diff > 500);
+
+    // V2..V6 Live Runtime Integration Checks
+    let sw_v = pose_warp::eval_stride_warp(5.0, 4.0);
+    var eco_v = biome_foliage::Ecosystem { .. };
+    let _ = biome_foliage::add_species(eco_v, biome_foliage::SpeciesRule { species_id: 1, min_alt: 0.0, max_alt: 30.0, opt_moisture: 0.5, canopy_radius: 2.0, sapling_count: 1, .. });
+    let bio_cnt = biome_foliage::populate_biome_patch(eco_v, float2 { -20.0, -20.0 }, float2 { 20.0, 20.0 }, 64, 9001);
+    var nar_v = narrative_graph::NarrativeState { .. };
+    let qv0 = narrative_graph::add_quest_objective(nar_v, 1, -1, 1);
+    assert(narrative_graph::advance_objective(nar_v, qv0) && nar_v.objs[qv0].state == narrative_graph::OBJ_COMPLETED);
+    var inv_v = inventory_craft::Inventory { .. };
+    assert(inventory_craft::add_item(inv_v, 1, 2) && inventory_craft::try_craft(inv_v, inventory_craft::CraftRecipe {
+        in_item: [1, 0, 0], in_count: [2, 0, 0], out_item: 9, out_count: 1, out_max_stk: 10, ..
+    }) && inventory_craft::count_item(inv_v, 9) == 1);
+    var syn_v = audio_synth::SynthVoice { wave_kind: audio_synth::WAVE_FM_2OP, .. };
+    audio_synth::note_on(syn_v, 440.0);
+    var syn_pcm: f32[256] = [0.0; 256];
+    let syn_pk, _ = audio_synth::render_pcm_block(syn_v, 48000, syn_pcm[..]);
+    assert(sw_v > 1.2 && bio_cnt >= 6 && syn_pk > 0.1);
+
+    print("ok W1-W11 Wave11 Full-Stack (CloudShadowDiff=", cld_diff, ", TOD=", sky_v11.hour, "h, StrideWarp=", sw_v,
+          ", Biome=", bio_cnt, ", Quest=DONE, CraftOK=", inv_v.crafts_ok, ", FMSynthPeak=", syn_pk, ")");
+
+    // --- Wave 12 Full-Stack GPU Cinematic Lens Flare, AnimMontage, XPBD Joints, NetLobby, SquadTactics & DataCurves E2E (X1..X6) ---
+    // X1: Real Apple Metal GPU 5-Ghost Chromatic Lens Flare + 7-Tap Horizontal Anamorphic Streaks (0 new GPU handles!)
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.84, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_lf0 = gfx::read_pixels(gfx::screen());
+    var lf_cfg = ucfg;
+    lf_cfg.lens_flare_strength = 1.25;
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.84, 0.016, render3d::DEBUG_PBR, lf_cfg);
+    gfx::flush();
+    let px_lf1 = gfx::read_pixels(gfx::screen());
+    var lf_diff: i64 = 0;
+    for pi in (px_lf0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_lf0[o];     let r1: i64 = px_lf1[o];
+        let b0: i64 = px_lf0[o + 2]; let b1: i64 = px_lf1[o + 2];
+        if abs(r0 - r1) > 2 || abs(b0 - b1) > 2 { lf_diff += 1; }
+    }
+    assert(lf_diff > 500);
+
+    // X2..X6 Live Runtime Integration Checks
+    var mtg_e2e = anim_montage::MontageInstance { .. };
+    let _ = anim_montage::add_section(mtg_e2e.asset, 1, 0, 500, -1);
+    let _ = anim_montage::add_notify(mtg_e2e.asset, 77, 150);
+    var mtg_evs: i64[>..] = [];
+    assert(anim_montage::play(mtg_e2e, 0) && anim_montage::step_montage(mtg_e2e, 200, mtg_evs) == 1 && mtg_evs[0] == 77);
+    var xj_e2e = xpbd_joints::JointSolver { gravity: float3 { 0.0, -140.0, 0.0 }, .. };
+    let xa = xpbd_joints::add_body(xj_e2e, float3 { 0.0, 4.0, 0.0 }, 0.0, true);
+    let xb = xpbd_joints::add_body(xj_e2e, float3 { 0.0, 3.0, 0.0 }, 8.0, false);
+    let _ = xpbd_joints::add_joint(xj_e2e, xpbd_joints::JOINT_DISTANCE, xa, xb, 0.0, 4.0, 90.0);
+    for _ in 5 { let _ = xpbd_joints::step_solver(xj_e2e, 0.02, 4); }
+    assert(xj_e2e.broken_count == 1);
+    var lb_e2e = net_lobby::Lobby { .. };
+    assert(net_lobby::join_player(lb_e2e, 50) >= 0 && net_lobby::join_player(lb_e2e, 12) >= 0);
+    assert(net_lobby::leave_player(lb_e2e, 50) && lb_e2e.host_id == 12 && lb_e2e.migrations == 1);
+    var sq_e2e = squad_tactics::Squad { .. };
+    for si in 4 { let _ = squad_tactics::add_member(sq_e2e, si + 1, float3 { si * 1.2, 0.0, 0.0 }); }
+    assert(squad_tactics::assign_flank_orders(sq_e2e, float3 { 0.0, 0.0, -18.0 }, 7.0) == 4);
+    var arc_e2e: float3[>..] = [];
+    let arc_n = data_curves::build_lightning_arc(float3 { -2.0, 3.0, -2.0 }, float3 { 2.0, 3.0, -2.0 }, 4, 0.8, 1234, arc_e2e);
+    assert(arc_n == 17);
+
+    print("ok W1-W12 Wave12 Full-Stack (LensFlareDiff=", lf_diff, ", MontageNotify=", mtg_evs[0], ", XpbdBroken=", xj_e2e.broken_count,
+          ", LobbyMigratedHost=", lb_e2e.host_id, ", SquadFlank=4, LightningPts=", arc_n, ")");
+
+    // --- Wave 13 Full-Stack GPU Filmic Color Grading + PostVolume, 3D Mesh Slice, Ballistics, VoiceChat, PatchRollback & Meta E2E (Y1..Y6) ---
+    // Y1: Real Apple Metal GPU PostProcessVolume Priority Blending -> Filmic Color Grading (0 new GPU handles!)
+    var pv_e2e = post_volume::VolumeStack { .. };
+    let _ = post_volume::add_volume(pv_e2e, post_volume::PostVolume {
+        unbound: true, priority: 1,
+        grade: post_volume::ColorGradeParams {
+            enabled: true, temperature: 0.65, tint: -0.15, saturation: 1.30, contrast: 1.35,
+            gain_rgb: float3 { 1.18, 1.02, 0.85 }, ..
+        }, ..
+    });
+    var cg_cfg = ucfg;
+    assert(world_runtime::apply_post_volumes(pv_e2e, float3 { 0.0, 2.0, 6.0 }, cg_cfg) == 1 && cg_cfg.color_grade_enabled);
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.88, 0.016, render3d::DEBUG_PBR, cg_cfg);
+    gfx::flush();
+    let px_cg1 = gfx::read_pixels(gfx::screen());
+    var cg_diff: i64 = 0;
+    for pi in (px_lf0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_lf0[o];     let r1: i64 = px_cg1[o];
+        let b0: i64 = px_lf0[o + 2]; let b1: i64 = px_cg1[o + 2];
+        if abs(r0 - r1) > 2 || abs(b0 - b1) > 2 { cg_diff += 1; }
+    }
+    assert(cg_diff > 1000);
+
+    // Y2..Y6 Live Runtime Integration Checks
+    var sm_src = mesh_slice::SliceMesh { .. };
+    var sm_pos = mesh_slice::SliceMesh { .. };
+    var sm_neg = mesh_slice::SliceMesh { .. };
+    mesh_slice::build_box_mesh(float3 { 0.0, 1.0, 0.0 }, float3 { 1.0, 1.0, 1.0 }, sm_src);
+    let sm_r = mesh_slice::slice_mesh_plane(sm_src, float3 { 0.0, 1.0, 0.0 }, float3 { 1.0, 0.0, 0.0 }, true, sm_pos, sm_neg);
+    assert(sm_r.pos_tris >= 14 && sm_r.neg_tris >= 14 && sm_r.cap_tris == 6);
+    var bp_e2e = ballistics::Projectile { pos: float3 { 0.0, 2.0, 0.0 }, vel: float3 { 0.0, -80.0, -500.0 }, .. };
+    let bmat_e = ballistics::BallisticMaterial { mat_id: 1, ricochet_crit_deg: 25, ricochet_restit: 0.75, armor_resist_m: 1500.0 };
+    assert(ballistics::resolve_surface_impact(bp_e2e, float3 { 0.0, 0.0, -5.0 }, float3 { 0.0, 1.0, 0.0 }, bmat_e, 0.2) == ballistics::IMPACT_RICOCHET);
+    var jb_e2e = voice_chat::JitterBuffer { .. };
+    assert(voice_chat::jitter_push(jb_e2e, 0, 0.75));
+    var ve_out: f32 = 0.0;
+    assert(voice_chat::jitter_pop(jb_e2e, ve_out) == voice_chat::POP_FRAME_OK && ve_out > 0.7);
+    let chk_ok: u8[4] = [1, 2, 3, 4];
+    var pm_l = patch_manifest::Manifest { build_version: 1, .. };
+    var pm_r = patch_manifest::Manifest { build_version: 2, .. };
+    let _ = patch_manifest::add_chunk(pm_r, 1, 2, 4, patch_manifest::fnv1a_64(chk_ok[..]));
+    var ps_e2e = patch_manifest::PatchSession { .. };
+    assert(patch_manifest::begin_patch(ps_e2e, pm_l, pm_r) == 1 && patch_manifest::stage_chunk_verify(ps_e2e, pm_r, 1, chk_ok[..]));
+    assert(patch_manifest::commit_or_rollback(ps_e2e) && ps_e2e.active_version == 2);
+    var atr_e = gameplay_meta::AchievementTracker { .. };
+    assert(gameplay_meta::register_achievement(atr_e, 1, 0, 1) == 0 && gameplay_meta::add_stat(atr_e, 0, 1, 100) == 1);
+
+    print("ok W1-W13 Wave13 Full-Stack (ColorGradeDiff=", cg_diff, ", SliceTris=", sm_r.pos_tris, "+", sm_r.neg_tris, "/cap=", sm_r.cap_tris,
+          ", BallisticBounces=", bp_e2e.bounces, ", VoicePop=OK, PatchVer=", ps_e2e.active_version, ", AchPct=", gameplay_meta::completion_pct(atr_e), "%)");
 
     // --- WS6: Native Hardware-Compressed KTX2 GPU Upload + SVT GPU Feedback + 1,000 km f64 LWC Rebasing ---
     // Test native BC7 / ASTC_4x4 hardware-compressed KTX2 upload (or RGBA8 fallback) on Metal GPU
@@ -417,11 +963,17 @@ fn test_unified_ue5_production_pipeline() {
     assert(editor_panel::init(ed, r, ed_reg));
     assert(editor_panel::apply_material_vm_preset(ed, r, 1, float3 { 0.2, 0.8, 0.9 }, float3 { 0.4, 2.0, 3.0 }));
     assert(editor_panel::apply_material_vm_triplanar(ed, r, 2, 18.0, 0.5, float3 { 0.9, 0.85, 0.8 }, float3 { 0.1, 0.6, 0.9 }));
+    // U2: Visual Node-Graph Editor Canvas -> Live Compile -> GPU Material VM Upload!
+    var ng_ed = node_graph_ui::Canvas { .. };
+    let nc0 = node_graph_ui::add_node(ng_ed, material_graph::OP_CONST_VEC3, 20.0, 40.0, 0.95, 0.55, 0.15, 0, 1);
+    let nc1 = node_graph_ui::add_node(ng_ed, material_graph::OP_OUT_ALBEDO, 240.0, 40.0, 0.0, 0.0, 0.0, 1, 0);
+    assert(node_graph_ui::connect_wire(ng_ed, nc0, 0, nc1, 0));
+    assert(editor_panel::apply_visual_node_graph(ed, r, 4, ng_ed));
     let pre_pie = ed.nodes[0].pos;
     assert(editor_panel::pie_play(ed));
     ed.nodes[0].pos = float3 { 99.0, -42.0, 17.5 };
     assert(editor_panel::pie_stop(ed));
-    assert(length(ed.nodes[0].pos - pre_pie) < 0.0001 && ed.pie_reverts == 1 && ed.vm_uploads == 2);
+    assert(length(ed.nodes[0].pos - pre_pie) < 0.0001 && ed.pie_reverts == 1 && ed.vm_uploads == 3);
     // Live Sequencer Timeline animation + GPU Insights PassTimings capture!
     var seq_tl = sequencer::Timeline { duration: 2.0, playing: true, .. };
     let tr0 = sequencer::add_track(seq_tl, 0, 0);
@@ -433,6 +985,10 @@ fn test_unified_ue5_production_pipeline() {
     assert(abs(st_t - 0.5) < 0.01 && abs(ed.nodes[0].pos.x - 2.5) < 0.1);
     editor_panel::sync_insights(ed, r);
     assert(ed.last_timings.total_us > 0 && ed.last_timings.gpu_draws > 0);
+    var ed_patch: u8[>..] = [];
+    assert(editor_panel::export_scene_patch(ed, ed_patch) >= 1 && ed_patch.len > 20);
+    var w_ed = world_ir::World { .. };
+    assert(world_ir::parse_world(ed_patch[..], w_ed) && w_ed.nodes.len >= 1);
     assert(editor_panel::render_editor_overlay(ed, ed_ui, r, 640.0, 360.0) == 0);
 
     // Continuous MetaSounds DSP Modulation on Offline SDL3 Audio Mixer

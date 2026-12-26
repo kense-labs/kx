@@ -8,6 +8,8 @@ import std;
 import vec;
 import math;
 import engine.domain.materials;
+import engine.domain.material_graph;
+import engine.domain.blueprint_vm;
 import engine.domain.scene_tree;
 import engine.domain.tween;
 
@@ -217,8 +219,10 @@ struct NodeSpec {
     mesh_len:     i64    = 0,
     material:     u8[32] = [0; 32],
     mat_len:      i64    = 0,
-    group:        u8[32] = [0; 32],
-    group_len:    i64    = 0,
+    group:          u8[32] = [0; 32],
+    group_len:      i64    = 0,
+    data_layer:     u8[32] = [0; 32],
+    data_layer_len: i64    = 0,
     pos:          float3 = float3 { 0.0, 0.0, 0.0 },
     rot_deg:      float3 = float3 { 0.0, 0.0, 0.0 }, // pitch(X), yaw(Y), roll(Z) in degrees
     scale:        float3 = float3 { 1.0, 1.0, 1.0 },
@@ -284,17 +288,45 @@ struct LightSpec {
     cast_shadow: bool   = false,
 }
 
+struct MaterialGraphNodeSpec {
+    op:   i32 = 0,
+    in_a: i32 = -1,
+    in_b: i32 = -1,
+    in_c: i32 = -1,
+    p0:   f32 = 0.0,
+    p1:   f32 = 0.0,
+    p2:   f32 = 0.0,
+}
+
+struct MaterialGraphSpec {
+    name:       u8[32]                     = [0; 32],
+    name_len:   i64                        = 0,
+    vm_slot:    i64                        = 0,
+    nodes:      MaterialGraphNodeSpec[32]  = [MaterialGraphNodeSpec { .. }; 32],
+    node_count: i64                        = 0,
+}
+
+struct BlueprintSpec {
+    name:       u8[32]                = [0; 32],
+    name_len:   i64                   = 0,
+    event_kind: i32                   = blueprint_vm::EVENT_ON_TICK,
+    insts:      blueprint_vm::Inst[64] = [blueprint_vm::Inst { .. }; 64],
+    inst_count: i64                   = 0,
+}
+
 root struct World {
-    title:    u8[64]            = [0; 64],
-    title_len: i64              = 0,
-    env:      EnvironmentSpec   = EnvironmentSpec { .. },
-    cameras:  CameraSpec[>..]   = [],
-    textures: TextureSpec[>..]  = [],
-    mats:     MaterialSpec[>..] = [],
-    meshes:   MeshSpec[>..]     = [],
-    nodes:    NodeSpec[>..]     = [],
-    scatters: ScatterSpec[>..]  = [],
-    lights:   LightSpec[>..]    = [],
+    title:      u8[64]                    = [0; 64],
+    title_len:  i64                       = 0,
+    env:        EnvironmentSpec           = EnvironmentSpec { .. },
+    cameras:    CameraSpec[>..]           = [],
+    textures:   TextureSpec[>..]          = [],
+    mats:       MaterialSpec[>..]         = [],
+    mat_graphs: MaterialGraphSpec[>..]    = [],
+    blueprints: BlueprintSpec[>..]        = [],
+    meshes:     MeshSpec[>..]             = [],
+    nodes:      NodeSpec[>..]             = [],
+    scatters:   ScatterSpec[>..]          = [],
+    lights:     LightSpec[>..]            = [],
     anims:    AnimSpec[>..]     = [],
     tweens:   TweenSpec[>..]    = [],
     valid:    bool              = false,
@@ -364,6 +396,8 @@ fn clear_world(w: World&) {
     w.cameras.clear();
     w.textures.clear();
     w.mats.clear();
+    w.mat_graphs.clear();
+    w.blueprints.clear();
     w.meshes.clear();
     w.nodes.clear();
     w.scatters.clear();
@@ -803,6 +837,12 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
                 m.ior = clamp(prop_f32(src, o0, o1, "ior", m.ior), 1.0, 2.5);
                 let prk = find_prop(src, o0, o1, "procedural");
                 if prk >= 0 && read_str_val(src, prk, o1, sbuf) { m.proc_id = proc_id_from_name(sbuf); }
+                let vmsk = find_prop(src, o0, o1, "vm_slot");
+                if vmsk >= 0 {
+                    let sl = clamp(round(prop_f32(src, o0, o1, "vm_slot", 0.0)) as i64, 0, 31);
+                    m.proc_id = 100 + sl;
+                }
+                if prop_bool(src, o0, o1, "svt", false) { m.proc_id = 132.0; }
                 let atk = find_prop(src, o0, o1, "albedo_tex");
                 if atk >= 0 && read_str_val(src, atk, o1, sbuf) { m.albedo_tex_len = copy_path128(sbuf, m.albedo_tex); }
                 let ntk = find_prop(src, o0, o1, "normal_tex");
@@ -813,6 +853,84 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
                 } else {
                     w.mats.push(m);
                 }
+            }
+        }
+    }
+
+    // 3b. Declarative UE5 Material Graphs (`"material_graphs": [{"name": ..., "vm_slot": 0, "nodes": [...]}]`)
+    let mgk = find_prop(src, r0, r1, "material_graphs");
+    if mgk >= 0 {
+        let a0, a1 = match_bracket(src, mgk, r1, '[', ']');
+        if a0 >= 0 {
+            var scan = a0 + 1;
+            while scan < a1 && w.mat_graphs.len < 32 {
+                let o0, o1 = next_array_obj(src, scan, a1);
+                if o0 < 0 { break; }
+                var mg = MaterialGraphSpec { .. };
+                let nk = find_prop(src, o0, o1, "name");
+                if nk >= 0 && read_str_val(src, nk, o1, sbuf) { mg.name_len = copy_name32(sbuf, mg.name); }
+                mg.vm_slot = clamp(round(prop_f32(src, o0, o1, "vm_slot", 0.0)) as i64, 0, 31);
+                let ndk = find_prop(src, o0, o1, "nodes");
+                if ndk >= 0 {
+                    let na0, na1 = match_bracket(src, ndk, o1, '[', ']');
+                    if na0 >= 0 {
+                        var nscan = na0 + 1;
+                        while nscan < na1 && mg.node_count < 32 {
+                            let no0, no1 = next_array_obj(src, nscan, na1);
+                            if no0 < 0 { break; }
+                            let op_code = clamp(round(prop_f32(src, no0, no1, "op", 0.0)) as i64, 0, material_graph::OP_MAX_VALID) as i32;
+                            mg.nodes[mg.node_count] = MaterialGraphNodeSpec {
+                                op:   op_code,
+                                in_a: (round(prop_f32(src, no0, no1, "a", -1.0)) as i64) as i32,
+                                in_b: (round(prop_f32(src, no0, no1, "b", -1.0)) as i64) as i32,
+                                in_c: (round(prop_f32(src, no0, no1, "c", -1.0)) as i64) as i32,
+                                p0:   prop_f32(src, no0, no1, "p0", 0.0),
+                                p1:   prop_f32(src, no0, no1, "p1", 0.0),
+                                p2:   prop_f32(src, no0, no1, "p2", 0.0),
+                            };
+                            mg.node_count += 1;
+                        }
+                    }
+                }
+                w.mat_graphs.push(mg);
+            }
+        }
+    }
+
+    // 3c. Declarative Pure-K Blueprint Event Graphs (`"blueprints": [{"name": ..., "event": 2, "insts": [...]}]`)
+    let bpk = find_prop(src, r0, r1, "blueprints");
+    if bpk >= 0 {
+        let a0, a1 = match_bracket(src, bpk, r1, '[', ']');
+        if a0 >= 0 {
+            var scan = a0 + 1;
+            while scan < a1 && w.blueprints.len < 32 {
+                let o0, o1 = next_array_obj(src, scan, a1);
+                if o0 < 0 { break; }
+                var bp = BlueprintSpec { .. };
+                let nk = find_prop(src, o0, o1, "name");
+                if nk >= 0 && read_str_val(src, nk, o1, sbuf) { bp.name_len = copy_name32(sbuf, bp.name); }
+                bp.event_kind = clamp(round(prop_f32(src, o0, o1, "event", 0.0)) as i64, 0, 3) as i32;
+                let ik = find_prop(src, o0, o1, "insts");
+                if ik >= 0 {
+                    let ia0, ia1 = match_bracket(src, ik, o1, '[', ']');
+                    if ia0 >= 0 {
+                        var iscan = ia0 + 1;
+                        while iscan < ia1 && bp.inst_count < blueprint_vm::MAX_BP_INSTS {
+                            let io0, io1 = next_array_obj(src, iscan, ia1);
+                            if io0 < 0 { break; }
+                            let op = clamp(round(prop_f32(src, io0, io1, "op", 0.0)) as i64, 0, 13) as i32;
+                            bp.insts[bp.inst_count] = blueprint_vm::Inst {
+                                op:  op,
+                                dst: (round(prop_f32(src, io0, io1, "dst", 0.0)) as i64) as i32,
+                                a:   (round(prop_f32(src, io0, io1, "a", 0.0)) as i64) as i32,
+                                b:   (round(prop_f32(src, io0, io1, "b", 0.0)) as i64) as i32,
+                                imm: prop_f32(src, io0, io1, "imm", 0.0),
+                            };
+                            bp.inst_count += 1;
+                        }
+                    }
+                }
+                w.blueprints.push(bp);
             }
         }
     }
@@ -905,6 +1023,8 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
                 nd.cast_shadow = prop_bool(src, o0, o1, "cast_shadow", nd.cast_shadow);
                 let grpk = find_prop(src, o0, o1, "group");
                 if grpk >= 0 && read_str_val(src, grpk, o1, sbuf) { nd.group_len = copy_name32(sbuf, nd.group); }
+                let dlk = find_prop(src, o0, o1, "data_layer");
+                if dlk >= 0 && read_str_val(src, dlk, o1, sbuf) { nd.data_layer_len = copy_name32(sbuf, nd.data_layer); }
                 let pmk = find_prop(src, o0, o1, "process_mode");
                 if pmk >= 0 && read_str_val(src, pmk, o1, sbuf) {
                     let pmc = parse_process_mode_code(sbuf);
@@ -1685,4 +1805,27 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
         }
     }
     out.append("\n  ]\n}\n");
+}
+
+// Q6: Deterministic `.kxworld` Incremental Node Patch Serializer (Editor Save-Back -> Re-Loadable JSON!)
+fn serialize_nodes_patch(w: const World&, out: u8[>..]&) -> i64 {
+    out.clear();
+    out.append("{\"nodes\":[");
+    var written: i64 = 0;
+    for i in w.nodes.len {
+        let nd = w.nodes[i];
+        if nd.id_len <= 0 { continue; }
+        if written > 0 { out.push(','); }
+        out.append("{\"id\":\""); out.append(nd.id[..nd.id_len]);
+        out.append("\",\"pos\":"); write_vec3(out, nd.pos);
+        out.append(",\"rot\":"); write_vec3(out, nd.rot_deg);
+        out.append(",\"scale\":"); write_vec3(out, nd.scale);
+        if nd.data_layer_len > 0 {
+            out.append(",\"data_layer\":\""); out.append(nd.data_layer[..nd.data_layer_len]); out.push('"');
+        }
+        out.push('}');
+        written += 1;
+    }
+    out.append("]}");
+    return written;
 }

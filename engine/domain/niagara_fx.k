@@ -28,6 +28,22 @@ fn fluid_cell_idx(x: i64, y: i64) -> i64
     return y * 32 + x;
 }
 
+// Formal 64x64 GPU Eulerian fluid grid cell index proof (native K SMT target).
+fn gpu_fluid_cell_idx(x: i64, y: i64) -> i64
+    requires x >= 0 && x < 64 && y >= 0 && y < 64
+    ensures result >= 0 && result < 4096
+{
+    return y * 64 + x;
+}
+
+// Formal Niagara Ribbon trail vertex count bound proof (6 verts/quad, <= 2048 quads) (native K SMT target).
+fn ribbon_quad_verts(segs: i64) -> i64
+    requires segs >= 0 && segs <= 2048
+    ensures result == segs * 6 && result >= 0 && result <= 12288
+{
+    return segs * 6;
+}
+
 struct ColorKey4 {
     c0: float4 = float4 { 1.0, 0.9, 0.5, 1.0 },
     c1: float4 = float4 { 1.0, 0.45, 0.1, 0.85 },

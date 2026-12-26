@@ -89,6 +89,48 @@ import engine.domain.audio_metasound;
 import engine.domain.net_iris;
 import engine.domain.net_prediction;
 import engine.domain.gizmo;
+import engine.domain.pcg_graph;
+import engine.domain.blueprint_vm;
+import engine.domain.pak_archive;
+import engine.domain.groom_hair;
+import engine.domain.landscape_lod;
+import engine.domain.mass_crowd;
+import engine.domain.state_tree;
+import engine.domain.chaos_vehicle;
+import engine.domain.chaos_field;
+import engine.domain.save_game;
+import engine.domain.enhanced_input;
+import engine.domain.loc_table;
+import engine.domain.bvh_gpu;
+import engine.domain.audio_acoustics;
+import engine.domain.world_ofpa;
+import engine.domain.asset_cooker;
+import engine.domain.smart_object;
+import engine.domain.water_buoyancy;
+import engine.domain.spline_mesh;
+import engine.domain.replay_stream;
+import engine.domain.pso_cache;
+import engine.domain.node_graph_ui;
+import engine.domain.usd_ascii;
+import engine.domain.irradiance_probe;
+import engine.domain.gas_abilities;
+import engine.domain.time_of_day;
+import engine.domain.pose_warp;
+import engine.domain.biome_foliage;
+import engine.domain.narrative_graph;
+import engine.domain.inventory_craft;
+import engine.domain.audio_synth;
+import engine.domain.anim_montage;
+import engine.domain.xpbd_joints;
+import engine.domain.net_lobby;
+import engine.domain.squad_tactics;
+import engine.domain.data_curves;
+import engine.domain.post_volume;
+import engine.domain.mesh_slice;
+import engine.domain.ballistics;
+import engine.domain.voice_chat;
+import engine.domain.patch_manifest;
+import engine.domain.gameplay_meta;
 import engine.interfaces.runtime;
 import engine.interfaces.sim_env;
 import vec;
@@ -2398,7 +2440,675 @@ fn ue5_parity_domain_tests() {
     let ftris = fracture::build_shard_convex_mesh(float3 { 0.4, 0.5, 0.4 }, 991, fpos, fnrm, fuv, fidx);
     assert(ftris >= 8 && fidx.len == ftris * 3 && fpos.len == fnrm.len && fpos.len == fuv.len);
 
-    print("ok ue5-parity domain (NaniteDAG/QEM, 2-Clipmap LumenSDF, VSM/Crop/PT, MaterialVMv2, NiagaraFX, ConvexShard, KTX2/SVT, Iris, LagComp, HLOD, Gizmo)");
+    // Wave 4 Complete Parity Domain Checks: PCG Graph (Determinism + Non-Overlap + Spline Exclude),
+    // Declarative `.kxworld` Material Graphs, GPU Fluid/Ribbon & Collapse Support SMT Guards!
+    assert(pcg_graph::valid_pcg_grid(12, 12) && !pcg_graph::valid_pcg_grid(46, 10));
+    assert(pcg_graph::valid_prune_radius_mm(1200) && !pcg_graph::valid_prune_radius_mm(10));
+    assert(pcg_graph::valid_pcg_jitter_pct(42) && !pcg_graph::valid_pcg_jitter_pct(60));
+    assert(niagara_fx::gpu_fluid_cell_idx(32, 16) == 16 * 64 + 32 && niagara_fx::ribbon_quad_verts(10) == 60);
+    assert(material_graph::valid_vm_slot(3) && !material_graph::valid_vm_slot(32));
+    assert(fracture::valid_support_edge(0, 1, 4) && !fracture::valid_support_edge(2, 2, 4));
+    assert(fracture::valid_detached_count(3, 5) && !fracture::valid_detached_count(6, 5));
+
+    let pcg_spec = pcg_graph::GraphSpec {
+        area_min: float2 { -12.0, -12.0 }, area_max: float2 { 12.0, 12.0 },
+        cell_spacing: 2.0, seed: 2026, noise_thresh: 0.25, prune_radius: 1.5, ..
+    };
+    let pcg_splines: pcg_graph::SplineSeg[1] = [pcg_graph::SplineSeg {
+        a: float3 { 0.0, 0.0, -14.0 }, b: float3 { 0.0, 0.0, 14.0 }, half_width: 3.0,
+    }];
+    var pcg_a: pcg_graph::Point[>..] = [];
+    var pcg_b: pcg_graph::Point[>..] = [];
+    let cnt_a = pcg_graph::execute(pcg_spec, pcg_splines[..], pcg_a);
+    let cnt_b = pcg_graph::execute(pcg_spec, pcg_splines[..], pcg_b);
+    assert(cnt_a >= 12 && cnt_a == cnt_b);
+    for i in cnt_a {
+        assert(abs(pcg_a[i].pos.x - pcg_b[i].pos.x) < 0.0001 && abs(pcg_a[i].pos.z - pcg_b[i].pos.z) < 0.0001);
+        assert(abs(pcg_a[i].pos.x) >= 2.99); // Road spline corridor along X=0 strictly excluded!
+        for j in (i + 1)..cnt_a {
+            let dx = pcg_a[i].pos.x - pcg_a[j].pos.x;
+            let dz = pcg_a[i].pos.z - pcg_a[j].pos.z;
+            assert(dx * dx + dz * dz >= 1.5 * 1.5 - 0.001); // Self-prune non-overlap guaranteed!
+        }
+    }
+    var w_mg = world_ir::World { .. };
+    let mg_json = "{\"materials\":[{\"name\":\"m0\",\"vm_slot\":3},{\"name\":\"m1\",\"svt\":true}],\"material_graphs\":[{\"name\":\"g0\",\"vm_slot\":3,\"nodes\":[{\"op\":1,\"p0\":0.5,\"p1\":0.8,\"p2\":0.2},{\"op\":14,\"a\":0}]}]}";
+    assert(world_ir::parse_world(mg_json, w_mg));
+    assert(w_mg.mat_graphs.len == 1 && w_mg.mat_graphs[0].vm_slot == 3 && w_mg.mat_graphs[0].node_count == 2);
+    assert(w_mg.mats.len == 2 && abs(w_mg.mats[0].proc_id - 103.0) < 0.01 && abs(w_mg.mats[1].proc_id - 132.0) < 0.01);
+
+    // Wave 5 Domain Checks: Blueprint VM (Fuel Termination + GAS), ZenLoader .kxpak (Pack/Mount/Tamper-Reject), IK FABRIK/LookAt!
+    var bp_vm = blueprint_vm::Vm { .. };
+    var bp_gas = gameplay_tags::AttributeSet { .. };
+    gameplay_tags::init_attr(bp_gas, 0, 100.0, 0.0, 500.0);
+    var bp_prog = blueprint_vm::Program { event_kind: blueprint_vm::EVENT_ON_PERCEIVE, .. };
+    let _ = blueprint_vm::add_inst(bp_prog, blueprint_vm::OP_LOAD_CONST, 0, 0, 0, 12.0);
+    let _ = blueprint_vm::add_inst(bp_prog, blueprint_vm::OP_LOAD_CONST, 1, 0, 0, 3.0);
+    let _ = blueprint_vm::add_inst(bp_prog, blueprint_vm::OP_MUL, 2, 0, 1);
+    let _ = blueprint_vm::add_inst(bp_prog, blueprint_vm::OP_ADD_TAG, 5);
+    let _ = blueprint_vm::add_inst(bp_prog, blueprint_vm::OP_GAS_MOD_ADD, 0, 6, 0, 35.0);
+    let _ = blueprint_vm::add_inst(bp_prog, blueprint_vm::OP_EMIT_SIGNAL, 77, 2);
+    let _ = blueprint_vm::add_inst(bp_prog, blueprint_vm::OP_HALT);
+    let bp_res = blueprint_vm::execute(bp_vm, bp_prog, bp_gas, 32);
+    assert(bp_res.halted_ok && !bp_res.out_of_fuel && abs(bp_vm.regs[2] - 36.0) < 0.01);
+    assert(gameplay_tags::has_tag(bp_gas.eff_tags, 5) && gameplay_tags::has_tag(bp_gas.eff_tags, 6));
+    assert(abs(bp_gas.attrs[0].curr_val - 135.0) < 0.01 && bp_res.action_count == 1 && bp_res.actions[0].target == 77);
+    // Infinite-loop Blueprint strictly terminates with `out_of_fuel == true`!
+    var bp_inf = blueprint_vm::Program { .. };
+    let _ = blueprint_vm::add_inst(bp_inf, blueprint_vm::OP_JMP, 0);
+    let inf_res = blueprint_vm::execute(bp_vm, bp_inf, bp_gas, 12);
+    assert(inf_res.out_of_fuel && !inf_res.halted_ok && inf_res.steps == 12);
+
+    // ZenLoader .kxpak pack -> mount -> extract -> tamper rejection!
+    var pb = pak_archive::Builder { .. };
+    let asset_a = "kx_ue5_world_payload_v5";
+    let asset_b = "KX2_COMPRESSED_TILE_DATA";
+    assert(pak_archive::builder_add(pb, "scenes/main.kxworld", asset_a));
+    assert(pak_archive::builder_add(pb, "tex/albedo.ktx2", asset_b));
+    var pak_raw: u8[>..] = [];
+    assert(pak_archive::builder_finish(pb, pak_raw));
+    var arc = pak_archive::Archive { .. };
+    assert(pak_archive::mount(pak_raw[..], arc) && arc.entry_count == 2);
+    var out_a: u8[>..] = [];
+    assert(pak_archive::extract(pak_raw[..], arc, "scenes/main.kxworld", out_a) && out_a == asset_a);
+    // Flip 1 byte in payload -> checksum verification MUST reject tampered archive!
+    pak_raw[pak_raw.len - 1] ^= 0xFF;
+    var bad_out: u8[>..] = [];
+    assert(!pak_archive::extract(pak_raw[..], arc, "tex/albedo.ktx2", bad_out));
+
+    // IK FABRIK 4-joint chain + LookAt clamps
+    assert(ik::valid_ik_joint_idx(3, 4) && ik::valid_aim_joints(3) && ik::clamp_look_at_deg(120) == 85);
+    var chain: float3[16] = [float3 { 0.0, 0.0, 0.0 }; 16];
+    chain[0] = float3 { 0.0, 0.0, 0.0 }; chain[1] = float3 { 0.0, 0.5, 0.0 };
+    chain[2] = float3 { 0.0, 1.0, 0.0 }; chain[3] = float3 { 0.0, 1.5, 0.0 };
+    let fab_tgt = float3 { 0.85, 0.95, 0.25 };
+    assert(ik::solve_fabrik(chain, 4, fab_tgt, 16, 0.005));
+    assert(length(chain[3] - fab_tgt) < 0.02);
+
+    // Wave 6 AAA Domain Checks: Groom Hair, Landscape CDLOD, Mass 32k Crowd, StateTree, Chaos Vehicle, Chaos Field, Patch Serialize!
+    var gh = groom_hair::GroomAsset { .. };
+    assert(groom_hair::build_scalp_groom(gh, float3 { 0.0, 1.6, 0.0 }, 0.2, 32, 0.07) == 32);
+    var gh_disp: f32 = 0.0;
+    for s in 6 { gh_disp = groom_hair::step(gh, 0.016, s * 0.016); }
+    var gh_segs: float4[>..] = [];
+    assert(gh_disp > 0.0002 && groom_hair::pack_gpu_segments(gh, gh_segs) == 32 * 7 && gh_segs.len == 32 * 14);
+
+    var ls = landscape_lod::LandscapeState { .. };
+    landscape_lod::init_landscape(ls, 16.0);
+    assert(landscape_lod::paint_chunk_splat(ls, 3, 4, 3, 90));
+    let _ = landscape_lod::update_cdlod(ls, float2 { -40.0, -40.0 });
+    assert(landscape_lod::is_fully_balanced(ls));
+
+    var cw = mass_crowd::CrowdWorld { .. };
+    assert(mass_crowd::spawn_grid(cw, 2048, 120.0) == 2048);
+    let tk0 = mass_crowd::step_crowd(cw, float2 { 0.0, 0.0 }, float2 { 10.0, 10.0 }, 0.016);
+    assert(tk0 > 200 && tk0 < 2048); // LOD decimation reduces distant ticks!
+
+    var st = state_tree::Tree { .. };
+    let st_root = state_tree::add_state(st, -1, 0, 0, 10, 0);
+    let _ = state_tree::add_state(st, st_root as i32, 1, 0, 20, 10); // Combat (flag 1)
+    let _ = state_tree::add_state(st, st_root as i32, 0, 1, 30, 5);  // Patrol (forbids flag 1)
+    var sr = state_tree::Runner { .. };
+    assert(state_tree::tick(st, sr, 0) == 30 && sr.enter_count == 1 && sr.exit_count == 0);
+    assert(state_tree::tick(st, sr, 1) == 20 && sr.enter_count == 2 && sr.exit_count == 1);
+
+    var cv = chaos_vehicle::VehicleState { .. };
+    let vcfg = chaos_vehicle::VehicleConfig { .. };
+    for _t in 60 { chaos_vehicle::step_vehicle(cv, vcfg, 1.0, 0.0, 0.25, 0.0, 1.0 / 60.0); }
+    assert(cv.speed_mps > 5.0 && abs(cv.yaw_rad) > 0.05 && cv.ack_steer_l > cv.ack_steer_r);
+
+    var cf = chaos_field::FieldSet { .. };
+    let _ = chaos_field::add_field(cf, chaos_field::FieldDesc {
+        kind: chaos_field::FIELD_RADIAL_IMPULSE, origin: float3 { 0.0, 0.0, 0.0 }, radius: 10.0, magnitude: 20.0, ..
+    });
+    let _ = chaos_field::add_field(cf, chaos_field::FieldDesc {
+        kind: chaos_field::FIELD_STRAIN_DAMAGE, origin: float3 { 0.0, 0.0, 0.0 }, radius: 10.0, magnitude: 15.0, ..
+    });
+    let fsmp = chaos_field::sample_at(cf, float3 { 2.0, 0.0, 0.0 });
+    assert(fsmp.force.x > 5.0 && fsmp.strain > 5.0);
+
+    var patch_js: u8[>..] = [];
+    var w_ser = world_ir::World { .. };
+    assert(world_ir::parse_world("{\"nodes\":[{\"id\":\"p0\",\"pos\":[1,2,3],\"data_layer\":\"l1\"}]}", w_ser));
+    assert(world_ir::serialize_nodes_patch(w_ser, patch_js) == 1);
+    var w_re = world_ir::World { .. };
+    assert(world_ir::parse_world(patch_js[..], w_re) && w_re.nodes.len == 1 && abs(w_re.nodes[0].pos.y - 2.0) < 0.01);
+
+    // Wave 7 Domain Checks: Multi-Pak Priority Stack, SaveGame v1->v2 Migration & Tamper Reject,
+    // Enhanced Input Context Priority Stack, UTF-8 Localization Fallback, and Chrome-Tracing Profiler Export!
+    var pb_base = pak_archive::Builder { .. };
+    assert(pak_archive::builder_add(pb_base, "cfg/game.json", "base_v1"));
+    assert(pak_archive::builder_add(pb_base, "tex/base.ktx2", "base_tex"));
+    var pak_base: u8[>..] = [];
+    assert(pak_archive::builder_finish(pb_base, pak_base));
+    var pb_dlc = pak_archive::Builder { .. };
+    assert(pak_archive::builder_add(pb_dlc, "cfg/game.json", "dlc_v2_override"));
+    var pak_dlc: u8[>..] = [];
+    assert(pak_archive::builder_finish(pb_dlc, pak_dlc));
+    var pstack = pak_archive::PakStack { .. };
+    let l_base = pak_archive::stack_mount_layer(pstack, pak_base[..], 10);
+    let l_dlc  = pak_archive::stack_mount_layer(pstack, pak_dlc[..], 50);
+    assert(l_base >= 0 && l_dlc >= 0 && pak_archive::stack_resolve_layer(pstack, "cfg/game.json") == l_dlc);
+    assert(pak_archive::stack_resolve_layer(pstack, "tex/base.ktx2") == l_base);
+    assert(pak_archive::stack_unmount_layer(pstack, l_dlc));
+    assert(pak_archive::stack_resolve_layer(pstack, "cfg/game.json") == l_base);
+
+    // SaveGame V1 -> V2 automatic migration + FNV-32 tamper rejection
+    var sg_v1 = save_game::SaveData { slot_id: 2, player_pos: float3 { 12.5, 3.25, -7.5 }, health_pct: 82, score: 4500, gas_tags: 0x101, .. };
+    var sg_bytes: u8[>..] = [];
+    assert(save_game::encode_version(sg_v1, save_game::SAVE_VER_V1, sg_bytes) && sg_bytes.len == 48);
+    var sg_dec = save_game::SaveData { .. };
+    assert(save_game::decode(sg_bytes[..], sg_dec) && sg_dec.migrated && sg_dec.version == 2 && sg_dec.stamina_pct == 100 && sg_dec.score == 4500);
+    assert(abs(sg_dec.player_pos.x - 12.5) < 0.002);
+    sg_bytes[15] ^= 0x55; // tamper 1 byte -> MUST reject!
+    assert(!save_game::decode(sg_bytes[..], sg_dec));
+
+    // Enhanced Input priority context stack + Hold + Chord triggers
+    var ei = enhanced_input::Subsystem { .. };
+    assert(enhanced_input::set_context(ei, 0, true, 10)); // OnFoot (low priority)
+    assert(enhanced_input::set_context(ei, 1, true, 50)); // Menu (high priority)
+    let _ = enhanced_input::add_binding(ei, 0, 101, 32, enhanced_input::TRIG_PRESSED); // Space -> Jump
+    let _ = enhanced_input::add_binding(ei, 1, 202, 32, enhanced_input::TRIG_PRESSED); // Space -> MenuConfirm (overrides!)
+    let _ = enhanced_input::add_binding(ei, 0, 103, 69, enhanced_input::TRIG_HOLD, 300); // E held 300ms
+    let _ = enhanced_input::add_binding(ei, 0, 104, 81, enhanced_input::TRIG_CHORD, 1, 16); // Shift+Q chord
+    enhanced_input::set_key(ei, 32, true);
+    enhanced_input::set_key(ei, 69, true);
+    enhanced_input::set_key(ei, 81, true);
+    enhanced_input::set_key(ei, 16, true);
+    let _ = enhanced_input::evaluate(ei, 150);
+    assert(enhanced_input::is_action_triggered(ei, 202) && !enhanced_input::is_action_triggered(ei, 101)); // Menu consumed Space!
+    assert(!enhanced_input::is_action_triggered(ei, 103) && enhanced_input::is_action_triggered(ei, 104));
+    let _ = enhanced_input::evaluate(ei, 200);
+    assert(enhanced_input::is_action_triggered(ei, 103)); // E reached 350ms >= 300ms!
+    assert(enhanced_input::set_context(ei, 1, false, 50)); // Pop Menu -> Jump restored!
+    let _ = enhanced_input::evaluate(ei, 16);
+    assert(enhanced_input::is_action_triggered(ei, 101) && !enhanced_input::is_action_triggered(ei, 202));
+
+    // Multi-locale UTF-8 Localization String Table with fallback chain & `{0}`/`{1}` substitution
+    var lt = loc_table::Table { .. };
+    assert(loc_table::put(lt, loc_table::LOC_EN_US, "hud.welcome", "Hello {0}, score {1}!"));
+    assert(loc_table::put(lt, loc_table::LOC_ZH_CN, "hud.welcome", "你好 {0}，得分 {1}！"));
+    assert(loc_table::put(lt, loc_table::LOC_EN_US, "hud.only_en", "Fallback {0}"));
+    var lout: u8[>..] = [];
+    assert(loc_table::set_locale(lt, loc_table::LOC_ZH_CN));
+    assert(loc_table::format_text(lt, "hud.welcome", "KX", "99", lout) && lout == "你好 KX，得分 99！");
+    assert(loc_table::format_text(lt, "hud.only_en", "OK", "", lout) && lout == "Fallback OK");
+
+    // Chrome-Tracing Profiler Export
+    var tlog = profiler::TraceLog { .. };
+    assert(profiler::record_span(tlog, "Nanite", 0, 420, 1) && profiler::record_span(tlog, "Lumen", 420, 310, 1));
+    var tjson: u8[>..] = [];
+    assert(profiler::export_chrome_trace_json(tlog, tjson) == 2 && tjson.len > 40);
+
+    // Wave 8 Domain Checks: SAH Linear BVH (S1), 24-Ray 3D Acoustics + Sabine RT60 (S4),
+    // World Partition OFPA 3-Way Merge + Prefab Overrides (S5), and BFS Asset Cooker Tree-Shaker (S6)!
+    var bvh = bvh_gpu::BvhScene { .. };
+    let _ = bvh_gpu::add_box(bvh, float3 { -4.0, -0.5, -4.0 }, float3 { 4.0, 0.0, 4.0 }, float3 { 0.7, 0.7, 0.7 }, 0.6, 0.0, 0.0);
+    let _ = bvh_gpu::add_box(bvh, float3 { -1.0,  0.0, -2.0 }, float3 { 1.0, 2.0, 0.0 }, float3 { 0.9, 0.2, 0.2 }, 0.3, 0.8, 0.0);
+    let _ = bvh_gpu::add_box(bvh, float3 {  2.0,  0.0, -2.0 }, float3 { 3.5, 1.5, -0.5 }, float3 { 0.2, 0.9, 0.3 }, 0.4, 0.1, 0.0);
+    let bvh_nodes = bvh_gpu::build_bvh(bvh);
+    assert(bvh_nodes >= 5 && bvh.leaf_count >= 3 && bvh.max_depth < bvh_gpu::MAX_BVH_STACK);
+    let rhit, rt_d, rtri = bvh_gpu::cpu_raycast(bvh, float3 { 0.0, 1.0, 4.0 }, float3 { 0.0, 0.0, -1.0 });
+    assert(rhit && abs(rt_d - 4.0) < 0.05 && bvh_gpu::valid_bvh_tri_idx(rtri, bvh.tris.len));
+    let rmiss, _, _ = bvh_gpu::cpu_raycast(bvh, float3 { 0.0, 1.0, 4.0 }, float3 { 0.0, 1.0, 0.0 });
+    assert(!rmiss && bvh_gpu::clamp_pt_bounces(99) == bvh_gpu::MAX_PT_BOUNCES && bvh_gpu::valid_pt_spp(16));
+
+    // S4: 3D Acoustic Ray-Tracing (enclosed concrete room vs occluded wall)
+    var room_boxes: audio_acoustics::AcousticBox[>..] = [];
+    room_boxes.push(audio_acoustics::AcousticBox { bmin: float3 { -6.0, -1.0, -6.0 }, bmax: float3 {  6.0,  0.0,  6.0 }, absorption: 0.08 }); // floor
+    room_boxes.push(audio_acoustics::AcousticBox { bmin: float3 { -6.0,  4.0, -6.0 }, bmax: float3 {  6.0,  5.0,  6.0 }, absorption: 0.10 }); // ceiling
+    room_boxes.push(audio_acoustics::AcousticBox { bmin: float3 { -7.0,  0.0, -6.0 }, bmax: float3 { -6.0,  4.0,  6.0 }, absorption: 0.12 }); // -X wall
+    room_boxes.push(audio_acoustics::AcousticBox { bmin: float3 {  6.0,  0.0, -6.0 }, bmax: float3 {  7.0,  4.0,  6.0 }, absorption: 0.12 }); // +X wall
+    room_boxes.push(audio_acoustics::AcousticBox { bmin: float3 { -6.0,  0.0, -7.0 }, bmax: float3 {  6.0,  4.0, -6.0 }, absorption: 0.12 }); // -Z wall
+    room_boxes.push(audio_acoustics::AcousticBox { bmin: float3 { -6.0,  0.0,  6.0 }, bmax: float3 {  6.0,  4.0,  7.0 }, absorption: 0.12 }); // +Z wall
+    room_boxes.push(audio_acoustics::AcousticBox { bmin: float3 { -0.2,  0.0, -1.5 }, bmax: float3 {  0.2,  3.5,  1.5 }, absorption: 0.35 }); // interior partition wall
+    let ac_open = audio_acoustics::trace_acoustics(room_boxes[..], float3 { -2.0, 1.5, 0.0 }, float3 { -4.0, 1.5, 0.0 });
+    let ac_occ  = audio_acoustics::trace_acoustics(room_boxes[..], float3 { -2.0, 1.5, 0.0 }, float3 {  3.0, 1.5, 0.0 });
+    assert(ac_open.hit_rays >= 20 && ac_open.enclosure_ratio >= 0.8 && ac_open.rt60_sec > 0.25 && ac_open.tap_count == 8);
+    assert(ac_open.occluded_walls == 0 && ac_occ.occluded_walls == 1 && ac_occ.lpf_cutoff_hz < ac_open.lpf_cutoff_hz);
+    assert(ac_occ.direct_gain < ac_open.direct_gain);
+
+    // S5: World Partition OFPA Sharding, 3-Way Concurrent Merge & Prefab Variant Override
+    var shard_path: u8[>..] = [];
+    world_ofpa::actor_shard_key(0x123456789ABCDEF0, shard_path);
+    assert(shard_path.len == 49);
+    let a_base = world_ofpa::OfpaActor { guid: 1001, pos: float3 { 0.0, 0.0, 0.0 }, mat_id: 2, data_layer: 0, .. };
+    var a_ours = a_base; a_ours.pos = float3 { 5.0, 1.0, -2.0 };
+    var a_theirs = a_base; a_theirs.mat_id = 9; a_theirs.data_layer = 2;
+    let m_clean = world_ofpa::merge_actor_3way(a_base, a_ours, a_theirs);
+    assert(m_clean.clean && m_clean.conflict_mask == 0 && abs(m_clean.merged.pos.x - 5.0) < 0.001 && m_clean.merged.mat_id == 9 && m_clean.merged.data_layer == 2);
+    var a_theirs_bad = a_theirs; a_theirs_bad.pos = float3 { -8.0, 0.0, 0.0 };
+    let m_conf = world_ofpa::merge_actor_3way(a_base, a_ours, a_theirs_bad);
+    assert(!m_conf.clean && (m_conf.conflict_mask & world_ofpa::OFPA_FIELD_POS) != 0);
+    let ov = world_ofpa::PrefabOverride { actor_guid: 1001, field_mask: world_ofpa::OFPA_FIELD_SCALE | world_ofpa::OFPA_FIELD_MAT, scale: float3 { 2.0, 2.0, 2.0 }, mat_id: 133, .. };
+    let a_ov = world_ofpa::apply_prefab_override(m_clean.merged, ov);
+    assert(abs(a_ov.scale.x - 2.0) < 0.001 && a_ov.mat_id == 133 && abs(a_ov.pos.x - 5.0) < 0.001);
+
+    // S6: Asset Dependency Graph BFS Tree-Shaker + Fail-Closed Missing Dependency Check
+    var cg = asset_cooker::CookGraph { .. };
+    let idx_scene = asset_cooker::add_asset(cg, 1, asset_cooker::ASSET_SCENE, 4096, true, true);
+    let idx_mesh  = asset_cooker::add_asset(cg, 2, asset_cooker::ASSET_MESH,  32768, true, false);
+    let idx_mat   = asset_cooker::add_asset(cg, 3, asset_cooker::ASSET_MAT,   2048, true, false);
+    let idx_tex   = asset_cooker::add_asset(cg, 4, asset_cooker::ASSET_TEX,   65536, true, false);
+    let _idx_orp1 = asset_cooker::add_asset(cg, 5, asset_cooker::ASSET_TEX,   131072, true, false); // orphan!
+    let _idx_orp2 = asset_cooker::add_asset(cg, 6, asset_cooker::ASSET_AUDIO, 50000, true, false);  // orphan!
+    assert(asset_cooker::add_dep(cg, idx_scene, idx_mesh));
+    assert(asset_cooker::add_dep(cg, idx_mesh,  idx_mat));
+    assert(asset_cooker::add_dep(cg, idx_mat,   idx_tex));
+    var cooked_ids: i64[>..] = [];
+    let crep = asset_cooker::collect_cooked_indices(cg, cooked_ids);
+    assert(crep.ok && crep.reachable_count == 4 && crep.pruned_count == 2 && crep.missing_count == 0 && crep.saved_bytes == 181072 && cooked_ids.len == 4);
+    cg.assets[idx_tex].exists = false; // broken texture reference -> MUST fail closed!
+    let crep_bad = asset_cooker::collect_cooked_indices(cg, cooked_ids);
+    assert(!crep_bad.ok && crep_bad.missing_count == 1 && cooked_ids.len == 0);
+
+    // Wave 9 Domain Checks: Two-Level TLAS/BLAS (T1), CameraShake (T2), Smart Objects & ZoneGraph (T3),
+    // Gerstner Water Buoyancy (T4), 3D Catmull-Rom Spline Mesh (T5), Replay Killcam & PSO Cache (T6)!
+    var unit_blas = bvh_gpu::BvhScene { .. };
+    let _ = bvh_gpu::add_box(unit_blas, float3 { -0.5, -0.5, -0.5 }, float3 { 0.5, 0.5, 0.5 }, float3 { 1.0, 1.0, 1.0 }, 0.4, 0.0, 0.0);
+    var ts = bvh_gpu::TlasScene { .. };
+    let bid0 = bvh_gpu::tlas_register_blas(ts, unit_blas);
+    assert(bid0 == 0 && ts.tris.len == 12);
+    let ti0 = bvh_gpu::tlas_add_instance(ts, bid0, float3 { -3.0, 0.0, 0.0 }, float3 { 2.0, 2.0, 2.0 }, float3 { 0.9, 0.2, 0.2 });
+    let ti1 = bvh_gpu::tlas_add_instance(ts, bid0, float3 {  0.0, 0.0, 0.0 }, float3 { 1.5, 1.5, 1.5 }, float3 { 0.9, 0.8, 0.2 }, 0.9);
+    let ti2 = bvh_gpu::tlas_add_instance(ts, bid0, float3 {  3.0, 0.0, 0.0 }, float3 { 2.0, 2.0, 2.0 }, float3 { 0.2, 0.8, 0.9 });
+    assert(ti0 == 0 && ti1 == 1 && ti2 == 2 && ts.instances.len == 3 && ts.tris.len == 12); // 3 instances sharing 1 BLAS!
+    let th1, td1, tinst1, _ = bvh_gpu::cpu_raycast_tlas(ts, float3 { 0.0, 0.0, 5.0 }, float3 { 0.0, 0.0, -1.0 });
+    assert(th1 && tinst1 == 1 && abs(td1 - 4.25) < 0.05);
+    let th2, _, tinst2, _ = bvh_gpu::cpu_raycast_tlas(ts, float3 { 3.0, 0.0, 5.0 }, float3 { 0.0, 0.0, -1.0 });
+    assert(th2 && tinst2 == 2);
+
+    // T2: 6-DoF Trauma-Squared CameraShake
+    var csh = camera_rig::CameraShake { .. };
+    camera_rig::add_trauma(csh, 0.85);
+    let sh0 = camera_rig::step_camera_shake(csh, 0.016);
+    assert(sh0.intensity > 0.7 && length(sh0.pos_offset) > 0.01 && length(sh0.rot_deg) > 0.1);
+    for _ in 60 { let _ = camera_rig::step_camera_shake(csh, 0.016); }
+    assert(csh.trauma <= 0.001);
+
+    // T3: AI Smart Objects (Atomic Mutual Exclusion + Lease Expiry) & ZoneGraph Multi-Lane
+    var soreg = smart_object::Registry { .. };
+    let sl0 = smart_object::register_slot(soreg, 10, float3 { 4.0, 0.0, 0.0 }, float3 { 0.0, 0.0, -1.0 }, 0x1); // Cover
+    let sl1 = smart_object::register_slot(soreg, 11, float3 { 1.0, 0.0, 0.0 }, float3 { 0.0, 0.0, -1.0 }, 0x2); // Bench
+    assert(sl0 == 0 && sl1 == 1 && smart_object::find_best_slot(soreg, float3 { 0.0, 0.0, 0.0 }, 0x1) == sl0);
+    assert(smart_object::claim_slot(soreg, sl0, 101, 2.0));
+    assert(!smart_object::claim_slot(soreg, sl0, 202, 2.0)); // strict mutual exclusion!
+    assert(smart_object::occupy_slot(soreg, sl0, 101) && smart_object::release_slot(soreg, sl0, 101));
+    assert(smart_object::claim_slot(soreg, sl0, 202, 0.5) && smart_object::tick_leases(soreg, 0.6) == 1);
+    assert(soreg.slots[sl0].state == smart_object::SLOT_FREE);
+    var zg = smart_object::ZoneGraph { .. };
+    let l0_pts: float3[3] = [float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, -10.0 }, float3 { 5.0, 0.0, -20.0 }];
+    let l1_pts: float3[3] = [float3 { 3.0, 0.0, 0.0 }, float3 { 3.0, 0.0, -10.0 }, float3 { 8.0, 0.0, -20.0 }];
+    let zl0 = smart_object::add_lane(zg, l0_pts[..], 3.0, 8.0, -1, 1);
+    let zl1 = smart_object::add_lane(zg, l1_pts[..], 3.0, 8.0, 0, -1);
+    assert(zl0 == 0 && zl1 == 1 && smart_object::can_switch_lane(zg, 0, 1));
+    let zp, zd = smart_object::sample_lane_pos_dir(zg, 0, 0.5);
+    assert(abs(zp.z - (-10.0)) < 0.05 && length(zd) > 0.99);
+
+    // T4: GPU-Matched 4-Wave Gerstner Water Buoyancy Physics
+    let wh0, wn0 = water_buoyancy::sample_gerstner_height_normal(2.5, -3.5, 0.0, 1.25, 0.16);
+    assert(abs(wh0) <= 0.20 && wn0.y > 0.85);
+    let hull = water_buoyancy::default_hull_config(1.0, 1.8, 350.0);
+    let b_sub = water_buoyancy::compute_buoyancy_accel(hull, float3 { 0.0, -0.5, 0.0 }, float3 { 0.0, -1.0, 0.0 }, 0.0, 0.5, 0.14);
+    let b_air = water_buoyancy::compute_buoyancy_accel(hull, float3 { 0.0,  3.0, 0.0 }, float3 { 0.0,  0.0, 0.0 }, 0.0, 0.5, 0.14);
+    assert(b_sub.submerged_count == 4 && b_sub.linear_accel.y > 9.81 && b_air.submerged_count == 0);
+
+    // T5: 3D Catmull-Rom Spline Mesh Deformer + Procedural Road Ribbon
+    var sp3 = spline_mesh::Spline3D { .. };
+    assert(spline_mesh::add_point(sp3, float3 { 0.0, 0.0, 0.0 }) && spline_mesh::add_point(sp3, float3 { 3.0, 0.5, -5.0 })
+        && spline_mesh::add_point(sp3, float3 { -2.0, 1.0, -10.0 }) && spline_mesh::add_point(sp3, float3 { 2.0, 0.0, -15.0 }));
+    assert(spline_mesh::approx_length(sp3, 32) > 15.0);
+    var road_m = geometry::MeshData { .. };
+    assert(spline_mesh::build_spline_road_ribbon(sp3, 16, 1.5, road_m) && road_m.verts.len == 34 && road_m.indices.len == 96);
+    var bent_m = geometry::MeshData { .. };
+    assert(spline_mesh::deform_mesh_along_spline(road_m, sp3, 0.1, 0.9, 1.0, 1.0, bent_m) && bent_m.verts.len == 34);
+
+    // T6: DemoNetDriver Replay Stream / Slow-Mo Killcam + PSO Pre-Warming Cache Manifest
+    var rstr = replay_stream::Stream { .. };
+    var af0: replay_stream::ActorFrame[2] = [
+        replay_stream::ActorFrame { pos: float3 { 0.0, 0.0, 0.0 }, hp: 100, active: true, .. },
+        replay_stream::ActorFrame { pos: float3 { 5.0, 0.0, 0.0 }, hp: 100, active: true, .. },
+    ];
+    assert(replay_stream::record_keyframe(rstr, 0, af0[..]));
+    assert(replay_stream::record_delta(rstr, 500,  0, float3 { 2.0, 0.0, 0.0 }, 0.5, -25));
+    assert(replay_stream::record_delta(rstr, 1000, 0, float3 { 4.0, 0.0, 0.0 }, 1.0, -35));
+    let sc_mid = replay_stream::seek_time_ms(rstr, 750);
+    assert(sc_mid.valid && sc_mid.applied_events == 1 && sc_mid.actors[0].hp == 75 && abs(sc_mid.actors[0].pos.x - 2.0) < 0.01);
+    let sc_kc = replay_stream::step_killcam(rstr, 1200, 25); // 1200ms * 0.25x = +300ms -> t=1050ms!
+    assert(sc_kc.valid && sc_kc.actors[0].hp == 40 && abs(sc_kc.actors[0].pos.x - 4.0) < 0.01);
+    var psoc = pso_cache::Cache { .. };
+    let pk1 = pso_cache::PsoKey { vs_hash: 0xAA11, fs_hash: 0xBB22, blend_mode: pso_cache::BLEND_OPAQUE, mrt_mask: 15, .. };
+    let pk2 = pso_cache::PsoKey { vs_hash: 0xCC33, fs_hash: 0xDD44, blend_mode: pso_cache::BLEND_ADD, mrt_mask: 1, .. };
+    let _, h1 = pso_cache::record_or_hit(psoc, pk1);
+    let _, h2 = pso_cache::record_or_hit(psoc, pk2);
+    let _, h3 = pso_cache::record_or_hit(psoc, pk1);
+    assert(!h1 && !h2 && h3 && pso_cache::pso_hit_rate_pct(psoc.hits, psoc.hits + psoc.misses) == 33);
+    var pso_bin: u8[>..] = [];
+    assert(pso_cache::serialize_manifest(psoc, pso_bin));
+    var psoc_re = pso_cache::Cache { .. };
+    assert(pso_cache::deserialize_manifest(pso_bin[..], psoc_re) && psoc_re.count == 2 && psoc_re.entries[1].vs_hash == 0xCC33);
+
+    // Wave 10 Domain Checks: 3x4 Affine Rotated TLAS & Octahedral Impostor (U1), Visual Node-Graph UI (U2),
+    // OpenUSD .usda Round-Trip (U3), 3D SH9 Volumetric Lightmap (U4), Tearable Self-Colliding Cloth (U5), GAS Abilities (U6)!
+    var ts_rot = bvh_gpu::TlasScene { .. };
+    let b_rot = bvh_gpu::tlas_register_blas(ts_rot, unit_blas);
+    let _ = bvh_gpu::tlas_add_instance(ts_rot, b_rot, float3 { 0.0, 0.0, 0.0 }, float3 { 2.0, 2.0, 2.0 },
+                                       float3 { 0.9, 0.7, 0.2 }, 0.8, 0.0, float3 { 0.0, 45.0, 0.0 });
+    let rh_rot, rd_rot, ri_rot, _ = bvh_gpu::cpu_raycast_tlas(ts_rot, float3 { 0.0, 0.0, 5.0 }, float3 { 0.0, 0.0, -1.0 });
+    // 2x2x2 cube rotated 45 deg around Y has front corner at z = +sqrt(2) = +1.4142 -> dist = 5.0 - 1.4142 = 3.5858!
+    assert(rh_rot && ri_rot == 0 && abs(rd_rot - 3.5858) < 0.05);
+    let oct_uv = bvh_gpu::oct_encode(normalize(float3 { 0.3, 0.8, -0.5 }));
+    let oct_d  = bvh_gpu::oct_decode(oct_uv);
+    assert(dot(oct_d, normalize(float3 { 0.3, 0.8, -0.5 })) > 0.999);
+    let ocx, ocy = bvh_gpu::oct_atlas_cell(oct_d, 8);
+    assert(bvh_gpu::valid_oct_cell(ocx, 8) && bvh_gpu::valid_oct_cell(ocy, 8));
+
+    // U2: Visual Node-Graph Editor Canvas (drag, pin hit-test, Bezier, DAG cycle rejection, live MaterialGraph compile!)
+    var ng_cv = node_graph_ui::Canvas { .. };
+    let gn0 = node_graph_ui::add_node(ng_cv, material_graph::OP_CONST_VEC3, 40.0, 60.0, 0.1, 0.85, 0.95, 0, 1);
+    let gn1 = node_graph_ui::add_node(ng_cv, material_graph::OP_OUT_ALBEDO, 260.0, 60.0, 0.0, 0.0, 0.0, 1, 0);
+    assert(gn0 == 0 && gn1 == 1 && node_graph_ui::move_node(ng_cv, gn1, 20.0, 10.0));
+    let pin_out = node_graph_ui::pin_screen_pos(ng_cv, gn0, 0, true);
+    let hn, hp = node_graph_ui::hit_test_pin(ng_cv, pin_out, true, 8.0);
+    assert(hn == gn0 && hp == 0);
+    assert(node_graph_ui::connect_wire(ng_cv, gn0, 0, gn1, 0));
+    assert(!node_graph_ui::connect_wire(ng_cv, gn1, 0, gn0, 0)); // cycle strictly rejected!
+    let bz_mid = node_graph_ui::eval_bezier_wire(pin_out, node_graph_ui::pin_screen_pos(ng_cv, gn1, 0, false), 0.5);
+    assert(bz_mid.x > pin_out.x);
+    var ng_mg = material_graph::Graph { .. };
+    var ng_prog = material_graph::CompiledProgram { .. };
+    assert(node_graph_ui::compile_canvas_to_material_graph(ng_cv, ng_mg) && material_graph::compile(ng_mg, ng_prog));
+
+    // U3: OpenUSD (`.usda`) Export -> Parse Round-Trip + Corrupt Reject
+    var ust = usd_ascii::UsdStage { .. };
+    let _ = usd_ascii::add_prim(ust, "HeroCube", usd_ascii::USD_CUBE, float3 { 1.5, 2.0, -3.5 }, float3 { 0.0, 45.0, 0.0 }, float3 { 2.0, 2.0, 2.0 });
+    let _ = usd_ascii::add_prim(ust, "Orb", usd_ascii::USD_SPHERE, float3 { -2.0, 1.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+    var usda_buf: u8[>..] = [];
+    assert(usd_ascii::export_stage_usda(ust, usda_buf) == 2 && usda_buf.len > 120);
+    var ust_re = usd_ascii::UsdStage { .. };
+    assert(usd_ascii::parse_usda(usda_buf[..], ust_re) && ust_re.prim_count == 2);
+    assert(abs(ust_re.prims[0].pos.x - 1.5) < 0.01 && abs(ust_re.prims[0].rot_deg.y - 45.0) < 0.01 && ust_re.prims[1].kind == usd_ascii::USD_SPHERE);
+    assert(!usd_ascii::parse_usda("NOT_USD_HEADER {}", ust_re));
+    assert(!usd_ascii::parse_usda("#usda 1.0\ndef Xform \"Bad\" {", ust_re)); // unbalanced braces rejected!
+
+    // U4: 3D SH9 Volumetric Lightmap Probe Grid
+    var sh_g = irradiance_probe::IrradianceGrid { .. };
+    irradiance_probe::clear_grid(sh_g);
+    for pi in irradiance_probe::MAX_PROBES {
+        irradiance_probe::sh9_add_hemisphere_sky(sh_g.probes[pi], float3 { 0.4, 0.6, 1.0 }, float3 { 0.1, 0.1, 0.1 });
+        irradiance_probe::sh9_add_directional(sh_g.probes[pi], float3 { 0.0, 1.0, 0.0 }, float3 { 3.0, 2.8, 2.4 });
+    }
+    let irr_up = irradiance_probe::sample_irradiance_grid(sh_g, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0,  1.0, 0.0 });
+    let irr_dn = irradiance_probe::sample_irradiance_grid(sh_g, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 });
+    assert(irr_up.x > irr_dn.x + 0.5 && irr_up.z > 0.5);
+
+    // U5: Chaos Tearable Cloth & Particle Self-Collision
+    var tear_s = verlet_sim::Solver { gravity: float3 { 0.0, -180.0, 0.0 }, self_collision_radius: 0.04, .. };
+    let _ = verlet_sim::build_cloth(tear_s, float3 { 0.0, 4.0, 0.0 }, 4, 4, 0.25, true, 1.25);
+    for _ in 10 { verlet_sim::step(tear_s, 0.02, 4, 0.0); }
+    assert(tear_s.broken_count > 0);
+
+    // U6: Full UE5 GAS Abilities (Cooldown / Cost / Blocked Tags / Periodic DOT)
+    var gas = gas_abilities::AbilitySystem { hp: 100, max_hp: 100, resource: 100, max_resource: 100, .. };
+    let ab0 = gas_abilities::grant_ability(gas, gas_abilities::AbilitySpec {
+        ability_id: 1, blocked_tags: 0x4, grant_tags: 0x2, cost_resource: 40, cooldown_ms: 2000,
+        effect_duration_ms: 1500, effect_period_ms: 500, effect_hp_delta: -10, ..
+    });
+    assert(ab0 == 0 && gas_abilities::try_activate(gas, ab0) && gas.resource == 60);
+    assert(!gas_abilities::try_activate(gas, ab0)); // on cooldown!
+    let fires = gas_abilities::tick_abilities(gas, 1500);
+    assert(fires == 3 && gas.hp == 70 && (gas.active_tags & 0x2) == 0); // 3 periodic DOT ticks + expired!
+    let _ = gas_abilities::tick_abilities(gas, 500); // cooldown finishes
+    gas.base_tags = 0x4; // Silenced!
+    assert(!gas_abilities::try_activate(gas, ab0));
+    gas.base_tags = 0;
+    assert(gas_abilities::try_activate(gas, ab0) && gas.resource == 20);
+    let _ = gas_abilities::tick_abilities(gas, 2000);
+    assert(!gas_abilities::try_activate(gas, ab0) && gas.resource == 20); // insufficient mana (20 < 40), never negative!
+
+    // Wave 11 Domain Checks: 24h Time-of-Day Ephemeris (V1), Pose Warping & Foot Lock (V2), Biome Foliage (V3),
+    // Narrative Dialogue & Quest DAG (V4), Atomic Inventory/Crafting (V5), Procedural FM/Granular Synth (V6)!
+    var tod_clk = time_of_day::Clock { time_sec: 43200, latitude_deg: 38, time_scale: 100.0, .. }; // 12:00 Noon
+    let sky_noon = time_of_day::eval_ephemeris(tod_clk);
+    tod_clk.time_sec = 82800; // 23:00 Night
+    let sky_night = time_of_day::eval_ephemeris(tod_clk);
+    assert(sky_noon.phase == time_of_day::PHASE_DAY && sky_night.phase == time_of_day::PHASE_NIGHT);
+    assert(sky_noon.sun_intensity > sky_night.sun_intensity + 0.5);
+    tod_clk.time_sec = 86350;
+    assert(time_of_day::advance_clock(tod_clk, 1.0) == 50); // wraps cleanly past midnight!
+
+    // V2: Pose Warping & Reach-Bounded Foot Lock
+    assert(abs(pose_warp::eval_stride_warp(6.0, 4.0) - 1.5) < 0.02);
+    let pw_pelv, pw_lo, pw_hi = pose_warp::eval_orientation_warp(0.0, 40.0);
+    assert(abs((pw_pelv + pw_lo + pw_hi) - 40.0) < 0.1);
+    let sl_deg, pelv_drop = pose_warp::eval_slope_warp(normalize(float3 { 0.0, 0.85, 0.52 }), float3 { 0.0, 0.0, 1.0 });
+    assert(sl_deg > 15.0 && pelv_drop > 0.05);
+    var fl = pose_warp::FootLockState { .. };
+    let _ = pose_warp::step_foot_lock(fl, float3 { 0.0, 1.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 0.9, 1.2, 0.1);
+    assert(fl.locked);
+    let _ = pose_warp::step_foot_lock(fl, float3 { 0.0, 1.0, 2.5 }, float3 { 0.0, 0.0, 2.5 }, 0.9, 1.2, 0.1); // hip moved > 1.2m -> auto-release!
+    assert(!fl.locked);
+
+    // V3: Multi-Species Biome Foliage Ecosystem
+    var eco = biome_foliage::Ecosystem { .. };
+    let _ = biome_foliage::add_species(eco, biome_foliage::SpeciesRule { species_id: 1, min_alt: 10.0, max_alt: 30.0, opt_moisture: 0.35, canopy_radius: 2.2, sapling_count: 2, .. });
+    let _ = biome_foliage::add_species(eco, biome_foliage::SpeciesRule { species_id: 2, min_alt:  0.0, max_alt: 20.0, opt_moisture: 0.70, canopy_radius: 1.8, sapling_count: 2, .. });
+    let bio_n = biome_foliage::populate_biome_patch(eco, float2 { -30.0, -30.0 }, float2 { 30.0, 30.0 }, 120, 4242);
+    assert(bio_n >= 12);
+
+    // V4: Branching Dialogue Tree & Prerequisite-Enforced Quest Objective DAG
+    var nar = narrative_graph::NarrativeState { .. };
+    let q0 = narrative_graph::add_quest_objective(nar, 100, -1, 1);
+    let q1 = narrative_graph::add_quest_objective(nar, 101, q0, 1);
+    assert(q0 == 0 && q1 == 1 && !narrative_graph::advance_objective(nar, q1)); // locked until q0 completes!
+    let dn0 = narrative_graph::add_dialogue_node(nar, 1, 10);
+    let dn1 = narrative_graph::add_dialogue_node(nar, 1, 11);
+    assert(narrative_graph::add_choice(nar, dn0, narrative_graph::DialogueChoice { set_flags: 0x1, next_node: dn1, complete_obj: q0, .. }));
+    assert(narrative_graph::start_dialogue(nar, dn0) && narrative_graph::select_choice(nar, 0));
+    assert(nar.cur_dlg_node == dn1 && (nar.flags & 0x1) != 0 && nar.objs[q0].state == narrative_graph::OBJ_COMPLETED);
+    assert(nar.objs[q1].state == narrative_graph::OBJ_ACTIVE && narrative_graph::advance_objective(nar, q1));
+    assert(nar.objs[q1].state == narrative_graph::OBJ_COMPLETED && !narrative_graph::fail_objective(nar, q1)); // terminal monotonic!
+
+    // V5: Stackable Inventory, Equipment Stats & Atomic Two-Phase Crafting
+    var inv = inventory_craft::Inventory { .. };
+    assert(inventory_craft::add_item(inv, 1, 3) && inventory_craft::add_item(inv, 2, 1)); // 3 Iron, 1 Wood
+    let sword_rec = inventory_craft::CraftRecipe {
+        in_item: [1, 2, 0], in_count: [2, 2, 0], out_item: 50, out_count: 1, out_max_stk: 1, out_atk: 35, out_def: 5,
+    };
+    assert(!inventory_craft::try_craft(inv, sword_rec)); // lacks 1 Wood -> MUST NOT consume Iron!
+    assert(inventory_craft::count_item(inv, 1) == 3 && inventory_craft::count_item(inv, 2) == 1);
+    assert(inventory_craft::add_item(inv, 2, 1) && inventory_craft::try_craft(inv, sword_rec));
+    assert(inventory_craft::count_item(inv, 1) == 1 && inventory_craft::count_item(inv, 2) == 0 && inventory_craft::count_item(inv, 50) == 1);
+    assert(inventory_craft::equip_from_slot(inv, 1, 0));
+    let eq_atk, eq_def = inventory_craft::total_equip_stats(inv);
+    assert(eq_atk == 35 && eq_def == 5 && inventory_craft::damage_equip_durability(inv, 0, 200) == 800);
+
+    // V6: Procedural MetaSounds 2-Op FM + ADSR + Hann Granular PCM Audio Synthesizer
+    var fm_v = audio_synth::SynthVoice { wave_kind: audio_synth::WAVE_FM_2OP, fm_index: 3.0, .. };
+    audio_synth::note_on(fm_v, 330.0);
+    var pcm_blk: f32[512] = [0.0; 512];
+    let fm_pk, fm_rms = audio_synth::render_pcm_block(fm_v, 48000, pcm_blk[..]);
+    assert(fm_pk > 0.1 && fm_pk <= 1.0 && fm_rms > 0.05);
+    audio_synth::note_off(fm_v);
+    for _ in 16 { let _, _ = audio_synth::render_pcm_block(fm_v, 48000, pcm_blk[..]); }
+    assert(fm_v.stage == audio_synth::ADSR_IDLE);
+    var gr_v = audio_synth::SynthVoice { wave_kind: audio_synth::WAVE_GRANULAR, grain_hz: 32.0, .. };
+    audio_synth::note_on(gr_v, 180.0);
+    let gr_pk, gr_rms = audio_synth::render_pcm_block(gr_v, 48000, pcm_blk[..]);
+    assert(gr_pk > 0.05 && gr_pk <= 1.0 && gr_rms > 0.01);
+
+    // Wave 12 Domain Checks: Layered AnimMontage (X2), XPBD Breakable Joints (X3), Net Lobby & Host Migration (X4),
+    // AI Squad Tactics & Cover (X5), CurveTable / Vose Alias Loot / 3D Lightning Arc (X6)!
+    var mtg = anim_montage::MontageInstance { .. };
+    let ms0 = anim_montage::add_section(mtg.asset, 1, 0, 400, 1);
+    let ms1 = anim_montage::add_section(mtg.asset, 2, 400, 800, -1);
+    assert(ms0 == 0 && ms1 == 1);
+    assert(anim_montage::add_notify(mtg.asset, 10, 200) == 0);
+    assert(anim_montage::add_notify(mtg.asset, 20, 600) == 1);
+    assert(anim_montage::play(mtg, 0));
+    var mtg_ev: i64[>..] = [];
+    assert(anim_montage::step_montage(mtg, 250, mtg_ev) == 1 && mtg_ev[0] == 10);
+    assert(anim_montage::step_montage(mtg, 100, mtg_ev) == 0 && mtg.fired_total == 1); // no duplicate fire!
+    let _ = anim_montage::step_montage(mtg, 100, mtg_ev); // hits 400ms -> jumps to section 1
+    assert(mtg.cur_section == 1 && anim_montage::step_montage(mtg, 250, mtg_ev) == 1 && mtg_ev[0] == 20);
+    let ub_mask = anim_montage::make_upper_body_mask(2);
+    let base_p: float3[4] = [float3 { 1.0, 0.0, 0.0 }, float3 { 2.0, 0.0, 0.0 }, float3 { 3.0, 0.0, 0.0 }, float3 { 4.0, 0.0, 0.0 }];
+    let over_p: float3[4] = [float3 { 9.0, 0.0, 0.0 }, float3 { 9.0, 0.0, 0.0 }, float3 { 10.0, 0.0, 0.0 }, float3 { 10.0, 0.0, 0.0 }];
+    var out_p: float3[4] = [float3 { 0.0, 0.0, 0.0 }; 4];
+    assert(anim_montage::blend_layered_pose(base_p[..], over_p[..], ub_mask, 1.0, out_p[..]) == 4);
+    assert(abs(out_p[0].x - 1.0) < 0.01 && abs(out_p[3].x - 10.0) < 0.01);
+
+    // X3: XPBD Breakable Mechanical Joints (Distance / Spring / HingeLimit)
+    var xjs = xpbd_joints::JointSolver { gravity: float3 { 0.0, -140.0, 0.0 }, .. };
+    let xb0 = xpbd_joints::add_body(xjs, float3 { 0.0, 5.0, 0.0 }, 0.0, true);
+    let xb1 = xpbd_joints::add_body(xjs, float3 { 0.0, 4.0, 0.0 }, 8.0, false);
+    let xj0 = xpbd_joints::add_joint(xjs, xpbd_joints::JOINT_DISTANCE, xb0, xb1, 0.0, 4.0, 90.0);
+    assert(xj0 == 0);
+    for _ in 6 { let _ = xpbd_joints::step_solver(xjs, 0.02, 4); }
+    assert(xjs.joints[0].broken && xjs.broken_count == 1 && xpbd_joints::step_solver(xjs, 0.02, 4) == 0);
+    var xjh = xpbd_joints::JointSolver { gravity: float3 { 0.0, -9.81, 0.0 }, .. };
+    let ha = xpbd_joints::add_body(xjh, float3 { 0.0, 3.0, 0.0 }, 0.0, true);
+    let hb = xpbd_joints::add_body(xjh, float3 { 0.0, 2.0, 0.0 }, 1.0, false);
+    assert(xpbd_joints::add_joint(xjh, xpbd_joints::JOINT_HINGE_LIMIT, ha, hb, 0.0, 0.0, 45.0) == 0);
+    let _ = xpbd_joints::step_solver(xjh, 0.016, 6);
+    assert(!xjh.joints[0].broken && abs(length(xjh.bodies[hb].pos - xjh.bodies[ha].pos) - 1.0) < 0.05);
+
+    // X4: Multiplayer Lobby, Team Balance & Deterministic Lowest-ID Host Migration
+    var lb = net_lobby::Lobby { .. };
+    assert(net_lobby::join_player(lb, 30) >= 0 && net_lobby::join_player(lb, 10) >= 0);
+    assert(net_lobby::join_player(lb, 20) >= 0 && net_lobby::join_player(lb, 40) >= 0);
+    assert(lb.host_id == 30 && net_lobby::count_hosts(lb) == 1);
+    assert(net_lobby::leave_player(lb, 30)); // host drops -> deterministic lowest-ID (10) wins!
+    assert(lb.host_id == 10 && lb.migrations == 1 && net_lobby::count_hosts(lb) == 1);
+    assert(!net_lobby::start_match(lb, 10)); // not everyone ready yet!
+    assert(net_lobby::set_ready(lb, 10, true) && net_lobby::set_ready(lb, 20, true) && net_lobby::set_ready(lb, 40, true));
+    assert(!net_lobby::start_match(lb, 20)); // non-host rejected!
+    assert(net_lobby::start_match(lb, 10) && lb.state == net_lobby::LOBBY_IN_GAME);
+
+    // X5: AI Tactical Squad Formations, Cover Scoring & Flank Role Assignment
+    var sq = squad_tactics::Squad { formation: squad_tactics::FORM_WEDGE, .. };
+    for si in 4 { assert(squad_tactics::add_member(sq, 100 + si, float3 { si * 1.5, 0.0, 0.0 }) == si); }
+    let f_w = squad_tactics::formation_slot_pos(squad_tactics::FORM_WEDGE, 2, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, -1.0 }, 2.5);
+    let f_c = squad_tactics::formation_slot_pos(squad_tactics::FORM_COLUMN, 2, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, -1.0 }, 2.5);
+    assert(abs(f_w.x) > 1.0 && abs(f_c.x) < 0.01 && f_c.z > 4.0);
+    let good_c = squad_tactics::score_cover_point(squad_tactics::CoverPoint { pos: float3 { 0.0, 0.0, -4.0 }, normal: float3 { 0.0, 0.0, -1.0 }, height_m: 1.5, .. }, float3 { 0.0, 0.0, -20.0 }, float3 { 0.0, 0.0, 0.0 });
+    let bad_c  = squad_tactics::score_cover_point(squad_tactics::CoverPoint { pos: float3 { 0.0, 0.0, -4.0 }, normal: float3 { 0.0, 0.0,  1.0 }, height_m: 1.5, .. }, float3 { 0.0, 0.0, -20.0 }, float3 { 0.0, 0.0, 0.0 });
+    assert(good_c > 70 && bad_c == 0);
+    assert(squad_tactics::assign_flank_orders(sq, float3 { 0.0, 0.0, -20.0 }, 8.0) == 4);
+    assert(sq.members[0].role == squad_tactics::ROLE_POINTMAN && sq.members[2].role == squad_tactics::ROLE_FLANK_LEFT && sq.members[3].role == squad_tactics::ROLE_FLANK_RIGHT);
+
+    // X6: CurveTable + O(1) Vose Alias Weighted Loot Table + 3D Lightning Arc Generator
+    var ct = data_curves::CurveTable { mode: data_curves::CURVE_HERMITE, .. };
+    assert(data_curves::curve_add_key(ct, 0.0, 0.0, 0.0) && data_curves::curve_add_key(ct, 1.0, 10.0, 0.0));
+    assert(abs(data_curves::curve_eval(ct, 0.5) - 5.0) < 0.01);
+    var at = data_curves::AliasTable { .. };
+    let loot_ids: i64[3] = [100, 200, 300];
+    let loot_w:   i64[3] = [80, 15, 5];
+    assert(data_curves::build_alias_table(loot_ids[..], loot_w[..], at));
+    var c100: i64 = 0; var c300: i64 = 0;
+    for row in 20 {
+        for col in 50 {
+            let rf: f32 = row; let cf: f32 = col;
+            let hit = data_curves::sample_alias_o1(at, (rf + 0.5) / 20.0, (cf + 0.5) / 50.0);
+            if hit == 100 { c100 += 1; } else if hit == 300 { c300 += 1; }
+        }
+    }
+    assert(c100 > 700 && c300 > 10 && c300 < 120);
+    var arc_pts: float3[>..] = [];
+    assert(data_curves::build_lightning_arc(float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 10.0, 0.0 }, 4, 1.2, 777, arc_pts) == 17);
+    assert(length(arc_pts[0]) < 0.001 && length(arc_pts[16] - float3 { 0.0, 10.0, 0.0 }) < 0.001 && length(float3 { arc_pts[8].x, 0.0, arc_pts[8].z }) > 0.01);
+
+    // Wave 13 Domain Checks: PostProcessVolume Blending (Y1), 3D Mesh Plane Slicing & Cap Triangulation (Y2),
+    // Ballistics Ricochet/Penetration (Y3), Voice VAD/JitterBuffer/Proximity (Y4), Hot-Patch Atomic Rollback (Y5),
+    // Achievements & InputBuffer/CoyoteTime (Y6)!
+    var pvs = post_volume::VolumeStack { .. };
+    let _ = post_volume::add_volume(pvs, post_volume::PostVolume {
+        unbound: true, priority: 0,
+        grade: post_volume::ColorGradeParams { enabled: true, temperature: -0.3, saturation: 0.9, contrast: 1.0, .. }, ..
+    });
+    let _ = post_volume::add_volume(pvs, post_volume::PostVolume {
+        unbound: false, priority: 10, box_min: float3 { -4.0, -4.0, -4.0 }, box_max: float3 { 4.0, 4.0, 4.0 }, blend_radius: 4.0,
+        grade: post_volume::ColorGradeParams { enabled: true, temperature: 0.7, saturation: 1.3, contrast: 1.35, gain_rgb: float3 { 1.15, 1.02, 0.9 }, .. }, ..
+    });
+    var cg_in = post_volume::ColorGradeParams { .. };
+    var cg_out = post_volume::ColorGradeParams { .. };
+    assert(post_volume::blend_volumes(pvs, float3 { 0.0, 0.0, 0.0 }, cg_in) == 2 && cg_in.temperature > 0.65 && cg_in.contrast > 1.3);
+    assert(post_volume::blend_volumes(pvs, float3 { 20.0, 0.0, 0.0 }, cg_out) == 1 && cg_out.temperature < -0.25);
+
+    // Y2: Procedural 3D Mesh Plane Slicing with Watertight Cap Triangulation
+    var box_m = mesh_slice::SliceMesh { .. };
+    var pos_m = mesh_slice::SliceMesh { .. };
+    var neg_m = mesh_slice::SliceMesh { .. };
+    mesh_slice::build_box_mesh(float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 }, box_m);
+    assert(box_m.tris.len == 12);
+    let sl_res = mesh_slice::slice_mesh_plane(box_m, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, true, pos_m, neg_m);
+    assert(sl_res.pos_tris >= 14 && sl_res.neg_tris >= 14 && sl_res.cap_tris == 6 && sl_res.cut_edges == 8);
+
+    // Y3: Ballistics Flight + Grazing Ricochet + Material Penetration + Stop
+    var proj = ballistics::Projectile { pos: float3 { 0.0, 2.0, 0.0 }, vel: float3 { 0.0, -100.0, -600.0 }, max_bounces: 2, .. };
+    let b_env = ballistics::BallisticEnv { wind: float3 { 5.0, 0.0, 0.0 }, .. };
+    let v0_spd = length(proj.vel);
+    ballistics::step_flight(proj, b_env, 0.01);
+    assert(proj.alive && length(proj.vel) < v0_spd);
+    let steel = ballistics::BallisticMaterial { mat_id: 1, ricochet_crit_deg: 25, ricochet_restit: 0.75, armor_resist_m: 1500.0 };
+    let spd_pre = length(proj.vel);
+    assert(ballistics::resolve_surface_impact(proj, float3 { 0.0, 0.0, -6.0 }, float3 { 0.0, 1.0, 0.0 }, steel, 0.2) == ballistics::IMPACT_RICOCHET);
+    assert(proj.bounces == 1 && length(proj.vel) < spd_pre && proj.vel.y > 0.0);
+    // Direct perpendicular impact through thin wood (0.1m * 1000 = 100 < pen_power ~ 450) -> PENETRATE!
+    var p_pen = ballistics::Projectile { pos: float3 { 0.0, 1.5, 0.0 }, vel: float3 { 0.0, 0.0, -500.0 }, mass_kg: 0.01, .. };
+    let wood = ballistics::BallisticMaterial { mat_id: 2, ricochet_crit_deg: 15, ricochet_restit: 0.5, armor_resist_m: 1000.0 };
+    assert(ballistics::resolve_surface_impact(p_pen, float3 { 0.0, 1.5, -5.0 }, float3 { 0.0, 0.0, 1.0 }, wood, 0.1) == ballistics::IMPACT_PENETRATE);
+    assert(p_pen.penetrations == 1 && length(p_pen.vel) < 500.0 && p_pen.pos.z < -5.05);
+    // Thick bunker wall (2.0m * 1500 = 3000) -> STOP!
+    assert(ballistics::resolve_surface_impact(p_pen, float3 { 0.0, 1.5, -10.0 }, float3 { 0.0, 0.0, 1.0 }, steel, 2.0) == ballistics::IMPACT_STOP && !p_pen.alive);
+
+    // Y4: Voice Chat VAD (Holdover), Out-of-Order Jitter Buffer + PLC & 3D Proximity Routing
+    var vad = voice_chat::VadState { rms_threshold: 0.05, holdover_ms: 100, .. };
+    let loud_pcm: f32[4] = [0.2, -0.2, 0.2, -0.2];
+    let quiet_pcm: f32[4] = [0.001, 0.0, -0.001, 0.0];
+    assert(voice_chat::eval_vad(vad, loud_pcm[..], 20) && voice_chat::eval_vad(vad, quiet_pcm[..], 40)); // holdover keeps speaking!
+    assert(!voice_chat::eval_vad(vad, quiet_pcm[..], 80)); // holdover expires cleanly!
+    var jb = voice_chat::JitterBuffer { .. };
+    assert(voice_chat::jitter_push(jb, 2, 0.8) && voice_chat::jitter_push(jb, 0, 0.6)); // out-of-order!
+    assert(!voice_chat::jitter_push(jb, 0, 0.6)); // duplicate rejected!
+    var v_e: f32 = 0.0;
+    assert(voice_chat::jitter_pop(jb, v_e) == voice_chat::POP_FRAME_OK && abs(v_e - 0.6) < 0.01);
+    assert(voice_chat::jitter_pop(jb, v_e) == voice_chat::POP_PLC_CONCEAL && v_e > 0.3 && jb.plc_frames == 1); // missing seq 1 concealed!
+    assert(voice_chat::jitter_pop(jb, v_e) == voice_chat::POP_FRAME_OK && abs(v_e - 0.8) < 0.01);
+    assert(!voice_chat::jitter_push(jb, 1, 0.5) && jb.dropped_late == 1); // late packet rejected!
+    let g_near = voice_chat::route_proximity_gain(float3 { 2.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 20.0, false, voice_chat::CHAN_PROXIMITY);
+    let g_far  = voice_chat::route_proximity_gain(float3 { 25.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 20.0, false, voice_chat::CHAN_PROXIMITY);
+    assert(g_near > 0.7 && g_far == 0.0 && voice_chat::route_proximity_gain(float3 { 99.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 20.0, true, voice_chat::CHAN_SQUAD) == 1.0);
+
+    // Y5: Hot-Patch Chunk Manifest, Delta Diff, Digest Check & Fail-Closed Atomic Rollback
+    let p_c1: u8[4] = [11, 22, 33, 44];
+    let p_c2: u8[4] = [55, 66, 77, 88];
+    let p_bad: u8[4] = [55, 66, 77, 99];
+    var m_loc = patch_manifest::Manifest { build_version: 1, .. };
+    var m_rem = patch_manifest::Manifest { build_version: 2, .. };
+    let _ = patch_manifest::add_chunk(m_loc, 1, 1, 4, patch_manifest::fnv1a_64(p_c1[..]));
+    let _ = patch_manifest::add_chunk(m_rem, 1, 1, 4, patch_manifest::fnv1a_64(p_c1[..])); // unchanged
+    let _ = patch_manifest::add_chunk(m_rem, 2, 2, 4, patch_manifest::fnv1a_64(p_c2[..])); // new chunk!
+    var ps = patch_manifest::PatchSession { .. };
+    assert(patch_manifest::begin_patch(ps, m_loc, m_rem) == 1);
+    assert(!patch_manifest::stage_chunk_verify(ps, m_rem, 2, p_bad[..])); // tampered digest detected!
+    assert(!patch_manifest::commit_or_rollback(ps) && ps.active_version == 1 && ps.rollbacks == 1); // atomic rollback preserves LKG!
+    assert(patch_manifest::begin_patch(ps, m_loc, m_rem) == 1 && patch_manifest::stage_chunk_verify(ps, m_rem, 2, p_c2[..]));
+    assert(patch_manifest::commit_or_rollback(ps) && ps.active_version == 2 && ps.lkg_version == 2);
+
+    // Y6: Achievement Tracker & Action Input Buffer + Coyote Time Jump Forgiveness
+    var atr = gameplay_meta::AchievementTracker { .. };
+    assert(gameplay_meta::register_achievement(atr, 1001, 0, 5) == 0);
+    assert(gameplay_meta::register_achievement(atr, 1002, 1, 100) == 1);
+    assert(gameplay_meta::add_stat(atr, 0, 3, 1000) == 0 && gameplay_meta::add_stat(atr, 0, 2, 2000) == 1);
+    assert(atr.achs[0].unlocked && gameplay_meta::completion_pct(atr) == 50);
+    var ib = gameplay_meta::ActionInputBuffer { coyote_max_ms: 120, .. };
+    gameplay_meta::step_ground_state(ib, false, 80); // 80ms off ledge <= 120ms coyote window!
+    assert(gameplay_meta::push_action(ib, 7, 2050));
+    assert(gameplay_meta::try_coyote_jump(ib, 7, 2100, 100)); // coyote jump succeeds once!
+    assert(!gameplay_meta::try_coyote_jump(ib, 7, 2110, 100)); // double jump strictly blocked!
+
+    print("ok ue5-parity domain (NaniteDAG/QEM, PCG, BlueprintVM, PakStack, SaveGame, EnhancedInput, LocTable, ChromeTrace, TLAS3x4/Oct, NodeGraphUI, OpenUSD, SH9VolLightmap, TearCloth, GASAbilities, TimeOfDay, PoseWarp, BiomeFoliage, NarrativeDAG, AtomicCraft, FMSynth, AnimMontage, XpbdJoints, NetLobby, SquadTactics, CurveAliasArc, PostVolume, MeshSlice, Ballistics, VoiceJitter, PatchManifest, GameplayMeta, CineShake, SmartObj/ZoneGraph, WaterBuoyancy, SplineMesh, KillcamReplay, PsoCache, AcousticsRT60, OFPA3Way, AssetCooker, Groom, CDLOD, MassCrowd, StateTree, ChaosVeh/Field, LumenSDF, VSM, SVT, Iris, LagComp)");
 }
 
 fn main() {

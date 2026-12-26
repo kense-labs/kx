@@ -12,6 +12,7 @@ import engine.domain.undo_redo;
 import engine.domain.type_registry;
 import engine.domain.surface_shader;
 import engine.domain.material_graph;
+import engine.domain.node_graph_ui;
 import engine.domain.sequencer;
 import engine.application.render3d;
 import engine.application.ui_renderer;
@@ -178,6 +179,18 @@ fn apply_material_vm_preset(ed: EditorState&, r: render3d::Renderer3D&, vm_slot:
     return ok;
 }
 
+// Wave 10 U2: Compile Visual Node-Graph Editor Canvas directly into GPU Material VM slot!
+fn apply_visual_node_graph(ed: EditorState&, r: render3d::Renderer3D&, vm_slot: i64,
+                           cv: const node_graph_ui::Canvas&) -> bool {
+    var g = material_graph::Graph { .. };
+    if !node_graph_ui::compile_canvas_to_material_graph(cv, g) { return false; }
+    var prog = material_graph::CompiledProgram { .. };
+    if !material_graph::compile(g, prog) { return false; }
+    let ok = render3d::upload_material_vm(r, vm_slot, prog);
+    if ok { ed.vm_uploads += 1; }
+    return ok;
+}
+
 // Play-In-Editor (PIE) Snapshot Lifecycle: saves exact node transforms on Play, restores byte-for-byte on Stop!
 fn pie_play(ed: EditorState&) -> bool {
     if ed.pie_active { return false; }
@@ -203,6 +216,22 @@ fn pie_stop(ed: EditorState&) -> bool {
 fn record_frame_us(ed: EditorState&, us: i64) {
     ed.frame_us_hist[ed.hist_cursor] = us;
     ed.hist_cursor = (ed.hist_cursor + 1) % 32;
+}
+
+// Q6: Export Live 3D Editor Gizmo-Edited Transforms Back to Valid `.kxworld` JSON Patch!
+fn export_scene_patch(ed: const EditorState&, out_js: u8[>..]&) -> i64 {
+    out_js.clear();
+    out_js.append("{\"nodes\":[");
+    let n = min(ed.node_count, 16);
+    for i in n {
+        if i > 0 { out_js.push(','); }
+        let nd = ed.nodes[i];
+        format(out_js, "{\"id\":\"ed_node_", i,
+               "\",\"pos\":[", nd.pos.x, ",", nd.pos.y, ",", nd.pos.z,
+               "],\"scale\":[", nd.scale.x, ",", nd.scale.y, ",", nd.scale.z, "]}");
+    }
+    out_js.append("]}");
+    return n;
 }
 
 // Build responsive Retained-Mode Editor Dock (Top Toolbar + Left Inspector + Right Material PiP + Bottom Insights Flamegraph)
