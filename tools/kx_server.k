@@ -155,6 +155,27 @@ fn run_self_test(report_path: const u8[:]) {
     // after the client shadow applies it successfully.
     var iris_srv = net_iris::ReplicationState { .. };
     var iris_cli = net_iris::ReplicationState { .. };
+    var hello_bw = net_bitstream::BitWriter { .. };
+    var hello_payload: u8[>..] = [];
+    var hello_rx_payload: u8[>..] = [];
+    var hello_rx_bw = net_bitstream::BitWriter { .. };
+    // Exchange the version range and schema digest over the authenticated live
+    // UDP path before any state delta is allowed onto the wire.
+    assert(net_iris::pack_schema_hello(hello_bw));
+    encode_iris_payload(hello_bw, hello_payload);
+    assert(net_secure_transport::send_secure_udp(c0_sock, cli0, "127.0.0.1", srv_sock.port, hello_payload[..]));
+    assert(net_secure_transport::recv_secure_udp(srv_sock, sessions.clients[0], hello_rx_payload, from_p, 100));
+    assert(decode_iris_payload(hello_rx_payload[..], hello_rx_bw));
+    assert(net_iris::apply_schema_hello(iris_srv, hello_rx_bw));
+    assert(net_iris::pack_schema_hello(hello_bw));
+    encode_iris_payload(hello_bw, hello_payload);
+    assert(net_secure_transport::send_secure_udp(srv_sock, sessions.clients[0], "127.0.0.1", c0_sock.port, hello_payload[..]));
+    assert(net_secure_transport::recv_secure_udp(c0_sock, cli0, hello_rx_payload, from_p, 100));
+    assert(decode_iris_payload(hello_rx_payload[..], hello_rx_bw));
+    assert(net_iris::apply_schema_hello(iris_cli, hello_rx_bw));
+    var incompatible_iris = net_iris::ReplicationState { .. };
+    assert(!net_iris::negotiate_schema(incompatible_iris, 2, 2));
+    assert(!incompatible_iris.schema_compatible && incompatible_iris.negotiated_schema_version == 0);
     assert(net_iris::spawn_obj(iris_srv, a_near, sw.actors[a_near].net_id as u32,
                                sw.actors[a_near].pos, float4 { 0.0, 0.0, 0.0, 1.0 }, 100, 1));
     assert(net_iris::spawn_obj(iris_srv, a_far, sw.actors[a_far].net_id as u32,
@@ -189,6 +210,8 @@ fn run_self_test(report_path: const u8[:]) {
     let replication_fields = iris_srv.fields_sent;
     let replication_bytes = iris_srv.bytes_sent;
     let replication_acks: i64 = 2;
+    let replication_schema_negotiated: i64 = if iris_srv.schema_compatible && iris_cli.schema_compatible { 1 } else { 0 };
+    let replication_schema_rejects: i64 = if !incompatible_iris.schema_compatible { 1 } else { 0 };
 
     // Replay & Tamper rejection check
     var replay_raw: u8[>..] = [];
@@ -299,6 +322,8 @@ fn run_self_test(report_path: const u8[:]) {
                ",\"replication_fields\":", replication_fields,
                ",\"replication_bytes\":", replication_bytes,
                ",\"replication_acks\":", replication_acks,
+               ",\"replication_schema_negotiated\":", replication_schema_negotiated,
+               ",\"replication_schema_rejects\":", replication_schema_rejects,
                ",\"travel_epoch\":2,\"handles_end\":", handles_end, "}");
         assert(asset_io::save_text(report_path, report[..]));
     }

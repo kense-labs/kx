@@ -35,6 +35,12 @@ fn valid_chunk_size(chunk_size: i64) -> bool
     return chunk_size >= 1 && chunk_size <= MAX_FRAME_INSTANCES;
 }
 
+fn valid_work_item_count(count: i64) -> bool
+    ensures result == (count >= 0 && count <= MAX_FRAME_INSTANCES)
+{
+    return count >= 0 && count <= MAX_FRAME_INSTANCES;
+}
+
 fn frame_chunk_count(instance_count: i64, chunk_size: i64) -> i64 {
     if instance_count <= 0 { return 0; }
     return (instance_count + chunk_size - 1) / chunk_size;
@@ -79,12 +85,22 @@ struct FramePipeline {
     context0_chunks:     i64  = 0,
     context0_checksum:   u64  = 0,
     context0_serial:     i64  = 0,
+    context0_draw_items: i64  = 0,
+    context0_cull_items: i64  = 0,
+    context0_sort_items: i64  = 0,
+    context0_uniform_items: i64 = 0,
+    context0_work_checksum: u64 = 0,
     context1_state:      i32  = FRAME_STATE_FREE,
     context1_generation: i64  = 0,
     context1_instances:  i64  = 0,
     context1_chunks:     i64  = 0,
     context1_checksum:   u64  = 0,
     context1_serial:     i64  = 0,
+    context1_draw_items: i64  = 0,
+    context1_cull_items: i64  = 0,
+    context1_sort_items: i64  = 0,
+    context1_uniform_items: i64 = 0,
+    context1_work_checksum: u64 = 0,
 }
 
 fn reset(p: FramePipeline&) {
@@ -101,12 +117,22 @@ fn reset(p: FramePipeline&) {
     p.context0_chunks = 0;
     p.context0_checksum = 0;
     p.context0_serial = 0;
+    p.context0_draw_items = 0;
+    p.context0_cull_items = 0;
+    p.context0_sort_items = 0;
+    p.context0_uniform_items = 0;
+    p.context0_work_checksum = 0;
     p.context1_state = FRAME_STATE_FREE;
     p.context1_generation = 0;
     p.context1_instances = 0;
     p.context1_chunks = 0;
     p.context1_checksum = 0;
     p.context1_serial = 0;
+    p.context1_draw_items = 0;
+    p.context1_cull_items = 0;
+    p.context1_sort_items = 0;
+    p.context1_uniform_items = 0;
+    p.context1_work_checksum = 0;
 }
 
 fn begin_frame(p: FramePipeline&, instance_count: i64, chunk_size: i64 = 1024) -> bool
@@ -143,6 +169,11 @@ fn begin_frame(p: FramePipeline&, instance_count: i64, chunk_size: i64 = 1024) -
         p.context0_chunks = chunks;
         p.context0_checksum = 0;
         p.context0_serial = 0;
+        p.context0_draw_items = 0;
+        p.context0_cull_items = 0;
+        p.context0_sort_items = 0;
+        p.context0_uniform_items = 0;
+        p.context0_work_checksum = 0;
     } else {
         p.context1_state = FRAME_STATE_RECORDING;
         p.context1_generation = p.next_generation;
@@ -150,6 +181,11 @@ fn begin_frame(p: FramePipeline&, instance_count: i64, chunk_size: i64 = 1024) -
         p.context1_chunks = chunks;
         p.context1_checksum = 0;
         p.context1_serial = 0;
+        p.context1_draw_items = 0;
+        p.context1_cull_items = 0;
+        p.context1_sort_items = 0;
+        p.context1_uniform_items = 0;
+        p.context1_work_checksum = 0;
     }
     p.next_generation += 1;
     p.active_context = idx;
@@ -170,6 +206,49 @@ fn record_checksum(p: FramePipeline&, checksum: u64) -> bool
         p.context1_checksum = checksum;
     }
     return true;
+}
+
+// Record the deterministic work plan that will be consumed by the live draw
+// path. The counts are derived from the actual frame input arrays and the
+// checksum is the joined worker reduction, so telemetry cannot claim work for
+// an isolated benchmark that never entered Renderer3D.
+fn record_work_profile(p: FramePipeline&, draw_items: i64, cull_items: i64,
+                       sort_items: i64, uniform_items: i64,
+                       work_checksum: u64) -> bool
+    requires draw_items >= 0 && draw_items <= MAX_FRAME_INSTANCES
+    requires cull_items >= 0 && cull_items <= MAX_FRAME_INSTANCES
+    requires sort_items >= 0 && sort_items <= MAX_FRAME_INSTANCES
+    requires uniform_items >= 0 && uniform_items <= MAX_FRAME_INSTANCES
+{
+    if p.active_context < 0 || p.active_context >= FRAME_CONTEXT_COUNT { return false; }
+    if p.active_context == 0 {
+        if p.context0_state != FRAME_STATE_RECORDING { return false; }
+        p.context0_draw_items = draw_items;
+        p.context0_cull_items = cull_items;
+        p.context0_sort_items = sort_items;
+        p.context0_uniform_items = uniform_items;
+        p.context0_work_checksum = work_checksum;
+    } else {
+        if p.context1_state != FRAME_STATE_RECORDING { return false; }
+        p.context1_draw_items = draw_items;
+        p.context1_cull_items = cull_items;
+        p.context1_sort_items = sort_items;
+        p.context1_uniform_items = uniform_items;
+        p.context1_work_checksum = work_checksum;
+    }
+    return true;
+}
+
+fn active_work_item_count(p: const FramePipeline&) -> i64 {
+    if p.active_context == 0 {
+        return p.context0_draw_items + p.context0_cull_items +
+               p.context0_sort_items + p.context0_uniform_items;
+    }
+    if p.active_context == 1 {
+        return p.context1_draw_items + p.context1_cull_items +
+               p.context1_sort_items + p.context1_uniform_items;
+    }
+    return 0;
 }
 
 fn submit_frame(p: FramePipeline&) -> i64

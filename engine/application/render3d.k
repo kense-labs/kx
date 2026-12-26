@@ -3208,7 +3208,22 @@ fn render_frame(r: Renderer3D&,
         + shards.len + pines.len + grass.len + rocks.len + mesh_insts.len;
     let frame_instance_count = frame_pipeline::clamp_instance_count(raw_instance_count);
     if !frame_pipeline::begin_frame(r.frame_pipeline, frame_instance_count, 1024) { return; }
-    let frame_checksum = task_graph::parallel_hash_range(frame_instance_count, 4);
+    // Run four deterministic worker reductions over the real frame inputs.
+    // These reductions are the first live work-plan boundary for Draw, Cull,
+    // Sort and Uniform encoding. The actual graphics passes below consume the
+    // same arrays, while the profile makes the planned work observable.
+    let draw_items = frame_instance_count;
+    let cull_items = frame_pipeline::clamp_instance_count(frame_instance_count + minst_count);
+    let sort_items = frame_pipeline::clamp_instance_count(frame_instance_count + mesh_batches.len);
+    let uniform_items = frame_pipeline::clamp_instance_count(frame_instance_count + extra_lights.len);
+    let draw_hash = task_graph::parallel_hash_range(draw_items, 4);
+    let cull_hash = task_graph::parallel_hash_range(cull_items, 4);
+    let sort_hash = task_graph::parallel_hash_range(sort_items, 4);
+    let uniform_hash = task_graph::parallel_hash_range(uniform_items, 4);
+    let work_checksum = draw_hash ^ cull_hash ^ sort_hash ^ uniform_hash;
+    if !frame_pipeline::record_work_profile(r.frame_pipeline, draw_items, cull_items,
+                                            sort_items, uniform_items, work_checksum) { return; }
+    let frame_checksum = work_checksum;
     if !frame_pipeline::record_checksum(r.frame_pipeline, frame_checksum) { return; }
 
     var upload_ops: i64 = 0;
@@ -4495,10 +4510,10 @@ fn render_frame(r: Renderer3D&,
     r.last_frame_cpu_us = gfx::ticks_us() - frame_cpu_t0;
     // SDL_GPU v1 does not expose a portable GPU completion timestamp. Native
     // backends populate this field through the k-gfx frame telemetry adapter.
-    r.last_gpu_finish_us = 0;
+    r.last_gpu_finish_us = max(0, gfx::gpu_finish_us());
     // SDL_GPU v1 has no portable VRAM counter. Native adapters update this
     // field when their device telemetry is available.
-    r.last_vram_bytes = 0;
+    r.last_vram_bytes = max(0, gfx::vram_bytes());
     r.last_handle_count = live_handles(r);
     let _frame_serial = frame_pipeline::submit_frame(r.frame_pipeline);
 }

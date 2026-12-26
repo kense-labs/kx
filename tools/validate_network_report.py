@@ -33,6 +33,8 @@ def main() -> int:
         "jitter_max_ms", "loss_bps", "snapshot_delta_actors",
         "replication_schema_version", "replication_packets",
         "replication_fields", "replication_bytes", "replication_acks",
+        "replication_schema_negotiated", "replication_schema_rejects",
+        "replication_schema_negotiated", "replication_schema_rejects",
         "travel_epoch", "handles_end",
     )
     values = {}
@@ -65,6 +67,10 @@ def main() -> int:
         return fail("replication packets must be acknowledged exactly once")
     if values["replication_fields"] < 5 or values["replication_bytes"] <= 0:
         return fail("replication field-mask evidence is missing")
+    if values["replication_schema_negotiated"] != 1 or values["replication_schema_rejects"] <= 0:
+        return fail("schema negotiation success and rejection evidence are required")
+    if values["replication_schema_negotiated"] != 1 or values["replication_schema_rejects"] <= 0:
+        return fail("schema negotiation success and incompatible-peer rejection are required")
     if values["travel_epoch"] != 2:
         return fail("seamless travel epoch must advance to 2")
     if values["handles_end"] != 0:

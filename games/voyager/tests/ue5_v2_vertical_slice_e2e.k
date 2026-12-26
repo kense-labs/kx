@@ -157,6 +157,12 @@ fn main() {
                            float3 { 0.4, 2.2, 5.8 }, float3 { 0.0, 1.0, 0.0 },
                            0.016, 0.016, empty_l[..], rcfg);
     gfx::flush();
+    let work0 = r.frame_pipeline.context0_draw_items + r.frame_pipeline.context0_cull_items +
+                r.frame_pipeline.context0_sort_items + r.frame_pipeline.context0_uniform_items;
+    let work1 = r.frame_pipeline.context1_draw_items + r.frame_pipeline.context1_cull_items +
+                r.frame_pipeline.context1_sort_items + r.frame_pipeline.context1_uniform_items;
+    assert(work0 > 0 || work1 > 0);
+    assert(r.last_gpu_finish_us >= 0 && r.last_vram_bytes >= 0);
     print("ok P2 StreamingNanite(evict=", nsp.total_evictions, ") + MDF_Bake(in=", d_in, " out=", d_out,
           ") + MaterialGLSL(", mat_glsl.len, "B) + TSRv2 GPU");
 

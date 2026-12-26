@@ -39,6 +39,12 @@ before a physical capture. Add `SSH_TARGET=4090` or another configured SSH
 target for remote hosts. The preflight records real toolchain and driver probes
 and returns non-zero when a required probe is unavailable.
 
+Create the fail-closed GA evidence envelope with
+`make v4-ga-evidence OUT_FILE=ga.json HOST=mac-arm64 BACKEND=Metal STATUS=pending`
+and validate it with `make v4-ga-verify REPORT=ga.json`. A measured envelope
+requires current commits, clean worktrees, ready preflight, performance data,
+all gates and zero live handles.
+
 `make kx-server-pressure-test REPORT=network.json` writes a live
 `kx.v4.network.v1` report. `make network-gate REPORT=network.json` requires 64
 real UDP endpoints, packet loss, wire reordering, duplicates, jitter, seamless

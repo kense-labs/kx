@@ -21,7 +21,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline v4-host-preflight v4-wiring-audit v4-gate network-gate bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test kx-server-pressure-test net-ue5-test agent mcp mcp-test
+.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline v4-host-preflight v4-wiring-audit v4-ga-evidence v4-ga-verify v4-gate network-gate bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test kx-server-pressure-test net-ue5-test agent mcp mcp-test
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -151,6 +151,20 @@ v4-host-preflight:
 
 v4-wiring-audit:
 	python3 -B tools/v4_wiring_audit.py --root . $(if $(OUT_FILE),--out "$(OUT_FILE)")
+
+v4-ga-evidence:
+	@test -n "$(OUT_FILE)" || (echo "OUT_FILE=<ga-evidence.json> is required" >&2; exit 2)
+	@test -n "$(HOST)" || (echo "HOST=<host> is required" >&2; exit 2)
+	@test -n "$(BACKEND)" || (echo "BACKEND=<Metal|D3D12|Vulkan|SDL_GPU> is required" >&2; exit 2)
+	python3 -B tools/ga_evidence.py generate --root . --out "$(OUT_FILE)" --host "$(HOST)" --backend "$(BACKEND)" \
+		$(if $(SCENE),--scene "$(SCENE)") $(if $(SCENE_FILE),--scene-file "$(SCENE_FILE)") \
+		$(if $(BASELINE),--baseline "$(BASELINE)") $(if $(PREFLIGHT),--preflight "$(PREFLIGHT)") \
+		$(if $(PERFORMANCE),--performance "$(PERFORMANCE)") $(foreach G,$(GATE),--gate "$(G)") \
+		--status "$(if $(STATUS),$(STATUS),pending)" $(if $(NOTES),--notes "$(NOTES)")
+
+v4-ga-verify:
+	@test -n "$(REPORT)" || (echo "REPORT=<ga-evidence.json> is required" >&2; exit 2)
+	python3 -B tools/ga_evidence.py validate --root . --report "$(REPORT)" $(if $(MAX_AGE_HOURS),--max-age-hours "$(MAX_AGE_HOURS)")
 
 v4-gate:
 	@test -n "$(REPORT)" || (echo "REPORT=<performance.json> is required" >&2; exit 2)

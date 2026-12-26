@@ -69,6 +69,12 @@ fn main() {
     // 1. Live Iris Reflection Delta Replication over OS Loopback UDP with Simulated Packet Drop & Recovery!
     var srv_rep = net_iris::ReplicationState { .. };
     var cli_rep = net_iris::ReplicationState { .. };
+    var hello_tx = net_bitstream::BitWriter { .. };
+    assert(net_iris::pack_schema_hello(hello_tx));
+    assert(net_iris::apply_schema_hello(cli_rep, hello_tx));
+    var schema_bad_range = net_iris::ReplicationState { .. };
+    assert(!net_iris::negotiate_schema(schema_bad_range, 2, 2));
+    assert(!schema_bad_range.schema_compatible && schema_bad_range.negotiated_schema_version == 0);
     assert(net_iris::spawn_obj(srv_rep, 2, 2001, float3 { 6.25, 1.5, -4.5 }, float4 { 0.0, 0.0, 0.0, 1.0 }, 95, 0x00A5));
     assert(net_iris::spawn_obj(srv_rep, 7, 2002, float3 { -8.0, 2.0, 3.25 }, float4 { 0.0, 0.7071, 0.0, 0.7071 }, 70, 0x003C));
 

@@ -18,6 +18,8 @@ SDL_GPU fallback 仍是当前实际后端。运行时 PSO manifest 已接入 `Re
 
 实机采样前运行 `make v4-host-preflight HOST=mac-arm64 BACKEND=Metal OUT_FILE=preflight.json`。远程主机增加 `SSH_TARGET=4090` 或其他已配置的 SSH 目标。预检只记录真实工具链和驱动探针，任一必需探针缺失都会返回非零。
 
+使用 `make v4-ga-evidence OUT_FILE=ga.json HOST=mac-arm64 BACKEND=Metal STATUS=pending` 生成 fail-closed GA 证据包，再用 `make v4-ga-verify REPORT=ga.json` 校验。只有当前 commit、干净工作树、通过的 preflight、实测性能、全部门禁和零句柄同时存在时，报告才允许标记为 measured。
+
 `make kx-server-pressure-test REPORT=network.json` 会把真实 64 UDP endpoint 压测写成 `kx.v4.network.v1` 报告。`make network-gate REPORT=network.json` 要求报告包含丢包、乱序、重复包、抖动、无缝切图、空间增量同步和零 socket handle 证据。
 
 新增的 Iris 复制 envelope 使用 schema、单调 sequence、baseline 和 field mask，报告还必须包含 `replication_schema_version`、`replication_packets`、`replication_fields`、`replication_bytes` 与 `replication_acks`。`make v4-wiring-audit` 会从生产源码检查 RHI、RDG、帧上下文、Nanite、Lumen、VSM、SVT、Cook、PSO、Server 的 live 调用边。Cook 的 KCM3 manifest 会拒绝零 source digest、非法记录、重复 ID、越界边和 reachability 不一致，并在旧 manifest 不可读时全量重烘焙。

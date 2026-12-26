@@ -12,6 +12,9 @@ let MAX_REP_OBJS:  i64 = 256;
 let MAX_CONNS:     i64 = 64;
 let REPLICATION_SCHEMA_VERSION: u32 = 1;
 let REPLICATION_HEADER_BITS: i64 = 72; // schema:8, sequence:32, baseline:32
+let REPLICATION_PROTOCOL_MIN_VERSION: u32 = 1;
+let REPLICATION_PROTOCOL_MAX_VERSION: u32 = 1;
+let REPLICATION_SCHEMA_DIGEST: u32 = 0x49525331; // "IRS1"
 
 let FIELD_POS:     u32 = 1;  // bit 0
 let FIELD_ROT:     u32 = 2;  // bit 1
@@ -45,6 +48,22 @@ fn valid_replication_sequence(sequence: u32) -> bool
     return sequence > 0;
 }
 
+fn valid_schema_range(min_version: u32, max_version: u32) -> bool
+    ensures result == (min_version > 0 && max_version >= min_version &&
+                       max_version <= 255)
+{
+    return min_version > 0 && max_version >= min_version && max_version <= 255;
+}
+
+fn schema_ranges_overlap(local_min: u32, local_max: u32,
+                         peer_min: u32, peer_max: u32) -> bool
+    requires local_min > 0 && local_max >= local_min && local_max <= 255 &&
+             peer_min > 0 && peer_max >= peer_min && peer_max <= 255
+    ensures result == (local_min <= peer_max && peer_min <= local_max)
+{
+    return local_min <= peer_max && peer_min <= local_max;
+}
+
 struct RepObject {
     active:     bool   = false,
     net_id:     u32    = 0,
@@ -66,6 +85,50 @@ root struct ReplicationState {
     baseline_sequence:    u32[64]  = [0; 64],
     last_applied_sequence: u32     = 0,
     last_applied_baseline: u32     = 0,
+    peer_min_schema_version: u32   = REPLICATION_PROTOCOL_MIN_VERSION,
+    peer_max_schema_version: u32   = REPLICATION_PROTOCOL_MAX_VERSION,
+    negotiated_schema_version: u32 = REPLICATION_SCHEMA_VERSION,
+    schema_compatible:      bool    = true,
+}
+
+// Negotiate the highest schema shared with a peer. A failed negotiation
+// invalidates the state so pack/apply cannot silently downgrade or reinterpret
+// fields under an incompatible wire contract.
+fn negotiate_schema(rs: ReplicationState&, peer_min: u32, peer_max: u32) -> bool {
+    rs.schema_compatible = false;
+    rs.negotiated_schema_version = 0;
+    if !valid_schema_range(peer_min, peer_max) ||
+       !schema_ranges_overlap(REPLICATION_PROTOCOL_MIN_VERSION,
+                              REPLICATION_PROTOCOL_MAX_VERSION,
+                              peer_min, peer_max) {
+        return false;
+    }
+    rs.peer_min_schema_version = peer_min;
+    rs.peer_max_schema_version = peer_max;
+    rs.negotiated_schema_version = min(REPLICATION_PROTOCOL_MAX_VERSION, peer_max);
+    rs.schema_version = rs.negotiated_schema_version;
+    rs.schema_compatible = true;
+    return true;
+}
+
+fn pack_schema_hello(out_bw: net_bitstream::BitWriter&) -> bool {
+    out_bw = net_bitstream::BitWriter { .. };
+    return net_bitstream::write_bits(out_bw, REPLICATION_PROTOCOL_MIN_VERSION, 8) &&
+           net_bitstream::write_bits(out_bw, REPLICATION_PROTOCOL_MAX_VERSION, 8) &&
+           net_bitstream::write_bits(out_bw, REPLICATION_SCHEMA_DIGEST, 32);
+}
+
+fn apply_schema_hello(rs: ReplicationState&, bw: const net_bitstream::BitWriter&) -> bool {
+    var br = net_bitstream::reader_from_writer(bw);
+    let peer_min, ok_min = net_bitstream::read_bits(br, 8);
+    let peer_max, ok_max = net_bitstream::read_bits(br, 8);
+    let peer_digest, ok_digest = net_bitstream::read_bits(br, 32);
+    if !ok_min || !ok_max || !ok_digest || peer_digest != REPLICATION_SCHEMA_DIGEST {
+        rs.schema_compatible = false;
+        rs.negotiated_schema_version = 0;
+        return false;
+    }
+    return negotiate_schema(rs, peer_min, peer_max);
 }
 
 fn spawn_obj(rs: ReplicationState&, slot: i64, net_id: u32, pos: float3, rot: float4, health: i32, tags: u32) -> bool {
@@ -118,7 +181,9 @@ fn dirty_object_count(rs: const ReplicationState&, conn_id: i64) -> i64 {
 
 fn pack_delta(rs: ReplicationState&, conn_id: i64, out_bw: net_bitstream::BitWriter&) -> i64 {
     out_bw = net_bitstream::BitWriter { .. };
-    if !valid_conn_id(conn_id) || rs.schema_version != REPLICATION_SCHEMA_VERSION { return 0; }
+    if !valid_conn_id(conn_id) || !rs.schema_compatible ||
+       rs.negotiated_schema_version != REPLICATION_SCHEMA_VERSION ||
+       rs.schema_version != REPLICATION_SCHEMA_VERSION { return 0; }
     if dirty_object_count(rs, conn_id) <= 0 { return 0; }
     var sequence = rs.next_sequence[conn_id];
     if !valid_replication_sequence(sequence) { sequence = 1; }
@@ -192,7 +257,9 @@ fn apply_delta(dst: ReplicationState&, bw: const net_bitstream::BitWriter&) -> i
     let schema, ok_schema = net_bitstream::read_bits(br, 8);
     let sequence, ok_sequence = net_bitstream::read_bits(br, 32);
     let baseline, ok_baseline = net_bitstream::read_bits(br, 32);
-    if !ok_schema || !ok_sequence || !ok_baseline || dst.schema_version != REPLICATION_SCHEMA_VERSION ||
+    if !ok_schema || !ok_sequence || !ok_baseline || !dst.schema_compatible ||
+       dst.negotiated_schema_version != REPLICATION_SCHEMA_VERSION ||
+       dst.schema_version != REPLICATION_SCHEMA_VERSION ||
        schema != REPLICATION_SCHEMA_VERSION ||
        !valid_replication_sequence(sequence) || sequence <= dst.last_applied_sequence ||
        baseline > sequence || baseline > dst.last_applied_sequence { return 0; }
@@ -244,5 +311,9 @@ fn apply_delta(dst: ReplicationState&, bw: const net_bitstream::BitWriter&) -> i
     dst.baseline_sequence = shadow.baseline_sequence;
     dst.last_applied_sequence = shadow.last_applied_sequence;
     dst.last_applied_baseline = shadow.last_applied_baseline;
+    dst.peer_min_schema_version = shadow.peer_min_schema_version;
+    dst.peer_max_schema_version = shadow.peer_max_schema_version;
+    dst.negotiated_schema_version = shadow.negotiated_schema_version;
+    dst.schema_compatible = shadow.schema_compatible;
     return applied;
 }
