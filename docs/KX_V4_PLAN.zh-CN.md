@@ -1,5 +1,7 @@
 # KX v4.0 深度优化与开发计划
 
+> 当前版本说明：本文的 v3.0 数字是历史基线，不能作为 v4 GA 证据。当前工作树的验证结果以 [KX 企业 GA 执行计划](KX_ENTERPRISE_GA_EXECUTION_PLAN.zh-CN.md) 和绑定 `kx.v4.*` 报告为准。旧版本、旧锁文件和旧硬件报告必须重新核验。
+
 本文把 KX v3.0 的现有能力拆成可验证的 v4 工作包。计划以主运行时、主渲染器和主 CLI 为唯一落点。任何只被独立测试调用的模块都不能计入完成度。
 
 ## 0. 基线判定
@@ -125,7 +127,7 @@ make leak-test
 - `rdg_runtime.k` 在分配 transient texture 前编译同步计划，并把固定容量快照保存到 live pool。动态 root owner 不再嵌套，避免 K 类型系统阻断 Studio 主路径。
 - `render3d.k` 在 live frame 前调用 `validate_sync_plan`，非法 queue、资源、步骤或 fence 关系立即 fail-closed。
 - `k-gfx` 的 `DeviceCaps` 已有保守的 async compute、heap aliasing、bindless、mesh shader 和 ray query 字段。SDL_GPU v1 下这些字段保持 false。
-- `k-gfx` 已接入第一垂直切片的 `ShaderArtifact`、`PsoArtifact`、纯 K SHA-256 digest、v1 兼容读取、compute artifact 加载和 live `warm_pipeline`。坏 artifact 在进入 C backend 前被拒绝，PSO warm 失败会释放新句柄并返回失败。
+- `k-gfx` 已接入第一垂直切片的 `ShaderArtifact`、`PsoArtifact`、纯 K SHA-256 digest、v1 兼容读取、compute artifact 加载和 live `pipeline_from_pso_artifact` warm 路径。坏 artifact 在进入 C backend 前被拒绝，PSO warm 失败会释放新句柄并返回失败。
 - `render3d::init` 现在针对真实四 MRT G-buffer 目标执行主 PSO 预热，`Renderer3D.pso_warm_ok` 作为启动门禁。`pso_cache::Cache` 记录主路径 shader key，`kx_cook` 将版本化 PSO manifest 写入 `.kxpak` 并在 `--verify` 路径回读校验。`render3d::load_pso_manifest_file` 和 `kx_world --pso-manifest` 已把 manifest 校验接入 live 启动路径，错误 manifest 会在首帧前拒绝。
 - `engine/infrastructure/pso_manifest.k` 在 legacy PSO1 body 外增加 KPS2 envelope、SDL backend/device/compiler identity 和 k-gfx SHA-256 body digest。Cook、runtime loader 和 UE5 vertical slice 共用同一 codec，旧 PSO1 只读兼容。
 - `engine/infrastructure/cook_manifest.k` 已接入 `kx_cook` 主路径。KCM3 使用 SHA-256 记录平台、完整资产依赖边、可达闭包、源场景 digest 和 body digest，写入 `.kxpak` 并在 `--verify` 中执行损坏负测试，增量重烘焙可以据此拒绝陈旧 graph。

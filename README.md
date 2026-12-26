@@ -4,7 +4,7 @@
 
 KX is a deterministic 2D & Voyager-class 3D world/game engine written in pure [K](https://github.com/kense-labs/klang). Its pure domain core runs fixed-step simulations in [KRun](https://github.com/kense-labs/krun), while its 3D runtime pairs Box3D multi-threaded rigid-body physics/destruction, deformable crater heightfields, a Voyager first-principles SDL3 GPU renderer (GPU-baked PMREM IBL, 3-CSM PCSS, 4-MRT OpenPBR/Clearcoat/SSS/Sheen/POM, GTAO, universal SSGI & 44-step SSR, 3D Froxel volumetric fog, Catmull-Rom TAA, Bokeh DoF, 5-mip Bloom, AgX/PBR-Neutral/ACES, 12 AOVs), occluded HDR spatial audio, the LLM-native **`kx_world`** studio (`games/voyager`), and the playable showcase **`KX Breach`** (`games/breach`).
 
-[Robot Use](#robot-use) · [KX Voyager](docs/voyager.md) · [KX v4.0 深度优化计划](docs/KX_V4_PLAN.zh-CN.md) · [Enterprise GA Matrix](docs/ENTERPRISE_GA.md) · [Changelog](CHANGELOG.md) · [Build & test](#build-the-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
+[Robot Use](#robot-use) · [KX Voyager](docs/voyager.md) · [KX v4.0 深度优化计划](docs/KX_V4_PLAN.zh-CN.md) · [Enterprise GA execution plan](docs/KX_ENTERPRISE_GA_EXECUTION_PLAN.zh-CN.md) · [Enterprise GA Matrix](docs/ENTERPRISE_GA.md) · [Changelog](CHANGELOG.md) · [Build & test](#build-the-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
 
 ## KX v4.0 first vertical slice
 

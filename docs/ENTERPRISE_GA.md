@@ -1,5 +1,7 @@
 # KX Enterprise GA Specification & Verification Matrix
 
+> 状态说明：本文原有 v3.0 四机矩阵属于历史记录和格式参考。v4.0 当前发布判定以 [KX 企业 GA 执行计划](KX_ENTERPRISE_GA_EXECUTION_PLAN.zh-CN.md) 及其绑定的 `kx.v4.*` 证据报告为准。没有当前 commit、锁文件、工具链、驱动、backend、场景 digest 和 `all handles -> 0` 证据的条目必须保持 `pending`，不能继承历史数字。
+
 This document defines KX's production readiness guarantees, verified cross-platform hardware matrix, API stability tiers, operational controls, and release procedure for **KX v3.0.0** (Unified Live UE5.5-Class Pure-K Production Engine).
 
 ## 1. Verified 4-Platform Hardware & Backend Matrix
