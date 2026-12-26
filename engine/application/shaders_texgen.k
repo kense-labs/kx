@@ -402,13 +402,20 @@ let TEXGEN_FS = """
         float e = info.y * 1.5;
 
         if (kind == 1) {
-            // Analytical central-difference tangent-space normal map from exact 512x512 heightfield!
-            float hx0 = sample_set_height(set_id, v_uv - vec2(e, 0.0));
-            float hx1 = sample_set_height(set_id, v_uv + vec2(e, 0.0));
-            float hy0 = sample_set_height(set_id, v_uv - vec2(0.0, e));
-            float hy1 = sample_set_height(set_id, v_uv + vec2(0.0, e));
+            // Analytical central-difference tangent-space normal map (dynamic loop avoids 4x FXC shader inlining!)
+            int n_tap = (info.z < -1.0) ? 0 : 4;
+            float gx = 0.0;
+            float gy = 0.0;
+            for (int di = 0; di < n_tap; di++) {
+                vec2 ofs = (di == 0) ? vec2(-e, 0.0) : ((di == 1) ? vec2(e, 0.0) : ((di == 2) ? vec2(0.0, -e) : vec2(0.0, e)));
+                float hs = sample_set_height(set_id, v_uv + ofs);
+                if (di == 0) gx += hs;
+                else if (di == 1) gx -= hs;
+                else if (di == 2) gy += hs;
+                else gy -= hs;
+            }
             float scale = (set_id <= 2) ? 3.2 : ((set_id == 3) ? 7.4 : ((set_id == 6) ? 2.6 : 5.4));
-            vec3 n = normalize(vec3((hx0 - hx1) * scale, (hy0 - hy1) * scale, 1.0));
+            vec3 n = normalize(vec3(gx * scale, gy * scale, 1.0));
             out_col = vec4(n * 0.5 + 0.5, 1.0);
             return;
         }

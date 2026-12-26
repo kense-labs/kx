@@ -28,11 +28,25 @@ struct Room {
     grace_ms: i64  = 5000,
 }
 
-fn seat(r: const Room&, client: i64) -> i64 {
+// Formal seat-slot & phase invariants (native K compiler + SMT verified).
+fn resolve_seat(client: i64, left_client: i64, right_client: i64) -> i64
+    ensures result >= 0 && result <= 2
+{
     if client <= 0 { return 0; }
-    if r.left.client == client { return 1; }
-    if r.right.client == client { return 2; }
+    if left_client == client { return 1; }
+    if right_client == client { return 2; }
     return 0;
+}
+
+fn checked_phase(phase: i64) -> i64
+    ensures result == -1 || (result >= LOBBY && result <= RESULT)
+{
+    if phase < LOBBY || phase > RESULT { return -1; }
+    return phase;
+}
+
+fn seat(r: const Room&, client: i64) -> i64 {
+    return resolve_seat(client, r.left.client, r.right.client);
 }
 
 fn create(r: Room&, client: i64, now: i64) -> i64 {

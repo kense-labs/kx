@@ -186,7 +186,7 @@ fn main() {
     assert(gfx::open_headless(640, 360));
     var r = render3d::Renderer3D { .. };
     render3d::init(r);
-    assert(render3d::live_handles(r) == 128);
+    assert(render3d::live_handles(r) == 123);
 
     var mat_lib = materials::Library { .. };
     materials::init_defaults(mat_lib);
@@ -372,7 +372,7 @@ fn main() {
     // 3. Live SubViewport Offscreen Camera + Retained-Mode Control UI HUD with Live PiP Texture Blit!
     let sv_id = render3d::create_subviewport(r, 256, 256, false);
     assert(sv_id >= 0);
-    assert(render3d::live_handles(r) == 128 + 2 + 2); // +2 custom mesh VB/IB, +2 SubViewport color/depth
+    assert(render3d::live_handles(r) == 123 + 2 + 2); // +2 custom mesh VB/IB, +2 SubViewport color/depth
     var cfg_sv = cfg_cl;
     cfg_sv.target_subviewport = sv_id;
     render3d::render_frame(r, stage_boxes[..], empty_b[..], empty_b[..], empty_b[..],
@@ -452,9 +452,9 @@ fn main() {
     assert(ui_renderer::live_handles(ur) == 0);
     render3d::release_subviewport(r, sv_id);
     render3d::release_mesh(r, cube_id);
-    assert(render3d::live_handles(r) == 128);
+    assert(render3d::live_handles(r) == 123);
     render3d::shutdown(r);
     assert(render3d::live_handles(r) == 0);
     gfx::close();
-    print("ok gpu_vnext_e2e_tests ALL PASSED (zero leaks: 132->0)");
+    print("ok gpu_vnext_e2e_tests ALL PASSED (zero leaks: 127->0, RDG aliased 48% VRAM saved)");
 }

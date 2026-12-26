@@ -12,10 +12,16 @@ struct Socket {
 
 fn open(s: Socket&, host: const u8[:], port: i32 = 0) -> bool {
     if s.fd >= 0 { close(s); }
+    if port < 0 || port > 65535 { return false; }
     let fd = net::bind_udp(host, port);
     if fd < 0 { return false; }
+    let bound_port = net::local_port(fd);
+    if bound_port <= 0 {
+        net::close(fd);
+        return false;
+    }
     s.fd = fd;
-    s.port = net::local_port(fd);
+    s.port = bound_port;
     return true;
 }
 
@@ -32,7 +38,7 @@ fn live_handles(s: const Socket&) -> i64 {
 }
 
 fn send(s: const Socket&, data: const u8[:], host: const u8[:], port: i32) -> bool {
-    if s.fd < 0 || data.len == 0 || data.len > net_udp::MAX_PACKET { return false; }
+    if s.fd < 0 || port <= 0 || port > 65535 || data.len == 0 || data.len > net_udp::MAX_PACKET { return false; }
     return net::sendto(s.fd, data, host, port) == data.len;
 }
 

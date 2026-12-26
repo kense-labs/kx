@@ -158,7 +158,7 @@ fn test_unified_ue5_production_pipeline() {
 
     var r = render3d::Renderer3D { .. };
     render3d::init(r);
-    assert(render3d::live_handles(r) == 128);
+    assert(render3d::live_handles(r) == 123);
 
     // Load Flagship UE5 Nexus Scene via world_runtime
     var world = world_ir::World { .. };
@@ -1359,6 +1359,26 @@ fn test_unified_ue5_production_pipeline() {
     assert(peak > 0.02);
     audio_mix::close(mix);
     assert(audio_mix::live_handles(mix) == 0);
+
+    // Adversarial GPU stress: degenerate camera (eye == target), zero-dir spotlight, and 1,200 lights (>1024 min-heap)
+    var many_lights: render3d::GpuLight[>..] = [];
+    for li in 1200 {
+        let lf: f32 = li;
+        many_lights.push(render3d::GpuLight {
+            pos_rad:    float4 { (li % 40) - 20.0, 2.0, -(li / 40) as f32, 12.0 },
+            color_kind: float4 { 5.0 + (lf * 0.01), 4.0, 3.0, if li == 0 { 2.0 } else { 1.0 } },
+            dir_cone:   float4 { 0.0, 0.0, 0.0, 0.5 }, // zero spotlight direction -> safe_normalize fallback!
+        });
+    }
+    let deg_cfg = render3d::RenderSettings { draw_terrain: false, draw_mountains: false, taa_enabled: false, .. };
+    let _ = gfx::frame();
+    render3d::render_frame(r, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b,
+                           vm_insts[..0], vm_batches[..0], tf, vfx,
+                           float3 { 0.0, 2.0, 5.0 }, float3 { 0.0, 2.0, 5.0 }, 0.5, 0.016, many_lights[..], deg_cfg);
+    gfx::flush();
+    assert(r.last_lights == render3d::MAX_LIGHTS);
+    let px_deg = gfx::read_pixels(gfx::screen());
+    assert(px_deg.len > 0);
 
     // Strict Zero-Leak Shutdown Proof across ALL GPU, UI, Physics & Audio Subsystems!
     editor_panel::shutdown(ed, r);

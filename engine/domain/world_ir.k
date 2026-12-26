@@ -396,6 +396,29 @@ root struct World {
     valid:        bool                      = false,
 }
 
+// --- Native K Formal Verification Contracts for World IR Scanner & Copy Bounds ---
+
+fn valid_span(start: i64, end: i64, lim: i64) -> bool
+    requires lim >= 0 && lim <= 16777216
+    ensures result == (start >= 0 && end >= start && end <= lim)
+{
+    return start >= 0 && end >= start && end <= lim;
+}
+
+fn clamp_copy_len(src_len: i64, cap: i64) -> i64
+    requires src_len >= 0 && cap >= 0 && cap <= 1024
+    ensures result >= 0 && result <= cap && result <= src_len
+{
+    return if src_len < cap { src_len } else { cap };
+}
+
+fn valid_world_arr_len(n: i64, max_n: i64) -> bool
+    requires max_n >= 0 && max_n <= 65536
+    ensures result == (n >= 0 && n <= max_n)
+{
+    return n >= 0 && n <= max_n;
+}
+
 // Names come from JSON string spans. Truncate only between complete UTF-8
 // characters and escapes so a long label cannot invalidate the next reply.
 fn text_prefix(src: const u8[:], capacity: i64) -> i64 {
@@ -495,8 +518,15 @@ fn unescaped(src: const u8[:], quote: i64) -> bool {
 }
 
 fn match_bracket(src: const u8[:], start: i64, lim: i64, open_c: u8, close_c: u8) -> i64, i64 {
+    if start < 0 || lim < start || lim > src.len { return -1, -1; }
     var i = start;
-    while i < lim && src[i] != open_c { i += 1; }
+    var lead_str = false;
+    while i < lim {
+        let c = src[i];
+        if c == '"' && unescaped(src, i) { lead_str = !lead_str; }
+        else if !lead_str && c == open_c { break; }
+        i += 1;
+    }
     if i >= lim { return -1, -1; }
     let s0 = i;
     var depth: i64 = 0;
@@ -551,7 +581,7 @@ fn find_prop(src: const u8[:], obj_start: i64, obj_end: i64, key: const u8[:]) -
 
 fn read_str_val(src: const u8[:], pos: i64, lim: i64, out: u8[>..]&) -> bool {
     out.clear();
-    if pos < 0 || pos >= lim || src[pos] != '"' { return false; }
+    if pos < 0 || pos >= lim || lim > src.len || src[pos] != '"' { return false; }
     var i = pos + 1;
     while i < lim {
         if src[i] == '"' && unescaped(src, i) {
@@ -563,13 +593,44 @@ fn read_str_val(src: const u8[:], pos: i64, lim: i64, out: u8[>..]&) -> bool {
     return false;
 }
 
-fn read_f32_val(src: const u8[:], pos: i64&, lim: i64) -> f32, bool {
-    while pos < lim && (src[pos] == ' ' || src[pos] == '\t' || src[pos] == '\r' || src[pos] == '\n' || src[pos] == ',') {
+// Decode a JSON string literal with standard escape unescaping (`\"`, `\\`, `\/`, `\n`, `\r`, `\t`, `\b`, `\f`).
+fn read_str_unescaped(src: const u8[:], pos: i64, lim: i64, out: u8[>..]&) -> bool {
+    out.clear();
+    if pos < 0 || pos >= lim || lim > src.len || src[pos] != '"' { return false; }
+    var i = pos + 1;
+    while i < lim {
+        let c = src[i];
+        if c == '"' { return true; }
+        if c == '\\' {
+            if i + 1 >= lim { out.clear(); return false; }
+            let esc = src[i + 1];
+            if esc == '"' { out.push('"'); }
+            else if esc == '\\' { out.push('\\'); }
+            else if esc == '/' { out.push('/'); }
+            else if esc == 'n' { out.push('\n'); }
+            else if esc == 'r' { out.push('\r'); }
+            else if esc == 't' { out.push('\t'); }
+            else if esc == 'b' { out.push(8); }
+            else if esc == 'f' { out.push(12); }
+            else { out.push('\\'); out.push(esc); }
+            i += 2;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out.clear();
+    return false;
+}
+
+fn read_f32_elem(src: const u8[:], pos: i64&, lim: i64, need_comma: bool) -> f32, bool {
+    skip_ws(src, pos, lim);
+    if need_comma {
+        if pos >= lim || src[pos] != ',' { return 0.0, false; }
         pos += 1;
+        skip_ws(src, pos, lim);
     }
     if pos >= lim { return 0.0, false; }
-    // Consume the entire number including a signed exponent. Stopping at
-    // the exponent would misalign all subsequent components of a vector.
     let start = pos;
     while pos < lim {
         let c = src[pos];
@@ -580,6 +641,10 @@ fn read_f32_val(src: const u8[:], pos: i64&, lim: i64) -> f32, bool {
     let v, ok = parse_flt(src[start..pos]);
     if !ok || !is_finite(v) || abs(v) > 1e9 { return 0.0, false; }
     return v as f32, true;
+}
+
+fn read_f32_val(src: const u8[:], pos: i64&, lim: i64) -> f32, bool {
+    return read_f32_elem(src, pos, lim, false);
 }
 
 fn prop_f32(src: const u8[:], o0: i64, o1: i64, key: const u8[:], def_v: f32) -> f32 {
@@ -600,34 +665,47 @@ fn prop_bool(src: const u8[:], o0: i64, o1: i64, key: const u8[:], def_v: bool) 
 fn prop_vec3(src: const u8[:], o0: i64, o1: i64, key: const u8[:], def_v: float3) -> float3 {
     let p0 = find_prop(src, o0, o1, key);
     if p0 < 0 || p0 >= o1 || src[p0] != '[' { return def_v; }
-    var p = p0 + 1;
-    let x, ok0 = read_f32_val(src, p, o1);
-    let y, ok1 = read_f32_val(src, p, o1);
-    let z, ok2 = read_f32_val(src, p, o1);
-    if ok0 && ok1 && ok2 { return float3 { x, y, z }; }
+    let a0, a1 = match_bracket(src, p0, o1, '[', ']');
+    if a0 != p0 || a1 <= a0 + 1 { return def_v; }
+    let lim = a1 - 1;
+    var p = a0 + 1;
+    let x, ok0 = read_f32_elem(src, p, lim, false);
+    let y, ok1 = read_f32_elem(src, p, lim, true);
+    let z, ok2 = read_f32_elem(src, p, lim, true);
+    skip_ws(src, p, lim);
+    if ok0 && ok1 && ok2 && p == lim { return float3 { x, y, z }; }
     return def_v;
 }
 
 fn prop_vec2(src: const u8[:], o0: i64, o1: i64, key: const u8[:], def_v: float2) -> float2 {
     let p0 = find_prop(src, o0, o1, key);
     if p0 < 0 || p0 >= o1 || src[p0] != '[' { return def_v; }
-    var p = p0 + 1;
-    let x, ok0 = read_f32_val(src, p, o1);
-    let y, ok1 = read_f32_val(src, p, o1);
-    if ok0 && ok1 { return float2 { x, y }; }
+    let a0, a1 = match_bracket(src, p0, o1, '[', ']');
+    if a0 != p0 || a1 <= a0 + 1 { return def_v; }
+    let lim = a1 - 1;
+    var p = a0 + 1;
+    let x, ok0 = read_f32_elem(src, p, lim, false);
+    let y, ok1 = read_f32_elem(src, p, lim, true);
+    skip_ws(src, p, lim);
+    if ok0 && ok1 && p == lim { return float2 { x, y }; }
     return def_v;
 }
 
 fn prop_tint(src: const u8[:], o0: i64, o1: i64, key: const u8[:], def_v: u8[4]) -> u8[4] {
     let p0 = find_prop(src, o0, o1, key);
     if p0 < 0 || p0 >= o1 || src[p0] != '[' { return def_v; }
-    var p = p0 + 1;
-    let r, ok0 = read_f32_val(src, p, o1);
-    let g, ok1 = read_f32_val(src, p, o1);
-    let b, ok2 = read_f32_val(src, p, o1);
+    let a0, a1 = match_bracket(src, p0, o1, '[', ']');
+    if a0 != p0 || a1 <= a0 + 1 { return def_v; }
+    let lim = a1 - 1;
+    var p = a0 + 1;
+    let r, ok0 = read_f32_elem(src, p, lim, false);
+    let g, ok1 = read_f32_elem(src, p, lim, true);
+    let b, ok2 = read_f32_elem(src, p, lim, true);
     if !(ok0 && ok1 && ok2) { return def_v; }
     // RGB and optional alpha are in the same range, normalized or byte.
-    let a, has_alpha = read_f32_val(src, p, o1);
+    let a, has_alpha = read_f32_elem(src, p, lim, true);
+    skip_ws(src, p, lim);
+    if p != lim { return def_v; }
     let sc: f32 = if r <= 1.0 && g <= 1.0 && b <= 1.0 && (!has_alpha || a <= 1.0) { 255.0 } else { 1.0 };
     return [
         clamp(round(r * sc) as i64, 0, 255) as u8,
@@ -914,9 +992,9 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
                 }
                 if prop_bool(src, o0, o1, "svt", false) { m.proc_id = 132.0; }
                 let atk = find_prop(src, o0, o1, "albedo_tex");
-                if atk >= 0 && read_str_val(src, atk, o1, sbuf) { m.albedo_tex_len = copy_path128(sbuf, m.albedo_tex); }
+                if atk >= 0 && read_str_unescaped(src, atk, o1, sbuf) { m.albedo_tex_len = copy_path128(sbuf, m.albedo_tex); }
                 let ntk = find_prop(src, o0, o1, "normal_tex");
-                if ntk >= 0 && read_str_val(src, ntk, o1, sbuf) { m.normal_tex_len = copy_path128(sbuf, m.normal_tex); }
+                if ntk >= 0 && read_str_unescaped(src, ntk, o1, sbuf) { m.normal_tex_len = copy_path128(sbuf, m.normal_tex); }
 
                 if mat_rep_idx >= 0 {
                     w.mats[mat_rep_idx] = m;
@@ -1020,10 +1098,10 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
                 let kk = find_prop(src, o0, o1, "kind");
                 if kk >= 0 && read_str_val(src, kk, o1, sbuf) { ms.kind = mesh_kind_from_name(sbuf); }
                 let pk = find_prop(src, o0, o1, "path");
-                if pk >= 0 && read_str_val(src, pk, o1, sbuf) { ms.path_len = copy_path128(sbuf, ms.path); }
+                if pk >= 0 && read_str_unescaped(src, pk, o1, sbuf) { ms.path_len = copy_path128(sbuf, ms.path); }
                 let sck = find_prop(src, o0, o1, "script");
-                if sck >= 0 && read_str_val(src, sck, o1, sbuf) {
-                    let slen = min(sbuf.len, 1024);
+                if sck >= 0 && read_str_unescaped(src, sck, o1, sbuf) {
+                    let slen = clamp_copy_len(sbuf.len, 1024);
                     for si in slen { ms.script[si] = sbuf[si]; }
                     ms.script_len = slen;
                 }

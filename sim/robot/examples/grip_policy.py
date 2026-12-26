@@ -195,6 +195,8 @@ def transfer(
 
 
 def main():
+    sys.stdout.reconfigure(newline="\n")
+    sys.stderr.reconfigure(newline="\n")
     def request(**cmd):
         if cmd:
             print(json.dumps(cmd, separators=(",", ":")), flush=True)

@@ -99,10 +99,29 @@ def output_lines(process, deadline):
     """Read complete lines without waiting forever on a partial or oversized row."""
     pending = bytearray()
     fd = process.stdout.fileno()
+    if os.name == "nt":
+        import queue, threading
+        q = queue.Queue()
+        def _pump():
+            try:
+                while True:
+                    b = os.read(fd, 65536)
+                    q.put(b)
+                    if not b:
+                        return
+            except OSError:
+                q.put(b"")
+        threading.Thread(target=_pump, daemon=True).start()
     while True:
-        if not select.select([fd], [], [], remaining(deadline))[0]:
-            raise Failure("timeout")
-        block = os.read(fd, 65536)
+        if os.name == "nt":
+            try:
+                block = q.get(timeout=remaining(deadline))
+            except queue.Empty as exc:
+                raise Failure("timeout") from exc
+        else:
+            if not select.select([fd], [], [], remaining(deadline))[0]:
+                raise Failure("timeout")
+            block = os.read(fd, 65536)
         if not block:
             if pending:
                 raise Failure("incomplete_observation")

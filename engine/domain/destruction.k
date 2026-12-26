@@ -116,19 +116,37 @@ fn register_weld(s: State&, a: i64, b: i64) -> i64 {
     return id;
 }
 
+// Formal index & intact-weld invariant guards (native K compiler + SMT verified).
+fn checked_index(id: i64, count: i64) -> i64
+    requires count >= 0
+    ensures result == -1 || (result >= 0 && result < count)
+{
+    if id < 0 || id >= count { return -1; }
+    return id;
+}
+
+fn remaining_welds(total: i64, broken: i64) -> i64
+    requires total >= 0 && broken >= 0 && broken <= total
+    ensures result >= 0 && result <= total && result == total - broken
+{
+    return total - broken;
+}
+
 fn mark_weld_broken(s: State&, weld_id: i64) -> bool {
-    if weld_id < 0 || weld_id >= s.welds.len || !s.welds[weld_id].intact { return false; }
-    s.welds[weld_id].intact = false;
+    let wid = checked_index(weld_id, s.welds.len);
+    if wid < 0 || !s.welds[wid].intact { return false; }
+    s.welds[wid].intact = false;
     s.broken_welds += 1;
-    let a = s.welds[weld_id].a;
-    let b = s.welds[weld_id].b;
-    if a >= 0 && a < s.blocks.len { s.blocks[a].detached = true; }
-    if b >= 0 && b < s.blocks.len { s.blocks[b].detached = true; }
+    let a = checked_index(s.welds[wid].a, s.blocks.len);
+    let b = checked_index(s.welds[wid].b, s.blocks.len);
+    if a >= 0 { s.blocks[a].detached = true; }
+    if b >= 0 { s.blocks[b].detached = true; }
     return true;
 }
 
 fn intact_welds(s: const State&) -> i64 {
-    return s.welds.len - s.broken_welds;
+    if s.broken_welds < 0 || s.broken_welds > s.welds.len { return 0; }
+    return remaining_welds(s.welds.len, s.broken_welds);
 }
 
 // Smooth quadratic radial blast damage falloff inside radius.
@@ -140,8 +158,9 @@ fn blast_damage(distance: f32, radius: f32, power: f32) -> f32 {
 
 // Apply damage to a block. Returns true if an explosive block was newly primed.
 fn apply_damage(s: State&, block_id: i64, amount: f32, chain_delay: f32 = 0.08) -> bool {
-    if block_id < 0 || block_id >= s.blocks.len || amount <= 0.0 { return false; }
-    var b = s.blocks[block_id];
+    let bid = checked_index(block_id, s.blocks.len);
+    if bid < 0 || amount <= 0.0 { return false; }
+    var b = s.blocks[bid];
     if b.mat == MAT_GROUND { return false; }
     b.hp = max(0.0, b.hp - amount);
     var primed = false;
@@ -173,8 +192,9 @@ fn step_fuses(s: State&, dt: f32, fired: i64[>..]&) {
 }
 
 fn damage_ratio(s: const State&, block_id: i64) -> f32 {
-    if block_id < 0 || block_id >= s.blocks.len { return 0.0; }
-    let b = s.blocks[block_id];
+    let bid = checked_index(block_id, s.blocks.len);
+    if bid < 0 { return 0.0; }
+    let b = s.blocks[bid];
     if b.max_hp <= 0.0 { return 0.0; }
     return clamp(1.0 - b.hp / b.max_hp, 0.0, 1.0);
 }

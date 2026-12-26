@@ -50,8 +50,27 @@ fn quat_norm(q: float4) -> float4 {
     return float4 { q.x * inv, q.y * inv, q.z * inv, q.w * inv };
 }
 
+// Formal bone-slot & acyclic parent-index guards (native K compiler + SMT verified).
+fn checked_bone_slot(count: i64) -> i64
+    requires count >= 0
+    ensures result == -1 || (result >= 0 && result < MAX_BONES)
+{
+    if count >= MAX_BONES { return -1; }
+    return count;
+}
+
+fn checked_parent_bone(parent: i64, child_idx: i64) -> i64
+    requires child_idx >= 0
+    ensures result == -1 || (result >= 0 && result < child_idx)
+{
+    if parent < 0 || parent >= child_idx { return -1; }
+    return parent;
+}
+
 fn quat_axis_angle(axis: float3, rad: f32) -> float4 {
-    let a = normalize(axis);
+    let al = length(axis);
+    if !is_finite(al) || al < 0.00001 { return quat_identity(); }
+    let a = axis * float3 { 1.0 / al, 1.0 / al, 1.0 / al };
     let h = rad * 0.5;
     let s = sin(h);
     return quat_norm(float4 { a.x * s, a.y * s, a.z * s, cos(h) });
@@ -95,8 +114,11 @@ fn quat_slerp(a: float4, b_in: float4, t: f32) -> float4 {
 }
 
 fn quat_from_to(from_v: float3, to_v: float3) -> float4 {
-    let f = normalize(from_v);
-    let t = normalize(to_v);
+    let fl = length(from_v);
+    let tl = length(to_v);
+    if !is_finite(fl) || !is_finite(tl) || fl < 0.00001 || tl < 0.00001 { return quat_identity(); }
+    let f = from_v * float3 { 1.0 / fl, 1.0 / fl, 1.0 / fl };
+    let t = to_v * float3 { 1.0 / tl, 1.0 / tl, 1.0 / tl };
     let d = clamp(dot(f, t), -1.0, 1.0);
     if d > 0.9999 { return quat_identity(); }
     if d < -0.9999 {
@@ -153,11 +175,12 @@ fn mat4_inverse_rigid(m: Mat4) -> Mat4 {
 }
 
 fn add_bone(rig: Rig&, parent: i64, rest_pos: float3, rest_rot: float4 = float4 { 0.0, 0.0, 0.0, 1.0 }) -> i64 {
-    if rig.bones.len >= MAX_BONES { return -1; }
-    let idx = rig.bones.len;
+    let idx = checked_bone_slot(rig.bones.len);
+    if idx < 0 { return -1; }
     let pt = PoseTransform { pos: rest_pos, rot: quat_norm(rest_rot), scale: float3 { 1.0, 1.0, 1.0 } };
     let lm = mat4_from_trs(pt.pos, pt.rot, pt.scale);
-    let wm = if parent >= 0 && parent < rig.world_mats.len { mat4_mul(rig.world_mats[parent], lm) } else { lm };
+    let p = checked_parent_bone(parent, rig.world_mats.len);
+    let wm = if p >= 0 { mat4_mul(rig.world_mats[p], lm) } else { lm };
     rig.bones.push(Bone { parent: parent, rest: pt, inv_bind: mat4_inverse_rigid(wm) });
     rig.local_pose.push(pt);
     rig.world_mats.push(wm);
@@ -169,8 +192,8 @@ fn eval_pose(rig: Rig&, root_world: Mat4) {
     for i in rig.bones.len {
         let pt = rig.local_pose[i];
         let lm = mat4_from_trs(pt.pos, pt.rot, pt.scale);
-        let p = rig.bones[i].parent;
-        let wm = if p >= 0 && p < i { mat4_mul(rig.world_mats[p], lm) } else { mat4_mul(root_world, lm) };
+        let p = checked_parent_bone(rig.bones[i].parent, i);
+        let wm = if p >= 0 { mat4_mul(rig.world_mats[p], lm) } else { mat4_mul(root_world, lm) };
         rig.world_mats[i] = wm;
         rig.skin_mats[i] = mat4_mul(wm, rig.bones[i].inv_bind);
     }

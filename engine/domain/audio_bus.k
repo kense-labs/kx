@@ -49,8 +49,35 @@ struct Rack {
     any_solo: bool    = false,
 }
 
+// Formal audio bus name-length, slot & acyclic parent DAG contracts (native K compiler + SMT verified).
+fn clamp_bus_name_len(src_len: i64) -> i64
+    requires src_len >= 0
+    ensures result >= 0 && result <= 32 && result <= src_len
+{
+    if src_len > 32 { return 32; }
+    return src_len;
+}
+
+fn checked_bus_slot(count: i64) -> i64
+    requires count >= 0
+    ensures result == -1 || (result >= 0 && result < MAX_BUSES)
+{
+    if count >= MAX_BUSES { return -1; }
+    return count;
+}
+
+fn clamp_parent_bus(send_idx: i64, idx: i64) -> i64
+    requires idx >= 0 && idx < MAX_BUSES
+    ensures (idx == 0 && result == -1) || (idx > 0 && result >= 0 && result < idx)
+{
+    if idx == 0 { return -1; }
+    if send_idx < 0 { return 0; }
+    if send_idx >= idx { return idx - 1; }
+    return send_idx;
+}
+
 fn copy_name(src: const u8[:], dst: u8[32]&) -> i64 {
-    let n = min(src.len, 32);
+    let n = clamp_bus_name_len(src.len);
     for i in n { dst[i] = src[i]; }
     for i in n..32 { dst[i] = 0; }
     return n;
@@ -83,11 +110,11 @@ fn refresh_solo(r: Rack&) {
 }
 
 fn add_bus(r: Rack&, name: const u8[:], send_idx: i64 = 0, volume_db: f32 = 0.0) -> i64 {
-    if r.count >= MAX_BUSES { return -1; }
-    let idx = r.count;
+    let idx = if r.count >= 0 { checked_bus_slot(r.count) } else { -1 };
+    if idx < 0 { return -1; }
     var b = Bus {
         active: true,
-        send_idx: if idx == 0 { -1 } else { clamp(send_idx, 0, idx - 1) },
+        send_idx: clamp_parent_bus(send_idx, idx),
         volume_db: clamp(volume_db, -80.0, 12.0),
         ..
     };

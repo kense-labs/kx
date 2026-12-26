@@ -236,7 +236,7 @@ fn main() {
                            tf, pool, lum_eye, lum_tgt, 0.5, 0.016, empty_l[..], cfg_base);
 
     var lp = ue5_gpu::LumenPipe { .. };
-    ue5_gpu::lumen_init(lp, 160, 90);
+    assert(ue5_gpu::lumen_init(lp, 160, 90));
     var s_dark = sdf_scene::Scene { .. };
     sdf_scene::set_clipmap_center(s_dark, float3 { 0.0, 2.0, 4.0 }, 0.5);
     let _ = sdf_scene::add_box(s_dark, float3 { 0.0, 2.5, 0.0 }, float3 { 8.0, 5.0, 0.5 }, float3 { 0.7, 0.7, 0.7 });
@@ -281,7 +281,7 @@ fn main() {
     // 3. Virtual Shadow Maps (16 Simultaneous Lights + 100% Static Page Cache!)
     // ========================================================================
     var vp = ue5_gpu::VsmPipe { .. };
-    ue5_gpu::vsm_init(vp);
+    assert(ue5_gpu::vsm_init(vp));
     var lvps: gfx::mat4[>..] = [];
     let lproj = gfx::perspective(60.0 * 0.0174532925, 1.0, 0.5, 40.0);
     for li in 16 {
@@ -308,7 +308,7 @@ fn main() {
                            empty_b[..], empty_b[..], empty_b[..], empty_m[..], empty_mb[..],
                            tf, pool, lum_eye, lum_tgt, 0.6, 0.016, empty_l[..], cfg_low);
     var tp = ue5_gpu::TsrPipe { .. };
-    ue5_gpu::tsr_init(tp);
+    assert(ue5_gpu::tsr_init(tp));
     let tsr_dst = gfx::render_target(640, 360, gfx::RGBA8);
     ue5_gpu::tsr_upscale(tp, render3d::subviewport_texture(r, sv_low), tsr_dst, 428, 240, 0.65);
     let px_tsr = gfx::read_pixels(tsr_dst);
@@ -330,7 +330,7 @@ fn main() {
     assert(kh.valid && kh.format == ktx2::FMT_BC7 && kh.width == 64 && kh.mips[0].byte_len == 4096);
 
     var vt = ue5_gpu::VtPipe { .. };
-    ue5_gpu::vt_init(vt, 1024);
+    assert(ue5_gpu::vt_init(vt, 1024));
     virtual_tex::begin_frame(vt.cache, 4);
     var tile_rgba: u8[>..] = [];
     tile_rgba.resize(128 * 128 * 4, 0);

@@ -580,3 +580,76 @@ let LUMEN_TEMPORAL_CS = """
         imageStore(u_out_gi, px, mix(clamped_prev, cur, alpha));
     }
 """;
+
+// Pass 4: Arbitrary Imported Mesh 8x8x8 Mesh Distance Field (MDF) Brick Atlas GPU Evaluator!
+// Evaluates signed distance + multi-bounce surface radiance directly from baked `mesh_sdf_bake::MdfAtlas`
+// bricks uploaded to GPU SSBO (supports arbitrary glTF/OBJ/procedural meshes with per-instance transforms!).
+let LUMEN_MDF_EVAL_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+    // Baked brick voxels: 512 floats (8x8x8) per brick
+    layout(set = 0, binding = 0) readonly buffer MdfBricks { float brick_sdf[]; };
+    // Per-instance descriptors: 4 vec4s/inst:
+    //   [0]: (world_pos.xyz, inv_scale)
+    //   [1]: (bmin.xyz, brick_index)
+    //   [2]: (bmax.xyz, albedo_r)
+    //   [3]: (emissive.rgb, albedo_g)
+    layout(set = 0, binding = 1) readonly buffer MdfInsts  { vec4 mdf_insts[]; };
+    layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_mdf_out;
+
+    layout(set = 2, binding = 0) uniform MdfEvalUBO {
+        vec4 grid_origin_vs; // xyz: origin, w: step_m
+        vec4 dims_cnt;       // x: out_w, y: out_h, z: inst_count, w: slice_y
+    };
+
+    float sample_brick(uint bi, vec3 lp, vec3 bmin, vec3 bmax) {
+        vec3 sz = max(bmax - bmin, vec3(0.001));
+        vec3 uvw = clamp((lp - bmin) / sz, vec3(0.0), vec3(1.0));
+        vec3 gf = uvw * 7.0;
+        ivec3 g0 = min(ivec3(floor(gf)), ivec3(6));
+        vec3 f = gf - vec3(g0);
+        uint base = bi * 512u;
+        float c000 = brick_sdf[base + uint((g0.z) * 64 + (g0.y) * 8 + g0.x)];
+        float c100 = brick_sdf[base + uint((g0.z) * 64 + (g0.y) * 8 + g0.x + 1)];
+        float c010 = brick_sdf[base + uint((g0.z) * 64 + (g0.y + 1) * 8 + g0.x)];
+        float c110 = brick_sdf[base + uint((g0.z) * 64 + (g0.y + 1) * 8 + g0.x + 1)];
+        float c001 = brick_sdf[base + uint((g0.z + 1) * 64 + (g0.y) * 8 + g0.x)];
+        float c101 = brick_sdf[base + uint((g0.z + 1) * 64 + (g0.y) * 8 + g0.x + 1)];
+        float c011 = brick_sdf[base + uint((g0.z + 1) * 64 + (g0.y + 1) * 8 + g0.x)];
+        float c111 = brick_sdf[base + uint((g0.z + 1) * 64 + (g0.y + 1) * 8 + g0.x + 1)];
+        float c00 = mix(c000, c100, f.x);
+        float c10 = mix(c010, c110, f.x);
+        float c01 = mix(c001, c101, f.x);
+        float c11 = mix(c011, c111, f.x);
+        float c0  = mix(c00, c10, f.y);
+        float c1  = mix(c01, c11, f.y);
+        float d_in = mix(c0, c1, f.z);
+        vec3 cl = clamp(lp, bmin, bmax);
+        return d_in + length(lp - cl);
+    }
+
+    void main() {
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+        int ow = int(dims_cnt.x + 0.5);
+        int oh = int(dims_cnt.y + 0.5);
+        if (px.x >= ow || px.y >= oh) return;
+        vec3 wp = grid_origin_vs.xyz + vec3(float(px.x) * grid_origin_vs.w, dims_cnt.w, float(px.y) * grid_origin_vs.w);
+        uint n = min(uint(dims_cnt.z + 0.5), 64u);
+        float best_d = 64.0;
+        vec3 best_rad = vec3(0.0);
+        for (uint i = 0u; i < n; i++) {
+            vec4 p0 = mdf_insts[i * 4u + 0u];
+            vec4 p1 = mdf_insts[i * 4u + 1u];
+            vec4 p2 = mdf_insts[i * 4u + 2u];
+            vec4 p3 = mdf_insts[i * 4u + 3u];
+            float inv_s = max(0.001, p0.w);
+            vec3 lp = (wp - p0.xyz) * inv_s;
+            float d = sample_brick(uint(p1.w + 0.5), lp, p1.xyz, p2.xyz) / inv_s;
+            if (d < best_d) {
+                best_d = d;
+                best_rad = p3.rgb + vec3(p2.w, p3.w, 0.35) * max(0.0, 1.0 - max(d, 0.0) * 0.25);
+            }
+        }
+        imageStore(u_mdf_out, px, vec4(best_rad, best_d));
+    }
+""";

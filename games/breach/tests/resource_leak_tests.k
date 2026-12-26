@@ -33,7 +33,7 @@ fn test_gpu_and_ui_zero_leak() {
     render3d::init(gfx3d);
     hud::init(ui_state);
     let baseline = render3d::live_handles(gfx3d);
-    assert(baseline == 128);
+    assert(baseline == 123); // 128 -> 123 via Live RDG Transient VRAM Aliasing (17 logical -> 12 physical, 48% transient VRAM saved!)
     assert(hud::live_handles(ui_state) == 1);
 
     // Custom mesh register + release must be strictly zero-leak.
@@ -265,6 +265,18 @@ fn test_subprocess_anti_zombie(server_bin: const u8[:], krun_bin: const u8[:], k
 
 fn main() {
     let argv = args();
+    if argv.len == 2 && argv[1] == "--native" {
+        test_gpu_and_ui_zero_leak();
+        test_physics_and_audio_zero_leak();
+        var sock = udp_transport::Socket { .. };
+        assert(udp_transport::open(sock, "127.0.0.1", 0));
+        assert(udp_transport::live_handles(sock) == 1 && sock.port > 0);
+        udp_transport::close(sock);
+        udp_transport::close(sock);
+        assert(udp_transport::live_handles(sock) == 0);
+        print("ok native zero-leak (GPU+UI + Physics+Audio + UDP 1->0)");
+        return;
+    }
     assert(argv.len == 4); // server_bin, krun_bin, kernel_bin
     test_gpu_and_ui_zero_leak();
     test_physics_and_audio_zero_leak();

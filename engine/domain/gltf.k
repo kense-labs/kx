@@ -373,8 +373,9 @@ fn read_principled(node: json::Node?, m: MaterialInfo&) -> bool {
     let sheen = json::member(ext, "KHR_materials_sheen");
     let glass = json::member(ext, "KHR_materials_transmission");
     let optic = json::member(ext, "KHR_materials_ior");
+    let emstr = json::member(ext, "KHR_materials_emissive_strength");
     if (ext && !object(ext)) || (coat && !object(coat)) || (sheen && !object(sheen))
-       || (glass && !object(glass)) || (optic && !object(optic)) { return false; }
+       || (glass && !object(glass)) || (optic && !object(optic)) || (emstr && !object(emstr)) { return false; }
     m.clearcoat = factor(json::member(coat, "clearcoatFactor"), 0.0);
     m.clearcoat_roughness = factor(json::member(coat, "clearcoatRoughnessFactor"), m.clearcoat_roughness);
     m.transmission = factor(json::member(glass, "transmissionFactor"), 0.0);
@@ -390,7 +391,14 @@ fn read_principled(node: json::Node?, m: MaterialInfo&) -> bool {
     if light {
         if !vector(light, rgb[..]) { return false; }
         for x in rgb { if x < 0.0 || x > 1.0 { return false; } }
-        m.emissive = float3 { rgb[0], rgb[1], rgb[2] };
+        var em_mult: f32 = 1.0;
+        let es = json::member(emstr, "emissiveStrength");
+        if es {
+            let v, ok = json::as_f64(es);
+            if !ok || !is_finite(v) || v < 0.0 { return false; }
+            em_mult = min(v, 1000.0) as f32;
+        }
+        m.emissive = float3 { rgb[0] * em_mult, rgb[1] * em_mult, rgb[2] * em_mult };
     }
     let tint = json::member(sheen, "sheenColorFactor");
     if tint {

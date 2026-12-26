@@ -133,8 +133,24 @@ fn init_defaults(lib: Library&) {
     lib.version = 1;
 }
 
+// Formal material-slot & kmat field-count bounds (native K compiler + SMT verified).
+fn alloc_slot_index(count: i64) -> i64
+    requires count >= 0
+    ensures result >= 0 && result < MAX_MATERIALS
+{
+    if count < MAX_MATERIALS { return count; }
+    return MAX_MATERIALS - 1;
+}
+
+fn checked_material_id(id: i64) -> i64
+    ensures result == -1 || (result >= 0 && result < MAX_MATERIALS)
+{
+    if id < 0 || id >= MAX_MATERIALS { return -1; }
+    return id;
+}
+
 fn alloc(lib: Library&, mat: MaterialGpu) -> i64 {
-    let idx = if lib.count < MAX_MATERIALS { lib.count } else { MAX_MATERIALS - 1 };
+    let idx = alloc_slot_index(if lib.count >= 0 { lib.count } else { 0 });
     lib.entries[idx] = mat;
     if lib.count < MAX_MATERIALS { lib.count += 1; }
     lib.version += 1;
@@ -154,8 +170,9 @@ fn parse_kmat(src: const u8[:], lib: Library&) -> i64 {
         if fields.len == 0 { continue; }
         // Breach, OpenPBR, or OpenPBR with transmission and index of refraction.
         if (fields.len != 9 && fields.len != 12 && fields.len != 14) || fields[0] != "M" { return 0; }
-        let id, valid_id = parse_int(fields[1]);
-        if !valid_id || id < 0 || id >= MAX_MATERIALS || seen[id] { return 0; }
+        let raw_id, valid_id = parse_int(fields[1]);
+        let id = if valid_id { checked_material_id(raw_id) } else { -1 };
+        if id < 0 || seen[id] { return 0; }
         var v: f32[12] = [0.0; 12];
         for i in (fields.len - 2) {
             let x, ok = parse_flt(fields[i + 2]);

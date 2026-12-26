@@ -25,6 +25,12 @@ let CTRL_SCROLL:        i32 = 11;
 let CTRL_SPLIT_H:       i32 = 12;
 let CTRL_SPLIT_V:       i32 = 13;
 let CTRL_TAB_BAR:       i32 = 14;
+let CTRL_TEXT_INPUT:    i32 = 15;
+let CTRL_DROPDOWN:      i32 = 16;
+let CTRL_TREE_VIEW:     i32 = 17;
+let CTRL_CANVAS_GRAPH:  i32 = 18;
+let CTRL_TIMELINE:      i32 = 19;
+let CTRL_IMAGE_9SLICE:  i32 = 20;
 
 let EVT_NONE:          i32 = 0;
 let EVT_CLICK:         i32 = 1;
@@ -32,6 +38,7 @@ let EVT_TOGGLE:        i32 = 2;
 let EVT_VALUE_CHANGED: i32 = 3;
 let EVT_TAB_CHANGED:   i32 = 4;
 let EVT_FOCUS_CHANGED: i32 = 5;
+let EVT_TEXT_CHANGED:  i32 = 6;
 
 let MAX_UI_EVENTS: i64 = 64;
 
@@ -76,6 +83,16 @@ fn valid_event_slot(idx: i64, count: i64) -> bool
     return idx >= 0 && idx < count;
 }
 
+// Bounds-checked text input caret position clamp (native K formal verification target).
+fn clamp_caret_pos(caret: i64, text_len: i64) -> i64
+    requires text_len >= 0 && text_len <= 64
+    ensures result >= 0 && result <= text_len
+{
+    if caret < 0 { return 0; }
+    if caret > text_len { return text_len; }
+    return caret;
+}
+
 struct Rect {
     x: f32 = 0.0,
     y: f32 = 0.0,
@@ -118,6 +135,9 @@ struct Control {
     split_ratio:    f32     = 0.5,
     active_tab:     i32     = 0,
     tab_count:      i32     = 2,
+    caret_pos:      i32     = 0,
+    tree_depth:     i32     = 0,
+    expanded:       bool    = true,
     visible:        bool    = true,
     focusable:      bool    = false,
     disabled:       bool    = false,
@@ -194,8 +214,42 @@ fn add_control(t: Tree&, parent_id: i32, name: const u8[:], ctrl: Control) -> i3
 
 fn set_text(t: Tree&, id: i32, text: const u8[:]) {
     if valid_control_id(id, t.nodes.len) {
-        t.nodes[id].text_len = copy64(text, t.nodes[id].text);
+        let n = copy64(text, t.nodes[id].text);
+        t.nodes[id].text_len = n;
+        t.nodes[id].caret_pos = clamp_caret_pos(n, n) as i32;
     }
+}
+
+fn input_text_char(t: Tree&, id: i32, ch: u8) -> bool {
+    if !valid_control_id(id, t.nodes.len) || t.nodes[id].kind != CTRL_TEXT_INPUT { return false; }
+    if ch < 32 || ch == 127 || t.nodes[id].text_len >= 64 { return false; }
+    let len = t.nodes[id].text_len;
+    let pos = clamp_caret_pos(t.nodes[id].caret_pos, len);
+    var k = len;
+    while k > pos {
+        t.nodes[id].text[k] = t.nodes[id].text[k - 1];
+        k -= 1;
+    }
+    t.nodes[id].text[pos] = ch;
+    t.nodes[id].text_len = len + 1;
+    t.nodes[id].caret_pos = (pos + 1) as i32;
+    push_event(t, UiEvent { kind: EVT_TEXT_CHANGED, control_id: id, int_val: len + 1, float_val: 0.0 });
+    return true;
+}
+
+fn input_backspace(t: Tree&, id: i32) -> bool {
+    if !valid_control_id(id, t.nodes.len) || t.nodes[id].kind != CTRL_TEXT_INPUT { return false; }
+    let len = t.nodes[id].text_len;
+    let pos = clamp_caret_pos(t.nodes[id].caret_pos, len);
+    if pos <= 0 || len <= 0 { return false; }
+    for k in (pos - 1)..(len - 1) {
+        t.nodes[id].text[k] = t.nodes[id].text[k + 1];
+    }
+    t.nodes[id].text[len - 1] = 0;
+    t.nodes[id].text_len = len - 1;
+    t.nodes[id].caret_pos = (pos - 1) as i32;
+    push_event(t, UiEvent { kind: EVT_TEXT_CHANGED, control_id: id, int_val: len - 1, float_val: 0.0 });
+    return true;
 }
 
 recursive fn arrange_node(t: Tree&, id: i32, bounds: Rect, depth: i64) {

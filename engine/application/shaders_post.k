@@ -72,8 +72,8 @@ let GTAO_FS = """
             vec3 occ_dir1 = vec3(0.0);
             vec3 occ_dir2 = vec3(0.0);
             for (int st = 1; st <= STEPS; st++) {
-                float frac = (float(st) - 0.30) / float(STEPS);
-                vec2 off = dir * (frac * frac * rad_px);
+                float step_f = (float(st) - 0.30) / float(STEPS);
+                vec2 off = dir * (step_f * step_f * rad_px);
 
                 vec2 uv1 = clamp(v_uv + off, vec2(0.002), vec2(0.998));
                 float z1 = lin_depth(textureLod(depth_tex, uv1, 0.0).r);
@@ -919,13 +919,20 @@ let TAA_FS = """
         vec3 h_clamped = ycocg_to_rgb(clamp(ht, cmin, cmax));
         vec3 ct = curr / (1.0 + max(max(curr.r, curr.g), curr.b));
 
-        // Reactive anti-ghosting: combines Per-Pixel Reactive Mask (`curr_tex.a` from Niagara/Translucency) + HDR emissive + velocity!
+        // TSR v2 Reactive Anti-Ghosting + Depth/Velocity Disocclusion Rejection + Flicker Dampening!
         float reactive_mask = clamp(textureLod(curr_tex, v_uv, 0.0).a, 0.0, 1.0);
+        float center_d = textureLod(depth_tex, v_uv, 0.0).r;
+        float depth_edge = smoothstep(0.002, 0.025, abs(center_d - best_d));
+        vec2 prev_vel = textureLod(vel_extra_tex, prev_uv, 0.0).xy;
+        float vel_disocc = smoothstep(1.5, 8.0, length((vel - prev_vel) / out_px));
+        float disocc = clamp(max(depth_edge * 0.75, vel_disocc * 0.85), 0.0, 0.90);
         float luma_c = max(max(curr.r, curr.g), curr.b);
-        float reactive = clamp(max(smoothstep(2.5, 8.0, luma_c) * 0.45, reactive_mask * 0.90), 0.0, 0.95);
+        float luma_h = max(max(h_clamped.r, h_clamped.g), h_clamped.b);
+        float flicker = smoothstep(0.35, 1.5, abs(luma_c - luma_h) / max(0.05, luma_c + luma_h));
+        float reactive = clamp(max(smoothstep(2.5, 8.0, luma_c) * 0.45, max(reactive_mask * 0.90, disocc)), 0.0, 0.95);
         float speed = length(vel / out_px);
         float base_alpha = is_upscale ? max(screen_px.z, 0.90) : screen_px.z;
-        float alpha = clamp(mix(base_alpha, 0.20, clamp(speed * 0.08 + reactive, 0.0, 1.0)), 0.18, 0.94);
+        float alpha = clamp(mix(base_alpha, 0.16, clamp(speed * 0.08 + reactive + flicker * 0.25, 0.0, 1.0)), 0.15, 0.94);
         vec3 res_t = mix(ct, h_clamped, alpha);
         vec3 res = res_t / max(0.001, 1.0 - max(max(res_t.r, res_t.g), res_t.b));
 

@@ -41,6 +41,22 @@ struct Body {
     slide_count:       i32    = 0,
 }
 
+// Formal slide-iteration & axis-index bounds (native K compiler + SMT verified).
+fn clamp_slide_iters(n: i64) -> i64
+    ensures result >= 1 && result <= MAX_SLIDES
+{
+    if n < 1 { return 1; }
+    if n > MAX_SLIDES { return MAX_SLIDES; }
+    return n;
+}
+
+fn checked_axis_idx(axis: i32) -> i32
+    ensures result == -1 || (result >= 0 && result < 3)
+{
+    if axis < 0 || axis >= 3 { return -1; }
+    return axis;
+}
+
 // Project vector `v` tangentially onto plane with unit normal `n` (Godot `Vector3::slide`).
 fn slide_vec(v: float3, n: float3) -> float3 {
     let d = dot(v, n);
@@ -74,8 +90,10 @@ fn classify_and_slide(b: Body&, normal: float3, remaining: float3&) {
         b.on_wall = true;
         b.wall_normal = n;
         // Slide horizontally along wall without letting steep wall normal push character skyward
-        let wall_h = normalize(float3 { n.x, 0.0, n.z });
-        if length(float3 { n.x, 0.0, n.z }) > 0.01 {
+        let raw_h = float3 { n.x, 0.0, n.z };
+        let hl = length(raw_h);
+        if hl > 0.01 {
+            let wall_h = raw_h * float3 { 1.0 / hl, 1.0 / hl, 1.0 / hl };
             if dot(b.velocity, wall_h) < 0.0 { b.velocity = slide_vec(b.velocity, wall_h); }
             remaining = slide_vec(remaining, wall_h);
         } else {

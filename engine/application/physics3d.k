@@ -9,6 +9,7 @@ import math;
 import physics;
 import engine.domain.destruction;
 import engine.domain.terrain;
+import engine.domain.geometry;
 import engine.domain.fracture;
 import engine.domain.char_body;
 import engine.domain.semantic_layers;
@@ -1256,4 +1257,97 @@ fn validate_deterministic_replay(steps: i64, workers: i64) -> bool {
     }
     physics::stop_recording(w);
     return physics::validate_replay(rec, clamp(workers, 1, 4));
+}
+
+// Spawn a real Box3D static triangle-mesh collider (`SHAPE_MESH`) from any `.glb`/`.pipe`/`.obj` MeshData.
+fn spawn_mesh_collider(pw: World3D&, mesh: const geometry::MeshData&,
+                       pos: float3, scale: float3 = float3 { 1.0, 1.0, 1.0 }) -> bool {
+    if pw.world.id == 0 || mesh.verts.len < 3 || mesh.indices.len < 3 || (mesh.indices.len % 3) != 0 {
+        return false;
+    }
+    var pts: float3[>..] = [];
+    var idx: i32[>..] = [];
+    for v in mesh.verts {
+        pts.push(float3 { v.pos.x * scale.x, v.pos.y * scale.y, v.pos.z * scale.z });
+    }
+    for i in mesh.indices { idx.push(i as i32); }
+    let pm = physics::create_mesh(pts[..], idx[..]);
+    if pm.id == 0 { return false; }
+    let b = physics::create_body(pw.world, physics::BodyDef {
+        body_type: physics::STATIC,
+        position: pos,
+    });
+    let s = physics::create_mesh_shape(b, physics::ShapeDef {}, pm);
+    physics::destroy(pm); // Box3D shape retains internal ref -> zero handle leak!
+    return s.id != 0;
+}
+
+// Spawn a real Box3D convex hull rigid body (`SHAPE_HULL`) directly from arbitrary MeshData.
+// Uses 26-DOP extreme support vertices (<= 26 unique verts -> <= 144 half-edges, mathematically safe under Box3D's 256 limit).
+fn spawn_convex_hull_from_mesh(pw: World3D&, mesh: const geometry::MeshData&,
+                               pos: float3, vel: float3, scale: float3,
+                               is_dynamic: bool = true) -> bool {
+    if pw.world.id == 0 || mesh.verts.len < 4 { return false; }
+    var pts: float3[>..] = [];
+    for dx in 3 {
+        for dy in 3 {
+            for dz in 3 {
+                if dx == 1 && dy == 1 && dz == 1 { continue; }
+                let dir = float3 { dx - 1, dy - 1, dz - 1 };
+                var best_d: f32 = -1e30;
+                var best_p = mesh.verts[0].pos;
+                for vi in mesh.verts.len {
+                    let p = mesh.verts[vi].pos;
+                    let d = dot(p, dir);
+                    if d > best_d { best_d = d; best_p = p; }
+                }
+                var dup = false;
+                for pi in pts.len {
+                    if length(pts[pi] - best_p) < 0.001 { dup = true; break; }
+                }
+                if !dup { pts.push(best_p); }
+            }
+        }
+    }
+    if pts.len < 4 { return false; }
+    let hull = physics::create_hull(pts[..]);
+    if hull.id == 0 { return false; }
+    let b = physics::create_body(pw.world, physics::BodyDef {
+        body_type: if is_dynamic { physics::DYNAMIC } else { physics::STATIC },
+        position: pos,
+        linear_velocity: vel,
+    });
+    let s = physics::create_transformed_hull_shape(
+        b, physics::ShapeDef { density: 2.2 },
+        hull, physics::transform_identity, scale);
+    physics::destroy(hull); // Shape owns transformed hull copy -> zero handle leak!
+    return s.id != 0;
+}
+
+// Real-time Chaos structural stress-graph breakage: reads live Box3D WeldJoint constraint forces
+// and fractures overloaded welds dynamically during physics simulation.
+fn check_weld_stress_breakage(pw: World3D&, max_force_n: f32) -> i64 {
+    if pw.world.id == 0 || max_force_n <= 0.0 { return 0; }
+    var broken: i64 = 0;
+    var i: i64 = 0;
+    while i < pw.welds.len {
+        let j = pw.welds[i].joint;
+        if !physics::is_valid(j) {
+            let last = pw.welds.len - 1;
+            if i != last { pw.welds[i] = pw.welds[last]; }
+            pw.welds.resize(last);
+            continue;
+        }
+        let f = physics::constraint_force(j);
+        if length(f) > max_force_n {
+            physics::destroy(j, true);
+            let last = pw.welds.len - 1;
+            if i != last { pw.welds[i] = pw.welds[last]; }
+            pw.welds.resize(last);
+            broken += 1;
+            continue;
+        }
+        i += 1;
+    }
+    return broken;
 }

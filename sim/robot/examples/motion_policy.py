@@ -90,6 +90,8 @@ def run(exchange, report, reference):
 
 
 def main():
+    sys.stdout.reconfigure(newline="\n")
+    sys.stderr.reconfigure(newline="\n")
     def send(action):
         print(encode(action), flush=True)
 

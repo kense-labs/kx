@@ -44,3 +44,18 @@ python3 games/breach/tests/udp_game_test.py ./build/breach
 ```
 
 `--connect` 保留 HTTP 服务器、KRun 裁决和轮询流程，可指定局域网服务地址。它与两个 UDP 选项互斥。省略所有联机参数时继续离线运行。
+
+## `kx_server` 64 客户端压力门
+
+`tools/kx_server.k` 是独立的权威服务器入口。它的自检会在真实的
+`127.0.0.1` UDP 栈上打开 64 个客户端句柄，并对每个客户端发送加密的
+乱序包对。测试同时施加约 30% 的确定性丢包、0 至 100 ms 的批次抖动和精确重复包，
+然后由服务器的 `net_secure_session::open_packet` 真实解密、反重放并计数。
+测试结束时会关闭 64 个客户端和服务器句柄，并断言 `handles=0`。
+
+```sh
+k run tools/kx_server.k --offline --locked --stdlib .
+```
+
+这项门禁需要允许绑定本机 UDP 端口的环境。沙箱或禁用网络套接字的执行环境
+只能完成 `k check`，不能把自检结果当作实机压力证据。

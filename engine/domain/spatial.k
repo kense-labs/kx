@@ -52,7 +52,27 @@ fn propagate(w: ecs::World&) {
     }
 }
 
-fn abs(n: i64) -> i64 { if n < 0 { return -n; } return n; }
+// Formal non-negative magnitude & sweep-stop bounds (native K compiler + SMT verified).
+fn abs_clamped(n: i64) -> i64
+    requires n >= -1000000000 && n <= 1000000000
+    ensures result >= 0 && result <= 1000000000
+{
+    if n < 0 { return -n; }
+    return n;
+}
+
+fn clamp_travel_pos(gap: i64, radius: i64, travel: i64) -> i64
+    requires travel > 0 && radius >= 0 && gap >= radius && gap - radius <= travel
+    ensures result >= 0 && result <= travel
+{
+    return gap - radius;
+}
+
+fn abs(n: i64) -> i64 {
+    if n >= -1000000000 && n <= 1000000000 { return abs_clamped(n); }
+    if n < 0 { return -n; }
+    return n;
+}
 
 fn overlaps(a: ecs::Value, half_a: ecs::Value, b: ecs::Value, half_b: ecs::Value) -> bool {
     return abs(a.x - b.x) < half_a.x + half_b.x && abs(a.y - b.y) < half_a.y + half_b.y;
@@ -75,8 +95,8 @@ fn sweep(w: const ecs::World&, p: ecs::Value, half: ecs::Value, delta: i64, vert
             gap = q.y - p.y;
             radius = box.y + half.y;
         } else if abs(q.y - p.y) >= box.y + half.y { continue; }
-        if travel > 0 && gap >= radius && gap - radius <= travel {
-            travel = gap - radius;
+        if travel > 0 && gap >= radius && radius >= 0 && gap - radius <= travel {
+            travel = clamp_travel_pos(gap, radius, travel);
             hit = id;
         } else if travel < 0 && gap <= -radius && gap + radius >= travel {
             travel = gap + radius;

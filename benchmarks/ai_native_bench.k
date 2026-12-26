@@ -140,6 +140,7 @@ fn main() {
     let h_par1 = task_graph::parallel_hash_range(400000, 4);
     let h_par2 = task_graph::parallel_hash_range(400000, 4);
     assert(h_par1 == h_par2 && h_par1 != 0);
+    assert(task_graph::parallel_hash_range(2000, 1) == task_graph::parallel_hash_range(2000, 4));
     let dt_tg = (clock_ns() - t6) / 1000000.0;
 
     // 6. Wave B Benchmarks: Hi-Z 1k, IK 1k, Verlet 10x10 Cloth 60f, BitStream 1k, Multi-Core VecEnv 64x200 (12,800 steps!)

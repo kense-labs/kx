@@ -4,7 +4,20 @@
 
 KX is a deterministic 2D & Voyager-class 3D world/game engine written in pure [K](https://github.com/kense-labs/klang). Its pure domain core runs fixed-step simulations in [KRun](https://github.com/kense-labs/krun), while its 3D runtime pairs Box3D multi-threaded rigid-body physics/destruction, deformable crater heightfields, a Voyager first-principles SDL3 GPU renderer (GPU-baked PMREM IBL, 3-CSM PCSS, 4-MRT OpenPBR/Clearcoat/SSS/Sheen/POM, GTAO, universal SSGI & 44-step SSR, 3D Froxel volumetric fog, Catmull-Rom TAA, Bokeh DoF, 5-mip Bloom, AgX/PBR-Neutral/ACES, 12 AOVs), occluded HDR spatial audio, the LLM-native **`kx_world`** studio (`games/voyager`), and the playable showcase **`KX Breach`** (`games/breach`).
 
-[Robot Use](#robot-use) · [KX Voyager](docs/voyager.md) · [Build & test](#build-the-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
+[Robot Use](#robot-use) · [KX Voyager](docs/voyager.md) · [KX v4.0 深度优化计划](docs/KX_V4_PLAN.zh-CN.md) · [Enterprise GA Matrix](docs/ENTERPRISE_GA.md) · [Changelog](CHANGELOG.md) · [Build & test](#build-the-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
+
+## KX v4.0 first vertical slice
+
+The current worktree contains the first KX v4.0 implementation slice. It
+connects versioned shader and PSO artifacts, live G-buffer PSO warm-up, a
+double-context frame pipeline, deterministic multi-core chunk work and the
+100,000-instance GPU benchmark to the production renderer. `kx_cook` emits a
+versioned PSO manifest inside the cooked pak and verifies it during `--verify`.
+
+The SDL_GPU fallback remains the active backend. Native Metal, D3D12 and
+Vulkan queue, heap, descriptor, mesh shader and ray query paths remain gated
+until their implementations and four-machine evidence are available. See the
+[v4.0 plan](docs/KX_V4_PLAN.zh-CN.md) and the [RHI v2 plan](https://github.com/kense-labs/k-gfx/blob/main/RHI_V2_PLAN.md).
 
 ## Robot Use
 
@@ -151,7 +164,10 @@ k task dev -- --connect 127.0.0.1 18766  # Join live LAN room from 1-2 clients
 
 ## Formal verification
 
-The upstream [verification report](verification/README.md) covers eight TLA+ specifications, including `PipeModelPipeline`, and CBMC rules `R1`–`R15`. Run `make verify` for the [current V7 checks](verification/current-v7.md) on reviewed sources, archived models and newly generated C. The historical `make verify-frozen` keeps the frozen proof entry and rejects the Robot Use source changes. The [earlier independent review](verification/independent-checks.md) and [anchor review](verification/anchor-review.md) refer to the pre-V7 branch. The [robot contracts](docs/robot-contracts.md) cover selected timing and checkpoint functions under explicit preconditions.
+- **Native K SMT**. `make verify-k` now discovers every `engine/domain/*.k` module automatically. The current tree contains 176 modules. The v4 first-slice modules have been checked with the builtin solver and fail closed on counterexamples, vacuous proofs, weak specifications, unknown results and failed obligations.
+- **First-slice evidence**. `frame_pipeline.k` passes 6/6 builtin obligations, `rdg_graph.k` passes 10/10 and `pso_cache.k` passes 4/4. `FramePipeline.tla` covers double-context ownership, submission, reclamation and the two-context bound.
+- **Full-stack gates**. The existing v3 gates cover live RDG, Nanite, Lumen, VSM, cooking, the dedicated server and MCP. The v4 GPU benchmark adds a fixed 100,000-instance scene with P99 and frame-spike assertions. Native GPU execution and four-machine release evidence remain pending when the required dependency cache and hosts are available.
+- **V7 and CBMC**. The upstream [verification report](verification/README.md) covers the historical TLA+ specifications and CBMC rules. Run `make verify` for the current V7 checks and `make verify-frozen` for the frozen proof entry.
 
 ## First system
 

@@ -102,23 +102,30 @@ fn is_alnum(c: u8) -> bool {
     return is_alpha(c) || is_digit(c);
 }
 
-fn parse_f32_span(src: const u8[:], s: i64, e: i64) -> f32 {
-    var i = s;
-    var whole: f64 = 0.0;
-    var frac: f64 = 0.0;
-    var scale: f64 = 0.1;
-    var dot_seen = false;
-    while i < e {
-        let c = src[i];
-        if c == '.' && !dot_seen { dot_seen = true; i += 1; continue; }
-        if is_digit(c) {
-            let d: f64 = c - '0';
-            if !dot_seen { whole = whole * 10.0 + d; }
-            else { frac += d * scale; scale *= 0.1; }
-        }
-        i += 1;
-    }
-    return (whole + frac) as f32;
+fn valid_pipe_script_len(n: i64) -> bool
+    ensures result == (n > 0 && n <= 131072)
+{
+    return n > 0 && n <= MAX_SCRIPT_BYTES;
+}
+
+fn valid_pipe_step(steps: i64) -> bool
+    ensures result == (steps >= 0 && steps < 256)
+{
+    return steps >= 0 && steps < MAX_EVAL_STEPS;
+}
+
+fn valid_pipe_part_idx(idx: i64, count: i64) -> bool
+    requires count >= 0 && count <= 64
+    ensures result == (idx >= 0 && idx < count)
+{
+    return idx >= 0 && idx < count;
+}
+
+fn parse_f32_span(src: const u8[:], s: i64, e: i64) -> f32, bool {
+    if s < 0 || e <= s || e > src.len || e - s > 64 { return 0.0, false; }
+    let v, ok = parse_flt(src[s..e]);
+    if !ok || !is_finite(v) || abs(v) > 1e9 { return 0.0, false; }
+    return v as f32, true;
 }
 
 fn tokenize(src: const u8[:], out: Token[>..]&, err_line: i64&, err_col: i64&, err_out: u8[>..]&) -> bool {
@@ -197,7 +204,21 @@ fn tokenize(src: const u8[:], out: Token[>..]&, err_line: i64&, err_col: i64&, e
                 if src[i] == '.' { seen_dot = true; }
                 i += 1; col += 1;
             }
-            let num = parse_f32_span(src, st, i);
+            if i < src.len && (src[i] == 'e' || src[i] == 'E') {
+                var ei = i + 1;
+                if ei < src.len && (src[ei] == '+' || src[ei] == '-') { ei += 1; }
+                if ei < src.len && is_digit(src[ei]) {
+                    while ei < src.len && is_digit(src[ei]) { ei += 1; }
+                    col += ei - i;
+                    i = ei;
+                }
+            }
+            let num, ok_num = parse_f32_span(src, st, i);
+            if !ok_num {
+                err_line = line; err_col = s_col;
+                err_out.append("invalid numeric literal in pipe script");
+                return false;
+            }
             out.push(Token { kind: TOK_NUM, start: st, end: i, line: line, col: s_col, num: num });
             continue;
         }

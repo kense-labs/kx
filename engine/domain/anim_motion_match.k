@@ -114,3 +114,124 @@ fn update(db: const Database&, st: MatcherState&, query: PoseFeature, dt_sec: f3
     st.last_cost = best_cost;
     return best_idx;
 }
+
+// Chunk-AABB Accelerated Motion Matching Search (16-frame pose blocks): skips entire blocks whose
+// trajectory-box lower bound exceeds `best_cost`, guaranteeing exact bit-identical winner to full scan!
+struct FeatureChunkAabb {
+    start_idx: i32    = 0,
+    end_idx:   i32    = 0,
+    f02_min:   float2 = float2 {  1e9,  1e9 },
+    f02_max:   float2 = float2 { -1e9, -1e9 },
+    f05_min:   float2 = float2 {  1e9,  1e9 },
+    f05_max:   float2 = float2 { -1e9, -1e9 },
+}
+
+root struct AccelIndex {
+    chunks:       FeatureChunkAabb[>..] = [],
+    last_pruned:  i64                   = 0,
+    last_visited: i64                   = 0,
+}
+
+fn build_aabb_index(db: const Database&, acc: AccelIndex&) {
+    acc.chunks.clear();
+    var i: i64 = 0;
+    while i < db.frames.len {
+        let end = min(db.frames.len, i + 16);
+        var b = FeatureChunkAabb { start_idx: i as i32, end_idx: end as i32, .. };
+        for k in i..end {
+            let f = db.frames[k];
+            if f.fut02_pos.x < b.f02_min.x { b.f02_min.x = f.fut02_pos.x; }
+            if f.fut02_pos.y < b.f02_min.y { b.f02_min.y = f.fut02_pos.y; }
+            if f.fut02_pos.x > b.f02_max.x { b.f02_max.x = f.fut02_pos.x; }
+            if f.fut02_pos.y > b.f02_max.y { b.f02_max.y = f.fut02_pos.y; }
+            if f.fut05_pos.x < b.f05_min.x { b.f05_min.x = f.fut05_pos.x; }
+            if f.fut05_pos.y < b.f05_min.y { b.f05_min.y = f.fut05_pos.y; }
+            if f.fut05_pos.x > b.f05_max.x { b.f05_max.x = f.fut05_pos.x; }
+            if f.fut05_pos.y > b.f05_max.y { b.f05_max.y = f.fut05_pos.y; }
+        }
+        acc.chunks.push(b);
+        i = end;
+    }
+}
+
+fn aabb_dist2_2d(p: float2, lo: float2, hi: float2) -> f32 {
+    let dx = max(0.0, max(lo.x - p.x, p.x - hi.x));
+    let dy = max(0.0, max(lo.y - p.y, p.y - hi.y));
+    return dx * dx + dy * dy;
+}
+
+fn update_accelerated(db: const Database&, acc: AccelIndex&, st: MatcherState&,
+                      query: PoseFeature, dt_sec: f32) -> i64 {
+    if db.frames.len <= 0 { return -1; }
+    if acc.chunks.len == 0 { build_aabb_index(db, acc); }
+    let next_seq = if valid_frame_idx(st.cur_frame + 1, db.frames.len)
+                      && db.frames[st.cur_frame + 1].clip_id == db.frames[st.cur_frame].clip_id {
+        st.cur_frame + 1
+    } else { st.cur_frame };
+
+    var best_idx: i64 = next_seq;
+    var best_cost: f32 = max(0.0, feature_cost(db, query, db.frames[next_seq]) - db.stay_bias);
+    acc.last_pruned = 0;
+    acc.last_visited = 1;
+
+    // Seed with the minimum lower-bound chunk first so `best_cost` tightens immediately before sweeping all chunks.
+    var seed_ci: i64 = -1;
+    var seed_lb: f32 = 1e30;
+    for ci in acc.chunks.len {
+        let ch = acc.chunks[ci];
+        let lb = db.w_traj * (aabb_dist2_2d(query.fut02_pos, ch.f02_min, ch.f02_max)
+                            + aabb_dist2_2d(query.fut05_pos, ch.f05_min, ch.f05_max));
+        if lb < seed_lb { seed_lb = lb; seed_ci = ci; }
+    }
+    if seed_ci >= 0 {
+        let ch = acc.chunks[seed_ci];
+        for i in (ch.start_idx as i64)..(ch.end_idx as i64) {
+            acc.last_visited += 1;
+            var c = feature_cost(db, query, db.frames[i]);
+            if i == next_seq { c = max(0.0, c - db.stay_bias); }
+            if c < best_cost || (c == best_cost && i < best_idx) {
+                best_cost = c;
+                best_idx = i;
+            }
+        }
+    }
+
+    for ci in acc.chunks.len {
+        if ci == seed_ci { continue; }
+        let ch = acc.chunks[ci];
+        let lb = db.w_traj * (aabb_dist2_2d(query.fut02_pos, ch.f02_min, ch.f02_max)
+                            + aabb_dist2_2d(query.fut05_pos, ch.f05_min, ch.f05_max));
+        if lb > best_cost {
+            acc.last_pruned += (ch.end_idx - ch.start_idx);
+            continue;
+        }
+        for i in (ch.start_idx as i64)..(ch.end_idx as i64) {
+            acc.last_visited += 1;
+            var c = feature_cost(db, query, db.frames[i]);
+            if i == next_seq { c = max(0.0, c - db.stay_bias); }
+            if c < best_cost || (c == best_cost && i < best_idx) {
+                best_cost = c;
+                best_idx = i;
+            }
+        }
+    }
+
+    if best_idx != next_seq && valid_frame_idx(st.cur_frame, db.frames.len) {
+        let old_f = db.frames[st.cur_frame];
+        let new_f = db.frames[best_idx];
+        st.blend_offset_pos = float3 {
+            old_f.lfoot_pos.x - new_f.lfoot_pos.x,
+            0.0,
+            old_f.lfoot_pos.y - new_f.lfoot_pos.y,
+        };
+        st.blend_elapsed_ms = 0;
+        st.switches += 1;
+    } else {
+        st.blend_elapsed_ms += max(1, (dt_sec * 1000.0) as i64);
+    }
+    let decay = (inertial_decay_pm(st.blend_elapsed_ms, 80) as f32) * 0.001;
+    st.blend_offset_pos = st.blend_offset_pos * float3 { decay, decay, decay };
+    st.cur_frame = best_idx;
+    st.last_cost = best_cost;
+    return best_idx;
+}

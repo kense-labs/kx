@@ -94,12 +94,38 @@ fn encode_header(h: Header, out: u8[>..]&) {
     push_u32_le(out, ((h.ack_bits & 1048575) << 12) | (h.payload & 4095));
 }
 
+// Formal packet-length guard (native K compiler + SMT verified).
+fn checked_packet_len(len: i64) -> i64
+    ensures result == -1 || (result >= HEADER_BYTES && result <= MAX_PACKET)
+{
+    if len < HEADER_BYTES || len > MAX_PACKET { return -1; }
+    return len;
+}
+
+// Formal payload-length calculation (native K SMT target).
+fn expected_payload_len(packet_len: i64) -> i64
+    requires packet_len >= HEADER_BYTES && packet_len <= MAX_PACKET
+    ensures result == packet_len - HEADER_BYTES && result >= 0 && result <= MAX_PACKET - HEADER_BYTES
+{
+    return packet_len - HEADER_BYTES;
+}
+
+// Formal fixed-point velocity axis clamp (native K SMT target).
+fn clamp_move_axis(v: i64) -> i64
+    ensures result >= -20000 && result <= 20000
+{
+    if v < -20000 { return -20000; }
+    if v > 20000 { return 20000; }
+    return v;
+}
+
 // Strictly bounds- and domain-checked binary UDP header decoder (CBMC Rule R6 target).
 // Returns (Header, true) iff buf is a valid KX UDP packet of length [24, 1200] whose
 // magic, version, kind (1..4), epoch (>0), seq (>0), and exact payload length match.
 fn decode_header(buf: const u8[:]) -> Header, bool {
     var h = Header { .. };
-    if buf.len < HEADER_BYTES || buf.len > MAX_PACKET {
+    let plen = checked_packet_len(buf.len);
+    if plen < 0 {
         return h, false;
     }
     let magic = read_u32_le(buf, 0);
@@ -117,7 +143,7 @@ fn decode_header(buf: const u8[:]) -> Header, bool {
     let ack_bits = (ap >> 12) & 1048575;
     let payload = ap & 4095;
     if epoch == 0 || seq == 0 { return h, false; }
-    if payload + HEADER_BYTES != buf.len { return h, false; }
+    if payload != expected_payload_len(plen) { return h, false; }
     h = Header {
         magic: magic, version: ver, kind: kind, epoch: epoch,
         seq: seq, ack: ack, ack_bits: ack_bits, payload: payload,
@@ -187,8 +213,8 @@ fn decode_snapshot(buf: const u8[:], hdr: Header&, st: EntityState&) -> bool {
 
 // Deterministic fixed-step kinematics shared identically by client prediction & server authority.
 fn step_entity(st: EntityState&, cmd: InputCmd) {
-    let mx = clamp(cmd.move_x as i64, -20000, 20000);
-    let mz = clamp(cmd.move_z as i64, -20000, 20000);
+    let mx = clamp_move_axis(cmd.move_x);
+    let mz = clamp_move_axis(cmd.move_z);
     // 60 Hz step (16 ms) with deterministic integer fixed-point damping & bounds
     st.vel_x_mm = (st.vel_x_mm * 7 + mx * 3) / 10;
     st.vel_z_mm = (st.vel_z_mm * 7 + mz * 3) / 10;
@@ -205,7 +231,9 @@ fn step_entity(st: EntityState&, cmd: InputCmd) {
 
 // Wire sequences start at one. Zero denotes local exhaustion until the next
 // epoch, never a packet sequence. Clients must skip sending an empty result.
-fn successor(seq: u32) -> u32 {
+fn successor(seq: u32) -> u32
+    ensures (seq == 4294967295 && result == 0) || (seq < 4294967295 && result == seq + 1)
+{
     if seq == 4294967295 { return 0; }
     return seq + 1;
 }

@@ -31,10 +31,32 @@ fn tri_face_normal(a: float3, b: float3, c: float3) -> float3 {
     return if l > 1e-7 { n / float3 { l, l, l } } else { float3 { 0.0, 1.0, 0.0 } };
 }
 
+// Formal channel midpoint & canonical half-edge ordering contracts (native K compiler + SMT verified).
+fn lerp_u8_i64(a: i64, b: i64) -> i64
+    requires a >= 0 && a <= 255 && b >= 0 && b <= 255
+    ensures result >= 0 && result <= 255
+{
+    return (a + b + 1) / 2;
+}
+
+fn edge_min_vid(a: i64, b: i64) -> i64
+    ensures result <= a && result <= b
+{
+    if a <= b { return a; }
+    return b;
+}
+
+fn edge_max_vid(a: i64, b: i64) -> i64
+    ensures result >= a && result >= b
+{
+    if a >= b { return a; }
+    return b;
+}
+
 fn lerp_u8(a: u8, b: u8) -> u8 {
     let ai: i64 = a;
-    let s: i64 = ai + b + 1;
-    return (s / 2) as u8;
+    let bi: i64 = b;
+    return lerp_u8_i64(ai, bi) as u8;
 }
 
 fn lerp_col4(a: u8[4], b: u8[4]) -> u8[4] {
@@ -104,8 +126,8 @@ fn weld_positions(verts: const geometry::MeshVertex[:], eps: f32,
 fn find_or_add_edge(edges: EdgeEntry[>..]&, e_heads: i64[>..]&, e_next: i64[>..]&,
                     va: i64, vb: i64, opp: i64, fnrm: float3,
                     uv_a: float2, uv_b: float2, col_a: u8[4], col_b: u8[4]) -> i64 {
-    let lo = min(va, vb);
-    let hi = max(va, vb);
+    let lo = edge_min_vid(va, vb);
+    let hi = edge_max_vid(va, vb);
     let h = ((lo * 73856093) ^ (hi * 19349663)) & 8191;
     var cur = e_heads[h];
     while cur >= 0 {

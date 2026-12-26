@@ -141,9 +141,22 @@ fn main() {
                     seq: log.last_seq + 1, epoch: ep, client: cid, kind: kind,
                     x_mm: x_mm, y_mm: y_mm, z_mm: z_mm, param: param,
                 };
+                let prev_seq     = log.last_seq;
+                let prev_digest  = log.digest;
+                let prev_craters = log.craters;
+                let prev_det     = log.detonations;
+                let prev_c4      = log.c4_pending;
+                let prev_len     = log.events.len;
                 if !net_sync::commit(log, ev) {
                     transport::reply(fd, "text/plain", "err,commit_failed", false, false);
                 } else if !verify_with_krun(krun_cmd, log, kout) {
+                    // Roll back uncertified event so authoritative room log stays atomic.
+                    log.last_seq    = prev_seq;
+                    log.digest      = prev_digest;
+                    log.craters     = prev_craters;
+                    log.detonations = prev_det;
+                    log.c4_pending  = prev_c4;
+                    log.events.resize(prev_len, net_sync::Event { .. });
                     transport::reply(fd, "text/plain", "err,kernel_failed", false, false);
                 } else {
                     transport::reply(fd, "text/plain", kout);
@@ -176,10 +189,12 @@ fn main() {
             if !ok0 || !ok1 || session::seat(room, cid) != 1 || scen < 0 {
                 transport::reply(fd, "text/plain", "err,host_only", false, false);
             } else {
-                net_sync::reset_epoch(log, scen);
-                if !verify_with_krun(krun_cmd, log, kout) {
+                var staged = net_sync::Log { epoch: log.epoch, .. };
+                net_sync::reset_epoch(staged, scen);
+                if !verify_with_krun(krun_cmd, staged, kout) {
                     transport::reply(fd, "text/plain", "err,kernel_failed", false, false);
                 } else {
+                    net_sync::reset_epoch(log, scen);
                     transport::reply(fd, "text/plain", kout);
                 }
             }

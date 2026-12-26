@@ -29,22 +29,39 @@ fn reset(l: Ledger&) {
     l.underflows = 0;
 }
 
+// Formal resource kind & release-balance contracts (native K compiler + SMT verified).
+fn checked_kind(kind: i64) -> i64
+    ensures result == -1 || (result >= 0 && result < KIND_COUNT)
+{
+    if kind < 0 || kind >= KIND_COUNT { return -1; }
+    return kind;
+}
+
+fn release_remaining(live: i64, count: i64) -> i64
+    requires live >= 0 && count >= 1 && count <= live
+    ensures result >= 0 && result == live - count
+{
+    return live - count;
+}
+
 fn acquire(l: Ledger&, kind: i64, count: i64 = 1) {
-    if kind < 0 || kind >= KIND_COUNT || count <= 0 { return; }
-    l.live[kind] += count;
-    l.acquired[kind] += count;
-    if l.live[kind] > l.peak[kind] { l.peak[kind] = l.live[kind]; }
+    let k = checked_kind(kind);
+    if k < 0 || count <= 0 { return; }
+    l.live[k] += count;
+    l.acquired[k] += count;
+    if l.live[k] > l.peak[k] { l.peak[k] = l.live[k]; }
 }
 
 fn release(l: Ledger&, kind: i64, count: i64 = 1) -> bool {
-    if kind < 0 || kind >= KIND_COUNT || count <= 0 { return false; }
-    if l.live[kind] < count {
+    let k = checked_kind(kind);
+    if k < 0 || count <= 0 { return false; }
+    if l.live[k] < count {
         l.underflows += 1;
-        l.live[kind] = 0;
+        l.live[k] = 0;
         return false;
     }
-    l.live[kind] -= count;
-    l.released[kind] += count;
+    l.live[k] = release_remaining(l.live[k], count);
+    l.released[k] += count;
     return true;
 }
 

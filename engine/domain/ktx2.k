@@ -33,6 +33,35 @@ fn bc_mip_bytes(width: i64, height: i64, bytes_per_block: i64) -> i64
     return bx * by * bytes_per_block;
 }
 
+// Formal uncompressed RGBA8 mip byte-size calculator (native K SMT target).
+fn rgba8_mip_bytes(width: i64, height: i64) -> i64
+    requires width >= 1 && width <= 16384 && height >= 1 && height <= 16384
+    ensures result >= 4 && result <= 1073741824
+{
+    return width * height * 4;
+}
+
+// Formal ASTC 6x6 / 8x8 block-compressed mip byte-size calculator (native K SMT target).
+fn astc_mip_bytes(width: i64, height: i64, block_dim: i64) -> i64
+    requires width >= 1 && width <= 16384 && height >= 1 && height <= 16384 && (block_dim == 6 || block_dim == 8)
+    ensures result >= 16 && result <= 119439360
+{
+    let bx = (width + block_dim - 1) / block_dim;
+    let by = (height + block_dim - 1) / block_dim;
+    return bx * by * 16;
+}
+
+// Expected mip byte-size dispatcher over the SMT-verified format calculators above.
+fn expected_mip_bytes(width: i64, height: i64, fmt: i32) -> i64 {
+    if width < 1 || width > 16384 || height < 1 || height > 16384 { return 0; }
+    if fmt == FMT_RGBA8 { return rgba8_mip_bytes(width, height); }
+    if fmt == FMT_BC1 { return bc_mip_bytes(width, height, 8); }
+    if fmt == FMT_BC3 || fmt == FMT_BC7 || fmt == FMT_ASTC_4x4 { return bc_mip_bytes(width, height, 16); }
+    if fmt == FMT_ASTC_6x6 { return astc_mip_bytes(width, height, 6); }
+    if fmt == FMT_ASTC_8x8 { return astc_mip_bytes(width, height, 8); }
+    return 0;
+}
+
 struct MipLevel {
     offset:   i64 = 0,
     byte_len: i64 = 0,
@@ -81,9 +110,11 @@ fn map_vk_format(vk: u32) -> i32 {
 // Parse standard Khronos KTX2 v2.0 container (80-byte header + level index table).
 fn parse_ktx2(buf: const u8[:]) -> Header {
     var h = Header { .. };
-    if buf.len < 80 { return h; }
+    if buf.len < 80 || buf.len > 1073741824 { return h; }
     // Official KTX2 12-byte magic: 0xAB, 'K','T','X',' ','2','0', 0xBB, 0x0D, 0x0A, 0x1A, 0x0A
-    if buf[0] != 0xAB || buf[1] != 75 || buf[2] != 84 || buf[3] != 88 || buf[5] != 50 || buf[6] != 48 {
+    if buf[0] != 0xAB || buf[1] != 75 || buf[2] != 84 || buf[3] != 88 || buf[4] != 32 ||
+       buf[5] != 50 || buf[6] != 48 || buf[7] != 0xBB || buf[8] != 0x0D ||
+       buf[9] != 0x0A || buf[10] != 0x1A || buf[11] != 0x0A {
         return h;
     }
     let vk_fmt = rd_u32(buf, 12);
@@ -103,7 +134,8 @@ fn parse_ktx2(buf: const u8[:]) -> Header {
         let base = 80 + m * 24;
         let off = rd_u64_clamped(buf, base);
         let blen = rd_u64_clamped(buf, base + 8);
-        if !valid_mip_slice(off, blen, buf.len) { return h; }
+        let need = expected_mip_bytes(mw, mh, fmt);
+        if need <= 0 || blen < need || !valid_mip_slice(off, blen, buf.len) { return h; }
         h.mips[m] = MipLevel { offset: off, byte_len: blen, width: mw as i32, height: mh as i32 };
         mw = max(1, mw / 2);
         mh = max(1, mh / 2);

@@ -1,0 +1,76 @@
+{
+  "schema": "kx.v4.baseline.v1",
+  "host": "macos-arm64-local",
+  "kernel": "Darwin 27.2.0 arm64",
+  "compiler": "k v0.9.3 (runtime 2cc3ef25422c)",
+  "zig": "0.16.0",
+  "git": {
+    "kx_head": "40e853c feat(ue5,ai): Waves 14-19 pure-K UE5.5 + AI-Native parity",
+    "kgfx_head": "273ba3f feat(gfx,audio): v1.0.0 GPU-driven indirect/copy/mip-compute, telemetry, and 128-voice 8-bus HRTF/DSP audio",
+    "worktree": "dirty; v4 first-slice changes intentionally uncommitted"
+  },
+  "historical_claims": {
+    "kx_modules": 277,
+    "native_k_smt": "175/175",
+    "tla_plus": "79/79",
+    "live_rdg_vram_reuse": "48%",
+    "mcp_tools": 65,
+    "source": "kx/README.md and workspace v3 notes"
+  },
+  "local_gate": {
+    "rdg_graph_builtin_verify": {
+      "status": "passed",
+      "functions": 19,
+      "obligations": 10,
+      "solver": "builtin",
+      "smt_verified": 10,
+      "counterexamples": 0,
+      "vacuous": 0,
+      "weak_spec": 0,
+      "unknown": 0,
+      "failed": 0
+    },
+    "kgfx_api_check": "passed",
+    "kgfx_k_check_locked_offline": "passed",
+    "kgfx_artifact_test_k_check_locked_offline": "passed",
+    "frame_pipeline_builtin_verify": {
+      "status": "passed",
+      "functions": 15,
+      "obligations": 6,
+      "solver": "builtin",
+      "smt_verified": 6,
+      "counterexamples": 0,
+      "vacuous": 0,
+      "weak_spec": 0,
+      "unknown": 0,
+      "failed": 0
+    },
+    "pso_cache_builtin_verify": {
+      "status": "passed",
+      "functions": 12,
+      "obligations": 4,
+      "solver": "builtin",
+      "smt_verified": 4,
+      "counterexamples": 0,
+      "vacuous": 0,
+      "weak_spec": 0,
+      "unknown": 0,
+      "failed": 0
+    },
+    "gpu_frame_bench": "not_run_native",
+    "native_kgfx_cmake": "blocked",
+    "kx_full_link": "blocked"
+  },
+  "blockers": [
+    "default K_HOME build-cache lock is not writable in the sandbox",
+    "temporary K_HOME has no fetched Git dependencies",
+    "GitHub and remote hardware hosts are unavailable from this environment"
+  ],
+  "hardware": {
+    "macos-arm64-metal": "pending",
+    "windows-11-4090-d3d12": "pending",
+    "linux-orb-vulkan-1.3": "pending",
+    "macos-x86_64-amd-d700": "pending"
+  },
+  "handles": "not measured because native link gate is blocked"
+}

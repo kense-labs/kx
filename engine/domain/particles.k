@@ -64,6 +64,31 @@ root struct Pool {
     glass:          Windshield    = Windshield { .. },
 }
 
+// Formal particle-pool, flash-light ring & windshield bead-slot bounds (native K compiler + SMT verified).
+fn next_flash_slot(cur: i64) -> i64
+    requires cur >= 0 && cur < MAX_LIGHTS
+    ensures result >= 0 && result < MAX_LIGHTS
+{
+    if cur + 1 >= MAX_LIGHTS { return 0; }
+    return cur + 1;
+}
+
+fn checked_particle_slot(count: i64) -> i64
+    requires count >= 0
+    ensures result == -1 || (result >= 0 && result < MAX_PARTICLES)
+{
+    if count >= MAX_PARTICLES { return -1; }
+    return count;
+}
+
+fn checked_bead_slot(count: i64) -> i64
+    requires count >= 0
+    ensures result == -1 || (result >= 0 && result < 64)
+{
+    if count >= 64 { return -1; }
+    return count;
+}
+
 fn reset(p: Pool&, seed: u64 = 20261220) {
     p.items.clear();
     for i in MAX_LIGHTS { p.lights[i] = FlashLight { .. }; }

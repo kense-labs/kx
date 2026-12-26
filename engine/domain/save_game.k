@@ -113,6 +113,13 @@ fn read_i32(src: const u8[:], off: i64) -> i64 {
 fn encode_version(sd: const SaveData&, ver: i64, out: u8[>..]&) -> bool {
     out.clear();
     if !valid_save_version(ver) || !valid_save_slot(sd.slot_id) { return false; }
+    if !is_finite(sd.player_pos.x) || !is_finite(sd.player_pos.y) || !is_finite(sd.player_pos.z) || !is_finite(sd.player_yaw) {
+        return false;
+    }
+    if abs(sd.player_pos.x) > 2000000.0 || abs(sd.player_pos.y) > 2000000.0 || abs(sd.player_pos.z) > 2000000.0 || abs(sd.player_yaw) > 2000000.0 {
+        return false;
+    }
+    if sd.score < -2147483648 || sd.score > 2147483647 { return false; }
     out.push(SAVE_MAGIC_0); out.push(SAVE_MAGIC_1);
     out.push(SAVE_MAGIC_2); out.push(SAVE_MAGIC_3);
     push_u32(out, ver as u32);

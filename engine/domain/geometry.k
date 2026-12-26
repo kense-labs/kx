@@ -57,8 +57,25 @@ fn rand01(seed: u32&) -> f32 {
     return ((seed >> 8) & 16777215) as f32 / 16777216.0;
 }
 
+// Formal AO-byte clamp & triangle vertex-index guard (native K compiler + SMT verified).
+fn clamp_ao_byte(v: i64) -> i64
+    ensures result >= 0 && result <= 255
+{
+    if v < 0 { return 0; }
+    if v > 255 { return 255; }
+    return v;
+}
+
+fn checked_vertex_idx(idx: i64, vert_count: i64) -> i64
+    requires vert_count >= 0
+    ensures result == -1 || (result >= 0 && result < vert_count)
+{
+    if idx < 0 || idx >= vert_count { return -1; }
+    return idx;
+}
+
 fn ao_u8(v: f32) -> u8 {
-    return clamp(round(clamp(v, 0.0, 1.0) * 255.0) as i64, 0, 255) as u8;
+    return clamp_ao_byte(round(clamp(v, 0.0, 1.0) * 255.0) as i64) as u8;
 }
 
 fn compute_bounds(m: MeshData&) {
@@ -84,10 +101,10 @@ fn recompute_normals(m: MeshData&) {
     acc.resize(m.verts.len, float3 { 0.0, 0.0, 0.0 });
     var i: i64 = 0;
     while i + 2 < m.indices.len {
-        let i0 = m.indices[i] as i64;
-        let i1 = m.indices[i + 1] as i64;
-        let i2 = m.indices[i + 2] as i64;
-        if i0 < m.verts.len && i1 < m.verts.len && i2 < m.verts.len {
+        let i0 = checked_vertex_idx(m.indices[i], m.verts.len);
+        let i1 = checked_vertex_idx(m.indices[i + 1], m.verts.len);
+        let i2 = checked_vertex_idx(m.indices[i + 2], m.verts.len);
+        if i0 >= 0 && i1 >= 0 && i2 >= 0 {
             let p0 = m.verts[i0].pos;
             let p1 = m.verts[i1].pos;
             let p2 = m.verts[i2].pos;
@@ -113,10 +130,10 @@ fn compute_tangents(m: MeshData&) {
 
     var i: i64 = 0;
     while i + 2 < m.indices.len {
-        let i0 = m.indices[i] as i64;
-        let i1 = m.indices[i + 1] as i64;
-        let i2 = m.indices[i + 2] as i64;
-        if i0 < m.verts.len && i1 < m.verts.len && i2 < m.verts.len {
+        let i0 = checked_vertex_idx(m.indices[i], m.verts.len);
+        let i1 = checked_vertex_idx(m.indices[i + 1], m.verts.len);
+        let i2 = checked_vertex_idx(m.indices[i + 2], m.verts.len);
+        if i0 >= 0 && i1 >= 0 && i2 >= 0 {
             let p0 = m.verts[i0].pos;
             let p1 = m.verts[i1].pos;
             let p2 = m.verts[i2].pos;

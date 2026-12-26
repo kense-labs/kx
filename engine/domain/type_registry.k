@@ -18,8 +18,9 @@ let KIND_F32:  i32 = 5;
 let KIND_F64:  i32 = 6;
 let KIND_BOOL: i32 = 7;
 let KIND_VEC2: i32 = 8;
-let KIND_VEC3: i32 = 9;
-let KIND_VEC4: i32 = 10;
+let KIND_VEC3:  i32 = 9;
+let KIND_VEC4:  i32 = 10;
+let KIND_BYTES: i32 = 11;
 
 // Bounds-checked type ID validator (native K formal verification target).
 fn valid_type_id(tid: i64, type_count: i64) -> bool
@@ -94,6 +95,7 @@ fn field_kind_of(v: bool) -> i32 { let _ = v; return KIND_BOOL; }
 fn field_kind_of(v: float2) -> i32 { let _ = v; return KIND_VEC2; }
 fn field_kind_of(v: float3) -> i32 { let _ = v; return KIND_VEC3; }
 fn field_kind_of(v: float4) -> i32 { let _ = v; return KIND_VEC4; }
+fn field_kind_of(v: const u8[:]) -> i32 { let _ = v; return KIND_BYTES; }
 
 fn append_f32_json(v: f32, out: u8[>..]&) {
     let sc = round(v * 1000.0) as i64;
@@ -121,6 +123,9 @@ fn append_val_json(v: float3, out: u8[>..]&) {
 }
 fn append_val_json(v: float4, out: u8[>..]&) {
     out.push('['); append_f32_json(v.x, out); out.push(','); append_f32_json(v.y, out); out.push(','); append_f32_json(v.z, out); out.push(','); append_f32_json(v.w, out); out.push(']');
+}
+fn append_val_json(v: const u8[:], out: u8[>..]&) {
+    out.append("{\"bytes\":"); format(out, v.len); out.push('}');
 }
 
 fn find_type(reg: const Registry&, name: const u8[:]) -> i64 {
@@ -187,6 +192,7 @@ fn schema_type_str(kind: i32) -> const u8[:] {
     if kind == KIND_I32 || kind == KIND_I64 || kind == KIND_U32 || kind == KIND_U64 { return "\"integer\""; }
     if kind == KIND_F32 || kind == KIND_F64 { return "\"number\""; }
     if kind == KIND_BOOL { return "\"boolean\""; }
+    if kind == KIND_BYTES { return "\"string\""; }
     return "\"array\"";
 }
 

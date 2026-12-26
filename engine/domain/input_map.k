@@ -27,8 +27,33 @@ struct Map {
     count:   i64        = 0,
 }
 
+// Formal action-slot, binding-slot & name-length bounds (native K compiler + SMT verified).
+fn clamp_action_name_len(src_len: i64) -> i64
+    requires src_len >= 0
+    ensures result >= 0 && result <= 32 && result <= src_len
+{
+    if src_len > 32 { return 32; }
+    return src_len;
+}
+
+fn checked_action_slot(count: i64) -> i64
+    requires count >= 0
+    ensures result == -1 || (result >= 0 && result < MAX_ACTIONS)
+{
+    if count >= MAX_ACTIONS { return -1; }
+    return count;
+}
+
+fn checked_bind_slot(bc: i32) -> i32
+    requires bc >= 0
+    ensures result == -1 || (result >= 0 && result < 4)
+{
+    if bc >= 4 { return -1; }
+    return bc;
+}
+
 fn copy_name(src: const u8[:], dst: u8[32]&) -> i64 {
-    let n = min(src.len, 32);
+    let n = clamp_action_name_len(src.len);
     for i in n { dst[i] = src[i]; }
     for i in n..32 { dst[i] = 0; }
     return n;
@@ -60,12 +85,12 @@ fn add_action(m: Map&, name: const u8[:], deadzone: f32 = 0.15) -> i64 {
         m.actions[ex].deadzone = clamp(deadzone, 0.0, 0.95);
         return ex;
     }
-    if m.count >= MAX_ACTIONS { return -1; }
-    let idx = m.count;
+    let idx = if m.count >= 0 { checked_action_slot(m.count) } else { -1 };
+    if idx < 0 { return -1; }
     var a = Action { active: true, deadzone: clamp(deadzone, 0.0, 0.95), .. };
     a.name_len = copy_name(name, a.name);
     m.actions[idx] = a;
-    m.count += 1;
+    m.count = idx + 1;
     return idx;
 }
 
@@ -76,9 +101,10 @@ fn bind_code(m: Map&, name: const u8[:], code: i32) -> bool {
     for i in bc {
         if m.actions[idx].bind_codes[i] == code { return true; }
     }
-    if bc >= MAX_BINDINGS { return false; }
-    m.actions[idx].bind_codes[bc] = code;
-    m.actions[idx].bind_count = bc + 1;
+    let slot = if bc >= 0 { checked_bind_slot(bc) } else { -1 };
+    if slot < 0 { return false; }
+    m.actions[idx].bind_codes[slot] = code;
+    m.actions[idx].bind_count = slot + 1;
     return true;
 }
 
@@ -174,4 +200,41 @@ fn get_vector(m: const Map&, neg_x: const u8[:], pos_x: const u8[:],
     if l > 1.0 { return float2 { v.x / l, v.y / l }; }
     let s = (l - deadzone) / max(0.001, 1.0 - deadzone);
     return float2 { (v.x / l) * s, (v.y / l) * s };
+}
+
+// Mobile Touch Virtual Joystick: circularly clamped normalized 2D stick with radial deadzone!
+struct VirtualStick {
+    origin:    float2 = float2 { 0.0, 0.0 },
+    current:   float2 = float2 { 0.0, 0.0 },
+    radius_px: f32    = 80.0,
+    deadzone:  f32    = 0.12,
+    active:    bool   = false,
+}
+
+fn touch_stick_begin(st: VirtualStick&, px: f32, py: f32) {
+    st.origin = float2 { px, py };
+    st.current = float2 { px, py };
+    st.active = true;
+}
+
+fn touch_stick_move(st: VirtualStick&, px: f32, py: f32) {
+    if !st.active { return; }
+    st.current = float2 { px, py };
+}
+
+fn touch_stick_end(st: VirtualStick&) {
+    st.active = false;
+    st.current = st.origin;
+}
+
+fn touch_stick_vector(st: const VirtualStick&) -> float2 {
+    if !st.active { return float2 { 0.0, 0.0 }; }
+    let rad = max(1.0, st.radius_px);
+    let raw = (st.current - st.origin) / float2 { rad, rad };
+    let l = length(raw);
+    let dz = clamp(st.deadzone, 0.0, 0.9);
+    if l <= dz { return float2 { 0.0, 0.0 }; }
+    let clamped = min(1.0, l);
+    let scaled = (clamped - dz) / max(0.001, 1.0 - dz);
+    return (raw / float2 { l, l }) * float2 { scaled, scaled };
 }

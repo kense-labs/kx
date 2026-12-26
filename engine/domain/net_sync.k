@@ -57,12 +57,42 @@ fn reset_epoch(log: Log&, scenario_id: i64) {
     log.digest = fnv_mix(fnv_mix(14695981039346656037, log.epoch), scenario_id);
 }
 
+// Formal event field bounds & monotonic commit contracts (native K compiler + SMT verified).
+fn checked_event_kind(kind: i64) -> i64
+    ensures result == -1 || (result >= EVT_RIFLE && result <= EVT_RESET)
+{
+    if kind < EVT_RIFLE || kind > EVT_RESET { return -1; }
+    return kind;
+}
+
+fn checked_coord_mm(v: i64) -> i64
+    ensures result == -1000001 || (result >= -MAX_COORD_MM && result <= MAX_COORD_MM)
+{
+    if v < -MAX_COORD_MM || v > MAX_COORD_MM { return -1000001; }
+    return v;
+}
+
+fn next_commit_seq(last_seq: i64) -> i64
+    requires last_seq >= 0 && last_seq <= MAX_EVENTS
+    ensures result == last_seq + 1 && result >= 1 && result <= MAX_EVENTS + 1
+{
+    return last_seq + 1;
+}
+
+fn checked_event_slot(log_len: i64) -> i64
+    requires log_len >= 0 && log_len <= MAX_EVENTS
+    ensures result == -1 || (result >= 0 && result < MAX_EVENTS)
+{
+    if log_len >= MAX_EVENTS { return -1; }
+    return log_len;
+}
+
 fn valid_event(ev: Event) -> bool {
     if ev.seq <= 0 || ev.epoch <= 0 || ev.client <= 0 { return false; }
-    if ev.kind < EVT_RIFLE || ev.kind > EVT_RESET { return false; }
-    if ev.x_mm < -MAX_COORD_MM || ev.x_mm > MAX_COORD_MM { return false; }
-    if ev.y_mm < -MAX_COORD_MM || ev.y_mm > MAX_COORD_MM { return false; }
-    if ev.z_mm < -MAX_COORD_MM || ev.z_mm > MAX_COORD_MM { return false; }
+    if checked_event_kind(ev.kind) < 0 { return false; }
+    if checked_coord_mm(ev.x_mm) < -MAX_COORD_MM { return false; }
+    if checked_coord_mm(ev.y_mm) < -MAX_COORD_MM { return false; }
+    if checked_coord_mm(ev.z_mm) < -MAX_COORD_MM { return false; }
     if ev.param < 0 || ev.param > 100000 { return false; }
     return true;
 }
@@ -72,8 +102,8 @@ fn valid_event(ev: Event) -> bool {
 fn commit(log: Log&, ev: Event) -> bool {
     if !valid_event(ev) { return false; }
     if ev.epoch != log.epoch { return false; }
-    if ev.seq != log.last_seq + 1 { return false; }
-    if log.events.len >= MAX_EVENTS { return false; }
+    if log.last_seq < 0 || log.last_seq > MAX_EVENTS || log.events.len > MAX_EVENTS { return false; }
+    if ev.seq != next_commit_seq(log.last_seq) || checked_event_slot(log.events.len) < 0 { return false; }
 
     log.last_seq = ev.seq;
     log.events.push(ev);

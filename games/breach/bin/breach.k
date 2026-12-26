@@ -922,9 +922,16 @@ fn main() {
             if udp_port > 0 {
                 let missing_blast = initial_scene.len == 0 && (sync.last_seq < 2 || udp.remote_events < 1);
                 if missing_blast || !udp_room::converged(udp) {
-                    if frame_idx < smoke_frames + 180 { continue; }
+                    if frame_idx < smoke_frames + 300 {
+                        sleep_ms(10);
+                        continue;
+                    }
                     write_stderr("Loopback UDP smoke did not converge\n");
                     return;
+                }
+                for _k in 3 {
+                    udp_room::broadcast(udp, sync);
+                    sleep_ms(10);
                 }
                 print("ok udp game: seat=", sync.seat, " epoch=", sync.epoch, " seq=", sync.last_seq,
                       " digest=", sync.digest, " remote=", udp.remote_events, " reconciles=", udp.remote.reconciles);

@@ -265,6 +265,52 @@ fn register_ue5_ai_tools(reg: ToolRegistry&) {
     let _ = register_tool(reg, "engine.eval_stream_sources",
         "Evaluate multi-observer World Partition StreamingSource union cell LOD states (FULL/HLOD/UNLOADED)",
         "{\"type\":\"object\",\"properties\":{\"drone_on\":{\"type\":\"integer\",\"default\":1}}}", 50, true, false);
+    // KX v3.0 (Wave K): 15 AI-Native MCP v3.0 tools covering every KX v2.0 + v3.0 subsystem (handler_id 51..65 -> 65 total MCP tools!)
+    let _ = register_tool(reg, "engine.rdg_inspect",
+        "Compile Pure-K RDG graph, report dead-pass culling, transient VRAM aliasing savings %, and Graphics<->AsyncCompute fences",
+        "{\"type\":\"object\",\"properties\":{\"profile\":{\"type\":\"string\",\"default\":\"desktop\"},\"w\":{\"type\":\"integer\",\"default\":1280},\"h\":{\"type\":\"integer\",\"default\":720}}}", 51, true, false);
+    let _ = register_tool(reg, "engine.rdg_set_profile",
+        "Switch active RDG quality profile between desktop (Ultra) and mobile (pruned pass graph)",
+        "{\"type\":\"object\",\"properties\":{\"profile\":{\"type\":\"string\",\"default\":\"mobile\"}}}", 52, false, true);
+    let _ = register_tool(reg, "engine.nanite_stream_stats",
+        "Run out-of-core Streaming Nanite page fault + LRU eviction with guaranteed root-page fallback",
+        "{\"type\":\"object\",\"properties\":{\"slots\":{\"type\":\"integer\",\"default\":2}}}", 53, true, false);
+    let _ = register_tool(reg, "engine.bake_mesh_sdf",
+        "Bake 8x8x8 3D Mesh Distance Field (MDF) brick for arbitrary geometry and query interior/exterior distances",
+        "{\"type\":\"object\",\"properties\":{\"half_extent\":{\"type\":\"number\",\"default\":2.0}}}", 54, true, false);
+    let _ = register_tool(reg, "engine.compile_material_glsl",
+        "Compile declarative Material Graph DAG into native GLSL 450 source code and 64-bit variant signature hash",
+        "{\"type\":\"object\",\"properties\":{\"r\":{\"type\":\"number\",\"default\":0.2},\"g\":{\"type\":\"number\",\"default\":0.8},\"b\":{\"type\":\"number\",\"default\":0.9}}}", 55, true, false);
+    let _ = register_tool(reg, "engine.ddc_stats",
+        "Query content-addressed Derived Data Cache (DDC) hit/miss stats, byte budget, and LRU eviction count",
+        "{\"type\":\"object\",\"properties\":{\"budget_kb\":{\"type\":\"integer\",\"default\":256}}}", 56, true, false);
+    let _ = register_tool(reg, "engine.usd_compose_stage",
+        "Compose multi-layer OpenUSD Stage opinions using LIVRPS strongest-opinion wins semantics",
+        "{\"type\":\"object\",\"properties\":{\"override_x\":{\"type\":\"number\",\"default\":9.0}}}", 57, true, false);
+    let _ = register_tool(reg, "engine.ofpa_stream_radius",
+        "Evaluate World Partition OFPA actor spatial streaming radius vs far HLOD proxy count",
+        "{\"type\":\"object\",\"properties\":{\"radius\":{\"type\":\"number\",\"default\":50.0}}}", 58, true, false);
+    let _ = register_tool(reg, "engine.sculpt_terrain",
+        "Apply smoothstep terrain heightfield sculpt brush at (x, z, radius, delta) and report touched cells",
+        "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"number\",\"default\":0.0},\"z\":{\"type\":\"number\",\"default\":0.0},\"radius\":{\"type\":\"number\",\"default\":4.0},\"delta\":{\"type\":\"number\",\"default\":1.5}}}", 59, false, true);
+    let _ = register_tool(reg, "engine.motion_match_query",
+        "Run AABB-accelerated PoseSearch Motion Matching query and report winning frame and pruned frame count",
+        "{\"type\":\"object\",\"properties\":{\"target_x\":{\"type\":\"number\",\"default\":15.0}}}", 60, true, false);
+    let _ = register_tool(reg, "engine.fabrik_solve",
+        "Solve 4-joint pole-vector constrained FABRIK IK chain and report end-effector error in millimeters",
+        "{\"type\":\"object\",\"properties\":{\"tx\":{\"type\":\"number\",\"default\":0.8},\"ty\":{\"type\":\"number\",\"default\":0.9}}}", 61, true, false);
+    let _ = register_tool(reg, "engine.net_secure_status",
+        "Exercise 64-client encrypted dedicated server session, replay-window rejection, and seamless travel epoch rotation",
+        "{\"type\":\"object\",\"properties\":{\"clients\":{\"type\":\"integer\",\"default\":64}}}", 62, true, false);
+    let _ = register_tool(reg, "engine.sky_lut_eval",
+        "Evaluate UE5 Hillaire 2020 physical atmosphere optical transmittance RGB and dual-lobe cloud scattering phase",
+        "{\"type\":\"object\",\"properties\":{\"alt_km\":{\"type\":\"number\",\"default\":0.5},\"cos_z\":{\"type\":\"number\",\"default\":0.5}}}", 63, true, false);
+    let _ = register_tool(reg, "engine.crash_diag_export",
+        "Record structured engine breadcrumbs and export fail-closed crash diagnostic JSON snapshot",
+        "{\"type\":\"object\",\"properties\":{\"reason\":{\"type\":\"string\",\"default\":\"audit\"}}}", 64, true, false);
+    let _ = register_tool(reg, "engine.cook_project",
+        "Run BFS asset reachability tree-shaking, KXLZ block compression, and atomic PatchManifest verification",
+        "{\"type\":\"object\",\"properties\":{\"payload_bytes\":{\"type\":\"integer\",\"default\":1024}}}", 65, true, false);
 }
 
 fn tx_begin(reg: ToolRegistry&, branch_id: i64) -> bool {

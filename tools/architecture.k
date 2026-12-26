@@ -45,7 +45,7 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
         // Pure domain layers stay strictly native-free for KRun determinism.
         if a == DOMAIN { return false; }
         if a == PRESENTATION || a == ENTRY || a == INFRASTRUCTURE { return true; }
-        if source == "engine.application.render3d" || source == "engine.application.ue5_gpu" { return target == "gfx"; }
+        if source == "engine.application.render3d" || source == "engine.application.ue5_gpu" || source == "engine.application.rdg_runtime" { return target == "gfx"; }
         if source == "engine.application.ui_renderer" { return target == "ui" || target == "gfx"; }
         if source == "engine.application.physics3d" || source == "engine.application.ragdoll" || source == "engine.application.robotics" || source == "sim.robot.interfaces.protocol" { return target == "physics"; }
         if source == "engine.application.audio_mix" { return target == "gfx.audio"; }
@@ -64,6 +64,7 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
     if a == ENTRY || b == DOMAIN || a == b { return true; }
     if a == PRESENTATION { return b == APPLICATION || b == INTERFACES; }
     if source == "games.breach.interfaces.udp_room" && target == "engine.infrastructure.udp_transport" { return true; }
+    if source == "engine.interfaces.world_runtime" && (target == "engine.infrastructure.ddc_store" || target == "engine.infrastructure.world_partition_io") { return true; }
     if a == INTERFACES { return b == APPLICATION || target == "engine.infrastructure.transport" || target == "engine.infrastructure.asset_io"; }
     return false;
 }

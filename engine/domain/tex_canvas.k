@@ -47,10 +47,33 @@ fn hash2(x: i32, y: i32, seed: u32) -> f32 {
     return (h & 65535) as f32 / 65535.0;
 }
 
+// Formal canvas dimension, allocation & pixel byte-offset contracts (native K compiler + SMT verified).
+fn clamp_canvas_dim(d: i32) -> i32
+    ensures result >= 16 && result <= 4096
+{
+    if d < 16 { return 16; }
+    if d > 4096 { return 4096; }
+    return d;
+}
+
+fn canvas_byte_size(w: i64, h: i64) -> i64
+    requires w >= 16 && w <= 4096 && h >= 16 && h <= 4096
+    ensures result >= 1024 && result <= 67108864
+{
+    return w * h * 4;
+}
+
+fn pixel_byte_offset(x: i64, y: i64, w: i64, h: i64) -> i64
+    requires w >= 16 && w <= 4096 && h >= 16 && h <= 4096 && x >= 0 && x < w && y >= 0 && y < h
+    ensures result >= 0 && result <= 67108860
+{
+    return (y * w + x) * 4;
+}
+
 fn init(c: Canvas&, w: i32 = CANVAS_SIZE, h: i32 = CANVAS_SIZE, bg: u8[4] = [255, 255, 255, 255]) {
-    c.w = max(16, w);
-    c.h = max(16, h);
-    let total: i64 = (c.w as i64) * c.h * 4;
+    c.w = clamp_canvas_dim(w);
+    c.h = clamp_canvas_dim(h);
+    let total: i64 = canvas_byte_size(c.w, c.h);
     c.pixels.resize(total, 255);
     var i: i64 = 0;
     while i < total {
@@ -63,10 +86,11 @@ fn init(c: Canvas&, w: i32 = CANVAS_SIZE, h: i32 = CANVAS_SIZE, bg: u8[4] = [255
 }
 
 fn blend_px(c: Canvas&, x: i32, y: i32, col: u8[4], cov: f32) {
+    if c.w < 16 || c.w > 4096 || c.h < 16 || c.h > 4096 { return; }
     if x < 0 || y < 0 || x >= c.w || y >= c.h { return; }
     let a = clamp(cov * (col[3] / 255.0), 0.0, 1.0);
     if a <= 0.001 { return; }
-    let idx: i64 = ((y as i64) * c.w + x) * 4;
+    let idx: i64 = pixel_byte_offset(x, y, c.w, c.h);
     let inv = 1.0 - a;
     c.pixels[idx + 0] = clamp_u8(c.pixels[idx + 0] * inv + col[0] * a);
     c.pixels[idx + 1] = clamp_u8(c.pixels[idx + 1] * inv + col[1] * a);

@@ -9,6 +9,7 @@ import engine.domain.ai_eqs;
 import engine.domain.agent_protocol;
 import engine.domain.type_registry;
 import engine.domain.ui_control;
+import engine.domain.world_ir;
 import engine.interfaces.agent_server;
 
 struct DemoMcpComponent {
@@ -132,5 +133,39 @@ fn main() {
 
     assert(reg.calls_ok == 9 && reg.calls_fail == 1);
 
-    print("ok mcp-smoke (initialize, tools/list, dry-run tx_begin/step_sim/tx_rollback exact hash, eqs_query, inspect_metrics, list_types, type_schema, audit_ui, surface_shader)");
+    // 7. Adversarial JSON-RPC 2.0 hardening checks (id injection, notifications, non-object params, escaped world_json)
+    // 7a. Injected id ("id":1,"pwn":true) must NOT produce forged extra top-level JSON fields!
+    assert(agent_server::handle_rpc_line(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"pwn\":true,\"method\":\"ping\"}",
+        reg, w, bp, prof, vis, eqs, resp, demo_step, no_extra));
+    assert(contains(resp, "\"id\":1,") && !contains(resp, "pwn"));
+    // Malformed id value (object/array/garbage) must be rejected cleanly
+    assert(!agent_server::handle_rpc_line(
+        "{\"jsonrpc\":\"2.0\",\"id\":{\"bad\":1},\"method\":\"ping\"}",
+        reg, w, bp, prof, vis, eqs, resp, demo_step, no_extra));
+    // 7b. JSON-RPC notifications (missing id) must return false without emitting invalid "id":,
+    assert(!agent_server::handle_rpc_line(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}",
+        reg, w, bp, prof, vis, eqs, resp, demo_step, no_extra));
+    assert(!agent_server::handle_rpc_line_v2(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}",
+        reg, treg, ui_tree, w, bp, prof, vis, eqs, resp, demo_step, no_extra));
+    // 7c. Non-object params on tools/call must fail closed with JSON-RPC -32602
+    assert(agent_server::handle_rpc_line(
+        "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":123}",
+        reg, w, bp, prof, vis, eqs, resp, demo_step, no_extra));
+    assert(contains(resp, "-32602"));
+    // 7d. V3 engine.load_world_ir must unescape standard JSON-encoded world_json strings!
+    agent_protocol::register_ue5_ai_tools(reg);
+    var v3_world = world_ir::World { .. };
+    var v3_ctx = agent_server::EngineAiContext { .. };
+    assert(!agent_server::handle_rpc_line_v3(
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+        reg, treg, ui_tree, v3_world, v3_ctx, w, bp, prof, vis, eqs, resp, demo_step, no_extra));
+    assert(agent_server::handle_rpc_line_v3(
+        "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"engine.load_world_ir\",\"arguments\":{\"world_json\":\"{\\\"meshes\\\":[{\\\"name\\\":\\\"b\\\",\\\"kind\\\":\\\"box\\\"}],\\\"materials\\\":[{\\\"name\\\":\\\"m\\\"}],\\\"nodes\\\":[{\\\"id\\\":\\\"n1\\\",\\\"mesh\\\":\\\"b\\\",\\\"material\\\":\\\"m\\\",\\\"pos\\\":[1,2,3]}]}\"}}}",
+        reg, treg, ui_tree, v3_world, v3_ctx, w, bp, prof, vis, eqs, resp, demo_step, no_extra));
+    assert(contains(resp, "loaded\\\":true") && v3_ctx.loaded && v3_world.nodes.len == 1);
+
+    print("ok mcp-smoke (initialize, tools/list, dry-run tx_begin/step_sim/tx_rollback exact hash, eqs_query, inspect_metrics, list_types, type_schema, audit_ui, surface_shader, adversarial JSON-RPC hardening)");
 }

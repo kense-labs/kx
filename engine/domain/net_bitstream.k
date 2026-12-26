@@ -53,8 +53,9 @@ fn writer_bytes_used(bw: const BitWriter&) -> i64 {
 }
 
 fn reader_from_writer(bw: const BitWriter&) -> BitReader {
-    var br = BitReader { bit_len: bw.bit_pos, bit_pos: 0, error: false, .. };
-    let n = writer_bytes_used(bw);
+    let bits = clamp(bw.bit_pos, 0, MAX_PACKET_BITS);
+    var br = BitReader { bit_len: bits, bit_pos: 0, error: false, .. };
+    let n = min((bits + 7) / 8, MAX_PACKET_BYTES);
     for i in n { br.bytes[i] = bw.bytes[i]; }
     return br;
 }
@@ -104,14 +105,22 @@ fn read_bool(br: BitReader&) -> bool, bool {
 }
 
 fn zigzag_encode(v: i32) -> u32 {
-    return ((v << 1) ^ (v >> 31)) as u32;
+    let uv = v as! u32;
+    let mask = if v < 0 { 4294967295 as u32 } else { 0 as u32 };
+    return (uv << 1) ^ mask;
 }
 
 fn zigzag_decode(u: u32) -> i32 {
-    return ((u >> 1) as i32) ^ (-((u & 1) as i32));
+    let half = (u >> 1) as! i32;
+    let sign = if (u & 1) != 0 { -1 as i32 } else { 0 as i32 };
+    return half ^ sign;
 }
 
 fn write_quantized_f32(bw: BitWriter&, val: f32, lo: f32, hi: f32, bits: i64) -> bool {
+    if !is_finite(val) || !is_finite(lo) || !is_finite(hi) || hi <= lo {
+        bw.error = true;
+        return false;
+    }
     let b = clamp(bits, 1, 24);
     let max_q: i64 = (1 << (b as u64)) - 1;
     let span = max(0.00001, hi - lo);
@@ -121,6 +130,10 @@ fn write_quantized_f32(bw: BitWriter&, val: f32, lo: f32, hi: f32, bits: i64) ->
 }
 
 fn read_quantized_f32(br: BitReader&, lo: f32, hi: f32, bits: i64) -> f32, bool {
+    if !is_finite(lo) || !is_finite(hi) || hi <= lo {
+        br.error = true;
+        return 0.0, false;
+    }
     let b = clamp(bits, 1, 24);
     let max_q: i64 = (1 << (b as u64)) - 1;
     let raw, ok = read_bits(br, b);

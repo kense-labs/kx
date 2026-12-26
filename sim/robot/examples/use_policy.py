@@ -249,6 +249,8 @@ def run(exchange, report, job):
 
 
 def main():
+    sys.stdout.reconfigure(newline="\n")
+    sys.stderr.reconfigure(newline="\n")
     def send(command):
         print(encode(command), flush=True)
 

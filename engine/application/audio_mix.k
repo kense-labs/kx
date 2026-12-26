@@ -10,6 +10,7 @@ import engine.domain.audio_bus;
 import engine.domain.audio_bank;
 import engine.domain.audio_dsp;
 import engine.domain.audio_metasound;
+import engine.domain.audio_stream;
 
 let RATE: i64 = 48000;
 
@@ -438,4 +439,65 @@ fn update(m: Mixer&, dt: f32, listener_pos: float3, listener_right: float3) {
         m.bus_rack.buses[b].peak_db = m.bus_rack.buses[b].peak_db * 0.82 + pk_db * 0.18;
         m.bus_rack.buses[b].rms_db  = m.bus_rack.buses[b].rms_db * 0.88 + (pk_db - 3.0) * 0.12;
     }
+}
+
+// Streaming IMA-ADPCM 4:1 audio chunk feeder backed by `audio_stream::AudioStreamRing`.
+// Decodes bounded compressed chunks on demand per frame without decoding multi-minute tracks into RAM.
+root struct AdpcmStreamChannel {
+    codec:       audio_stream::AdpcmCodecState = audio_stream::AdpcmCodecState { .. },
+    ring:        audio_stream::AudioStreamRing = audio_stream::AudioStreamRing { .. },
+    adpcm_data:  u8[>..]                       = [],
+    byte_cursor: i64                           = 0,
+    looping:     bool                          = true,
+    active:      bool                          = false,
+    gain:        f32                           = 1.0,
+    chunks_fed:  i64                           = 0,
+}
+
+fn stream_load_adpcm(ch: AdpcmStreamChannel&, enc: const u8[:], looping: bool = true, gain: f32 = 1.0) -> bool {
+    ch.codec = audio_stream::AdpcmCodecState { .. };
+    ch.ring = audio_stream::AudioStreamRing { .. };
+    ch.adpcm_data.clear();
+    if enc.len <= 0 { ch.active = false; return false; }
+    ch.adpcm_data.append(enc);
+    ch.byte_cursor = 0;
+    ch.looping = looping;
+    ch.gain = clamp(gain, 0.0, 2.0);
+    ch.chunks_fed = 0;
+    ch.active = true;
+    return true;
+}
+
+// Pump up to `max_bytes` of IMA-ADPCM into the streaming ring buffer (2 PCM samples per byte) and pull `out_pcm`.
+fn stream_pump_and_pull(ch: AdpcmStreamChannel&, out_pcm: f32[:], max_bytes: i64 = 128) -> i64 {
+    if !ch.active || ch.adpcm_data.len <= 0 {
+        for i in out_pcm.len { out_pcm[i] = 0.0; }
+        return 0;
+    }
+    let free_slots = audio_stream::STREAM_RING_CAP - ch.ring.count;
+    let feed_bytes = min(max_bytes, free_slots / 2);
+    if feed_bytes > 0 {
+        var tmp: f32[256] = [0.0; 256];
+        var rem = feed_bytes;
+        while rem > 0 && ch.active {
+            if ch.byte_cursor >= ch.adpcm_data.len {
+                if ch.looping {
+                    ch.byte_cursor = 0;
+                    ch.codec = audio_stream::AdpcmCodecState { .. };
+                } else {
+                    ch.active = false;
+                    break;
+                }
+            }
+            let take_b = min(rem, min(128, ch.adpcm_data.len - ch.byte_cursor));
+            let dec_n = audio_stream::adpcm_decode_block(
+                ch.codec, ch.adpcm_data[ch.byte_cursor..(ch.byte_cursor + take_b)], tmp[..(take_b * 2)]);
+            for i in dec_n { tmp[i] *= ch.gain; }
+            let _ = audio_stream::ring_push_pcm(ch.ring, tmp[..dec_n]);
+            ch.byte_cursor += take_b;
+            ch.chunks_fed += 1;
+            rem -= take_b;
+        }
+    }
+    return audio_stream::ring_pull_pcm(ch.ring, out_pcm);
 }

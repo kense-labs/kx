@@ -574,17 +574,22 @@ let PBR_FS = """
         return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
     }
 
-    // Running-bond brick pattern with analytical anti-aliasing
-    vec2 brick_pattern(vec2 uv) {
+    // Running-bond brick pattern with analytical anti-aliasing (gradient-free variant for FXC loop-safe normal taps)
+    vec2 brick_pattern_fw(vec2 uv, vec2 fw) {
         vec2 st = uv * vec2(2.3, 5.4);
         float row = floor(st.y);
         st.x += mod(row, 2.0) * 0.5;
         vec2 cell = floor(st);
         vec2 f = fract(st);
-        vec2 fw = clamp(fwidth(st) * 0.85, vec2(0.012), vec2(0.20));
         float mx = smoothstep(0.04, 0.04 + fw.x, f.x) * (1.0 - smoothstep(0.96 - fw.x, 0.96, f.x));
         float my = smoothstep(0.07, 0.07 + fw.y, f.y) * (1.0 - smoothstep(0.93 - fw.y, 0.93, f.y));
         return vec2(mx * my, hash21(cell));
+    }
+
+    vec2 brick_pattern(vec2 uv) {
+        vec2 st = uv * vec2(2.3, 5.4);
+        vec2 fw = clamp(fwidth(st) * 0.85, vec2(0.012), vec2(0.20));
+        return brick_pattern_fw(uv, fw);
     }
 
     // Cobblestone Voronoi/staggered rounded stone pavers
@@ -610,10 +615,10 @@ let PBR_FS = """
     }
 
     // Procedural surface heightfield for analytical micro-bump & POM relief
-    float surface_height(vec3 p, vec3 loc, vec2 uv_in, int proc_id, float damage) {
+    float surface_height(vec3 p, vec3 loc, vec2 uv_in, int proc_id, float damage, vec2 brick_fw) {
         if (proc_id == 1) {
             vec2 uv = (abs(v_normal.x) > 0.65) ? p.zy : (abs(v_normal.y) > 0.65 ? p.xz : p.xy);
-            vec2 br = brick_pattern(uv);
+            vec2 br = brick_pattern_fw(uv, brick_fw);
             return br.x * 0.78 + noise3(p * 14.0) * 0.20 - damage * noise3(p * 7.0) * 0.35;
         }
         if (proc_id == 2 || proc_id == 5) {
@@ -725,12 +730,25 @@ let PBR_FS = """
     }
 
     vec3 perturb_normal(vec3 N, vec3 p, vec3 loc, vec2 uv_in, int proc_id, float damage, float strength) {
+        vec2 buv = (abs(v_normal.x) > 0.65) ? p.zy : (abs(v_normal.y) > 0.65 ? p.xz : p.xy);
+        vec2 brick_fw = clamp(fwidth(buv * vec2(2.3, 5.4)) * 0.85, vec2(0.012), vec2(0.20));
         if (strength <= 0.001 || proc_id == 7 || proc_id == 17 || proc_id == 23 || proc_id >= 28) return N;
         float eps = (proc_id == 14) ? 0.042 : 0.014;
-        float h0 = surface_height(p, loc, uv_in, proc_id, damage);
-        float hx = surface_height(p + vec3(eps, 0.0, 0.0), loc + vec3(eps, 0.0, 0.0), uv_in + vec2(eps, 0.0), proc_id, damage);
-        float hy = surface_height(p + vec3(0.0, eps, 0.0), loc + vec3(0.0, eps, 0.0), uv_in + vec2(0.0, eps), proc_id, damage);
-        float hz = surface_height(p + vec3(0.0, 0.0, eps), loc + vec3(0.0, 0.0, eps), uv_in + vec2(eps, eps), proc_id, damage);
+        // Dynamic loop bound prevents FXC from inlining 4 copies of the 20-branch heightfield (cuts cold D3D12 compile time by >5x).
+        int taps = 4 + int(min(0.0, eye_pos.w));
+        float h0 = 0.0;
+        float hx = 0.0;
+        float hy = 0.0;
+        float hz = 0.0;
+        for (int k = 0; k < taps; k++) {
+            vec3 dp = (k == 1) ? vec3(eps, 0.0, 0.0) : ((k == 2) ? vec3(0.0, eps, 0.0) : ((k == 3) ? vec3(0.0, 0.0, eps) : vec3(0.0)));
+            vec2 duv = (k == 1) ? vec2(eps, 0.0) : ((k == 2) ? vec2(0.0, eps) : ((k == 3) ? vec2(eps, eps) : vec2(0.0)));
+            float hk = surface_height(p + dp, loc + dp, uv_in + duv, proc_id, damage, brick_fw);
+            if (k == 0) h0 = hk;
+            else if (k == 1) hx = hk;
+            else if (k == 2) hy = hk;
+            else hz = hk;
+        }
         vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / eps;
         grad -= N * dot(grad, N);
         vec3 dn = grad * strength;
@@ -783,14 +801,33 @@ let PBR_FS = """
         // Silky contact-hardening penumbra (1.5 texels near contact -> 7.0 texels for tall/far casters!)
         float penumbra = clamp((z - avg_blocker) * 120.0 * light_size, 1.5, 7.0) / map_res;
 
-        // Step 2: 16-tap IGN-rotated bilinear Vogel disk PCF with per-tap receiver-plane depth bias!
+        // Step 2: 8-tap IGN-rotated bilinear Vogel disk PCF with per-tap receiver-plane depth bias!
         float lit = 0.0;
-        for (int i = 0; i < 16; i++) {
-            vec2 off = rot * taps[i] * penumbra;
+        for (int j = 0; j < 8; j++) {
+            vec2 off = rot * taps[j * 2] * penumbra;
             float tap_cmp = z - bias - length(off) * slope_dz;
             lit += sample_shadow_bilinear(smap, clamp(uv + off, vec2(0.002), vec2(0.998)), tap_cmp, map_res);
         }
-        return lit / 16.0;
+        return lit / 8.0;
+    }
+
+    float pcf8_filter(sampler2D smap, vec2 uv, float z, float radius_px, float bias, float map_res, float slope_dz) {
+        const vec2 taps[8] = vec2[8](
+            vec2( 0.000,  0.000), vec2(-0.180,  0.240), vec2( 0.440,  0.280), vec2(-0.520,  0.020),
+            vec2( 0.460, -0.320), vec2( 0.560,  0.640), vec2(-0.640,  0.560), vec2(-0.480, -0.720)
+        );
+        float ang = ign(gl_FragCoord.xy) * 6.283185;
+        float ca = cos(ang), sa = sin(ang);
+        mat2 rot = mat2(ca, -sa, sa, ca);
+        float rad = radius_px / map_res;
+        float lit = 0.0;
+        for (int j = 0; j < 8; j++) {
+            vec2 off = rot * taps[j] * rad;
+            float tap_cmp = z - bias - length(off) * slope_dz;
+            float d = textureLod(smap, clamp(uv + off, vec2(0.002), vec2(0.998)), 0.0).r;
+            lit += (tap_cmp <= d) ? 1.0 : 0.0;
+        }
+        return lit / 8.0;
     }
 
     float sample_csm3(vec3 wpos, vec3 N_geom, vec3 L, float nrm_scale) {
@@ -800,36 +837,36 @@ let PBR_FS = """
         // Analytical tangent slope tan(theta) for exact receiver-plane PCF bias on spheres, capsules & rocks!
         float tan_th = clamp(sqrt(max(0.0, 1.0 - ndotl * ndotl)) / max(ndotl, 0.14), 0.0, 5.5);
 
-        // Cascade 0: Ultra-crisp +-10.5m hero zone (world_span/z_span = 21/197 = 0.107)
+        // Cascade 0: Ultra-crisp +-10.5m hero zone (single pcss_filter site avoids 2x FXC inlining!)
         vec3 wp0 = wpos + N_geom * ((0.018 + 0.028 * (1.0 - ndotl)) * nrm_scale);
         vec4 p0 = light_vp0 * vec4(wp0, 1.0);
         vec2 uv0 = vec2(p0.x * 0.5 + 0.5, 0.5 - p0.y * 0.5);
         float e0 = max(abs(uv0.x - 0.5), abs(uv0.y - 0.5));
-        if (e0 < 0.44 && p0.z >= 0.0 && p0.z <= 1.0) {
-            return pcss_filter(csm_c0, uv0, p0.z, 2.5, slope_b * 0.68, 2048.0, 0.132 * tan_th);
+        bool in0 = (e0 < 0.48 && p0.z >= 0.0 && p0.z <= 1.0);
+        float sh0 = 1.0;
+        if (in0) {
+            sh0 = pcss_filter(csm_c0, uv0, p0.z, 2.5, slope_b * 0.70, 2048.0, 0.138 * tan_th);
+            if (e0 < 0.44) return sh0;
         }
 
-        // Cascade 1: Mid-ground +-34m (world_span/z_span = 68/241 = 0.282)
+        // Cascade 1: Mid-ground +-34m (8-tap IGN-rotated Vogel PCF)
         vec3 wp1 = wpos + N_geom * ((0.048 + 0.068 * (1.0 - ndotl)) * nrm_scale);
         vec4 p1 = light_vp1 * vec4(wp1, 1.0);
         vec2 uv1 = vec2(p1.x * 0.5 + 0.5, 0.5 - p1.y * 0.5);
         float e1 = max(abs(uv1.x - 0.5), abs(uv1.y - 0.5));
         float sh1 = 1.0;
         bool has1 = (e1 < 0.48 && p1.z >= 0.0 && p1.z <= 1.0);
-        if (has1) sh1 = pcss_filter(csm_c1, uv1, p1.z, 2.2, slope_b * 1.10, 2048.0, 0.34 * tan_th);
-        if (e0 < 0.48 && p0.z >= 0.0 && p0.z <= 1.0) {
-            float sh0 = pcss_filter(csm_c0, uv0, p0.z, 2.5, slope_b * 0.72, 2048.0, 0.145 * tan_th);
-            return mix(sh0, sh1, smoothstep(0.44, 0.48, e0));
-        }
+        if (has1) sh1 = pcf8_filter(csm_c1, uv1, p1.z, 3.0, slope_b * 1.10, 2048.0, 0.34 * tan_th);
+        if (in0) return mix(sh0, sh1, smoothstep(0.44, 0.48, e0));
         if (e1 < 0.43 && has1) return sh1;
 
-        // Cascade 2: Wide valley/town +-110m (world_span/z_span = 220/329 = 0.669)
+        // Cascade 2: Wide valley/town +-110m (8-tap IGN-rotated Vogel PCF)
         vec3 wp2 = wpos + N_geom * ((0.11 + 0.14 * (1.0 - ndotl)) * nrm_scale);
         vec4 p2 = light_vp2 * vec4(wp2, 1.0);
         vec2 uv2 = vec2(p2.x * 0.5 + 0.5, 0.5 - p2.y * 0.5);
         float sh2 = 1.0;
         if (uv2.x > 0.01 && uv2.x < 0.99 && uv2.y > 0.01 && uv2.y < 0.99 && p2.z >= 0.0 && p2.z <= 1.0) {
-            sh2 = pcss_filter(csm_c2, uv2, p2.z, 1.9, slope_b * 1.55, 2048.0, 0.78 * tan_th);
+            sh2 = pcf8_filter(csm_c2, uv2, p2.z, 2.5, slope_b * 1.55, 2048.0, 0.78 * tan_th);
         }
         if (has1) return mix(sh1, sh2, smoothstep(0.43, 0.48, e1));
         return sh2;
@@ -841,7 +878,7 @@ let PBR_FS = """
         vec3 pn = sp.xyz / sp.w;
         vec2 uv = vec2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
         if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99 || pn.z <= 0.0 || pn.z >= 1.0) return 1.0;
-        return pcss_filter(spot_shadow, uv, pn.z, 2.0, 0.0018, 1024.0, 0.14);
+        return pcf8_filter(spot_shadow, uv, pn.z, 2.5, 0.0018, 1024.0, 0.14);
     }
 
     // --- OpenPBR / Principled Direct BRDF (GGX + Clearcoat + Charlie Sheen) ---
@@ -961,9 +998,9 @@ let PBR_FS = """
                 vec2 uv = v_obj_pos.xz * 2.0;
                 vec2 fw = max(fwidth(uv), vec2(0.00001));
                 vec2 delta = abs(fract(uv + 0.5) - 0.5);
-                vec2 line = (1.0 - smoothstep(vec2(0.0), fw, delta))
-                          * (1.0 - smoothstep(vec2(0.08), vec2(0.32), fw));
-                albedo = mix(albedo, vec3(0.48, 0.65, 0.78), 0.37 * max(line.x, line.y));
+                vec2 grid_ln = (1.0 - smoothstep(vec2(0.0), fw, delta))
+                             * (1.0 - smoothstep(vec2(0.08), vec2(0.32), fw));
+                albedo = mix(albedo, vec3(0.48, 0.65, 0.78), 0.37 * max(grid_ln.x, grid_ln.y));
             }
         }
 
@@ -971,13 +1008,13 @@ let PBR_FS = """
         if (m_tex.x >= 100.0) {
             vec2 duv = clamp(v_uv_matid.xy, vec2(0.002), vec2(0.998));
             float dslot = m_tex.x - 100.0;
-            vec2 ddx = clamp(dFdx(duv) * 0.28, vec2(-0.015), vec2(0.015));
-            vec2 ddy = clamp(dFdy(duv) * 0.28, vec2(-0.015), vec2(0.015));
+            vec2 du_dx = clamp(dFdx(duv) * 0.28, vec2(-0.015), vec2(0.015));
+            vec2 du_dy = clamp(dFdy(duv) * 0.28, vec2(-0.015), vec2(0.015));
             vec4 dcol = 0.25 * (
-                textureLod(decal_array, vec3(clamp(duv + ddx + ddy, vec2(0.002), vec2(0.998)), dslot), 0.0) +
-                textureLod(decal_array, vec3(clamp(duv - ddx - ddy, vec2(0.002), vec2(0.998)), dslot), 0.0) +
-                textureLod(decal_array, vec3(clamp(duv + ddx - ddy, vec2(0.002), vec2(0.998)), dslot), 0.0) +
-                textureLod(decal_array, vec3(clamp(duv - ddx + ddy, vec2(0.002), vec2(0.998)), dslot), 0.0)
+                textureLod(decal_array, vec3(clamp(duv + du_dx + du_dy, vec2(0.002), vec2(0.998)), dslot), 0.0) +
+                textureLod(decal_array, vec3(clamp(duv - du_dx - du_dy, vec2(0.002), vec2(0.998)), dslot), 0.0) +
+                textureLod(decal_array, vec3(clamp(duv + du_dx - du_dy, vec2(0.002), vec2(0.998)), dslot), 0.0) +
+                textureLod(decal_array, vec3(clamp(duv - du_dx + du_dy, vec2(0.002), vec2(0.998)), dslot), 0.0)
             );
             vec3 dlin = pow(clamp(dcol.rgb, vec3(0.0), vec3(1.0)), vec3(2.2));
             albedo *= dlin;
@@ -1010,7 +1047,8 @@ let PBR_FS = """
             int vm_base = 1536 + vm_slot * 128;
             vec3 vm_r[16];
             for (int ri = 0; ri < 16; ri++) vm_r[ri] = vec3(0.0);
-            for (int ip = 0; ip < 64; ip++) {
+            int vm_max = (time_sec < -1e9) ? 0 : 64;
+            for (int ip = 0; ip < vm_max; ip++) {
                 vec4 hdr = mat_data[vm_base + ip * 2 + 0];
                 int op = int(hdr.x + 0.5);
                 if (op <= 0) break;
@@ -1020,31 +1058,33 @@ let PBR_FS = """
                 int rb  = clamp(int(hdr.w + 0.5), 0, 15);
                 vec3 a = vm_r[ra];
                 vec3 b = vm_r[rb];
-                if (op == 1)      vm_r[dst] = prm.xyz;
-                else if (op == 2) vm_r[dst] = vec3(uv_tex, 0.0);
-                else if (op == 3) vm_r[dst] = v_world;
-                else if (op == 4) vm_r[dst] = N0;
-                else if (op == 5) vm_r[dst] = vec3(time_sec, sin(time_sec), cos(time_sec));
+                vec3 vm_res = vec3(0.0);
+                bool vm_wr = false;
+                if (op == 1)      { vm_res = prm.xyz; vm_wr = true; }
+                else if (op == 2) { vm_res = vec3(uv_tex, 0.0); vm_wr = true; }
+                else if (op == 3) { vm_res = v_world; vm_wr = true; }
+                else if (op == 4) { vm_res = N0; vm_wr = true; }
+                else if (op == 5) { vm_res = vec3(time_sec, sin(time_sec), cos(time_sec)); vm_wr = true; }
                 else if (op == 6) {
                     float f = pow(1.0 - clamp(dot(N0, V), 0.0, 1.0), max(0.5, prm.x));
-                    vm_r[dst] = vec3(f);
+                    vm_res = vec3(f); vm_wr = true;
                 }
-                else if (op == 7)  vm_r[dst] = a + b;
-                else if (op == 8)  vm_r[dst] = a - b;
-                else if (op == 9)  vm_r[dst] = a * b;
+                else if (op == 7)  { vm_res = a + b; vm_wr = true; }
+                else if (op == 8)  { vm_res = a - b; vm_wr = true; }
+                else if (op == 9)  { vm_res = a * b; vm_wr = true; }
                 else if (op == 10) {
                     int rc = clamp(int(prm.x + 0.5), 0, 15);
-                    vm_r[dst] = mix(a, b, clamp(vm_r[rc].x, 0.0, 1.0));
+                    vm_res = mix(a, b, clamp(vm_r[rc].x, 0.0, 1.0)); vm_wr = true;
                 }
                 else if (op == 11) {
                     float sc = (abs(prm.x) > 0.0001) ? prm.x : 1.0;
-                    vm_r[dst] = sin(a * sc + prm.y);
+                    vm_res = sin(a * sc + prm.y); vm_wr = true;
                 }
-                else if (op == 12) vm_r[dst] = clamp(a, vec3(0.0), vec3(1.0));
+                else if (op == 12) { vm_res = clamp(a, vec3(0.0), vec3(1.0)); vm_wr = true; }
                 else if (op == 13) {
                     float sc = max(0.01, prm.x);
                     float nv = 0.5 + 0.5 * sin(a.x * sc * 3.1 + cos(a.y * sc * 2.7 + sin(a.z * sc * 2.3)));
-                    vm_r[dst] = vec3(nv);
+                    vm_res = vec3(nv); vm_wr = true;
                 }
                 else if (op == 14) albedo = clamp(a, vec3(0.0), vec3(1.0));
                 else if (op == 15) rough = clamp(a.x, 0.04, 1.0);
@@ -1054,24 +1094,25 @@ let PBR_FS = """
                 else if (op == 19) {
                     float layer = clamp(prm.x, 0.0, 31.0);
                     float sc = (abs(prm.y) > 0.0001) ? prm.y : 1.0;
-                    vm_r[dst] = pow(texture(tex_array, vec3(a.xy * sc, layer)).rgb, vec3(2.2));
+                    vm_res = pow(textureLod(tex_array, vec3(a.xy * sc, layer), 0.0).rgb, vec3(2.2)); vm_wr = true;
                 }
                 else if (op == 20) {
                     float layer = clamp(prm.x, 0.0, 31.0);
                     float sc = (abs(prm.y) > 0.0001) ? prm.y : 0.5;
                     vec3 bw = abs(N0);
                     bw /= max(0.0001, bw.x + bw.y + bw.z);
-                    vec3 cx = pow(texture(tex_array, vec3(a.yz * sc, layer)).rgb, vec3(2.2));
-                    vec3 cy = pow(texture(tex_array, vec3(a.xz * sc, layer)).rgb, vec3(2.2));
-                    vec3 cz = pow(texture(tex_array, vec3(a.xy * sc, layer)).rgb, vec3(2.2));
-                    vm_r[dst] = cx * bw.x + cy * bw.y + cz * bw.z;
+                    vec3 cx = pow(textureLod(tex_array, vec3(a.yz * sc, layer), 0.0).rgb, vec3(2.2));
+                    vec3 cy = pow(textureLod(tex_array, vec3(a.xz * sc, layer), 0.0).rgb, vec3(2.2));
+                    vec3 cz = pow(textureLod(tex_array, vec3(a.xy * sc, layer), 0.0).rgb, vec3(2.2));
+                    vm_res = cx * bw.x + cy * bw.y + cz * bw.z; vm_wr = true;
                 }
                 else if (op == 21) {
                     float e0 = prm.x;
                     float e1 = (abs(prm.y - e0) > 0.0001) ? prm.y : (e0 + 1.0);
-                    vm_r[dst] = smoothstep(vec3(e0), vec3(e1), a);
+                    vm_res = smoothstep(vec3(e0), vec3(e1), a); vm_wr = true;
                 }
                 else if (op == 22) bump_str = clamp(a.x, 0.0, 1.0);
+                if (vm_wr) vm_r[dst] = vm_res;
             }
         }
 

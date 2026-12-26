@@ -651,10 +651,9 @@ let NANITE_MULTI_SW_RAST_CS = """
         uint iid = wi.x;
         uint cid = wi.y;
 
-        vec4 meta  = cl_data[cid * 4u + 2u]; // x: idx_off, y: idx_cnt, z: tri_cnt, w: vert_base
-        uint tri_cnt = uint(meta.z + 0.5);
+        vec4 meta  = cl_data[cid * 4u + 2u]; // x: idx_off, y: idx_cnt, z: lod, w: vert_base (already baked into indices[])
+        uint tri_cnt = min(124u, uint(meta.y + 0.5) / 3u);
         uint idx_off = uint(meta.x + 0.5);
-        uint v_base  = uint(meta.w + 0.5);
 
         vec4 i_ps  = inst_data[iid * 4u + 0u];
         vec4 i_rot = inst_data[iid * 4u + 1u];
@@ -665,13 +664,13 @@ let NANITE_MULTI_SW_RAST_CS = """
         uint wid_pack = (wid & 0x1FFu) << 7u;
 
         // Each thread handles 2 triangles so 64 threads cover up to 124 micro-triangles per cluster!
-        for (uint pass = 0u; pass < 2u; pass++) {
-            uint tri = gl_LocalInvocationID.x + pass * 64u;
+        for (uint tri_pass = 0u; tri_pass < 2u; tri_pass++) {
+            uint tri = gl_LocalInvocationID.x + tri_pass * 64u;
             if (tri >= tri_cnt) continue;
 
-            uint i0 = v_base + indices[idx_off + tri * 3u + 0u];
-            uint i1 = v_base + indices[idx_off + tri * 3u + 1u];
-            uint i2 = v_base + indices[idx_off + tri * 3u + 2u];
+            uint i0 = indices[idx_off + tri * 3u + 0u];
+            uint i1 = indices[idx_off + tri * 3u + 1u];
+            uint i2 = indices[idx_off + tri * 3u + 2u];
 
             vec3 w0 = i_ps.xyz + qrot(i_rot, verts[i0 * 3u].xyz * scl);
             vec3 w1 = i_ps.xyz + qrot(i_rot, verts[i1 * 3u].xyz * scl);
@@ -697,7 +696,7 @@ let NANITE_MULTI_SW_RAST_CS = """
             int max_x = clamp(int(ceil( max(s0.x, max(s1.x, s2.x)))), 0, sw - 1);
             int min_y = clamp(int(floor(min(s0.y, min(s1.y, s2.y)))), 0, sh - 1);
             int max_y = clamp(int(ceil( max(s0.y, max(s1.y, s2.y)))), 0, sh - 1);
-            if ((max_x - min_x) > 48 || (max_y - min_y) > 48) continue;
+            if (max_x < min_x || max_y < min_y || (max_x - min_x) > 48 || (max_y - min_y) > 48) continue;
 
             float inv_a = 1.0 / area;
             for (int py = min_y; py <= max_y; py++) {
@@ -783,16 +782,15 @@ let NANITE_MULTI_VIS_RESOLVE_FS = """
         uint cid = wi.y;
         vec4 meta  = cl_data[cid * 4u + 2u];
         uint idx_off = uint(meta.x + 0.5);
-        uint v_base  = uint(meta.w + 0.5);
 
         vec4 i_ps  = inst_data[iid * 4u + 0u];
         vec4 i_rot = inst_data[iid * 4u + 1u];
         vec4 i_pm  = inst_data[iid * 4u + 2u];
         float scl  = max(0.001, abs(i_ps.w));
 
-        uint i0 = v_base + indices[idx_off + tri * 3u + 0u];
-        uint i1 = v_base + indices[idx_off + tri * 3u + 1u];
-        uint i2 = v_base + indices[idx_off + tri * 3u + 2u];
+        uint i0 = indices[idx_off + tri * 3u + 0u];
+        uint i1 = indices[idx_off + tri * 3u + 1u];
+        uint i2 = indices[idx_off + tri * 3u + 2u];
 
         vec3 p0 = i_ps.xyz + qrot(i_rot, verts[i0 * 3u].xyz * scl);
         vec3 p1 = i_ps.xyz + qrot(i_rot, verts[i1 * 3u].xyz * scl);

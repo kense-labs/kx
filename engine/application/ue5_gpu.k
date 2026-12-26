@@ -22,6 +22,9 @@ import engine.domain.morph_target;
 import engine.domain.skeleton;
 import engine.domain.niagara_fx;
 import engine.domain.bvh_gpu;
+import engine.domain.nanite_stream;
+import engine.domain.mesh_sdf_bake;
+import engine.domain.sky_lut;
 import engine.application.shaders_nanite;
 import engine.application.shaders_lumen;
 import engine.application.shaders_vsm;
@@ -383,7 +386,8 @@ struct LumenPipe {
     ready:       bool                 = false,
 }
 
-fn lumen_init(lp: LumenPipe&, out_w: i64 = 320, out_h: i64 = 180) {
+fn lumen_init(lp: LumenPipe&, out_w: i64 = 320, out_h: i64 = 180) -> bool {
+    lumen_shutdown(lp);
     lp.out_w = max(32, out_w);
     lp.out_h = max(32, out_h);
     lp.build_cp = gfx::compute_pipeline(embed_shader("comp", shaders_lumen::LUMEN_BUILD_SDF_CS));
@@ -396,7 +400,12 @@ fn lumen_init(lp: LumenPipe&, out_w: i64 = 320, out_h: i64 = 180) {
     lp.gi_tex    = gfx::texture2d(lp.out_w, lp.out_h, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
     lp.lin_samp  = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
     lp.near_samp = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
+    if lumen_live_handles(lp) < 8 {
+        lumen_shutdown(lp);
+        return false;
+    }
     lp.ready = true;
+    return true;
 }
 
 fn lumen_update_and_trace(lp: LumenPipe&, scene: const sdf_scene::Scene&,
@@ -491,12 +500,18 @@ root struct VsmPipe {
     ready:      bool            = false,
 }
 
-fn vsm_init(vp: VsmPipe&) {
+fn vsm_init(vp: VsmPipe&) -> bool {
+    vsm_shutdown(vp);
     let pdesc = gfx::PipelineDesc { cull: gfx::CULL_BACK, depth_test: true, depth_write: true, depth_bias: 1.2, depth_bias_slope: 2.0 };
     vp.depth_pipe = gfx::pipeline(embed_shader("vert", VSM_DEPTH_VS), embed_shader("frag", VSM_DEPTH_FS), pdesc);
     vp.pool_tex   = gfx::depth_target(2048, 2048); // 16x16 = 256 physical 128x128 tiles (or 64 lights x 4 tiles!)
+    if vsm_live_handles(vp) < 2 {
+        vsm_shutdown(vp);
+        return false;
+    }
     vsm_pages::reset(vp.pages);
     vp.ready = true;
+    return true;
 }
 
 // Render ONLY dirty/uncached VSM shadow pages for up to 64 active lights using viewport/scissor tiling!
@@ -569,12 +584,18 @@ struct TsrPipe {
     ready:    bool          = false,
 }
 
-fn tsr_init(tp: TsrPipe&) {
+fn tsr_init(tp: TsrPipe&) -> bool {
+    tsr_shutdown(tp);
     let pdesc = gfx::PipelineDesc { cull: gfx::CULL_NONE, depth_test: false, depth_write: false };
     tp.pipe = gfx::pipeline(embed_shader("vert", shaders_env::FULLSCREEN_VS),
                             embed_shader("frag", TSR_RCAS_FS), pdesc);
     tp.lin_samp = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
+    if tsr_live_handles(tp) < 2 {
+        tsr_shutdown(tp);
+        return false;
+    }
     tp.ready = true;
+    return true;
 }
 
 fn tsr_upscale(tp: const TsrPipe&, low_tex: gfx::Texture, dst_tex: gfx::Texture,
@@ -616,12 +637,18 @@ root struct VtPipe {
     ready:      bool                   = false,
 }
 
-fn vt_init(vt: VtPipe&, atlas_dim: i64 = 1024) {
+fn vt_init(vt: VtPipe&, atlas_dim: i64 = 1024) -> bool {
+    vt_shutdown(vt);
     vt.atlas_dim = max(256, atlas_dim);
     vt.atlas_tex = gfx::texture2d(vt.atlas_dim, vt.atlas_dim, gfx::RGBA8, gfx::SAMPLED | gfx::COLOR_TARGET);
     vt.staging   = gfx::texture2d(virtual_tex::VT_TILE_PX, virtual_tex::VT_TILE_PX, gfx::RGBA8, gfx::SAMPLED);
+    if vt_live_handles(vt) < 2 {
+        vt_shutdown(vt);
+        return false;
+    }
     virtual_tex::reset(vt.cache);
     vt.ready = true;
+    return true;
 }
 
 fn vt_stream_tile(vt: VtPipe&, key: virtual_tex::TileKey, rgba_tile: const u8[:]) -> i64 {
@@ -1025,7 +1052,8 @@ struct LumenMultiPipe {
     ready:          bool                 = false,
 }
 
-fn lumen_multi_init(lm: LumenMultiPipe&, out_w: i64, out_h: i64) {
+fn lumen_multi_init(lm: LumenMultiPipe&, out_w: i64, out_h: i64) -> bool {
+    lumen_multi_shutdown(lm);
     lm.out_w = max(64, out_w);
     lm.out_h = max(64, out_h);
     lm.build_cp    = gfx::compute_pipeline(embed_shader("comp", shaders_lumen::LUMEN_BUILD_MULTI_CS));
@@ -1055,25 +1083,39 @@ fn lumen_multi_init(lm: LumenMultiPipe&, out_w: i64, out_h: i64) {
     lm.bounce_idx = 0;
     lm.temporal_steps = 0;
     lm.flip = false;
-    lm.ready = lm.build_cp.id != 0 && lm.trace_cp.id != 0 && lm.temporal_cp.id != 0;
+    if lumen_multi_live_handles(lm) < 18 {
+        lumen_multi_shutdown(lm);
+        return false;
+    }
+    lm.ready = true;
+    return true;
 }
 
 fn lumen_multi_ensure_size(lm: LumenMultiPipe&, out_w: i64, out_h: i64) {
     let w = max(64, out_w);
     let h = max(64, out_h);
-    if !lm.ready { lumen_multi_init(lm, w, h); return; }
-    if lm.out_w == w && lm.out_h == h { return; }
-    if lm.gi_raw_tex.id != 0 { gfx::release(lm.gi_raw_tex); }
-    if lm.gi_hist_tex.id != 0 { gfx::release(lm.gi_hist_tex); }
-    if lm.gi_tex.id != 0 { gfx::release(lm.gi_tex); }
-    if lm.refl_tex.id != 0 { gfx::release(lm.refl_tex); }
-    lm.out_w = w;
-    lm.out_h = h;
+    if !lm.ready { let _ = lumen_multi_init(lm, w, h); return; }
+    if lm.out_w == w && lm.out_h == h && lm.gi_raw_tex.id != 0 && lm.gi_hist_tex.id != 0
+        && lm.gi_tex.id != 0 && lm.refl_tex.id != 0 { return; }
+    if lm.gi_raw_tex.id != 0  { gfx::release(lm.gi_raw_tex);  lm.gi_raw_tex  = gfx::Texture { 0 }; }
+    if lm.gi_hist_tex.id != 0 { gfx::release(lm.gi_hist_tex); lm.gi_hist_tex = gfx::Texture { 0 }; }
+    if lm.gi_tex.id != 0      { gfx::release(lm.gi_tex);      lm.gi_tex      = gfx::Texture { 0 }; }
+    if lm.refl_tex.id != 0    { gfx::release(lm.refl_tex);    lm.refl_tex    = gfx::Texture { 0 }; }
     lm.gi_raw_tex  = gfx::texture2d(w, h, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
     lm.gi_hist_tex = gfx::texture2d(w, h, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
     lm.gi_tex      = gfx::texture2d(w, h, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
     lm.refl_tex    = gfx::texture2d(w, h, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
     lm.temporal_steps = 0;
+    if lm.gi_raw_tex.id == 0 || lm.gi_hist_tex.id == 0 || lm.gi_tex.id == 0 || lm.refl_tex.id == 0 {
+        if lm.gi_raw_tex.id != 0  { gfx::release(lm.gi_raw_tex);  lm.gi_raw_tex  = gfx::Texture { 0 }; }
+        if lm.gi_hist_tex.id != 0 { gfx::release(lm.gi_hist_tex); lm.gi_hist_tex = gfx::Texture { 0 }; }
+        if lm.gi_tex.id != 0      { gfx::release(lm.gi_tex);      lm.gi_tex      = gfx::Texture { 0 }; }
+        if lm.refl_tex.id != 0    { gfx::release(lm.refl_tex);    lm.refl_tex    = gfx::Texture { 0 }; }
+        lm.out_w = 0; lm.out_h = 0;
+        return;
+    }
+    lm.out_w = w;
+    lm.out_h = h;
 }
 
 fn lumen_multi_update_and_trace_prims(lm: LumenMultiPipe&, prims: const sdf_scene::SdfPrim[:],
@@ -1088,7 +1130,7 @@ fn lumen_multi_update_and_trace_prims(lm: LumenMultiPipe&, prims: const sdf_scen
                                       light_count: i64 = 0,
                                       sky_cube: gfx::Texture = gfx::Texture { 0 },
                                       vel_tex: gfx::Texture = gfx::Texture { 0 }) {
-    if !lm.ready { return; }
+    if !lm.ready || lm.gi_raw_tex.id == 0 || lm.gi_hist_tex.id == 0 || lm.gi_tex.id == 0 || lm.refl_tex.id == 0 { return; }
     let pcnt = min(prims.len, sdf_scene::SDF_MAX_PRIMS);
     if pcnt > 0 { let _ = gfx::update_buffer(lm.prim_buf, 0, bytes_of(prims[..pcnt])); }
 
@@ -1291,11 +1333,17 @@ fn vsm_gpu_ensure_size(vg: VsmGpuPipe&, w: i64, h: i64) {
     if vg.shadow_tex.id != 0 && vg.out_w == tw && vg.out_h == th { return; }
     if vg.shadow_tex.id != 0 { gfx::release(vg.shadow_tex); vg.shadow_tex = gfx::Texture { 0 }; }
     vg.shadow_tex = gfx::texture2d(tw, th, gfx::RGBA8, gfx::SAMPLED | gfx::COMPUTE_WRITE);
+    if vg.shadow_tex.id == 0 {
+        vg.out_w = 0;
+        vg.out_h = 0;
+        return;
+    }
     vg.out_w = tw;
     vg.out_h = th;
 }
 
-fn vsm_gpu_init(vg: VsmGpuPipe&) {
+fn vsm_gpu_init(vg: VsmGpuPipe&) -> bool {
+    vsm_gpu_shutdown(vg);
     vg.mark_cp    = gfx::compute_pipeline(embed_shader("comp", shaders_vsm::VSM_MARK_PAGES_CS));
     vg.resolve_cp = gfx::compute_pipeline(embed_shader("comp", shaders_vsm::VSM_RESOLVE_SHADOW_CS));
     var pdesc = gfx::PipelineDesc {
@@ -1314,8 +1362,13 @@ fn vsm_gpu_init(vg: VsmGpuPipe&) {
     vg.page_table_buf = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(z_pt));
     vg.pool_tex     = gfx::depth_target(vsm_pages::VSM_ATLAS_PX, vsm_pages::VSM_ATLAS_PX);
     vg.near_samp    = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
+    if vsm_gpu_live_handles(vg) < 8 {
+        vsm_gpu_shutdown(vg);
+        return false;
+    }
     vsm_pages::reset(vg.pages);
-    vg.ready = vg.mark_cp.id != 0 && vg.resolve_cp.id != 0 && vg.depth_pipe.id != 0;
+    vg.ready = true;
+    return true;
 }
 
 // End-to-End VSM: GPU Page-Marking -> Sub-Frustum Cropped Multi-Batch Tile Render -> GPU Page Table -> 16-Tap Shadow Mask!
@@ -1327,6 +1380,7 @@ fn vsm_gpu_mark_and_shade_impl(vg: VsmGpuPipe&, depth_tex: gfx::Texture, depth_w
                                time_sec: f32, nanite: const NaniteScenePipe&, draw_nanite: bool) -> i64, i64 {
     if !vg.ready || light_vps.len == 0 { return 0, 0; }
     vsm_gpu_ensure_size(vg, depth_w, depth_h);
+    if vg.shadow_tex.id == 0 { return 0, 0; }
     let lcnt = min(light_vps.len, 17);
     let _ = gfx::update_buffer(vg.light_vp_buf, 0, bytes_of(light_vps[..lcnt]));
     var z_bits: u32[512] = [0; 512];
@@ -1543,7 +1597,8 @@ struct NiagaraGpuPipe {
     ready:        bool                 = false,
 }
 
-fn niagara_gpu_init(ng: NiagaraGpuPipe&, particle_count: i64 = 4096) {
+fn niagara_gpu_init(ng: NiagaraGpuPipe&, particle_count: i64 = 4096) -> bool {
+    niagara_gpu_shutdown(ng);
     let n = clamp(particle_count, 64, shaders_niagara::MAX_GPU_PARTICLES);
     ng.count = n;
     ng.sim_cp = gfx::compute_pipeline(embed_shader("comp", shaders_niagara::NIAGARA_SIM_CS));
@@ -1561,7 +1616,12 @@ fn niagara_gpu_init(ng: NiagaraGpuPipe&, particle_count: i64 = 4096) {
     var zvf: float4[>..] = []; zvf.resize(shaders_niagara::VF_CELLS, float4 { 0.0, 0.0, 0.0, 0.0 });
     ng.vf_buf    = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(zvf));
     ng.lin_samp  = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
-    ng.ready = ng.sim_cp.id != 0 && ng.draw_pipe.id != 0;
+    if niagara_gpu_live_handles(ng) < 7 {
+        niagara_gpu_shutdown(ng);
+        return false;
+    }
+    ng.ready = true;
+    return true;
 }
 
 // Bake & upload a 16x8x16 3D tornado/vortex + radial inflow + updraft vector field volume to GPU SSBO (S3).
@@ -1738,8 +1798,12 @@ fn deform_gpu_init(dg: DeformGpuPipe&, base_mesh: const geometry::MeshData&,
         }
     }
     dg.morph_buf = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(md));
-    dg.ready = dg.deform_cp.id != 0 && dg.dst_vb.id != 0;
-    return dg.ready;
+    if deform_gpu_live_handles(dg) < 7 {
+        deform_gpu_shutdown(dg);
+        return false;
+    }
+    dg.ready = true;
+    return true;
 }
 
 fn deform_gpu_dispatch(dg: const DeformGpuPipe&, bones: const skeleton::Mat4[:],
@@ -1847,7 +1911,8 @@ struct SvtGpuPipe {
     ready:           bool                   = false,
 }
 
-fn svt_gpu_init(sv: SvtGpuPipe&) {
+fn svt_gpu_init(sv: SvtGpuPipe&) -> bool {
+    svt_gpu_shutdown(sv);
     sv.feedback_cp = gfx::compute_pipeline(embed_shader("comp", shaders_svt::SVT_FEEDBACK_CS));
     sv.sample_cp   = gfx::compute_pipeline(embed_shader("comp", shaders_svt::SVT_SAMPLE_CS));
     var z_fb: u32[>..] = []; z_fb.resize(4096, 0);
@@ -1859,8 +1924,13 @@ fn svt_gpu_init(sv: SvtGpuPipe&) {
     sv.vis_out_tex     = gfx::texture2d(128, 128, gfx::RGBA8, gfx::SAMPLED | gfx::COMPUTE_WRITE);
     sv.near_samp       = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
     sv.lin_samp        = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
+    if svt_gpu_live_handles(sv) < 9 {
+        svt_gpu_shutdown(sv);
+        return false;
+    }
     virtual_tex::reset(sv.cache);
-    sv.ready = sv.feedback_cp.id != 0 && sv.sample_cp.id != 0 && sv.phys_atlas_tex.id != 0;
+    sv.ready = true;
+    return true;
 }
 
 // Run GPU SVT Feedback Pass -> Readback -> Budgeted `gfx::copy_texture` Tile Upload -> Indirection Update + Sample Verify!
@@ -2003,7 +2073,8 @@ struct NiagaraFluidPipe {
     ready:      bool                 = false,
 }
 
-fn niagara_fluid_init(nf: NiagaraFluidPipe&) {
+fn niagara_fluid_init(nf: NiagaraFluidPipe&) -> bool {
+    niagara_fluid_shutdown(nf);
     nf.advect_cp  = gfx::compute_pipeline(embed_shader("comp", shaders_niagara_fluid::NIAGARA_FLUID_ADVECT_CS));
     nf.project_cp = gfx::compute_pipeline(embed_shader("comp", shaders_niagara_fluid::NIAGARA_FLUID_PROJECT_CS));
     let pdesc = gfx::PipelineDesc {
@@ -2018,7 +2089,12 @@ fn niagara_fluid_init(nf: NiagaraFluidPipe&) {
     nf.lin_samp = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
     nf.flip = false;
     nf.step_count = 0;
-    nf.ready = nf.advect_cp.id != 0 && nf.project_cp.id != 0 && nf.draw_pipe.id != 0;
+    if niagara_fluid_live_handles(nf) < 6 {
+        niagara_fluid_shutdown(nf);
+        return false;
+    }
+    nf.ready = true;
+    return true;
 }
 
 fn niagara_fluid_step(nf: NiagaraFluidPipe&, dt: f32, time_sec: f32,
@@ -2106,7 +2182,8 @@ struct WaterPipe {
     ready:    bool          = false,
 }
 
-fn water_pipe_init(wp: WaterPipe&) {
+fn water_pipe_init(wp: WaterPipe&) -> bool {
+    water_pipe_shutdown(wp);
     let pdesc = gfx::PipelineDesc {
         cull: gfx::CULL_NONE, depth_test: true, depth_write: false, blend: gfx::BLEND_ALPHA,
     };
@@ -2115,7 +2192,12 @@ fn water_pipe_init(wp: WaterPipe&) {
     wp.lin_samp = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
     wp.near_smp = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
     wp.draws    = 0;
-    wp.ready    = wp.pipe.id != 0;
+    if water_pipe_live_handles(wp) < 3 {
+        water_pipe_shutdown(wp);
+        return false;
+    }
+    wp.ready    = true;
+    return true;
 }
 
 fn water_pipe_draw_active(wp: WaterPipe&, view_proj: gfx::mat4,
@@ -2193,7 +2275,8 @@ fn decode_f32_le_gpu(raw: const u8[:], off: i64) -> f32 {
     return if sign != 0 { -v } else { v };
 }
 
-fn auto_exposure_init(ae: AutoExposurePipe&) {
+fn auto_exposure_init(ae: AutoExposurePipe&) -> bool {
+    auto_exposure_shutdown(ae);
     ae.hist_cp  = gfx::compute_pipeline(embed_shader("comp", shaders_post::AUTO_EXPOSURE_HIST_CS));
     ae.adapt_cp = gfx::compute_pipeline(embed_shader("comp", shaders_post::AUTO_EXPOSURE_ADAPT_CS));
     let z_h: u32[64] = [0; 64];
@@ -2205,7 +2288,12 @@ fn auto_exposure_init(ae: AutoExposurePipe&) {
     ae.last_mult = 1.0;
     ae.last_luma = 0.18;
     ae.steps     = 0;
-    ae.ready     = ae.hist_cp.id != 0 && ae.adapt_cp.id != 0;
+    if auto_exposure_live_handles(ae) < 5 {
+        auto_exposure_shutdown(ae);
+        return false;
+    }
+    ae.ready     = true;
+    return true;
 }
 
 fn auto_exposure_step(ae: AutoExposurePipe&, hdr_tex: gfx::Texture, w: i64, h: i64, dt: f32,
@@ -2283,7 +2371,8 @@ struct GroomHairPipe {
     ready:     bool          = false,
 }
 
-fn groom_hair_init(gh: GroomHairPipe&, max_segs: i64 = 1024) {
+fn groom_hair_init(gh: GroomHairPipe&, max_segs: i64 = 1024) -> bool {
+    groom_hair_shutdown(gh);
     let pdesc = gfx::PipelineDesc {
         cull: gfx::CULL_NONE, depth_test: true, depth_write: true,
     };
@@ -2294,11 +2383,16 @@ fn groom_hair_init(gh: GroomHairPipe&, max_segs: i64 = 1024) {
     gh.seg_buf   = gfx::buffer(gfx::BUFFER_STORAGE, bytes_of(z));
     gh.seg_count = 0;
     gh.draws     = 0;
-    gh.ready     = gh.pipe.id != 0 && gh.seg_buf.id != 0;
+    if groom_hair_live_handles(gh) < 2 {
+        groom_hair_shutdown(gh);
+        return false;
+    }
+    gh.ready     = true;
+    return true;
 }
 
 fn groom_hair_upload(gh: GroomHairPipe&, seg_pts: const float4[:]) -> bool {
-    if !gh.ready { groom_hair_init(gh, 1024); }
+    if !gh.ready && !groom_hair_init(gh, 1024) { return false; }
     let n = min(seg_pts.len / 2, 1024);
     if n <= 0 { gh.seg_count = 0; return false; }
     let ok = gfx::update_buffer(gh.seg_buf, 0, bytes_of(seg_pts[..(n * 2)]));
@@ -2358,22 +2452,33 @@ fn ssss_ensure(sp: SsssPipe&, w: i64, h: i64) {
     let tw = max(64, w);
     let th = max(64, h);
     if !sp.ready {
+        ssss_shutdown(sp);
         sp.blur_cp   = gfx::compute_pipeline(embed_shader("comp", shaders_post::SSSS_BURLEY_CS));
         sp.lin_samp  = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
         sp.near_samp = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
-        sp.ready     = sp.blur_cp.id != 0;
+        if sp.blur_cp.id == 0 || sp.lin_samp.id == 0 || sp.near_samp.id == 0 {
+            ssss_shutdown(sp);
+            return;
+        }
+        sp.ready = true;
     }
-    if sp.tmp_tex.id != 0 && sp.w == tw && sp.h == th { return; }
-    if sp.tmp_tex.id != 0 { gfx::release(sp.tmp_tex); }
-    if sp.out_tex.id != 0 { gfx::release(sp.out_tex); }
+    if sp.tmp_tex.id != 0 && sp.out_tex.id != 0 && sp.w == tw && sp.h == th { return; }
+    if sp.tmp_tex.id != 0 { gfx::release(sp.tmp_tex); sp.tmp_tex = gfx::Texture { 0 }; }
+    if sp.out_tex.id != 0 { gfx::release(sp.out_tex); sp.out_tex = gfx::Texture { 0 }; }
     sp.tmp_tex = gfx::texture2d(tw, th, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
     sp.out_tex = gfx::texture2d(tw, th, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
+    if sp.tmp_tex.id == 0 || sp.out_tex.id == 0 {
+        if sp.tmp_tex.id != 0 { gfx::release(sp.tmp_tex); sp.tmp_tex = gfx::Texture { 0 }; }
+        if sp.out_tex.id != 0 { gfx::release(sp.out_tex); sp.out_tex = gfx::Texture { 0 }; }
+        sp.w = 0; sp.h = 0;
+        return;
+    }
     sp.w = tw; sp.h = th;
 }
 
 fn ssss_apply(sp: SsssPipe&, hdr_in: gfx::Texture, depth_tex: gfx::Texture, w: i64, h: i64) -> gfx::Texture {
     ssss_ensure(sp, w, h);
-    if !sp.ready { return hdr_in; }
+    if !sp.ready || sp.tmp_tex.id == 0 || sp.out_tex.id == 0 { return hdr_in; }
     let no_bufs: gfx::Buffer[>..] = [];
     let gx = (sp.w + 7) / 8;
     let gy = (sp.h + 7) / 8;
@@ -2436,7 +2541,8 @@ struct LandscapePipe {
     ready:       bool          = false,
 }
 
-fn landscape_pipe_init(lp: LandscapePipe&) {
+fn landscape_pipe_init(lp: LandscapePipe&) -> bool {
+    landscape_pipe_shutdown(lp);
     let pdesc = gfx::PipelineDesc {
         cull: gfx::CULL_NONE, depth_test: true, depth_write: true,
     };
@@ -2446,7 +2552,12 @@ fn landscape_pipe_init(lp: LandscapePipe&) {
                                   embed_shader("frag", shaders_landscape::LANDSCAPE_GRASS_FS), pdesc);
     lp.draws       = 0;
     lp.grass_draws = 0;
-    lp.ready       = lp.pipe.id != 0 && lp.grass_pipe.id != 0;
+    if landscape_pipe_live_handles(lp) < 2 {
+        landscape_pipe_shutdown(lp);
+        return false;
+    }
+    lp.ready       = true;
+    return true;
 }
 
 fn landscape_pipe_draw_active(lp: LandscapePipe&, view_proj: gfx::mat4,
@@ -2522,6 +2633,7 @@ fn decal_area_ensure(da: DecalAreaPipe&, w: i64, h: i64) {
     let tw = max(64, w);
     let th = max(64, h);
     if !da.ready {
+        decal_area_shutdown(da);
         da.cp = gfx::compute_pipeline(embed_shader("comp", shaders_decal_area::DECAL_AREA_CS));
         var zd: float4[>..] = []; zd.resize(shaders_decal_area::MAX_DECAL_BOXES * 3, float4 { 0.0, 0.0, 0.0, 0.0 });
         var zl: float4[>..] = []; zl.resize(shaders_decal_area::MAX_RECT_LIGHTS * 4, float4 { 0.0, 0.0, 0.0, 0.0 });
@@ -2529,11 +2641,20 @@ fn decal_area_ensure(da: DecalAreaPipe&, w: i64, h: i64) {
         da.rlight_buf = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(zl));
         da.lin_samp   = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
         da.near_samp  = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
-        da.ready      = da.cp.id != 0;
+        if da.cp.id == 0 || da.decal_buf.id == 0 || da.rlight_buf.id == 0
+            || da.lin_samp.id == 0 || da.near_samp.id == 0 {
+            decal_area_shutdown(da);
+            return;
+        }
+        da.ready = true;
     }
     if da.out_tex.id != 0 && da.w == tw && da.h == th { return; }
-    if da.out_tex.id != 0 { gfx::release(da.out_tex); }
+    if da.out_tex.id != 0 { gfx::release(da.out_tex); da.out_tex = gfx::Texture { 0 }; }
     da.out_tex = gfx::texture2d(tw, th, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
+    if da.out_tex.id == 0 {
+        da.w = 0; da.h = 0;
+        return;
+    }
     da.w = tw; da.h = th;
 }
 
@@ -2554,7 +2675,7 @@ fn decal_area_apply(da: DecalAreaPipe&, hdr_in: gfx::Texture, depth_tex: gfx::Te
                     eye: float3, fwd: float3, right: float3, up: float3,
                     tan_hf: f32, aspect: f32, near_z: f32, far_z: f32) -> gfx::Texture {
     decal_area_ensure(da, w, h);
-    if !da.ready || (da.decal_count <= 0 && da.light_count <= 0) { return hdr_in; }
+    if !da.ready || da.out_tex.id == 0 || (da.decal_count <= 0 && da.light_count <= 0) { return hdr_in; }
     let no_bufs: gfx::Buffer[>..] = [];
     let out_t: gfx::Texture[1] = [da.out_tex];
     if gfx::begin_compute(no_bufs, out_t) {
@@ -2631,6 +2752,7 @@ fn oit_ensure(op: OitPipe&, dw: i64, dh: i64, w: i64, h: i64) {
     let tw = max(64, w);
     let th = max(64, h);
     if !op.ready {
+        oit_shutdown(op);
         let pdesc = gfx::PipelineDesc {
             cull: gfx::CULL_NONE, depth_test: true, depth_write: false, blend: gfx::BLEND_ADD,
         };
@@ -2640,18 +2762,32 @@ fn oit_ensure(op: OitPipe&, dw: i64, dh: i64, w: i64, h: i64) {
         var zq: float4[>..] = []; zq.resize(64 * 2, float4 { 0.0, 0.0, 0.0, 0.0 });
         op.quad_buf = gfx::buffer(gfx::BUFFER_STORAGE, bytes_of(zq));
         op.lin_samp = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
-        op.ready    = op.accum_pipe.id != 0 && op.resolve_cp.id != 0;
+        if op.accum_pipe.id == 0 || op.resolve_cp.id == 0 || op.quad_buf.id == 0 || op.lin_samp.id == 0 {
+            oit_shutdown(op);
+            return;
+        }
+        op.ready = true;
     }
-    if op.accum_tex.id == 0 || op.dw != tdw || op.dh != tdh {
-        if op.accum_tex.id != 0 { gfx::release(op.accum_tex); }
-        if op.reveal_tex.id != 0 { gfx::release(op.reveal_tex); }
+    if op.accum_tex.id == 0 || op.reveal_tex.id == 0 || op.dw != tdw || op.dh != tdh {
+        if op.accum_tex.id != 0  { gfx::release(op.accum_tex);  op.accum_tex  = gfx::Texture { 0 }; }
+        if op.reveal_tex.id != 0 { gfx::release(op.reveal_tex); op.reveal_tex = gfx::Texture { 0 }; }
         op.accum_tex  = gfx::texture2d(tdw, tdh, gfx::RGBA16F, gfx::SAMPLED | gfx::COLOR_TARGET);
         op.reveal_tex = gfx::texture2d(tdw, tdh, gfx::RGBA16F, gfx::SAMPLED | gfx::COLOR_TARGET);
+        if op.accum_tex.id == 0 || op.reveal_tex.id == 0 {
+            if op.accum_tex.id != 0  { gfx::release(op.accum_tex);  op.accum_tex  = gfx::Texture { 0 }; }
+            if op.reveal_tex.id != 0 { gfx::release(op.reveal_tex); op.reveal_tex = gfx::Texture { 0 }; }
+            op.dw = 0; op.dh = 0;
+            return;
+        }
         op.dw = tdw; op.dh = tdh;
     }
     if op.out_tex.id == 0 || op.w != tw || op.h != th {
-        if op.out_tex.id != 0 { gfx::release(op.out_tex); }
+        if op.out_tex.id != 0 { gfx::release(op.out_tex); op.out_tex = gfx::Texture { 0 }; }
         op.out_tex = gfx::texture2d(tw, th, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
+        if op.out_tex.id == 0 {
+            op.w = 0; op.h = 0;
+            return;
+        }
         op.w = tw; op.h = th;
     }
 }
@@ -2669,7 +2805,7 @@ fn oit_render_and_resolve(op: OitPipe&, hdr_in: gfx::Texture, depth_tex: gfx::Te
                           view_proj: gfx::mat4, cam_r: float3, cam_u: float3,
                           dw: i64, dh: i64, w: i64, h: i64, time_sec: f32) -> gfx::Texture {
     oit_ensure(op, dw, dh, w, h);
-    if !op.ready || op.quad_count <= 0 { return hdr_in; }
+    if !op.ready || op.quad_count <= 0 || op.accum_tex.id == 0 || op.reveal_tex.id == 0 || op.out_tex.id == 0 { return hdr_in; }
     var pd = gfx::PassDesc { clear_color: true, clear_depth: false };
     pd.color[0] = op.accum_tex;
     pd.color[1] = op.reveal_tex;
@@ -2717,7 +2853,7 @@ fn oit_shutdown(op: OitPipe&) {
     if op.reveal_tex.id != 0 { gfx::release(op.reveal_tex); op.reveal_tex = gfx::Texture { 0 }; }
     if op.out_tex.id != 0 { gfx::release(op.out_tex); op.out_tex = gfx::Texture { 0 }; }
     if op.lin_samp.id != 0 { gfx::release(op.lin_samp); op.lin_samp = gfx::Sampler { 0 }; }
-    op.w = 0; op.h = 0; op.quad_count = 0; op.ready = false;
+    op.dw = 0; op.dh = 0; op.w = 0; op.h = 0; op.quad_count = 0; op.ready = false;
 }
 
 // --- 19. PathTracerPipe: GPU Compute Two-Level TLAS/BLAS + 3-Bounce Monte Carlo Reference Path Tracer (S1 + T1) ---
@@ -2754,6 +2890,7 @@ fn path_tracer_ensure(pt: PathTracerPipe&, w: i64, h: i64) {
     let tw = max(64, w);
     let th = max(64, h);
     if !pt.ready {
+        path_tracer_shutdown(pt);
         pt.pt_cp = gfx::compute_pipeline(embed_shader("comp", shaders_pathtrace::PATH_TRACE_CS));
         var zn: bvh_gpu::GpuBvhNode[>..]      = []; zn.resize(bvh_gpu::MAX_BVH_NODES,      bvh_gpu::GpuBvhNode { .. });
         var zt: bvh_gpu::GpuBvhTri[>..]       = []; zt.resize(bvh_gpu::MAX_BVH_TRIS,       bvh_gpu::GpuBvhTri { .. });
@@ -2762,13 +2899,24 @@ fn path_tracer_ensure(pt: PathTracerPipe&, w: i64, h: i64) {
         pt.tri_buf   = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(zt));
         pt.tlas_buf  = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(zi));
         pt.near_samp = gfx::sampler(gfx::NEAREST, gfx::CLAMP);
-        pt.ready     = pt.pt_cp.id != 0 && pt.node_buf.id != 0 && pt.tri_buf.id != 0 && pt.tlas_buf.id != 0;
+        if pt.pt_cp.id == 0 || pt.node_buf.id == 0 || pt.tri_buf.id == 0
+            || pt.tlas_buf.id == 0 || pt.near_samp.id == 0 {
+            path_tracer_shutdown(pt);
+            return;
+        }
+        pt.ready = true;
     }
-    if pt.accum_a.id == 0 || pt.w != tw || pt.h != th {
-        if pt.accum_a.id != 0 { gfx::release(pt.accum_a); }
-        if pt.accum_b.id != 0 { gfx::release(pt.accum_b); }
+    if pt.accum_a.id == 0 || pt.accum_b.id == 0 || pt.w != tw || pt.h != th {
+        if pt.accum_a.id != 0 { gfx::release(pt.accum_a); pt.accum_a = gfx::Texture { 0 }; }
+        if pt.accum_b.id != 0 { gfx::release(pt.accum_b); pt.accum_b = gfx::Texture { 0 }; }
         pt.accum_a = gfx::texture2d(tw, th, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
         pt.accum_b = gfx::texture2d(tw, th, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
+        if pt.accum_a.id == 0 || pt.accum_b.id == 0 {
+            if pt.accum_a.id != 0 { gfx::release(pt.accum_a); pt.accum_a = gfx::Texture { 0 }; }
+            if pt.accum_b.id != 0 { gfx::release(pt.accum_b); pt.accum_b = gfx::Texture { 0 }; }
+            pt.w = 0; pt.h = 0;
+            return;
+        }
         pt.w = tw; pt.h = th;
         pt.frame_idx = 0;
     }
@@ -2809,7 +2957,7 @@ fn path_tracer_step(pt: PathTracerPipe&, w: i64, h: i64,
                     tan_hf: f32, aspect: f32, sun_dir: float3, sun_intensity: f32,
                     max_bounces: i64 = 3) -> gfx::Texture {
     path_tracer_ensure(pt, w, h);
-    if !pt.ready || pt.node_count <= 0 || pt.tri_count <= 0 { return pt.accum_a; }
+    if !pt.ready || pt.accum_a.id == 0 || pt.accum_b.id == 0 || pt.node_count <= 0 || pt.tri_count <= 0 { return pt.accum_a; }
     let prev_tex = if pt.flip { pt.accum_b } else { pt.accum_a };
     let dst_tex  = if pt.flip { pt.accum_a } else { pt.accum_b };
     let bounces  = bvh_gpu::clamp_pt_bounces(max_bounces);
@@ -2859,4 +3007,342 @@ fn path_tracer_shutdown(pt: PathTracerPipe&) {
     if pt.accum_b.id != 0 { gfx::release(pt.accum_b); pt.accum_b = gfx::Texture { 0 }; }
     if pt.near_samp.id != 0 { gfx::release(pt.near_samp); pt.near_samp = gfx::Sampler { 0 }; }
     pt.w = 0; pt.h = 0; pt.node_count = 0; pt.tri_count = 0; pt.tlas_count = 0; pt.frame_idx = 0; pt.ready = false;
+}
+
+// --- Wave H: Hillaire 4-LUT Physical Atmosphere + Volumetric Clouds GPU Pipe ---
+
+struct SkyLutUBO {
+    rayleigh_h: float4,
+    mie_cfg:    float4,
+    ozone_alt:  float4,
+    sun_cov:    float4,
+    cloud_time: float4,
+}
+
+struct SkyLutPipe {
+    trans_cp:   gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    ms_cp:      gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    skyview_cp: gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    trans_lut:  gfx::Texture         = gfx::Texture { 0 },
+    ms_lut:     gfx::Texture         = gfx::Texture { 0 },
+    skyview:    gfx::Texture         = gfx::Texture { 0 },
+    lin_samp:   gfx::Sampler         = gfx::Sampler { 0 },
+    updates:    i64                  = 0,
+    ready:      bool                 = false,
+}
+
+fn sky_lut_live_handles(s: const SkyLutPipe&) -> i64 {
+    var n: i64 = 0;
+    if s.trans_cp.id != 0 { n += 1; }   if s.ms_cp.id != 0 { n += 1; }
+    if s.skyview_cp.id != 0 { n += 1; } if s.trans_lut.id != 0 { n += 1; }
+    if s.ms_lut.id != 0 { n += 1; }     if s.skyview.id != 0 { n += 1; }
+    if s.lin_samp.id != 0 { n += 1; }
+    return n;
+}
+
+fn sky_lut_shutdown(s: SkyLutPipe&) {
+    if s.trans_cp.id != 0   { gfx::release(s.trans_cp);   s.trans_cp   = gfx::ComputePipeline { 0 }; }
+    if s.ms_cp.id != 0      { gfx::release(s.ms_cp);      s.ms_cp      = gfx::ComputePipeline { 0 }; }
+    if s.skyview_cp.id != 0 { gfx::release(s.skyview_cp); s.skyview_cp = gfx::ComputePipeline { 0 }; }
+    if s.trans_lut.id != 0  { gfx::release(s.trans_lut);  s.trans_lut  = gfx::Texture { 0 }; }
+    if s.ms_lut.id != 0     { gfx::release(s.ms_lut);     s.ms_lut     = gfx::Texture { 0 }; }
+    if s.skyview.id != 0    { gfx::release(s.skyview);    s.skyview    = gfx::Texture { 0 }; }
+    if s.lin_samp.id != 0   { gfx::release(s.lin_samp);   s.lin_samp   = gfx::Sampler { 0 }; }
+    s.updates = 0;
+    s.ready = false;
+}
+
+fn sky_lut_init(s: SkyLutPipe&) -> bool {
+    sky_lut_shutdown(s);
+    s.trans_cp   = gfx::compute_pipeline(embed_shader("comp", shaders_env::SKY_TRANSMITTANCE_CS));
+    s.ms_cp      = gfx::compute_pipeline(embed_shader("comp", shaders_env::SKY_MULTISCATTER_CS));
+    s.skyview_cp = gfx::compute_pipeline(embed_shader("comp", shaders_env::SKY_VIEW_CLOUD_CS));
+    let u = gfx::SAMPLED | gfx::COMPUTE_WRITE;
+    s.trans_lut = gfx::texture2d(sky_lut::TRANSMIT_W, sky_lut::TRANSMIT_H, gfx::RGBA16F, u);
+    s.ms_lut    = gfx::texture2d(sky_lut::MULTISCAT_DIM, sky_lut::MULTISCAT_DIM, gfx::RGBA16F, u);
+    s.skyview   = gfx::texture2d(sky_lut::SKYVIEW_W, sky_lut::SKYVIEW_H, gfx::RGBA16F, u);
+    s.lin_samp  = gfx::sampler(gfx::LINEAR, gfx::CLAMP);
+    if sky_lut_live_handles(s) < 7 {
+        sky_lut_shutdown(s);
+        return false;
+    }
+    s.ready = true;
+    return true;
+}
+
+fn sky_lut_update(s: SkyLutPipe&, p: const sky_lut::AtmosphereParams&) -> bool {
+    if !s.ready { return false; }
+    let ubo = SkyLutUBO {
+        rayleigh_h: float4 { p.rayleigh_scatter.x, p.rayleigh_scatter.y, p.rayleigh_scatter.z, p.rayleigh_scale_h },
+        mie_cfg:    float4 { p.mie_scatter, p.mie_extinct, p.mie_scale_h, p.mie_g },
+        ozone_alt:  float4 { p.ozone_absorb.x, p.ozone_absorb.y, p.ozone_absorb.z, p.cam_altitude_km },
+        sun_cov:    float4 { p.sun_dir.x, p.sun_dir.y, p.sun_dir.z, p.cloud_coverage },
+        cloud_time: float4 { p.cloud_base_km, p.cloud_top_km, p.sun_illuminance, p.time_sec },
+    };
+    let no_b: gfx::Buffer[>..] = [];
+    if gfx::begin_compute(no_b, [s.trans_lut]) {
+        gfx::bind(s.trans_cp);
+        gfx::uniforms(gfx::COMPUTE, 0, ubo);
+        gfx::dispatch((sky_lut::TRANSMIT_W + 7) / 8, (sky_lut::TRANSMIT_H + 7) / 8, 1);
+        gfx::end_compute();
+    }
+    if gfx::begin_compute(no_b, [s.ms_lut]) {
+        gfx::bind(s.ms_cp);
+        gfx::bind_texture(gfx::COMPUTE, 0, s.trans_lut, s.lin_samp);
+        gfx::uniforms(gfx::COMPUTE, 0, ubo);
+        gfx::dispatch((sky_lut::MULTISCAT_DIM + 7) / 8, (sky_lut::MULTISCAT_DIM + 7) / 8, 1);
+        gfx::end_compute();
+    }
+    if gfx::begin_compute(no_b, [s.skyview]) {
+        gfx::bind(s.skyview_cp);
+        gfx::bind_texture(gfx::COMPUTE, 0, s.trans_lut, s.lin_samp);
+        gfx::bind_texture(gfx::COMPUTE, 1, s.ms_lut, s.lin_samp);
+        gfx::uniforms(gfx::COMPUTE, 0, ubo);
+        gfx::dispatch((sky_lut::SKYVIEW_W + 7) / 8, (sky_lut::SKYVIEW_H + 7) / 8, 1);
+        gfx::end_compute();
+    }
+    s.updates += 1;
+    return true;
+}
+
+// --- Wave H: Live GPU Streaming Nanite Page Pool + Page-Table SSBO ---
+
+struct NaniteStreamGpuPipe {
+    page_pool_buf:  gfx::Buffer = gfx::Buffer { 0 }, // fixed-capacity GPU cluster vertex page pool
+    page_table_buf: gfx::Buffer = gfx::Buffer { 0 }, // logical page -> resident GPU slot (or pinned root!)
+    slot_cap:       i64         = 0,
+    page_stride_b:  i64         = 4096,
+    uploads_total:  i64         = 0,
+    ready:          bool        = false,
+}
+
+fn nanite_stream_gpu_live_handles(p: const NaniteStreamGpuPipe&) -> i64 {
+    var n: i64 = 0;
+    if p.page_pool_buf.id != 0 { n += 1; }
+    if p.page_table_buf.id != 0 { n += 1; }
+    return n;
+}
+
+fn nanite_stream_gpu_shutdown(p: NaniteStreamGpuPipe&) {
+    if p.page_pool_buf.id != 0  { gfx::release(p.page_pool_buf);  p.page_pool_buf  = gfx::Buffer { 0 }; }
+    if p.page_table_buf.id != 0 { gfx::release(p.page_table_buf); p.page_table_buf = gfx::Buffer { 0 }; }
+    p.slot_cap = 0;
+    p.uploads_total = 0;
+    p.ready = false;
+}
+
+fn nanite_stream_gpu_init(p: NaniteStreamGpuPipe&, slot_cap: i64 = 16, page_stride_b: i64 = 4096) -> bool {
+    nanite_stream_gpu_shutdown(p);
+    let sc = clamp(slot_cap, 2, 128);
+    let ps = clamp(page_stride_b, 256, 65536);
+    var pool_z: u8[>..] = [];
+    pool_z.resize(sc * ps, 0);
+    var pt_z: i32[>..] = [];
+    pt_z.resize(nanite_stream::MAX_PAGES, 0);
+    p.page_pool_buf  = gfx::buffer(gfx::BUFFER_COMPUTE_READ | gfx::BUFFER_STORAGE, pool_z[..]);
+    p.page_table_buf = gfx::buffer(gfx::BUFFER_COMPUTE_READ | gfx::BUFFER_STORAGE, bytes_of(pt_z));
+    if nanite_stream_gpu_live_handles(p) < 2 {
+        nanite_stream_gpu_shutdown(p);
+        return false;
+    }
+    p.slot_cap = sc;
+    p.page_stride_b = ps;
+    p.ready = true;
+    return true;
+}
+
+// Service Nanite page faults, upload resident quantized pages to their physical GPU pool slots,
+// and push the updated logical->physical page table (unresident leaves safely point to pinned root!).
+fn nanite_stream_gpu_sync(p: NaniteStreamGpuPipe&, nsp: nanite_stream::NaniteStreamPool&,
+                          page_payload: const u8[:], max_uploads: i64 = 4) -> i64 {
+    if !p.ready { return 0; }
+    let loaded = nanite_stream::service_faults(nsp, max_uploads);
+    var pt: i32[>..] = [];
+    pt.resize(nanite_stream::MAX_PAGES, 0);
+    for pid in nsp.pages.len {
+        let drawable = nanite_stream::resolve_drawable_page(nsp, pid as i32, 1.0);
+        var slot: i32 = 0;
+        if drawable >= 0 && drawable < nsp.pages.len {
+            slot = max(0, nsp.pages[drawable].resident_slot);
+        }
+        pt[pid] = slot;
+        if nsp.pages[pid].resident_slot >= 0 && nsp.pages[pid].resident_slot < p.slot_cap as i32 && page_payload.len > 0 {
+            let copy_n = min(page_payload.len, p.page_stride_b);
+            let off = nsp.pages[pid].resident_slot * p.page_stride_b;
+            let _ = gfx::update_buffer(p.page_pool_buf, off, page_payload[..copy_n]);
+        }
+    }
+    let _ = gfx::update_buffer(p.page_table_buf, 0, bytes_of(pt));
+    p.uploads_total += loaded;
+    return loaded;
+}
+
+// --- Wave H: Live GPU 3D Mesh Distance Field (8x8x8 Brick Atlas) Evaluator Pipe ---
+
+struct MdfEvalUBO {
+    grid_origin_vs: float4,
+    dims_cnt:       float4,
+}
+
+struct MdfAtlasGpuPipe {
+    eval_cp:    gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    brick_buf:  gfx::Buffer          = gfx::Buffer { 0 },
+    inst_buf:   gfx::Buffer          = gfx::Buffer { 0 },
+    out_tex:    gfx::Texture         = gfx::Texture { 0 },
+    out_w:      i64                  = 0,
+    out_h:      i64                  = 0,
+    brick_cnt:  i64                  = 0,
+    inst_cnt:   i64                  = 0,
+    ready:      bool                 = false,
+}
+
+fn mdf_atlas_gpu_live_handles(m: const MdfAtlasGpuPipe&) -> i64 {
+    var n: i64 = 0;
+    if m.eval_cp.id != 0 { n += 1; }   if m.brick_buf.id != 0 { n += 1; }
+    if m.inst_buf.id != 0 { n += 1; }  if m.out_tex.id != 0 { n += 1; }
+    return n;
+}
+
+fn mdf_atlas_gpu_shutdown(m: MdfAtlasGpuPipe&) {
+    if m.eval_cp.id != 0   { gfx::release(m.eval_cp);   m.eval_cp   = gfx::ComputePipeline { 0 }; }
+    if m.brick_buf.id != 0 { gfx::release(m.brick_buf); m.brick_buf = gfx::Buffer { 0 }; }
+    if m.inst_buf.id != 0  { gfx::release(m.inst_buf);  m.inst_buf  = gfx::Buffer { 0 }; }
+    if m.out_tex.id != 0   { gfx::release(m.out_tex);   m.out_tex   = gfx::Texture { 0 }; }
+    m.out_w = 0; m.out_h = 0; m.brick_cnt = 0; m.inst_cnt = 0; m.ready = false;
+}
+
+fn mdf_atlas_gpu_init(m: MdfAtlasGpuPipe&, atlas: const mesh_sdf_bake::MdfAtlas&,
+                      out_w: i64 = 64, out_h: i64 = 64) -> bool {
+    mdf_atlas_gpu_shutdown(m);
+    if atlas.bricks.len == 0 { return false; }
+    let w = clamp(out_w, 8, 256);
+    let h = clamp(out_h, 8, 256);
+    m.eval_cp = gfx::compute_pipeline(embed_shader("comp", shaders_lumen::LUMEN_MDF_EVAL_CS));
+    var flat_sdf: f32[>..] = [];
+    for bi in atlas.bricks.len {
+        let br = atlas.bricks[bi];
+        for vi in mesh_sdf_bake::BRICK_VOXELS {
+            let q: f32 = br.voxels[vi];
+            let dist_m = ((q - 128.0) / 127.0) * br.max_dist;
+            flat_sdf.push(dist_m);
+        }
+    }
+    m.brick_buf = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(flat_sdf));
+    var inst_z: float4[>..] = [];
+    inst_z.resize(64 * 4, float4 { 0.0, 0.0, 0.0, 0.0 });
+    m.inst_buf = gfx::buffer(gfx::BUFFER_COMPUTE_READ, bytes_of(inst_z));
+    m.out_tex  = gfx::texture2d(w, h, gfx::RGBA16F, gfx::SAMPLED | gfx::COMPUTE_WRITE);
+    if mdf_atlas_gpu_live_handles(m) < 4 {
+        mdf_atlas_gpu_shutdown(m);
+        return false;
+    }
+    m.out_w = w;
+    m.out_h = h;
+    m.brick_cnt = atlas.bricks.len;
+    m.ready = true;
+    return true;
+}
+
+fn mdf_atlas_gpu_eval(m: MdfAtlasGpuPipe&, atlas: const mesh_sdf_bake::MdfAtlas&,
+                      inst_pos: float3, inst_scale: f32, brick_idx: i64,
+                      emissive: float3, grid_origin: float3, step_m: f32, slice_y: f32) -> bool {
+    if !m.ready || brick_idx < 0 || brick_idx >= atlas.bricks.len { return false; }
+    let br = atlas.bricks[brick_idx];
+    let inv_s = 1.0 / max(0.01, inst_scale);
+    let rec: float4[4] = [
+        float4 { inst_pos.x, inst_pos.y, inst_pos.z, inv_s },
+        float4 { br.aabb_min.x, br.aabb_min.y, br.aabb_min.z, brick_idx },
+        float4 { br.aabb_max.x, br.aabb_max.y, br.aabb_max.z, 0.85 },
+        float4 { emissive.x, emissive.y, emissive.z, 0.55 },
+    ];
+    let _ = gfx::update_buffer(m.inst_buf, 0, bytes_of(rec));
+    m.inst_cnt = 1;
+    let no_b: gfx::Buffer[>..] = [];
+    if gfx::begin_compute(no_b, [m.out_tex]) {
+        gfx::bind(m.eval_cp);
+        gfx::bind_storage_buffer(gfx::COMPUTE, 0, m.brick_buf);
+        gfx::bind_storage_buffer(gfx::COMPUTE, 1, m.inst_buf);
+        gfx::uniforms(gfx::COMPUTE, 0, MdfEvalUBO {
+            grid_origin_vs: float4 { grid_origin.x, grid_origin.y, grid_origin.z, max(0.05, step_m) },
+            dims_cnt:       float4 { m.out_w, m.out_h, 1.0, slice_y },
+        });
+        gfx::dispatch((m.out_w + 7) / 8, (m.out_h + 7) / 8, 1);
+        gfx::end_compute();
+        return true;
+    }
+    return false;
+}
+
+// --- Wave H: Unified GPU Skin + Morph + Exact Per-Vertex Motion Vector Pipe ---
+
+struct DeformMotionPipe {
+    motion_cp: gfx::ComputePipeline = gfx::ComputePipeline { 0 },
+    vel_buf:   gfx::Buffer          = gfx::Buffer { 0 }, // float4[vert_count]: (dx, dy, dz, speed)
+    vert_cnt:  i64                  = 0,
+    ready:     bool                 = false,
+}
+
+fn deform_motion_live_handles(dm: const DeformMotionPipe&) -> i64 {
+    var n: i64 = 0;
+    if dm.motion_cp.id != 0 { n += 1; }
+    if dm.vel_buf.id != 0   { n += 1; }
+    return n;
+}
+
+fn deform_motion_shutdown(dm: DeformMotionPipe&) {
+    if dm.motion_cp.id != 0 { gfx::release(dm.motion_cp); dm.motion_cp = gfx::ComputePipeline { 0 }; }
+    if dm.vel_buf.id != 0   { gfx::release(dm.vel_buf);   dm.vel_buf   = gfx::Buffer { 0 }; }
+    dm.vert_cnt = 0;
+    dm.ready = false;
+}
+
+fn deform_motion_init(dm: DeformMotionPipe&, dg: const DeformGpuPipe&) -> bool {
+    deform_motion_shutdown(dm);
+    if !dg.ready || dg.vert_count <= 0 { return false; }
+    dm.motion_cp = gfx::compute_pipeline(embed_shader("comp", shaders_deform::GPU_DEFORM_MOTION_CS));
+    var zv: float4[>..] = [];
+    zv.resize(dg.vert_count, float4 { 0.0, 0.0, 0.0, 0.0 });
+    dm.vel_buf = gfx::buffer(gfx::BUFFER_COMPUTE_WRITE | gfx::BUFFER_STORAGE, bytes_of(zv));
+    if deform_motion_live_handles(dm) < 2 {
+        deform_motion_shutdown(dm);
+        return false;
+    }
+    dm.vert_cnt = dg.vert_count;
+    dm.ready = true;
+    return true;
+}
+
+fn deform_motion_dispatch(dm: const DeformMotionPipe&, dg: const DeformGpuPipe&,
+                          bones: const skeleton::Mat4[:], morph_weights: const f32[:],
+                          use_skin: bool = true) -> bool {
+    if !dm.ready || !dg.ready { return false; }
+    if bones.len > 0 {
+        let nb = min(bones.len, 64);
+        let _ = gfx::update_buffer(dg.bone_buf, 0, bytes_of(bones[..nb]));
+    }
+    var w4: float4[4] = [float4 { 0.0, 0.0, 0.0, 0.0 }; 4];
+    let nw = min(morph_weights.len, 16);
+    for i in nw {
+        let g = i / 4; let l = i % 4;
+        if l == 0 { w4[g].x = morph_weights[i]; }
+        else if l == 1 { w4[g].y = morph_weights[i]; }
+        else if l == 2 { w4[g].z = morph_weights[i]; }
+        else { w4[g].w = morph_weights[i]; }
+    }
+    let rw: gfx::Buffer[2] = [dg.dst_vb, dm.vel_buf];
+    if gfx::begin_compute(rw) {
+        gfx::bind(dm.motion_cp);
+        gfx::bind_storage_buffer(gfx::COMPUTE, 0, dg.src_vb);
+        gfx::bind_storage_buffer(gfx::COMPUTE, 1, dg.skin_jw_buf);
+        gfx::bind_storage_buffer(gfx::COMPUTE, 2, dg.bone_buf);
+        gfx::bind_storage_buffer(gfx::COMPUTE, 3, dg.morph_buf);
+        gfx::uniforms(gfx::COMPUTE, 0, DeformUBO {
+            counts: float4 { dg.vert_count, dg.morph_ch, if use_skin { 1.0 } else { 0.0 }, dg.bone_count },
+            weights: w4,
+        });
+        gfx::dispatch((dg.vert_count + 63) / 64, 1, 1);
+        gfx::end_compute();
+        return true;
+    }
+    return false;
 }

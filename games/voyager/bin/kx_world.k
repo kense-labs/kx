@@ -1863,6 +1863,11 @@ fn run_world_cli() -> i64 {
                 if ed_state.pie_active { let _ = editor_panel::pie_stop(ed_state); phys_play = false; }
                 else { let _ = editor_panel::pie_play(ed_state); phys_play = true; }
             }
+            if gfx::key_pressed("B") { ed_state.sculpt_mode = !ed_state.sculpt_mode; }
+            if ed_state.sculpt_mode && gfx::mouse_down(gfx::MOUSE_LEFT) {
+                let target_pt = cam_pos + fwd * float3 { 12.0, 12.0, 12.0 };
+                let _ = editor_panel::apply_terrain_sculpt_brush(tf, target_pt.x, target_pt.z, ed_state.sculpt_radius, ed_state.sculpt_delta * dt);
+            }
             if gfx::key_pressed("7") { debug_mode = render3d::DEBUG_VSM_PAGES; }
             if gfx::key_pressed("8") { debug_mode = render3d::DEBUG_NANITE_SPLIT; }
             let ucfg = world_runtime::Ue5WorldConfig {
@@ -1878,15 +1883,19 @@ fn run_world_cli() -> i64 {
             let esz = gfx::screen_size();
             editor_panel::sync_insights(ed_state, gfx3d);
             editor_panel::record_frame_us(ed_state, round(dt * 1000000.0) as i64);
-            let _ = editor_panel::render_editor_overlay(ed_state, ed_ui, gfx3d, esz.x, esz.y);
+            let _ = editor_panel::render_editor_overlay_world(ed_state, ed_ui, gfx3d, world, shud.selected_node, esz.x, esz.y);
         } else {
             world_runtime::render_camera(rt, world, gfx3d, tf, vfx, active_cam, time_sec, dt, debug_mode,
                                          cam_pos, cam_pos + fwd, free_cam || walk_mode, true);
         }
 
-        let hact = studio_hud::draw(shud, world, rt, tree, tw_runner, nav_map, nav_agents, undo_hist,
-                                    gfx3d, fps_smooth, active_cam, free_cam, walk_mode,
-                                    phys_play, anim_play, debug_mode, dt);
+        let hact = if !editor_mode {
+            studio_hud::draw(shud, world, rt, tree, tw_runner, nav_map, nav_agents, undo_hist,
+                             gfx3d, fps_smooth, active_cam, free_cam, walk_mode,
+                             phys_play, anim_play, debug_mode, dt)
+        } else {
+            studio_hud::Actions { .. }
+        };
         if hact.camera_selected >= 0 {
             active_cam = hact.camera_selected;
             free_cam = false; walk_mode = false;

@@ -128,7 +128,7 @@ let SURFACE_FS = """
 
     // Anti-aliased surface details in object space. Only the fixtures receive
     // machined edges. No object identity, mass, or task state is used here.
-    float line(float distance, float width, float pixel) {
+    float grid_line(float distance, float width, float pixel) {
         return 1.0 - smoothstep(width-pixel,width+pixel,abs(distance));
     }
 
@@ -136,8 +136,8 @@ let SURFACE_FS = """
         float px = clamp(pixel * 0.58,0.00025,0.008);
         if (colour.a > 0.91) {
             vec2 edge = abs(fract(p.xz+0.5)-0.5);
-            float seam = line(min(edge.x,edge.y),0.0018,px);
-            float joint = line(length(edge)-0.013,0.002,px);
+            float seam = grid_line(min(edge.x,edge.y),0.0018,px);
+            float joint = grid_line(length(edge)-0.013,0.002,px);
             vec3 coating = mix(base,vec3(0.082,0.104,0.132),0.72);
             return coating*(1.0-0.21*seam-0.18*joint);
         }
@@ -145,7 +145,7 @@ let SURFACE_FS = """
         if (finish.z == 2.0) {
             float d = length(local.xz);
             float t = abs(normal.y) > 0.9 ? d : abs(local.y);
-            float ring = line(t-0.78,0.041,px / max(0.01,extent.x));
+            float ring = grid_line(t-0.78,0.041,px / max(0.01,extent.x));
             return base * (1.0-0.48*ring);
         }
         if (finish.z != 1.0) return base;
@@ -159,18 +159,18 @@ let SURFACE_FS = """
         vec2 edge = half_size-abs(uv);
         float bevel = min(edge.x,edge.y);
         float rim = min(w*0.19,0.024);
-        float inset = line(bevel-rim,0.0016,px);
+        float inset = grid_line(bevel-rim,0.0016,px);
         vec3 pigment = base;
         if (half_size.x > w*4.0) {
             // Grooved extrusion with a satin highlight on each channel.
             float t = abs(uv.y);
-            float channel = line(t-0.58*w,0.045*w,px);
-            float glint = line(t-0.66*w,0.018*w,px);
+            float channel = grid_line(t-0.58*w,0.045*w,px);
+            float glint = grid_line(t-0.66*w,0.018*w,px);
             pigment = mix(base,base*0.23,channel)+vec3(0.052)*glint;
         } else if (w > 0.15) {
             // Recessed border on a work surface or large housing.
             pigment *= 1.0-inset*0.46;
-            pigment += vec3(0.07)*line(bevel-rim-0.005,0.0014,px);
+            pigment += vec3(0.07)*grid_line(bevel-rim-0.005,0.0014,px);
         }
         if (w > 0.054) {
             float d = min(0.021,w*0.27);
@@ -179,7 +179,7 @@ let SURFACE_FS = """
             float disc = 1.0-smoothstep(r-px,r+px,length(q));
             float shade = clamp(0.56+dot(q,vec2(-0.6,0.35))/r,0.12,0.95);
             vec3 hardware = vec3(0.23,0.26,0.29)*shade;
-            hardware *= 1.0-0.85*line(length(q),0.43*r,px);
+            hardware *= 1.0-0.85*grid_line(length(q),0.43*r,px);
             pigment = mix(pigment,hardware,disc);
         }
         return pigment;
@@ -469,7 +469,11 @@ fn prepare(photo: Photo&) -> bool {
                                    embed_shader("frag",BACKDROP_FS),post);
     photo.occlusion = gfx::pipeline(embed_shader("vert",shaders_studio::FULLSCREEN_VS),
                                     embed_shader("frag",CONTACT_FS),post);
-    return photo.surface.id != 0 && photo.backdrop.id != 0 && photo.occlusion.id != 0;
+    if photo.surface.id == 0 || photo.backdrop.id == 0 || photo.occlusion.id == 0 {
+        release(photo);
+        return false;
+    }
+    return true;
 }
 
 fn close(renderer: render3d::Renderer3D&) {

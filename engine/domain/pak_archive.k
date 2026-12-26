@@ -128,12 +128,22 @@ fn builder_clear(b: Builder&) {
     b.payloads.clear();
 }
 
+let MAX_PAK_BYTES: i64 = 1073741824;
+
 fn builder_add(b: Builder&, path: const u8[:], payload: const u8[:]) -> bool {
     if b.count >= MAX_PAK_ENTRIES || path.len <= 0 { return false; }
+    let next_header = PAK_HEADER_BYTES + (b.count + 1) * PAK_TOC_STRIDE;
+    if payload.len < 0 || b.payloads.len > MAX_PAK_BYTES - next_header || payload.len > MAX_PAK_BYTES - next_header - b.payloads.len {
+        return false;
+    }
+    let nh = fnv1a_64(path);
+    for i in b.count {
+        if b.entries[i].name_hash == nh { return false; }
+    }
     let rel_off = b.payloads.len as u32;
     let csum = checksum_32(payload);
     b.entries[b.count] = Entry {
-        name_hash: fnv1a_64(path),
+        name_hash: nh,
         offset:    rel_off,
         size:      payload.len as u32,
         checksum:  csum,

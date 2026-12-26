@@ -1,0 +1,185 @@
+name: KX Enterprise CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: kx-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KLANG_VERSION: "v0.9.4"
+
+jobs:
+  macos-arm64-metal:
+    name: macOS arm64 (Apple Metal + SMT + TLA+)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install klang & build dependencies
+        run: |
+          brew install zig cmake ninja
+          curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/klang-darwin-arm64.tar.gz" -o /tmp/klang.tar.gz
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf /tmp/klang.tar.gz -C "$HOME/.local"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify compiler & fetch locked packages
+        run: |
+          k --version
+          k install --locked
+
+      - name: Static checks, architecture boundaries & native K SMT
+        run: |
+          make check
+          make verify-k
+
+      - name: Core engine, MCP daemon, UDP & Apple Metal GPU E2E
+        run: |
+          make engine-test
+          make mcp-smoke
+          make mcp-daemon-test
+          make udp-game-test
+          make ue5-production-test
+          make ue5-parity-test
+          make gpu-vnext-test
+          make robot-render-test
+
+  windows-x64-d3d12-vulkan:
+    name: Windows x64 (MSVC + SMT + Default D3D12 / Vulkan)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install klang
+        shell: pwsh
+        run: |
+          $url = "https://github.com/kense-labs/klang/releases/download/$env:KLANG_VERSION/klang-windows-x86_64.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\klang.zip"
+          Expand-Archive -Path "$env:TEMP\klang.zip" -DestinationPath "$env:USERPROFILE\.local" -Force
+          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Fetch locked packages & static checks
+        shell: pwsh
+        run: |
+          k --version
+          k install --locked
+          k audit
+          k check --offline --locked --stdlib $PWD
+
+      - name: Verify all K SMT contracts (builtin solver)
+        shell: pwsh
+        run: |
+          python -c "
+          import glob, subprocess, sys
+          mods = sorted(glob.glob('engine/domain/*.k'))
+          verified = 0
+          for m in mods:
+              txt = open(m, encoding='utf-8').read()
+              if 'requires ' not in txt and 'ensures ' not in txt: continue
+              r = subprocess.run(['k', 'verify', m, '--solver', 'builtin', '--offline', '--locked', '--stdlib', '.'], capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(f'FAIL {m}:\n{r.stdout}\n{r.stderr}', file=sys.stderr)
+                  sys.exit(1)
+              verified += 1
+          assert verified == 175, f'Expected 175 domain SMT modules, got {verified}'
+          print(f'OK Windows SMT verified {verified}/171 modules')
+          "
+
+      - name: Build & run core engine, Winsock2 UDP, and 50-tool MCP tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          k build engine/tests/engine_tests.k --offline --locked --stdlib $PWD -o build/engine_tests.exe
+          .\build\engine_tests.exe
+          k build engine/tests/mcp_smoke_tests.k --offline --locked --stdlib $PWD -o build/mcp_smoke_tests.exe
+          .\build\mcp_smoke_tests.exe
+          k build tools/kx_mcp_server.k --offline --locked --stdlib $PWD -O2 -o build/kx_mcp_server.exe
+          python -c "
+          import json, subprocess
+          reqs = [
+              {'jsonrpc':'2.0','id':1,'method':'initialize','params':{}},
+              {'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}},
+              {'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'engine.inspect_capabilities','arguments':{}}},
+              {'jsonrpc':'2.0','id':4,'method':'tools/call','params':{'name':'engine.audit_world','arguments':{}}},
+              {'jsonrpc':'2.0','id':5,'method':'tools/call','params':{'name':'engine.run_playtest','arguments':{'ticks':32}}},
+          ]
+          p = subprocess.run(['build/kx_mcp_server.exe'], input='\n'.join(json.dumps(r) for r in reqs)+'\n', capture_output=True, text=True, check=True)
+          lines = [json.loads(l) for l in p.stdout.strip().splitlines()]
+          assert len(lines) == 5 and all('result' in x and 'error' not in x for x in lines)
+          cap = json.loads(lines[2]['result']['content'][0]['text'])
+          assert cap['tools_count'] == 50 and cap['reflected_types'] >= 36
+          print(f'OK Windows MCP ({cap[\"tools_count\"]} tools, {cap[\"reflected_types\"]} reflected types)')
+          "
+          k build games/voyager/tests/net_ue5_udp_e2e_tests.k --offline --locked --stdlib $PWD -o build/net_ue5_udp_e2e_tests.exe
+          .\build\net_ue5_udp_e2e_tests.exe
+
+      - name: Build UE5 production binary & audit embedded HLSL via FXC
+        shell: pwsh
+        run: |
+          k build games/voyager/tests/ue5_production_e2e_tests.k --offline --locked --stdlib $PWD -o build/ue5_production_e2e_tests.exe
+          k build games/breach/bin/breach.k --offline --locked --stdlib $PWD -o build/breach.exe
+
+  linux-vulkan:
+    name: Linux x64 (Clang + SMT + Mesa Lavapipe Vulkan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Mesa Lavapipe Vulkan & SDL3 build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake ninja-build pkg-config \
+            mesa-vulkan-drivers vulkan-tools libvulkan-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxss-dev libxtst-dev libxinerama-dev libdrm-dev libgbm-dev libudev-dev \
+            libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libasound2-dev
+
+      - name: Install klang
+        run: |
+          curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/klang-linux-x86_64.tar.gz" -o /tmp/klang.tar.gz
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf /tmp/klang.tar.gz -C "$HOME/.local"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Static checks, SMT & POSIX engine/MCP/UDP suite
+        run: |
+          k --version
+          k install --locked
+          k audit
+          k check --offline --locked --stdlib "$PWD"
+          make verify-k
+          mkdir -p build
+          k build engine/tests/engine_tests.k --offline --locked --stdlib "$PWD" -o build/engine_tests
+          ./build/engine_tests
+          k build engine/tests/mcp_smoke_tests.k --offline --locked --stdlib "$PWD" -o build/mcp_smoke_tests
+          ./build/mcp_smoke_tests
+          make mcp-daemon-test
+          k build games/voyager/tests/net_ue5_udp_e2e_tests.k --offline --locked --stdlib "$PWD" -o build/net_ue5_udp_e2e_tests
+          ./build/net_ue5_udp_e2e_tests
+
+      - name: Headless Vulkan GPU E2E (Mesa Lavapipe)
+        env:
+          SDL_GPU_DRIVER: vulkan
+          K_GFX_HEADLESS: "1"
+          SDL_AUDIODRIVER: dummy
+        run: |
+          k build engine/tests/sphere_tests.k --offline --locked --stdlib "$PWD" -o build/sphere_tests
+          ./build/sphere_tests
+          k build games/breach/tests/resource_leak_tests.k --offline --locked --stdlib "$PWD" -o build/resource_leak_tests
+          ./build/resource_leak_tests --native
+          k build games/voyager/tests/gpu_ue5_parity_e2e_tests.k --offline --locked --stdlib "$PWD" -o build/gpu_ue5_parity_e2e_tests
+          ./build/gpu_ue5_parity_e2e_tests
+          k build games/voyager/tests/ue5_production_e2e_tests.k --offline --locked --stdlib "$PWD" -o build/ue5_production_e2e_tests
+          ./build/ue5_production_e2e_tests

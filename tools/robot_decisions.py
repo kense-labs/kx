@@ -44,7 +44,9 @@ class Mismatch(Exception):
 
 @contextmanager
 def regular(path, limit):
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY)
+    flags = (os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0))
+    fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
         meta = os.fstat(fd)
         if not stat.S_ISREG(meta.st_mode) or meta.st_size > limit:

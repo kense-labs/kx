@@ -68,11 +68,20 @@ fn db_to_gain(delta_db: f32, window_db: f32) -> f32 {
     return clamp(lin * edge, 0.0, 1.0);
 }
 
+// Formal source-count & index guard (native K compiler + SMT verified).
+fn checked_source_count(n: i64, out_len: i64) -> i64
+    requires n >= 0 && out_len >= 0
+    ensures result == -1 || (result >= 0 && result == n && result == out_len)
+{
+    if n != out_len { return -1; }
+    return n;
+}
+
 // Evaluate all active sources, update the HDR ceiling, and compute per-source
 // ducked gain + stereo pan.
 fn mix(e: Engine&, dt: f32, listener_pos: float3, listener_right: float3,
        sources: const Source[:], out: MixResult[:]) {
-    assert(sources.len == out.len);
+    assert(checked_source_count(sources.len, out.len) >= 0);
     var peak_db = e.floor_db;
     for i in sources.len {
         let eff = effective_loudness(sources[i], listener_pos);

@@ -152,31 +152,30 @@ fn append_str(out: u8[>..]&, s: const u8[:]) {
     for i in s.len { out.push(s[i]); }
 }
 
+fn append_usd_ident(out: u8[>..]&, s: const u8[:]) {
+    var wrote: i64 = 0;
+    for i in s.len {
+        let c = s[i];
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+            out.push(c);
+            wrote += 1;
+        } else {
+            out.push('_');
+            wrote += 1;
+        }
+    }
+    if wrote == 0 { out.push('X'); }
+}
+
 // Export `UsdStage` to standard OpenUSD ASCII (`#usda 1.0`) readable by UE5, Blender & Houdini!
 fn export_stage_usda(st: const UsdStage&, out_txt: u8[>..]&) -> i64 {
     out_txt.clear();
     append_str(out_txt, "#usda 1.0\n(\n    upAxis = \"Y\"\n    metersPerUnit = 1.0\n)\n\ndef Xform \"World\"\n{\n");
-    let cnt = min(st.prim_count, MAX_USD_PRIMS);
-    for i in cnt {
-        let p = st.prims[i];
-        if p.kind == USD_SPHERE { append_str(out_txt, "    def Sphere \""); }
-        else if p.kind == USD_XFORM { append_str(out_txt, "    def Xform \""); }
-        else { append_str(out_txt, "    def Cube \""); }
-        for k in p.name_len { out_txt.push(p.name[k]); }
-        append_str(out_txt, "\"\n    {\n");
-        format(out_txt, "        double3 xformOp:translate = (", p.pos.x, ", ", p.pos.y, ", ", p.pos.z, ")\n");
-        format(out_txt, "        float3 xformOp:rotateXYZ = (", p.rot_deg.x, ", ", p.rot_deg.y, ", ", p.rot_deg.z, ")\n");
-        format(out_txt, "        float3 xformOp:scale = (", p.scale.x, ", ", p.scale.y, ", ", p.scale.z, ")\n");
-        if valid_usd_mat_idx(p.mat_idx, min(st.mat_count, MAX_USD_MATS)) {
-            format(out_txt, "        rel material:binding = </World/Mat_", p.mat_idx, ">\n");
-        }
-        append_str(out_txt, "    }\n");
-    }
     let mcnt = min(st.mat_count, MAX_USD_MATS);
     for mi in mcnt {
         let m = st.mats[mi];
         append_str(out_txt, "    def Material \"");
-        for k in m.name_len { out_txt.push(m.name[k]); }
+        append_usd_ident(out_txt, m.name[..m.name_len]);
         append_str(out_txt, "\"\n    {\n        def Shader \"PreviewSurface\"\n        {\n");
         append_str(out_txt, "            uniform token info:id = \"UsdPreviewSurface\"\n");
         format(out_txt, "            color3f inputs:diffuseColor = (", m.diffuse_rgb.x, ", ", m.diffuse_rgb.y, ", ", m.diffuse_rgb.z, ")\n");
@@ -185,13 +184,32 @@ fn export_stage_usda(st: const UsdStage&, out_txt: u8[>..]&) -> i64 {
         format(out_txt, "            color3f inputs:emissiveColor = (", m.emissive_rgb.x, ", ", m.emissive_rgb.y, ", ", m.emissive_rgb.z, ")\n");
         append_str(out_txt, "        }\n    }\n");
     }
+    let cnt = min(st.prim_count, MAX_USD_PRIMS);
+    for i in cnt {
+        let p = st.prims[i];
+        if p.kind == USD_SPHERE { append_str(out_txt, "    def Sphere \""); }
+        else if p.kind == USD_XFORM { append_str(out_txt, "    def Xform \""); }
+        else { append_str(out_txt, "    def Cube \""); }
+        append_usd_ident(out_txt, p.name[..p.name_len]);
+        append_str(out_txt, "\"\n    {\n");
+        format(out_txt, "        double3 xformOp:translate = (", p.pos.x, ", ", p.pos.y, ", ", p.pos.z, ")\n");
+        format(out_txt, "        float3 xformOp:rotateXYZ = (", p.rot_deg.x, ", ", p.rot_deg.y, ", ", p.rot_deg.z, ")\n");
+        format(out_txt, "        float3 xformOp:scale = (", p.scale.x, ", ", p.scale.y, ", ", p.scale.z, ")\n");
+        if valid_usd_mat_idx(p.mat_idx, mcnt) {
+            let bm = st.mats[p.mat_idx];
+            append_str(out_txt, "        rel material:binding = </World/");
+            append_usd_ident(out_txt, bm.name[..bm.name_len]);
+            append_str(out_txt, ">\n");
+        }
+        append_str(out_txt, "    }\n");
+    }
     let jcnt = min(st.joint_count, MAX_USD_JOINTS);
     if jcnt > 0 {
         append_str(out_txt, "    def Skeleton \"Rig\"\n    {\n");
         for ji in jcnt {
             let j = st.joints[ji];
             append_str(out_txt, "        # joint \"");
-            for k in j.name_len { out_txt.push(j.name[k]); }
+            append_usd_ident(out_txt, j.name[..j.name_len]);
             format(out_txt, "\" parent=", j.parent_idx, " offset=(", j.rest_pos.x, ", ", j.rest_pos.y, ", ", j.rest_pos.z, ")\n");
         }
         append_str(out_txt, "    }\n");
@@ -217,33 +235,16 @@ fn skip_ws(src: const u8[:], p: i64&) {
 fn parse_f32_tok(src: const u8[:], p: i64&) -> bool, f32 {
     skip_ws(src, p);
     if p >= src.len { return false, 0.0; }
-    var neg = false;
-    if src[p] == '-' { neg = true; p += 1; }
-    else if src[p] == '+' { p += 1; }
-    var val: f64 = 0.0;
-    var digits: i64 = 0;
-    while p < src.len && src[p] >= '0' && src[p] <= '9' {
-        let d: i64 = src[p] - '0';
-        let df: f64 = d;
-        val = val * 10.0 + df;
-        digits += 1;
+    let start = p;
+    while p < src.len {
+        let c = src[p];
+        if !((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') { break; }
         p += 1;
     }
-    if p < src.len && src[p] == '.' {
-        p += 1;
-        var frac: f64 = 0.1;
-        while p < src.len && src[p] >= '0' && src[p] <= '9' {
-            let d: i64 = src[p] - '0';
-            let df: f64 = d;
-            val += df * frac;
-            frac *= 0.1;
-            digits += 1;
-            p += 1;
-        }
-    }
-    if digits <= 0 { return false, 0.0; }
-    let res = if neg { -val } else { val };
-    return true, res as f32;
+    if p == start { return false, 0.0; }
+    let v, ok = parse_flt(src[start..p]);
+    if !ok || !is_finite(v) || abs(v) > 1e12 { return false, 0.0; }
+    return true, v as f32;
 }
 
 fn parse_vec3_parens(src: const u8[:], p: i64&) -> bool, float3 {
@@ -376,10 +377,26 @@ fn parse_usda(src: const u8[:], out_st: UsdStage&) -> bool {
             continue;
         }
         if cur_idx >= 0 && cur_idx < out_st.prim_count {
-            if starts_at(src, p, "rel material:binding = </World/Mat_") {
-                p += 35;
-                let okm, mf = parse_f32_tok(src, p);
-                if okm { out_st.prims[cur_idx].mat_idx = round(mf) as i64; }
+            if starts_at(src, p, "rel material:binding = </World/") {
+                p += 31;
+                let ms = p;
+                while p < src.len && src[p] != '>' && src[p] != '\n' { p += 1; }
+                let me = p;
+                if p < src.len && src[p] == '>' { p += 1; }
+                let mref = src[ms..me];
+                var found: i64 = -1;
+                for mi in min(out_st.mat_count, MAX_USD_MATS) {
+                    if out_st.mats[mi].name_len == mref.len && out_st.mats[mi].name[..out_st.mats[mi].name_len] == mref {
+                        found = mi;
+                        break;
+                    }
+                }
+                if found < 0 && mref.len > 4 && starts_at(mref, 0, "Mat_") {
+                    var mp: i64 = 4;
+                    let okm, mf = parse_f32_tok(mref, mp);
+                    if okm { found = round(mf) as i64; }
+                }
+                if found >= 0 { out_st.prims[cur_idx].mat_idx = found; }
                 continue;
             }
             if starts_at(src, p, "xformOp:translate") {

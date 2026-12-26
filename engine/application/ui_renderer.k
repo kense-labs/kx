@@ -132,6 +132,84 @@ recursive fn draw_node(ur: const UiRenderer&, t: const ui_control::Tree&,
             ui::fill_rect(ur.ctx, rr, 4.0, to_col(th.bg_panel));
         }
         ui::stroke_rect(ur.ctx, rr, 4.0, 1.5, to_col(th.accent));
+    } else if c.kind == ui_control::CTRL_TEXT_INPUT {
+        ui::fill_rect(ur.ctx, rr, 4.0, to_col(th.bg_normal));
+        let bcol = if st == ui_theme::ST_FOCUSED { th.accent } else { th.border };
+        ui::stroke_rect(ur.ctx, rr, 4.0, if st == ui_theme::ST_FOCUSED { 2.0 } else { 1.2 }, to_col(bcol));
+        if c.text_len > 0 {
+            let tr = ui::rect(c.rect.x + 6.0, c.rect.y + max(0.0, (c.rect.h - th.font_px) * 0.5), max(1.0, c.rect.w - 12.0), th.font_px + 4.0);
+            ui::draw_text(ur.ctx, tr, c.text[..c.text_len], ur.font, clear_bg, to_col(th.fg_text));
+        }
+        let cx = min(c.rect.x + c.rect.w - 4.0, c.rect.x + 7.0 + c.caret_pos * (th.font_px * 0.52));
+        ui::stroke_line(ur.ctx, cx, c.rect.y + 4.0, cx, c.rect.y + max(6.0, c.rect.h - 4.0), 1.5, to_col(th.accent));
+    } else if c.kind == ui_control::CTRL_DROPDOWN {
+        ui::fill_rect(ur.ctx, rr, 4.0, to_col(th.bg_normal));
+        ui::stroke_rect(ur.ctx, rr, 4.0, 1.2, to_col(th.border));
+        if c.text_len > 0 {
+            let tr = ui::rect(c.rect.x + 6.0, c.rect.y + max(0.0, (c.rect.h - th.font_px) * 0.5), max(1.0, c.rect.w - 22.0), th.font_px + 4.0);
+            ui::draw_text(ur.ctx, tr, c.text[..c.text_len], ur.font, clear_bg, to_col(th.fg_text));
+        }
+        let ax = c.rect.x + max(6.0, c.rect.w - 14.0);
+        let ay = c.rect.y + c.rect.h * 0.42;
+        ui::fill_triangle(ur.ctx, ax, ay, ax + 8.0, ay, ax + 4.0, ay + 6.0, to_col(th.fg_text));
+    } else if c.kind == ui_control::CTRL_TREE_VIEW {
+        ui::fill_rect(ur.ctx, rr, 3.0, to_col(th.bg_panel));
+        ui::stroke_rect(ur.ctx, rr, 3.0, 1.0, to_col(th.border));
+        let indent = (clamp(c.tree_depth, 0, 8) as f32) * 12.0;
+        let ax = c.rect.x + 6.0 + indent;
+        let ay = c.rect.y + c.rect.h * 0.5;
+        if c.expanded {
+            ui::fill_triangle(ur.ctx, ax, ay - 3.0, ax + 8.0, ay - 3.0, ax + 4.0, ay + 4.0, to_col(th.accent));
+        } else {
+            ui::fill_triangle(ur.ctx, ax, ay - 4.0, ax + 6.0, ay, ax, ay + 4.0, to_col(th.fg_text));
+        }
+        if c.text_len > 0 {
+            let tr = ui::rect(ax + 12.0, c.rect.y + max(0.0, (c.rect.h - th.font_px) * 0.5), max(1.0, c.rect.w - indent - 20.0), th.font_px + 4.0);
+            ui::draw_text(ur.ctx, tr, c.text[..c.text_len], ur.font, clear_bg, to_col(th.fg_text));
+        }
+    } else if c.kind == ui_control::CTRL_CANVAS_GRAPH {
+        // Visual Node Graph Canvas: background grid + 2 connected Material/Blueprint nodes + Bezier wire!
+        ui::fill_rect(ur.ctx, rr, 4.0, ui::rgba(22, 24, 30, 245));
+        ui::stroke_rect(ur.ctx, rr, 4.0, 1.5, to_col(th.border));
+        let gx_cnt = clamp((c.rect.w / 24.0) as i64, 1, 16);
+        for gi in 1..gx_cnt {
+            let gx = c.rect.x + gi * 24.0;
+            ui::stroke_line(ur.ctx, gx, c.rect.y + 2.0, gx, c.rect.y + c.rect.h - 2.0, 1.0, ui::rgba(40, 44, 54, 160));
+        }
+        let n1 = ui::rect(c.rect.x + c.rect.w * 0.08, c.rect.y + c.rect.h * 0.22, max(24.0, c.rect.w * 0.32), max(22.0, c.rect.h * 0.44));
+        let n2 = ui::rect(c.rect.x + c.rect.w * 0.58, c.rect.y + c.rect.h * 0.30, max(24.0, c.rect.w * 0.34), max(22.0, c.rect.h * 0.44));
+        ui::fill_rect(ur.ctx, n1, 4.0, ui::rgba(46, 52, 66, 255));
+        ui::fill_rect(ur.ctx, n2, 4.0, ui::rgba(46, 52, 66, 255));
+        ui::stroke_rect(ur.ctx, n1, 4.0, 1.2, to_col(th.accent));
+        ui::stroke_rect(ur.ctx, n2, 4.0, 1.2, to_col(th.accent));
+        let p0x = n1.x + n1.w; let p0y = n1.y + n1.h * 0.5;
+        let p1x = n2.x;        let p1y = n2.y + n2.h * 0.5;
+        let span = max(12.0, (p1x - p0x) * 0.55);
+        ui::stroke_curve(ur.ctx, p0x, p0y, p0x + span, p0y, p1x - span, p1y, p1x, p1y, 2.2, to_col(th.accent));
+        ui::fill_circle(ur.ctx, ui::rect(p0x - 3.5, p0y - 3.5, 7.0, 7.0), ui::rgba(255, 200, 70, 255));
+        ui::fill_circle(ur.ctx, ui::rect(p1x - 3.5, p1y - 3.5, 7.0, 7.0), ui::rgba(90, 230, 160, 255));
+    } else if c.kind == ui_control::CTRL_TIMELINE {
+        // Sequencer Timeline Scrubber: ruler ticks, keyframe diamonds, and live playhead bar!
+        ui::fill_rect(ur.ctx, rr, 4.0, ui::rgba(26, 28, 34, 245));
+        ui::stroke_rect(ur.ctx, rr, 4.0, 1.2, to_col(th.border));
+        for ti in 1..8 {
+            let tx = c.rect.x + c.rect.w * (ti / 8.0);
+            ui::stroke_line(ur.ctx, tx, c.rect.y + 2.0, tx, c.rect.y + min(10.0, c.rect.h * 0.35), 1.0, ui::rgba(110, 120, 140, 200));
+        }
+        let span = max(0.0001, c.slider_max - c.slider_min);
+        let frac = clamp((c.slider_val - c.slider_min) / span, 0.0, 1.0);
+        let kx1 = c.rect.x + c.rect.w * 0.25;
+        let kx2 = c.rect.x + c.rect.w * 0.70;
+        let ky = c.rect.y + c.rect.h * 0.60;
+        ui::fill_triangle(ur.ctx, kx1, ky - 4.0, kx1 + 4.0, ky + 3.0, kx1 - 4.0, ky + 3.0, ui::rgba(255, 205, 65, 255));
+        ui::fill_triangle(ur.ctx, kx2, ky - 4.0, kx2 + 4.0, ky + 3.0, kx2 - 4.0, ky + 3.0, ui::rgba(255, 205, 65, 255));
+        let px = c.rect.x + 2.0 + max(0.0, c.rect.w - 4.0) * frac;
+        ui::stroke_line(ur.ctx, px, c.rect.y + 2.0, px, c.rect.y + max(4.0, c.rect.h - 2.0), 2.0, ui::rgba(245, 75, 75, 255));
+    } else if c.kind == ui_control::CTRL_IMAGE_9SLICE {
+        ui::fill_rect(ur.ctx, rr, th.corner_px, to_col(th.bg_panel));
+        ui::stroke_rect(ur.ctx, rr, th.corner_px, 2.0, to_col(th.accent));
+        let inner_r = ui::rect(c.rect.x + 4.0, c.rect.y + 4.0, max(1.0, c.rect.w - 8.0), max(1.0, c.rect.h - 8.0));
+        ui::stroke_rect(ur.ctx, inner_r, max(0.0, th.corner_px - 2.0), 1.0, to_col(th.border));
     }
 
     if c.kind == ui_control::CTRL_SCROLL {

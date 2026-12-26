@@ -114,8 +114,25 @@ fn eval_in(trans: i32, t: f32) -> f32 {
     return t;
 }
 
+// Formal transition & ease enum clamps (native K compiler + SMT verified).
+fn clamp_trans_type(trans: i32) -> i32
+    ensures result >= TRANS_LINEAR && result <= TRANS_SPRING
+{
+    if trans < TRANS_LINEAR || trans > TRANS_SPRING { return TRANS_LINEAR; }
+    return trans;
+}
+
+fn clamp_ease_type(ease: i32) -> i32
+    ensures result >= EASE_IN && result <= EASE_OUT_IN
+{
+    if ease < EASE_IN || ease > EASE_OUT_IN { return EASE_OUT; }
+    return ease;
+}
+
 // Exact Godot `Tween::run_equation` combining TransitionType x EaseType!
-fn sample_curve(trans: i32, ease: i32, t_raw: f32) -> f32 {
+fn sample_curve(trans_in: i32, ease_in: i32, t_raw: f32) -> f32 {
+    let trans = clamp_trans_type(trans_in);
+    let ease = clamp_ease_type(ease_in);
     let t = clamp(t_raw, 0.0, 1.0);
     if trans == TRANS_LINEAR { return t; }
     if ease == EASE_IN {

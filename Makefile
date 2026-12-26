@@ -21,7 +21,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-tla-ai verify-tla-mutants bench mcp-smoke mcp-daemon-test gpu-vnext-test ue5-parity-test ue5-production-test net-ue5-test agent mcp mcp-test
+.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test net-ue5-test agent mcp mcp-test
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -137,7 +137,25 @@ verify:
 verify-frozen:
 	python3 verification/verify.py
 
+v4-baseline:
+	python3 -B tools/v4_baseline.py --out "$(if $(OUT_FILE),$(OUT_FILE),reports/v4_baseline/$(shell uname -s)-$(ARCH)/identity.json)" \
+		--backend "$(if $(BACKEND),$(BACKEND),unknown)" \
+		--scene "$(if $(SCENE),$(SCENE),kx_v4_100k_instances)" \
+		--notes "identity capture only; populate measurements from a real run"
+
 verify-k:
+	@set -e; \
+	files="$$(find engine/domain -type f -name '*.k' -print | LC_ALL=C sort)"; \
+	test -n "$$files"; \
+	count=0; \
+	for f in $$files; do \
+		echo "==> k verify $$f"; \
+		$(K) verify "$$f" $(KFLAGS) --solver builtin --stats; \
+		count=$$((count + 1)); \
+	done; \
+	echo "verified $$count engine/domain modules";
+
+verify-k-legacy:
 	@set -e; for f in \
 		engine/domain/ecs.k \
 		engine/domain/spatial_index.k \
@@ -267,7 +285,53 @@ verify-k:
 		engine/domain/mesh_uv_check.k \
 		engine/domain/audio_ducking.k \
 		engine/domain/asset_registry.k \
-		engine/domain/stream_sources.k; do \
+		engine/domain/stream_sources.k \
+		engine/domain/world_ir.k \
+		engine/domain/mesh_obj.k \
+		engine/domain/model_pipe.k \
+		engine/domain/net_udp.k \
+		engine/domain/net_sync.k \
+		engine/domain/destruction.k \
+		engine/domain/scene_tree.k \
+		engine/domain/solid_model.k \
+		engine/domain/acceptance.k \
+		engine/domain/timing.k \
+		engine/domain/learning.k \
+		engine/domain/animation.k \
+		engine/domain/sensing.k \
+		engine/domain/ui_theme.k \
+		engine/domain/input.k \
+		engine/domain/lifecycle.k \
+		engine/domain/audio_hdr.k \
+		engine/domain/spatial.k \
+		engine/domain/session.k \
+		engine/domain/undo_redo.k \
+		engine/domain/input_map.k \
+		engine/domain/materials.k \
+		engine/domain/char_body.k \
+		engine/domain/skeleton.k \
+		engine/domain/machine.k \
+		engine/domain/audio_bus.k \
+		engine/domain/particles.k \
+		engine/domain/tween.k \
+		engine/domain/subd.k \
+		engine/domain/tex_canvas.k \
+		engine/domain/geometry.k \
+		engine/domain/geometry_kit.k \
+		engine/domain/rdg_graph.k \
+		engine/domain/nanite_stream.k \
+		engine/domain/mesh_sdf_bake.k \
+		engine/domain/compress_lz.k \
+		engine/domain/ddc_cache.k \
+		engine/domain/hdr_exr.k \
+		engine/domain/usd_stage.k \
+		engine/domain/anim_inertial.k \
+		engine/domain/net_secure_session.k \
+		engine/domain/crash_report.k \
+		engine/domain/sky_lut.k \
+		engine/domain/async_io_ring.k \
+		engine/domain/gameplay_tick.k \
+		engine/domain/dedicated_server.k; do \
 		echo "==> k verify $$f"; \
 		$(K) verify "$$f" $(KFLAGS) --solver builtin --stats; \
 	done
@@ -427,7 +491,21 @@ verify-tla-ai:
 		"specs/tla/AudioVoiceStealInv.tla:specs/tla/AudioVoiceStealInv.cfg" \
 		"specs/tla/AudioVoiceStealInv.tla:specs/tla/AudioVoiceStealInvLarger.cfg" \
 		"specs/tla/StreamSourceUnionInv.tla:specs/tla/StreamSourceUnionInv.cfg" \
-		"specs/tla/StreamSourceUnionInv.tla:specs/tla/StreamSourceUnionInvLarger.cfg"; do \
+		"specs/tla/StreamSourceUnionInv.tla:specs/tla/StreamSourceUnionInvLarger.cfg" \
+		"specs/tla/RdgTransientAlias.tla:specs/tla/RdgTransientAlias.cfg" \
+		"specs/tla/RdgTransientAlias.tla:specs/tla/RdgTransientAliasLarger.cfg" \
+		"specs/tla/NanitePageStream.tla:specs/tla/NanitePageStream.cfg" \
+		"specs/tla/NanitePageStream.tla:specs/tla/NanitePageStreamLarger.cfg" \
+		"specs/tla/WorldPartitionDiskSync.tla:specs/tla/WorldPartitionDiskSync.cfg" \
+		"specs/tla/WorldPartitionDiskSync.tla:specs/tla/WorldPartitionDiskSyncLarger.cfg" \
+		"specs/tla/NetSecureSession.tla:specs/tla/NetSecureSession.cfg" \
+		"specs/tla/NetSecureSession.tla:specs/tla/NetSecureSessionLarger.cfg" \
+		"specs/tla/RdgAsyncBarrier.tla:specs/tla/RdgAsyncBarrier.cfg" \
+		"specs/tla/RdgAsyncBarrier.tla:specs/tla/RdgAsyncBarrierLarger.cfg" \
+		"specs/tla/AsyncIoRing.tla:specs/tla/AsyncIoRing.cfg" \
+		"specs/tla/AsyncIoRing.tla:specs/tla/AsyncIoRingLarger.cfg" \
+		"specs/tla/GameplayTickOrder.tla:specs/tla/GameplayTickOrder.cfg" \
+		"specs/tla/GameplayTickOrder.tla:specs/tla/GameplayTickOrderLarger.cfg"; do \
 		spec="$${pair%%:*}"; cfg="$${pair#*:}"; \
 		JAVA="$$JAVA_BIN" TLA2TOOLS_JAR="$$JAR" bash "$$MCD" "$$spec" --config "$$cfg"; \
 	done
@@ -454,6 +532,31 @@ ue5-production-test:
 	@mkdir -p build
 	$(K) build games/voyager/tests/ue5_production_e2e_tests.k $(KFLAGS) -o build/ue5_production_e2e_tests
 	./build/ue5_production_e2e_tests
+
+ue5-v2-slice-test:
+	@mkdir -p build
+	$(K) build games/voyager/tests/ue5_v2_vertical_slice_e2e.k $(KFLAGS) -o build/ue5_v2_vertical_slice_e2e
+	./build/ue5_v2_vertical_slice_e2e
+	$(K) build tools/kx_cook.k $(KFLAGS) -o build/kx_cook
+	./build/kx_cook
+
+ue5-v3-test:
+	@mkdir -p build
+	$(K) build games/voyager/tests/ue5_v3_full_integration_e2e.k $(KFLAGS) -o build/ue5_v3_full_integration_e2e
+	./build/ue5_v3_full_integration_e2e
+	$(K) build tools/kx_cook.k $(KFLAGS) -o build/kx_cook
+	./build/kx_cook --world games/voyager/scenes/bite_size_town.kxworld --out build/ship_town_tmp --platform macos-arm64 --ddc build/ship_town_tmp/ddc --verify
+	rm -rf build/ship_town_tmp build/v3_e2e_tmp
+
+kx-server-test:
+	@mkdir -p build
+	$(K) build tools/kx_server.k $(KFLAGS) -o build/kx_server
+	./build/kx_server --self-test
+
+gpu-bench:
+	@mkdir -p build
+	$(K) build benchmarks/gpu_frame_bench.k $(KFLAGS) -O2 -o build/gpu_frame_bench
+	./build/gpu_frame_bench
 
 net-ue5-test:
 	@mkdir -p build
@@ -507,5 +610,20 @@ mcp-daemon-test:
 		'{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"engine.step_audio_ducking","arguments":{"max_voices":2,"dialogue":1}}}' \
 		'{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"engine.query_asset_registry","arguments":{"req_tags":1,"excl_tags":4}}}' \
 		'{"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"engine.eval_stream_sources","arguments":{"drone_on":1}}}' \
+		'{"jsonrpc":"2.0","id":44,"method":"tools/call","params":{"name":"engine.rdg_inspect","arguments":{"profile":"desktop","w":1280,"h":720}}}' \
+		'{"jsonrpc":"2.0","id":45,"method":"tools/call","params":{"name":"engine.rdg_set_profile","arguments":{"profile":"mobile"}}}' \
+		'{"jsonrpc":"2.0","id":46,"method":"tools/call","params":{"name":"engine.nanite_stream_stats","arguments":{"slots":2}}}' \
+		'{"jsonrpc":"2.0","id":47,"method":"tools/call","params":{"name":"engine.bake_mesh_sdf","arguments":{"half_extent":2.0}}}' \
+		'{"jsonrpc":"2.0","id":48,"method":"tools/call","params":{"name":"engine.compile_material_glsl","arguments":{"r":0.2,"g":0.8,"b":0.9}}}' \
+		'{"jsonrpc":"2.0","id":49,"method":"tools/call","params":{"name":"engine.ddc_stats","arguments":{"budget_kb":256}}}' \
+		'{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"engine.usd_compose_stage","arguments":{"override_x":9.0}}}' \
+		'{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"engine.ofpa_stream_radius","arguments":{"radius":50.0}}}' \
+		'{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"engine.sculpt_terrain","arguments":{"x":0.0,"z":0.0,"radius":4.0,"delta":1.5}}}' \
+		'{"jsonrpc":"2.0","id":53,"method":"tools/call","params":{"name":"engine.motion_match_query","arguments":{"target_x":15.0}}}' \
+		'{"jsonrpc":"2.0","id":54,"method":"tools/call","params":{"name":"engine.fabrik_solve","arguments":{"tx":0.8,"ty":0.9}}}' \
+		'{"jsonrpc":"2.0","id":55,"method":"tools/call","params":{"name":"engine.net_secure_status","arguments":{"clients":64}}}' \
+		'{"jsonrpc":"2.0","id":56,"method":"tools/call","params":{"name":"engine.sky_lut_eval","arguments":{"alt_km":0.5,"cos_z":0.5}}}' \
+		'{"jsonrpc":"2.0","id":57,"method":"tools/call","params":{"name":"engine.crash_diag_export","arguments":{"reason":"audit"}}}' \
+		'{"jsonrpc":"2.0","id":58,"method":"tools/call","params":{"name":"engine.cook_project","arguments":{"payload_bytes":1024}}}' \
 		| ./build/kx_mcp_server > build/mcp_daemon_out.jsonl
-	@python3 -c 'import json; lines=[json.loads(l) for l in open("build/mcp_daemon_out.jsonl")]; assert len(lines)==43; assert all("result" in x and "error" not in x for x in lines); cap=json.loads(lines[9]["result"]["content"][0]["text"]); tc=cap["tools_count"]; rt=cap["reflected_types"]; assert tc==50 and rt>=36; qa=json.loads(lines[39]["result"]["content"][0]["text"]); assert qa["passed"] and qa["watertight"]; dk=json.loads(lines[40]["result"]["content"][0]["text"]); assert dk["steals"]==1 and dk["bgm_gain"]<1000; ar=json.loads(lines[41]["result"]["content"][0]["text"]); assert ar["found"]==2 and ar["bundle_kb"]==1792; ss=json.loads(lines[42]["result"]["content"][0]["text"]); assert ss["full"]==2; print(f"ok kx_mcp_server live stdio daemon ({len(lines)} JSON-RPC 2.0 roundtrips, {tc} tools, {rt} reflected types verified)")'
+	@python3 -c 'import json; lines=[json.loads(l) for l in open("build/mcp_daemon_out.jsonl")]; assert len(lines)==58; assert all("result" in x and "error" not in x for x in lines); cap=json.loads(lines[9]["result"]["content"][0]["text"]); tc=cap["tools_count"]; rt=cap["reflected_types"]; assert tc==65 and rt>=42; rdg=json.loads(lines[43]["result"]["content"][0]["text"]); assert rdg["culled"]>=1 and rdg["cross_fences"]>=1; ns=json.loads(lines[45]["result"]["content"][0]["text"]); assert ns["evictions"]==1 and ns["root_pinned"]; mm=json.loads(lines[52]["result"]["content"][0]["text"]); assert mm["pruned_frames"]>200; net=json.loads(lines[54]["result"]["content"][0]["text"]); assert net["clients"]==64 and net["replay_blocked"] and net["epoch"]==2; ck=json.loads(lines[57]["result"]["content"][0]["text"]); assert ck["reachable"]==2 and ck["pruned"]==1 and ck["patch_ver"]==2; print(f"ok kx_mcp_server live stdio daemon ({len(lines)} JSON-RPC 2.0 roundtrips, {tc} tools, {rt} reflected types verified)")'

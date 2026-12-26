@@ -53,10 +53,18 @@ import engine.domain.post_volume;
 import engine.domain.chaos_field;
 import engine.domain.groom_hair;
 import engine.domain.profiler;
+import engine.domain.ddc_cache;
+import engine.domain.mesh_sdf_bake;
+import engine.domain.nanite_stream;
+import engine.domain.world_ofpa;
+import engine.domain.gameplay_tick;
+import engine.domain.anim_inertial;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.application.ue5_gpu;
 import engine.infrastructure.asset_io;
+import engine.infrastructure.ddc_store;
+import engine.infrastructure.world_partition_io;
 
 struct NodePhysicsLink {
     node_idx:    i64    = -1,
@@ -2525,4 +2533,80 @@ fn apply_world_ir_v2(w: world_ir::World&, cam_pos: float3, ucfg: Ue5WorldConfig&
         applied += apply_post_volumes(vols, cam_pos, ucfg);
     }
     return applied;
+}
+
+// Live World Partition Disk Streamer + Content-Addressed DDC Mesh-SDF Cache stats for `world_runtime`.
+struct WorldPartitionStreamer {
+    streamed_near: i64 = 0,
+    streamed_hlod: i64 = 0,
+    mdf_ddc_hits:  i64 = 0,
+    mdf_bakes:     i64 = 0,
+}
+
+fn wp_streamer_init(st: WorldPartitionStreamer&) {
+    st.streamed_near = 0;
+    st.streamed_hlod = 0;
+    st.mdf_ddc_hits = 0;
+    st.mdf_bakes = 0;
+}
+
+// Stream disk OFPA actor shards around `cam_pos` within `radius_m` (far actors seamlessly accounted as HLOD proxies).
+fn wp_stream_radius(st: WorldPartitionStreamer&, wp_dir: const u8[:], guids: const u64[:],
+                    cam_pos: float3, radius_m: f32, out_actors: world_ofpa::OfpaActor[>..]&) -> i64 {
+    var far_hlod: i64 = 0;
+    let n = world_partition_io::stream_actors_in_radius(wp_dir, guids, cam_pos, radius_m, out_actors, far_hlod);
+    st.streamed_near = n;
+    st.streamed_hlod = far_hlod;
+    return n;
+}
+
+// Bake or fetch an 8x8x8 Mesh-SDF brick for arbitrary MeshData through the persistent on-disk DDC!
+fn wp_cache_mesh_mdf(st: WorldPartitionStreamer&, ddc_idx: ddc_cache::DdcIndex&,
+                     mdf_atlas: mesh_sdf_bake::MdfAtlas&, ddc_dir: const u8[:],
+                     mesh: const geometry::MeshData&, mesh_hash: u64,
+                     out_brick_idx: i64&) -> bool {
+    out_brick_idx = -1;
+    let dk = ddc_cache::make_key(mesh_hash, 1, ddc_cache::PLAT_MACOS_ARM64, 0);
+    var cached: u8[>..] = [];
+    if ddc_store::fetch_artifact(ddc_idx, ddc_dir, dk, cached) && cached.len == mesh_sdf_bake::BRICK_VOXELS {
+        if mdf_atlas.bricks.len >= mesh_sdf_bake::MAX_MDF_BRICKS { return false; }
+        var br = mesh_sdf_bake::MdfBrick { digest: mesh_hash, .. };
+        for i in mesh_sdf_bake::BRICK_VOXELS { br.voxels[i] = cached[i]; }
+        out_brick_idx = mdf_atlas.bricks.len;
+        mdf_atlas.bricks.push(br);
+        st.mdf_ddc_hits += 1;
+        return true;
+    }
+    let idx = mesh_sdf_bake::add_baked_mesh(mdf_atlas, mesh, 0.2);
+    if idx < 0 { return false; }
+    let _ = ddc_store::store_artifact(ddc_idx, ddc_dir, dk, mdf_atlas.bricks[idx].voxels[..], false);
+    st.mdf_bakes += 1;
+    out_brick_idx = idx;
+    return true;
+}
+
+// Unified UE5 UWorld 6-Stage Deterministic Gameplay Tick Loop (PrePhysics -> StartPhysics ->
+// DuringPhysics[Box3D + Chaos Weld Breakage] -> EndPhysics -> PostPhysics[FABRIK IK] -> PostUpdate).
+fn tick_gameplay_frame(tf: gameplay_tick::TickFrame&, pw: physics3d::World3D&,
+                       ik_chain: float3[:], ik_target: float3,
+                       dt_sec: f32, weld_break_n: f32 = 4000.0) -> bool {
+    let dt_us = round(dt_sec * 1000000.0) as i64;
+    if !gameplay_tick::begin_frame(tf, dt_us, 1) { return false; }
+    // Stage 0 -> 1: PrePhysics -> StartPhysics (Input/AI/GAS -> Animation/MotionMatch)
+    if !gameplay_tick::advance_stage(tf, gameplay_tick::TG_START_PHYSICS) { return false; }
+    // Stage 1 -> 2: StartPhysics -> DuringPhysics (Box3D + Chaos stress breakage)
+    if !gameplay_tick::advance_stage(tf, gameplay_tick::TG_DURING_PHYSICS) { return false; }
+    tf.broken_welds = physics3d::check_weld_stress_breakage(pw, weld_break_n);
+    // Stage 2 -> 3: DuringPhysics -> EndPhysics
+    if !gameplay_tick::advance_stage(tf, gameplay_tick::TG_END_PHYSICS) { return false; }
+    // Stage 3 -> 4: EndPhysics -> PostPhysics (FABRIK IK foot/hand lock)
+    if !gameplay_tick::advance_stage(tf, gameplay_tick::TG_POST_PHYSICS) { return false; }
+    if ik_chain.len >= 2 {
+        let _ = anim_inertial::solve_fabrik_chain(ik_chain, ik_target, float3 { 0.0, 1.0, 1.0 }, 8);
+        tf.ik_solved = 1;
+    }
+    // Stage 4 -> 5 -> 6: PostPhysics -> PostUpdate -> Committed
+    if !gameplay_tick::advance_stage(tf, gameplay_tick::TG_POST_UPDATE) { return false; }
+    if !gameplay_tick::advance_stage(tf, gameplay_tick::TG_COMMITTED) { return false; }
+    return gameplay_tick::is_complete(tf);
 }

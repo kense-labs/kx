@@ -2,6 +2,7 @@
 // Each link owns a contiguous range of local collision shapes.
 namespace machine;
 
+import std;
 import vec;
 
 let HZ: i64 = 120;
@@ -88,8 +89,32 @@ struct Drive {
     hold_end: i64 = -1,
 }
 
+// Formal machine topology & actuator bounds (native K compiler + SMT verified).
+fn checked_drive_kind(kind: i64) -> i64
+    ensures result == -1 || (result >= HINGE && result <= WELD)
+{
+    if kind < HINGE || kind > WELD { return -1; }
+    return kind;
+}
+
+fn clamp_delay_ticks(delay: i64) -> i64
+    ensures result >= 0 && result <= MAX_DELAY
+{
+    if delay < 0 { return 0; }
+    if delay > MAX_DELAY { return MAX_DELAY; }
+    return delay;
+}
+
+fn checked_shape_span(first: i64, count: i64, total_shapes: i64) -> i64
+    requires total_shapes >= 0 && total_shapes <= MAX_SHAPES
+    ensures result == -1 || (result >= 0 && result <= total_shapes)
+{
+    if first < 0 || count < 0 || count > MAX_PER_LINK || first > total_shapes - count { return -1; }
+    return first + count;
+}
+
 fn tracks_applied(d: const Drive&) -> bool {
-    return d.delay_ticks > 0 || d.shift_tick >= 0 || d.hold_tick >= 0;
+    return clamp_delay_ticks(d.delay_ticks) > 0 || d.shift_tick >= 0 || d.hold_tick >= 0;
 }
 
 // Only the marked channels change at the beginning of a step.

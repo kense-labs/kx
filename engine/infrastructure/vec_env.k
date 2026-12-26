@@ -52,7 +52,7 @@ fn run_single_env(seed: u64, ticks: i64) -> u64 {
     return snapshot::state_hash(w) ^ (hits.len as u64);
 }
 
-thread_fn vec_env_worker(ch_id: u64, env_begin: i64, env_end: i64, ticks: i64, base_seed: u64) {
+fn run_env_chunk(env_begin: i64, env_end: i64, ticks: i64, base_seed: u64) -> u64 {
     // XOR-combine per-env hashes indexed by env_id so reduction is bit-exact independent of worker count!
     var xor_acc: u64 = 0;
     var i = env_begin;
@@ -64,12 +64,17 @@ thread_fn vec_env_worker(ch_id: u64, env_begin: i64, env_end: i64, ticks: i64, b
         xor_acc ^= mixed;
         i += 1;
     }
+    return xor_acc;
+}
+
+thread_fn vec_env_worker(ch_id: u64, env_begin: i64, env_end: i64, ticks: i64, base_seed: u64) {
+    let xor_acc = run_env_chunk(env_begin, env_end, ticks, base_seed);
     let ch = channel::Channel<u64> { id: ch_id };
     let _ = channel::send_async(ch, xor_acc).join();
 }
 
 // Run `num_envs` independent simulation worlds for `ticks_per_env` ticks each across `workers` OS threads.
-// Guaranteed bit-exact identical `combined_hash` for ANY `workers >= 1`!
+// Guaranteed bit-exact identical `combined_hash` for ANY `workers >= 1` (with sync fallback if thread_spawn fails)!
 fn run_parallel_rollouts(num_envs: i64, ticks_per_env: i64, base_seed: u64, workers: i64) -> VecRolloutResult {
     if num_envs <= 0 || ticks_per_env <= 0 { return VecRolloutResult { .. }; }
     var ranges: task_plan::WorkRange[>..] = [];
@@ -77,13 +82,19 @@ fn run_parallel_rollouts(num_envs: i64, ticks_per_env: i64, base_seed: u64, work
     if n <= 0 { return VecRolloutResult { .. }; }
     var chs: u64[>..] = [];
     var tids: i64[>..] = [];
-    for i in n {
-        let ch = channel::open<u64>(1);
-        chs.push(ch.id);
-        tids.push(thread_spawn(vec_env_worker, ch.id, ranges[i].begin, ranges[i].end, ticks_per_env, base_seed));
-    }
     var combined: u64 = 0;
     for i in n {
+        let ch = channel::open<u64>(1);
+        let tid = thread_spawn(vec_env_worker, ch.id, ranges[i].begin, ranges[i].end, ticks_per_env, base_seed);
+        if tid < 0 {
+            channel::close(ch);
+            combined ^= run_env_chunk(ranges[i].begin, ranges[i].end, ticks_per_env, base_seed);
+        } else {
+            chs.push(ch.id);
+            tids.push(tid);
+        }
+    }
+    for i in tids.len {
         thread_wait(tids[i]);
         let ch = channel::Channel<u64> { id: chs[i] };
         let val, ok = channel::recv_async(ch).join();

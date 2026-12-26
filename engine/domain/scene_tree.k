@@ -128,8 +128,33 @@ fn fnv1a(s: const u8[:]) -> u64 {
     return h;
 }
 
+// Formal node name length clamp (native K SMT target).
+fn clamp_name_len(src_len: i64) -> i64
+    requires src_len >= 0
+    ensures result >= 0 && result <= 32 && result <= src_len
+{
+    if src_len > 32 { return 32; }
+    return src_len;
+}
+
+// Formal process mode & slot bounds guards (native K compiler + SMT verified).
+fn checked_process_mode(mode: i32) -> i32
+    ensures result == -1 || (result >= PROCESS_INHERIT && result <= PROCESS_DISABLED)
+{
+    if mode < PROCESS_INHERIT || mode > PROCESS_DISABLED { return -1; }
+    return mode;
+}
+
+fn checked_slot_index(slot: i64, pool_len: i64) -> i64
+    requires pool_len >= 0
+    ensures result == -1 || (result >= 0 && result < pool_len)
+{
+    if slot < 0 || slot >= pool_len { return -1; }
+    return slot;
+}
+
 fn copy_name(src: const u8[:], dst: u8[32]&) -> i64 {
-    let n = min(src.len, 32);
+    let n = clamp_name_len(src.len);
     for i in n { dst[i] = src[i]; }
     for i in n..32 { dst[i] = 0; }
     return n;
@@ -171,10 +196,10 @@ fn alloc_rid(t: Tree&) -> i64 {
     return id;
 }
 
-// Pure generational handle validator (CBMC Rule R9 target & TLA+ SceneTreeLifecycle anchor).
+// Pure generational handle validator (native K + CBMC Rule R9 + TLA+ SceneTreeLifecycle anchor).
 // Guarantees zero OOB slot reads and strict ABA stale-generation rejection.
 fn validate_slot_gen(slot: i64, gen: u32, pool_len: i64, alive: bool, slot_gen: u32) -> bool {
-    if slot < 0 || pool_len <= 0 || slot >= pool_len { return false; }
+    if pool_len <= 0 || checked_slot_index(slot, pool_len) < 0 { return false; }
     if !alive || gen == 0 { return false; }
     return slot_gen == gen;
 }

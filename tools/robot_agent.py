@@ -5,10 +5,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import queue
 import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sim/robot/examples"))
@@ -63,22 +65,44 @@ def remaining(deadline):
 def child(command, err, *, output=subprocess.PIPE):
     # Each worker has its own process group. Terminate descendants even if
     # their parent exited and left the output pipe open.
-    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output, stderr=err,
-                         start_new_session=True, bufsize=0)
+    if os.name == "nt":
+        p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output, stderr=err,
+                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP, bufsize=0)
+    else:
+        p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output, stderr=err,
+                             start_new_session=True, bufsize=0)
     try:
         yield p
     finally:
-        # macOS may report EPERM for a group containing only a zombie.
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(p.pid, signal.SIGKILL)
-        if p.poll() is None:
-            p.kill()
-        p.stdin.close()
+        if os.name == "nt":
+            with suppress(OSError):
+                p.stdin.close()
+            if p.poll() is None:
+                with suppress(subprocess.TimeoutExpired, OSError):
+                    p.wait(timeout=0.5)
+            if p.poll() is None:
+                with suppress(OSError, subprocess.SubprocessError):
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                if p.poll() is None:
+                    with suppress(OSError):
+                        p.kill()
+        else:
+            # macOS may report EPERM for a group containing only a zombie.
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.pid, signal.SIGKILL)
+            if p.poll() is None:
+                p.kill()
+        with suppress(OSError):
+            p.stdin.close()
         if p.stdout:
-            p.stdout.close()
+            with suppress(OSError):
+                p.stdout.close()
         if p.stderr:
-            p.stderr.close()
-        p.wait()
+            with suppress(OSError):
+                p.stderr.close()
+        with suppress(OSError):
+            p.wait()
 
 
 class Channel:
@@ -90,7 +114,43 @@ class Channel:
         self.source = source
         self.log = log
         self.stderr = stderr
-        os.set_blocking(process.stdin.fileno(), False)
+        self._nt = (os.name == "nt")
+        if self._nt:
+            self._buf = bytearray()
+            self._out_q = queue.Queue()
+            self._stderr_done = threading.Event()
+            threading.Thread(target=self._pump_stdout, daemon=True).start()
+            if self.stderr is not None and process.stderr is not None:
+                threading.Thread(target=self._pump_stderr, daemon=True).start()
+            else:
+                self._stderr_done.set()
+        else:
+            os.set_blocking(process.stdin.fileno(), False)
+
+    def _pump_stdout(self):
+        fd = self.p.stdout.fileno()
+        try:
+            while True:
+                chunk = os.read(fd, 65536)
+                self._out_q.put(chunk)
+                if not chunk:
+                    return
+        except OSError:
+            self._out_q.put(b"")
+
+    def _pump_stderr(self):
+        fd = self.p.stderr.fileno()
+        try:
+            while True:
+                block = os.read(fd, 65536)
+                if not block:
+                    return
+                if self.stderr is not None:
+                    self.stderr.write(block[:max(0, 1048576 - self.stderr.tell())])
+        except OSError:
+            return
+        finally:
+            self._stderr_done.set()
 
     def ready(self, writing=False, diagnostics_only=False):
         # Check for a queued reply before writing each observation. A previous
@@ -116,6 +176,27 @@ class Channel:
         return bool(writable) if writing else self.p.stdout in ready
 
     def send(self, raw):
+        if self._nt:
+            remaining(self.deadline)
+            if self._buf:
+                raise Failure(self.source + "_extra_output")
+            with suppress(queue.Empty):
+                chunk = self._out_q.get_nowait()
+                if self.log and chunk:
+                    self.log.write(chunk[:1])
+                raise Failure(self.source + ("_extra_output" if chunk else "_eof"))
+            view = memoryview(raw)
+            fd = self.p.stdin.fileno()
+            while view:
+                remaining(self.deadline)
+                try:
+                    n = os.write(fd, view)
+                    if n <= 0:
+                        raise Failure(self.source + "_closed")
+                    view = view[n:]
+                except OSError as exc:
+                    raise Failure(self.source + "_closed") from exc
+            return
         view = memoryview(raw)
         while view:
             if self.ready(writing=True):
@@ -127,6 +208,41 @@ class Channel:
                     raise Failure(self.source + "_closed") from exc
 
     def receive(self, limit=1048576, eof=False):
+        if self._nt:
+            raw = bytearray()
+            while True:
+                if self._buf:
+                    chunk = bytes(self._buf)
+                    self._buf.clear()
+                else:
+                    try:
+                        chunk = self._out_q.get(timeout=remaining(self.deadline))
+                    except queue.Empty as exc:
+                        raise Failure("timeout") from exc
+                if self.log and chunk:
+                    self.log.write(chunk)
+                if eof:
+                    if chunk:
+                        raise Failure(self.source + "_extra_output")
+                    return
+                if not chunk:
+                    raise Failure(self.source + "_eof")
+                nl = chunk.find(b"\n")
+                if nl >= 0:
+                    if nl + 1 < len(chunk):
+                        self._buf.extend(chunk[nl + 1:])
+                        if self.log:
+                            raise Failure(self.source + "_extra_output")
+                        chunk = chunk[:nl + 1]
+                    raw.extend(chunk)
+                    if len(raw) - (2 if raw.endswith(b"\r\n") else 1) <= limit:
+                        if self.log and (self._buf or not self._out_q.empty()):
+                            raise Failure(self.source + "_extra_output")
+                        return bytes(raw)
+                    raise Failure(self.source + "_line_too_long")
+                raw.extend(chunk)
+                if len(raw) > limit + int(raw.endswith(b"\r")):
+                    raise Failure(self.source + "_line_too_long")
         raw = bytearray()
         while True:
             if not self.ready():
@@ -157,9 +273,13 @@ class Channel:
     def finish(self):
         self.p.stdin.close()
         self.receive(eof=True)
-        # Some programs close stdout before finishing their diagnostic output.
-        while self.stderr:
-            self.ready(diagnostics_only=True)
+        if self._nt:
+            if not self._stderr_done.wait(timeout=remaining(self.deadline)):
+                raise Failure("timeout")
+        else:
+            # Some programs close stdout before finishing their diagnostic output.
+            while self.stderr:
+                self.ready(diagnostics_only=True)
         if self.p.wait(timeout=remaining(self.deadline)):
             raise Failure(self.source + "_exit")
 

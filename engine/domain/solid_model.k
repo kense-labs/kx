@@ -54,6 +54,38 @@ fn flip_directed_edge(edge: u64) -> u64 {
     return ((edge & 4294967295) << 32) | (edge >> 32);
 }
 
+// Formal vertex/edge count & 4-byte GLB padding contracts (native K compiler + SMT verified).
+fn checked_vertex_count(v: i64) -> i64
+    ensures result == -1 || (result > 0 && result <= MAX_SOLID_VERTS)
+{
+    if v <= 0 || v > MAX_SOLID_VERTS { return -1; }
+    return v;
+}
+
+fn checked_even_edge_count(n: i64) -> i64
+    ensures result == -1 || (result > 0 && (result % 2) == 0)
+{
+    if n <= 0 || (n % 2) != 0 { return -1; }
+    return n;
+}
+
+fn pad_align4(n: i64) -> i64
+    requires n >= 0 && n <= GLB_MAX_BYTES
+    ensures result >= n && result <= n + 3 && (result % 4) == 0
+{
+    let rem = n % 4;
+    if rem == 0 { return n; }
+    return n + (4 - rem);
+}
+
+fn glb_total_bytes(jpad: i64, bpad: i64) -> i64
+    requires jpad >= 4 && jpad <= GLB_MAX_BYTES && bpad >= 0 && bpad <= GLB_MAX_BYTES && (jpad % 4) == 0 && (bpad % 4) == 0
+    ensures result >= 24 && (result % 4) == 0
+{
+    if bpad > 0 { return 20 + jpad + 8 + bpad; }
+    return 20 + jpad;
+}
+
 // Pure closed-solid edge-manifold predicate over sorted directed half-edges (CBMC Rule R14).
 // Returns true iff:
 //   - vertex_count in [1, MAX_SOLID_VERTS] and sorted_edges.len is a positive even count
@@ -62,8 +94,8 @@ fn flip_directed_edge(edge: u64) -> u64 {
 //   - every directed edge (u -> v) has its exact reverse (v -> u) present in sorted_edges
 fn check_closed_manifold_edges(sorted_edges: const u64[:], vertex_count: i64) -> bool {
     let n = sorted_edges.len;
-    if vertex_count <= 0 || vertex_count > MAX_SOLID_VERTS { return false; }
-    if n <= 0 || (n & 1) != 0 { return false; }
+    if checked_vertex_count(vertex_count) < 0 { return false; }
+    if checked_even_edge_count(n) < 0 { return false; }
     let vlim: u64 = vertex_count as u64;
     var i: i64 = 0;
     while i < n {
@@ -106,12 +138,10 @@ fn validate_glb_layout(json_len: i64, bin_len: i64) -> GlbLayout, bool {
     var out = GlbLayout { .. };
     if json_len <= 0 || json_len > GLB_MAX_BYTES { return out, false; }
     if bin_len < 0 || bin_len > GLB_MAX_BYTES { return out, false; }
-    let jrem = json_len & 3;
-    let jpad = if jrem == 0 { json_len } else { json_len + (4 - jrem) };
-    let brem = bin_len & 3;
-    let bpad = if bin_len == 0 { 0 } else if brem == 0 { bin_len } else { bin_len + (4 - brem) };
+    let jpad = pad_align4(json_len);
+    let bpad = if bin_len == 0 { 0 } else { pad_align4(bin_len) };
     let has_bin = bpad > 0;
-    let total = 20 + jpad + (if has_bin { 8 + bpad } else { 0 });
+    let total = glb_total_bytes(jpad, bpad);
     if total > GLB_MAX_BYTES { return out, false; }
     out = GlbLayout {
         json_len:  jpad as u32,

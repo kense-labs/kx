@@ -93,6 +93,16 @@ import engine.domain.pcg_graph;
 import engine.domain.blueprint_vm;
 import engine.domain.pak_archive;
 import engine.domain.groom_hair;
+import engine.domain.rdg_graph;
+import engine.domain.nanite_stream;
+import engine.domain.mesh_sdf_bake;
+import engine.domain.compress_lz;
+import engine.domain.ddc_cache;
+import engine.domain.hdr_exr;
+import engine.domain.usd_stage;
+import engine.domain.anim_inertial;
+import engine.domain.net_secure_session;
+import engine.domain.crash_report;
 import engine.domain.landscape_lod;
 import engine.domain.mass_crowd;
 import engine.domain.state_tree;
@@ -159,6 +169,10 @@ import engine.domain.mesh_uv_check;
 import engine.domain.audio_ducking;
 import engine.domain.asset_registry;
 import engine.domain.stream_sources;
+import engine.domain.sky_lut;
+import engine.domain.async_io_ring;
+import engine.domain.gameplay_tick;
+import engine.domain.dedicated_server;
 import engine.interfaces.runtime;
 import engine.interfaces.sim_env;
 import vec;
@@ -3459,6 +3473,259 @@ fn ue5_parity_domain_tests() {
     print("ok ue5-parity domain (NaniteDAG/QEM, PCG, BlueprintVM, PakStack, SaveGame, EnhancedInput, LocTable, ChromeTrace, TLAS3x4/Oct, NodeGraphUI, OpenUSDv2, SH9VolLightmap, TearCloth, GASAbilities, TimeOfDay, PoseWarp, BiomeFoliage, NarrativeDAG, AtomicCraft, FMSynth, AnimMontage, XpbdJoints, NetLobby, SquadTactics, CurveAliasArc, PostVolume, MeshSlice, Ballistics, VoiceJitter, PatchManifest, GameplayMeta, WorldIRv2, AiDiagnostics, AiPlaytest, SweptCCD, ConvReverb, HetVolume, ReSTIR512, SceneDiff, FacialFACS, SurfaceCards, AssetStream, TriMeshBVH, AdpcmStream, AiDirector, SubstrateSlab, AnimDynamics, GameplayCues, NavHPA, MovieQueue, PostAccess, ControlRig, DebrisSleep, AttrAgg, RepGraph, CelestialSky, MeshUvQA, AudioDuck, AssetReg, StreamSources, CineShake, SmartObj/ZoneGraph, WaterBuoyancy, SplineMesh, KillcamReplay, PsoCache, AcousticsRT60, OFPA3Way, AssetCooker, Groom, CDLOD, MassCrowd, StateTree, ChaosVeh/Field, LumenSDF, VSM, SVT, Iris, LagComp)");
 }
 
+fn audit_adversarial_regression_tests() {
+    // 1. world_ir: escaped strings, bracket-in-string match_bracket safety, malformed vec arrays
+    let raw_j = "{\"note\":\"brace { and [ inside \\\"quoted\\\" string\",\"obj\":{\"x\":1},\"p\":\"a\\\\b\\\"c\",\"bad\":[1,,,3],\"good\":[1.5,-2.5,3.5]}";
+    let ob0, ob1 = world_ir::match_bracket(raw_j, 0, raw_j.len, '{', '}');
+    assert(ob0 == 0 && ob1 == raw_j.len);
+    let inner_k = world_ir::find_prop(raw_j, ob0, ob1, "obj");
+    assert(inner_k >= 0);
+    let io0, io1 = world_ir::match_bracket(raw_j, inner_k, ob1, '{', '}');
+    assert(io0 == inner_k && io1 > io0);
+    assert(abs(world_ir::prop_f32(raw_j, io0, io1, "x", 0.0) - 1.0) < 0.001);
+    let pk = world_ir::find_prop(raw_j, ob0, ob1, "p");
+    var unesc: u8[>..] = [];
+    assert(pk >= 0 && world_ir::read_str_unescaped(raw_j, pk, ob1, unesc) && unesc == "a\\b\"c");
+    let v_bad = world_ir::prop_vec3(raw_j, ob0, ob1, "bad", float3 { 9.0, 9.0, 9.0 });
+    assert(abs(v_bad.x - 9.0) < 0.001 && abs(v_bad.z - 9.0) < 0.001);
+    let v_good = world_ir::prop_vec3(raw_j, ob0, ob1, "good", float3 { 0.0, 0.0, 0.0 });
+    assert(abs(v_good.x - 1.5) < 0.001 && abs(v_good.y + 2.5) < 0.001 && abs(v_good.z - 3.5) < 0.001);
+
+    // 2. ktx2: full 12-byte Khronos magic & block-size mip validation
+    var bc7_pay: u8[64] = [0xAA; 64]; // 8x8 BC7 = (8/4)*(8/4)*16 = 64 bytes
+    var bad_ktx: u8[>..] = [];
+    ktx2::encode_ktx2_mip0(145, 8, 8, bc7_pay[..], bad_ktx);
+    let kh_ok = ktx2::parse_ktx2(bad_ktx[..]);
+    assert(kh_ok.valid && kh_ok.format == ktx2::FMT_BC7 && kh_ok.mip_count == 1);
+    // Corrupt byte 7 of magic (was previously unchecked!)
+    var bad_magic: u8[>..] = [];
+    bad_magic.append(bad_ktx[..]);
+    bad_magic[7] = 0x00;
+    assert(!ktx2::parse_ktx2(bad_magic[..]).valid);
+    // Truncated 1-byte BC7 mip (smaller than expected BC7 8x8 = 64 bytes)
+    var bad_mip: u8[>..] = [];
+    ktx2::encode_ktx2_mip0(145, 8, 8, bc7_pay[..1], bad_mip);
+    assert(!ktx2::parse_ktx2(bad_mip[..]).valid);
+
+    // 3. usd_ascii: scientific notation, named material:binding roundtrip, identifier sanitization
+    var ust_adv = usd_ascii::UsdStage { .. };
+    let _ = usd_ascii::add_material(ust_adv, "Chrome\"Mat", float3 { 0.9, 0.85, 0.8 }, 0.15, 0.95);
+    let m1 = usd_ascii::add_material(ust_adv, "PaintedRed", float3 { 0.8, 0.1, 0.1 }, 0.4, 0.0);
+    assert(m1 == 1);
+    let p_id = usd_ascii::add_prim(ust_adv, "Tiny\"Part", usd_ascii::USD_CUBE,
+                                   float3 { 1.0e-05, -2.5e+02, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+    assert(p_id == 0);
+    ust_adv.prims[p_id].mat_idx = m1;
+    var usda_adv: u8[>..] = [];
+    assert(usd_ascii::export_stage_usda(ust_adv, usda_adv) == 1);
+    var ust_adv_re = usd_ascii::UsdStage { .. };
+    assert(usd_ascii::parse_usda(usda_adv[..], ust_adv_re));
+    assert(ust_adv_re.prim_count == 1 && ust_adv_re.mat_count == 2);
+    assert(ust_adv_re.prims[0].mat_idx == 1);
+    assert(abs(ust_adv_re.prims[0].pos.x - 1.0e-05) < 1.0e-06 && abs(ust_adv_re.prims[0].pos.y + 250.0) < 0.05);
+
+    // 4. mesh_obj: scientific notation support & malformed vertex fail-closed
+    var obj_ok = mesh_obj::MeshData { .. };
+    assert(mesh_obj::parse_obj("v 1.5e-02 -2.5e+01 3.0e0\nv 1.0 0.0 0.0\nv 0.0 1.0 0.0\nf 1 2 3\n", obj_ok));
+    assert(obj_ok.positions.len == 3 && abs(obj_ok.positions[0].x - 0.015) < 0.0001 && abs(obj_ok.positions[0].y + 25.0) < 0.01);
+    var obj_bad = mesh_obj::MeshData { .. };
+    assert(!mesh_obj::parse_obj("v 1.0 2.0\nf 1 1 1\n", obj_bad)); // malformed 2-component vertex fails closed
+
+    // 5. model_pipe: scientific notation numeric literals
+    var mp_sc = solid_model::PartScene { .. };
+    var mp_er = model_pipe::EvalResult { .. };
+    assert(model_pipe::eval_script("w = 1.5e+00\nh = 2.5e-01\nsci_box = box(w, h, 1.0e0)\n", "", mp_sc, mp_er));
+    assert(mp_er.ok && mp_sc.parts.len == 1 && abs(mp_sc.parts[0].topo.volume - 0.375) < 0.01);
+
+    // 6. net_bitstream: ZigZag UB-free edge cases (INT32_MIN/MAX) + NaN/Inf/inverted range rejection
+    assert(net_bitstream::zigzag_decode(net_bitstream::zigzag_encode(0)) == 0);
+    assert(net_bitstream::zigzag_decode(net_bitstream::zigzag_encode(-1)) == -1);
+    assert(net_bitstream::zigzag_decode(net_bitstream::zigzag_encode(1)) == 1);
+    assert(net_bitstream::zigzag_decode(net_bitstream::zigzag_encode(2147483647)) == 2147483647);
+    assert(net_bitstream::zigzag_decode(net_bitstream::zigzag_encode(-2147483648)) == -2147483648);
+    var bw_adv = net_bitstream::BitWriter { .. };
+    let nan_v: f32 = 0.0 / 0.0;
+    let inf_v: f32 = 1.0 / 0.0;
+    assert(!net_bitstream::write_quantized_f32(bw_adv, nan_v, -10.0, 10.0, 12));
+    assert(!net_bitstream::write_quantized_f32(bw_adv, inf_v, -10.0, 10.0, 12));
+    assert(!net_bitstream::write_quantized_f32(bw_adv, 0.0, 10.0, 10.0, 12));
+    assert(!net_bitstream::write_quantized_f32(bw_adv, 0.0, 10.0, -10.0, 12));
+
+    // 7. pak_archive: duplicate entry rejection
+    var pb_dup = pak_archive::Builder { .. };
+    assert(pak_archive::builder_add(pb_dup, "asset/a.bin", "hello"));
+    assert(!pak_archive::builder_add(pb_dup, "asset/a.bin", "overwrite"));
+
+    // 8. save_game: non-finite & out-of-range position/score rejection
+    var sv_out: u8[>..] = [];
+    let sd_nan = save_game::SaveData { slot_id: 0, player_pos: float3 { nan_v, 0.0, 0.0 }, .. };
+    assert(!save_game::encode_version(sd_nan, save_game::SAVE_VER_CUR, sv_out));
+    let sd_far = save_game::SaveData { slot_id: 0, player_pos: float3 { 3000000.0, 0.0, 0.0 }, .. };
+    assert(!save_game::encode_version(sd_far, save_game::SAVE_VER_CUR, sv_out));
+    let sd_big_score = save_game::SaveData { slot_id: 0, score: 5000000000, .. };
+    assert(!save_game::encode_version(sd_big_score, save_game::SAVE_VER_CUR, sv_out));
+
+    print("ok audit-adversarial-regressions (world_ir, ktx2, usd_ascii, mesh_obj, model_pipe, net_bitstream, pak_archive, save_game)");
+}
+
+fn ue5_v2_domain_tests() {
+    // 1. RDG: topological scheduling, dead-pass culling, interval-graph transient aliasing, cycle rejection
+    var g = rdg_graph::RdgGraph { .. };
+    let r_a = rdg_graph::add_resource(g, "a", 640, 360, 6, 3, 8, false);
+    let r_b = rdg_graph::add_resource(g, "b", 640, 360, 6, 3, 8, false);
+    let r_c = rdg_graph::add_resource(g, "c", 640, 360, 6, 3, 8, false);
+    let r_dead = rdg_graph::add_resource(g, "dead", 640, 360, 6, 3, 8, false);
+    let r_out = rdg_graph::add_resource(g, "out", 640, 360, 1, 3, 4, true);
+    let p0 = rdg_graph::add_pass(g, "p0"); let _ = rdg_graph::pass_write(g, p0, r_a);
+    let p1 = rdg_graph::add_pass(g, "p1"); let _ = rdg_graph::pass_read(g, p1, r_a); let _ = rdg_graph::pass_write(g, p1, r_b);
+    let p2 = rdg_graph::add_pass(g, "p2"); let _ = rdg_graph::pass_read(g, p2, r_b); let _ = rdg_graph::pass_write(g, p2, r_c);
+    let p_dead = rdg_graph::add_pass(g, "dead"); let _ = rdg_graph::pass_read(g, p_dead, r_b); let _ = rdg_graph::pass_write(g, p_dead, r_dead);
+    let p3 = rdg_graph::add_pass(g, "out"); let _ = rdg_graph::pass_read(g, p3, r_c); let _ = rdg_graph::pass_write(g, p3, r_out);
+    var sc = rdg_graph::RdgSchedule { .. };
+    assert(rdg_graph::compile(g, r_out, rdg_graph::QUALITY_ALL, sc));
+    assert(sc.culled_passes == 1 && sc.aliased_count >= 1 && rdg_graph::verify_no_aliasing_conflicts(sc, g.resources.len));
+    assert(sc.bytes_physical < sc.bytes_logical);
+
+    // 2. Nanite Stream: `.kxnanite` 16-bit pos + 8-bit oct normal round-trip + pinned root fallback
+    var npg = nanite_stream::QuantizedClusterPage {
+        page_id: 3, lod_level: 1,
+        aabb_min: float3 { -2.0, -2.0, -2.0 }, aabb_max: float3 { 2.0, 2.0, 2.0 }, ..
+    };
+    npg.verts_pos.push(float3 { -1.0, 0.0, 0.0 }); npg.verts_nrm.push(float3 { 0.0, 1.0, 0.0 });
+    npg.verts_pos.push(float3 {  1.0, 0.0, 0.0 }); npg.verts_nrm.push(float3 { 0.0, 0.0, 1.0 });
+    npg.verts_pos.push(float3 {  0.0, 1.5, 0.0 }); npg.verts_nrm.push(float3 { 1.0, 0.0, 0.0 });
+    npg.indices.push(0); npg.indices.push(1); npg.indices.push(2);
+    var enc: u8[>..] = [];
+    var dec = nanite_stream::QuantizedClusterPage { .. };
+    assert(nanite_stream::encode_page(npg, enc) && nanite_stream::decode_page(enc[..], dec));
+    assert(dec.verts_pos.len == 3 && abs(dec.verts_pos[2].y - 1.5) < 0.01);
+
+    // 3. Mesh-SDF 8x8x8 Baker + Material Graph Dual-Mode GLSL Codegen
+    var bm = geometry::MeshData { .. };
+    geometry::build_bevel_box(bm, float3 { 2.0, 2.0, 2.0 }, 0.1, 1);
+    var br = mesh_sdf_bake::MdfBrick { .. };
+    assert(mesh_sdf_bake::bake_mesh_brick(bm, 0.2, br));
+    assert(mesh_sdf_bake::sample_brick_local(br, float3 { 0.0, 0.0, 0.0 }) < 0.0);
+    assert(mesh_sdf_bake::sample_brick_local(br, float3 { 4.0, 0.0, 0.0 }) > 1.5);
+
+    var mg = material_graph::Graph { .. };
+    let mn0 = material_graph::add_node(mg, material_graph::OP_CONST_VEC3, -1, -1, -1, 0.8, 0.2, 0.1);
+    let _ = material_graph::add_node(mg, material_graph::OP_OUT_ALBEDO, mn0);
+    var glsl: u8[>..] = [];
+    var vhash: u64 = 0;
+    assert(material_graph::compile_to_glsl(mg, glsl, vhash) && vhash != 0 && glsl.len > 60);
+
+    // 4. KXLZ Block Compression + Anti-Corruption / Anti-Bomb Guard + DDC Quota LRU
+    var src_b: u8[>..] = [];
+    for i in 512 { src_b.push(((i % 8) + 97) as u8); }
+    var cmp: u8[>..] = [];
+    var ucmp: u8[>..] = [];
+    assert(compress_lz::compress(src_b[..], cmp) && cmp.len < src_b.len / 2);
+    assert(compress_lz::decompress(cmp[..], ucmp) && ucmp[..] == src_b[..]);
+    cmp[cmp.len - 1] ^= 255; // flip byte -> FNV-1a checksum must fail closed!
+    assert(!compress_lz::decompress(cmp[..], ucmp));
+    assert(!compress_lz::decompress(cmp[..], ucmp, 10)); // cap bomb guard!
+
+    var ddc = ddc_cache::DdcIndex { .. };
+    ddc_cache::init(ddc, 2048);
+    let k1 = ddc_cache::make_key(111, 1, ddc_cache::PLAT_LINUX_X64, 0);
+    let k2 = ddc_cache::make_key(222, 1, ddc_cache::PLAT_LINUX_X64, 0);
+    assert(ddc_cache::put(ddc, k1, 1500) && ddc_cache::put(ddc, k2, 1500));
+    assert(ddc.evictions == 1 && ddc.used_bytes == 1500);
+
+    // 5. HDR/EXR + OpenUSD Multi-Layer Stage + Anim Inertial/FABRIK + Secure Session + Crash Report + Mobile Stick
+    var hi = hdr_exr::HdrImage { width: 2, height: 2, .. };
+    for _i in 4 { hi.pixels.push(float4 { 2.5, 1.0, 0.25, 1.0 }); }
+    var hraw: u8[>..] = [];
+    var hdec = hdr_exr::HdrImage { .. };
+    assert(hdr_exr::encode_radiance_hdr(hi, hraw) && hdr_exr::decode_radiance_hdr(hraw[..], hdec));
+    assert(abs(hdr_exr::half_to_f32(15360) - 1.0) < 0.001); // 0x3C00 == 1.0 in IEEE f16!
+
+    var stg = usd_stage::Stage { .. };
+    let r0 = usd_stage::add_layer(stg);
+    let r1 = usd_stage::add_layer(stg);
+    assert(usd_stage::add_opinion(stg, usd_stage::LayerOpinion { layer_rank: r1, prim_hash: 5, has_mat: true, mat_id: 1, .. }));
+    assert(usd_stage::add_opinion(stg, usd_stage::LayerOpinion { layer_rank: r0, prim_hash: 5, has_mat: true, mat_id: 9, .. }));
+    assert(usd_stage::compose(stg) == 1 && stg.composed[0].mat_id == 9);
+
+    var srv = net_secure_session::ServerSessions { .. };
+    assert(net_secure_session::connect_client(srv, 0, 42, 12345, 67890));
+    var cli = srv.clients[0];
+    var pkt: u8[>..] = [];
+    var plain: u8[>..] = [];
+    assert(net_secure_session::seal_packet(cli, "HELLO_AEAD", pkt));
+    assert(net_secure_session::open_packet(srv.clients[0], pkt[..], plain) && plain[..] == "HELLO_AEAD");
+    assert(!net_secure_session::open_packet(srv.clients[0], pkt[..], plain)); // replay rejected!
+    assert(srv.clients[0].replays_drop == 1);
+
+    var cr = crash_report::Report { .. };
+    crash_report::set_context(cr, "metal", "test", 4096, 12);
+    crash_report::record_breadcrumb(cr, 10, 1, "pass_ok");
+    var cjs: u8[>..] = [];
+    crash_report::export_json(cr, "none", cjs);
+    assert(cjs.len > 40);
+
+    var vs = input_map::VirtualStick { radius_px: 50.0, deadzone: 0.1, .. };
+    input_map::touch_stick_begin(vs, 50.0, 50.0);
+    input_map::touch_stick_move(vs, 150.0, 50.0);
+    assert(abs(input_map::touch_stick_vector(vs).x - 1.0) < 0.001);
+
+    print("ok ue5-v2 domain (RDG, NaniteStream, MDF-Baker, MaterialGLSL, KXLZ, DDC, HDR/EXR, USDStage, AnimInertial+FABRIK, NetSecure64p, CrashReport, MobileStick)");
+}
+
+fn ue5_v3_domain_tests() {
+    // Wave G: RDG Async-Compute Barriers & Cross-Queue Fences
+    var g = rdg_graph::RdgGraph { .. };
+    let r0 = rdg_graph::add_resource(g, "a", 320, 180, 6, 3, 8, false);
+    let r1 = rdg_graph::add_resource(g, "b", 640, 360, 1, 3, 4, true);
+    let p0 = rdg_graph::add_pass(g, "async", rdg_graph::QUALITY_ALL, false, rdg_graph::QUEUE_ASYNC_COMPUTE);
+    let _ = rdg_graph::pass_write(g, p0, r0);
+    let p1 = rdg_graph::add_pass(g, "gfx", rdg_graph::QUALITY_ALL, false, rdg_graph::QUEUE_GRAPHICS);
+    let _ = rdg_graph::pass_read(g, p1, r0); let _ = rdg_graph::pass_write(g, p1, r1);
+    var sc = rdg_graph::RdgSchedule { .. };
+    assert(rdg_graph::compile(g, r1, rdg_graph::QUALITY_DESKTOP, sc));
+    var bl = rdg_graph::RdgBarrierList { .. };
+    assert(rdg_graph::emit_barriers_and_fences(g, sc, bl) >= 2 && bl.fence_count == 1);
+
+    // Wave H: Hillaire 4-LUT Physical Atmosphere & Dual-Lobe Cloud Phase
+    let ap = sky_lut::AtmosphereParams { .. };
+    let tr_zen = sky_lut::eval_transmittance_cpu(ap, 0.2, 1.0);
+    let tr_hor = sky_lut::eval_transmittance_cpu(ap, 0.2, 0.05);
+    assert(tr_zen.x > tr_hor.x && tr_zen.z > tr_hor.z && sky_lut::cloud_dual_phase(0.95) > sky_lut::cloud_dual_phase(-0.5));
+
+    // Wave I: Async IO Ring Priority Preemption + ABA Cancel Safety
+    var ior = async_io_ring::IoRing { .. };
+    let h_lo = async_io_ring::submit(ior, "low.bin", async_io_ring::PRIO_STREAMING);
+    let h_hi = async_io_ring::submit(ior, "hi.bin",  async_io_ring::PRIO_CRITICAL);
+    assert(async_io_ring::cancel(ior, h_lo) && !async_io_ring::cancel(ior, h_lo));
+    let s0 = async_io_ring::claim_next_for_dispatch(ior, 2);
+    assert(s0 == h_hi.slot && ior.in_flight == 1);
+    assert(async_io_ring::finish_in_flight(ior, s0, true) && async_io_ring::consume_ready(ior, s0) && ior.in_flight == 0);
+
+    // Wave J: Formal 6-Stage UWorld Gameplay Tick DAG + 64p Dedicated Server Kernel
+    var tf = gameplay_tick::TickFrame { .. };
+    assert(gameplay_tick::begin_frame(tf, 16667, 1));
+    assert(!gameplay_tick::advance_stage(tf, gameplay_tick::TG_DURING_PHYSICS)); // skipping stage rejected!
+    assert(gameplay_tick::advance_stage(tf, gameplay_tick::TG_START_PHYSICS));
+    assert(gameplay_tick::advance_stage(tf, gameplay_tick::TG_DURING_PHYSICS));
+    assert(gameplay_tick::advance_stage(tf, gameplay_tick::TG_END_PHYSICS));
+    assert(gameplay_tick::advance_stage(tf, gameplay_tick::TG_POST_PHYSICS));
+    assert(gameplay_tick::advance_stage(tf, gameplay_tick::TG_POST_UPDATE));
+    assert(gameplay_tick::advance_stage(tf, gameplay_tick::TG_COMMITTED));
+    assert(gameplay_tick::is_complete(tf));
+
+    var sw = dedicated_server::ServerWorld { .. };
+    var ss = net_secure_session::ServerSessions { .. };
+    dedicated_server::init(sw, 60, 64);
+    assert(dedicated_server::join_client(sw, ss, 0, 777, 111, 222, float3 { 0.0, 0.0, 0.0 }));
+    let _ = dedicated_server::add_actor(sw, float3 { 3.0, 0.0, 0.0 }, 0);
+    let _ = dedicated_server::add_actor(sw, float3 { 500.0, 0.0, 0.0 }, 1);
+    var delta: u8[>..] = [];
+    assert(dedicated_server::build_client_delta(sw, 0, 512, delta) == 1 && delta.len == 16);
+    assert(dedicated_server::lag_rewind_bounded(100, 10) == 36);
+    print("ok ue5-v3 domain (RdgAsyncBarriers, Sky4LUT, AsyncIoRing, GameplayTick6Stage, DedicatedServer64p)");
+}
+
 fn main() {
     let pause = timing::Hold { at: 105, duration: 35 };
     assert(timing::local(pause, 100) == 100 && timing::local(pause, 121) == 105);
@@ -3477,6 +3744,9 @@ fn main() {
     wave_b_deep_soak_tests();
     wave_c_production_tests();
     ue5_parity_domain_tests();
+    audit_adversarial_regression_tests();
+    ue5_v2_domain_tests();
+    ue5_v3_domain_tests();
     engine_pipeline();
     sessions();
     graphics();

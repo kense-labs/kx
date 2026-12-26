@@ -33,10 +33,19 @@ struct Theme {
     font_px:        f32  = 15.0,
 }
 
+// Formal widget state clamp (native K compiler + SMT verified).
+fn clamp_state(state: i32) -> i32
+    ensures result >= ST_NORMAL && result <= ST_DISABLED
+{
+    if state < ST_NORMAL || state > ST_DISABLED { return ST_NORMAL; }
+    return state;
+}
+
 fn state_bg(t: Theme, state: i32) -> Rgba {
-    if state == ST_HOVER    { return t.bg_hover; }
-    if state == ST_PRESSED  { return t.bg_pressed; }
-    if state == ST_FOCUSED  { return t.bg_focused; }
-    if state == ST_DISABLED { return t.bg_disabled; }
+    let s = clamp_state(state);
+    if s == ST_HOVER    { return t.bg_hover; }
+    if s == ST_PRESSED  { return t.bg_pressed; }
+    if s == ST_FOCUSED  { return t.bg_focused; }
+    if s == ST_DISABLED { return t.bg_disabled; }
     return t.bg_normal;
 }

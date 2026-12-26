@@ -131,12 +131,12 @@ let GPU_CULL_INDIRECT_CS = """
                     ((c & 2) != 0) ? ext.y : -ext.y,
                     ((c & 4) != 0) ? ext.z : -ext.z
                 );
-                vec4 clip = hiz_vp * vec4(center + ofs, 1.0);
-                if (clip.w <= max(0.05, aabb_max.w)) {
+                vec4 clip_p = hiz_vp * vec4(center + ofs, 1.0);
+                if (clip_p.w <= max(0.05, aabb_max.w)) {
                     in_front = false;
                     break;
                 }
-                vec3 ndc = clip.xyz / clip.w;
+                vec3 ndc = clip_p.xyz / clip_p.w;
                 vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
                 uv_min = min(uv_min, uv);
                 uv_max = max(uv_max, uv);

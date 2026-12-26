@@ -28,8 +28,24 @@ fn rand01(seed: u32&) -> f32 {
     return (seed & 16777215) as f32 / 16777215.0;
 }
 
+// Formal kit AO-byte clamp & quad triangle-index count bounds (native K compiler + SMT verified).
+fn clamp_kit_ao(v: i64) -> i64
+    ensures result >= 0 && result <= 255
+{
+    if v < 0 { return 0; }
+    if v > 255 { return 255; }
+    return v;
+}
+
+fn quad_index_count(quads: i64) -> i64
+    requires quads >= 0 && quads <= 65536
+    ensures result == quads * 6 && result >= 0 && result <= 393216
+{
+    return quads * 6;
+}
+
 fn ao_u8(v: f32) -> u8 {
-    return clamp(round(v * 255.0) as i64, 0, 255) as u8;
+    return clamp_kit_ao(round(v * 255.0) as i64) as u8;
 }
 
 fn safe_norm(v: float3, fb: float3) -> float3 {

@@ -40,16 +40,35 @@ struct History {
     cap:     i64       = MAX_HISTORY,
 }
 
+// Formal tag-length clamp & capacity/cursor guards (native K compiler + SMT verified).
+fn clamp_tag_len(src_len: i64) -> i64
+    requires src_len >= 0
+    ensures result >= 0 && result <= 32 && result <= src_len
+{
+    if src_len > 32 { return 32; }
+    return src_len;
+}
+
+fn clamp_history_cap(cap: i64) -> i64
+    ensures result >= 1 && result <= MAX_HISTORY
+{
+    if cap < 1 { return 1; }
+    if cap > MAX_HISTORY { return MAX_HISTORY; }
+    return cap;
+}
+
 fn copy_tag(src: const u8[:], dst: u8[32]&) -> i64 {
-    let n = min(src.len, 32);
+    let n = clamp_tag_len(src.len);
     for i in n { dst[i] = src[i]; }
     for i in n..32 { dst[i] = 0; }
     return n;
 }
 
-// Pure cursor/count state machine transition (CBMC Rule R12 target & TLA+ UndoRedoTransaction anchor).
+// Pure cursor/count state machine transition (native K SMT + CBMC Rule R12 + TLA+ UndoRedoTransaction).
 // Guarantees 0 <= cursor <= count <= cap and strict forward-redo truncation on OP_COMMIT.
-fn step_cursor(cursor: i64, count: i64, cap: i64, op: i64) -> i64, i64, bool {
+fn step_cursor(cursor: i64, count: i64, cap: i64, op: i64) -> i64, i64, bool
+    ensures result_0 >= 0 && result_1 >= result_0 && result_1 <= MAX_HISTORY
+{
     if cap <= 0 || cap > MAX_HISTORY { return 0, 0, false; }
     if cursor < 0 || count < 0 || cursor > count || count > cap { return 0, 0, false; }
     if op == OP_CLEAR { return 0, 0, true; }
@@ -69,7 +88,7 @@ fn step_cursor(cursor: i64, count: i64, cap: i64, op: i64) -> i64, i64, bool {
 }
 
 fn init(h: History&, cap: i64 = MAX_HISTORY) {
-    h.cap = clamp(cap, 1, MAX_HISTORY);
+    h.cap = clamp_history_cap(cap);
     h.cursor = 0;
     h.count = 0;
     for i in MAX_HISTORY { h.entries[i] = Entry { .. }; }

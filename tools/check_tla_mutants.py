@@ -82,6 +82,14 @@ MUTANTS = [
     ("MeshQaGateInv", "PublishAsset ==\n    /\\ state = \"auditing\"\n    /\\ nonManifold = 0", "PublishAsset ==\n    /\\ state = \"auditing\"\n    /\\ TRUE"),
     ("AudioVoiceStealInv", "PlayFree(v) ==\n    /\\ v \\in Voices\n    /\\ v \\notin active\n    /\\ activeCount < MaxVoices", "PlayFree(v) ==\n    /\\ v \\in Voices\n    /\\ v \\notin active\n    /\\ TRUE"),
     ("StreamSourceUnionInv", "IF \\E s2 \\in Sources : c \\in ncov[s2] THEN \"full\" ELSE \"unloaded\"", "\"unloaded\""),
+    ("RdgTransientAlias", "owner[s] = 0", "TRUE"),
+    ("NanitePageStream", "/\\ p # RootPage", "/\\ TRUE"),
+    ("WorldPartitionDiskSync", "/\\ hlodLive' = hlodLive \\ {c}", "/\\ hlodLive' = hlodLive"),
+    ("NetSecureSession", "/\\ maxSeen' = IF s > maxSeen THEN s ELSE maxSeen", "/\\ maxSeen' = maxSeen"),
+    ("RdgAsyncBarrier", "/\\ (ownerQ[r] = q \\/ fenced[r])", "/\\ TRUE"),
+    ("AsyncIoRing", "/\\ inFlight < MaxInFlight", "/\\ TRUE"),
+    ("GameplayTickOrder", "/\\ nxt = stage + 1", "/\\ TRUE"),
+    ("FramePipeline", "state' = [state EXCEPT ![active] = \"submitted\"]", "state' = state"),
 ]
 
 def main():

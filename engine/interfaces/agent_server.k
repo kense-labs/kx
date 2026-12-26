@@ -52,6 +52,22 @@ import engine.domain.mesh_uv_check;
 import engine.domain.audio_ducking;
 import engine.domain.asset_registry;
 import engine.domain.stream_sources;
+import engine.domain.rdg_graph;
+import engine.domain.nanite_stream;
+import engine.domain.mesh_sdf_bake;
+import engine.domain.geometry;
+import engine.domain.ddc_cache;
+import engine.domain.usd_stage;
+import engine.domain.terrain;
+import engine.domain.anim_motion_match;
+import engine.domain.anim_inertial;
+import engine.domain.net_secure_session;
+import engine.domain.dedicated_server;
+import engine.domain.sky_lut;
+import engine.domain.crash_report;
+import engine.domain.asset_cooker;
+import engine.domain.compress_lz;
+import engine.domain.patch_manifest;
 
 fn append_json_escaped(out: u8[>..]&, s: const u8[:]) {
     for c in s {
@@ -64,6 +80,12 @@ fn append_json_escaped(out: u8[>..]&, s: const u8[:]) {
     }
 }
 
+fn is_json_delim(c: u8) -> bool {
+    return c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+// Strict JSON-RPC 2.0 `id` extractor: accepts ONLY a valid closed JSON string (re-escaped),
+// a signed decimal integer (<=20 digits), or literal `null`. Rejects injection payloads!
 fn extract_rpc_id(src: const u8[:], r0: i64, r1: i64, out_id: u8[>..]&) -> bool {
     out_id.clear();
     let ik = world_ir::find_prop(src, r0, r1, "id");
@@ -72,22 +94,53 @@ fn extract_rpc_id(src: const u8[:], r0: i64, r1: i64, out_id: u8[>..]&) -> bool 
     world_ir::skip_ws(src, p, r1);
     if p >= r1 { return false; }
     if src[p] == '"' {
+        var decoded: u8[>..] = [];
+        if !world_ir::read_str_unescaped(src, p, r1, decoded) { return false; }
         out_id.push('"');
-        p += 1;
-        while p < r1 && src[p] != '"' {
-            if src[p] == '\\' && p + 1 < r1 { out_id.push(src[p]); out_id.push(src[p + 1]); p += 2; continue; }
-            out_id.push(src[p]);
-            p += 1;
-        }
+        append_json_escaped(out_id, decoded[..]);
         out_id.push('"');
         return true;
     }
-    let start = p;
-    while p < r1 && src[p] != ',' && src[p] != '}' && src[p] > 32 {
-        out_id.push(src[p]);
-        p += 1;
+    if p + 4 <= r1 && src[p..p + 4] == "null" && (p + 4 == r1 || is_json_delim(src[p + 4])) {
+        out_id.append("null");
+        return true;
     }
-    return p > start;
+    let start = p;
+    if src[p] == '-' { p += 1; }
+    let dstart = p;
+    var digits: i64 = 0;
+    while p < r1 && src[p] >= '0' && src[p] <= '9' && digits < 20 {
+        p += 1;
+        digits += 1;
+    }
+    if digits == 0 || (p < r1 && !is_json_delim(src[p])) { return false; }
+    out_id.append(src[start..p]);
+    return true;
+}
+
+// Parse & validate a `tools/call` object span: enforces object `params` and object `arguments` (if present).
+fn parse_tool_call_args(line: const u8[:], r0: i64, r1: i64,
+                        p0: i64&, p1: i64&, a0: i64&, a1: i64&,
+                        tool_name: u8[>..]&) -> bool {
+    tool_name.clear();
+    let pk = world_ir::find_prop(line, r0, r1, "params");
+    if pk < 0 || pk >= r1 || line[pk] != '{' { return false; }
+    p0, p1 = world_ir::match_bracket(line, pk, r1, '{', '}');
+    if p0 != pk || p1 <= p0 + 1 { return false; }
+    let nk = world_ir::find_prop(line, p0, p1, "name");
+    if nk < 0 || !world_ir::read_str_unescaped(line, nk, p1, tool_name) || tool_name.len == 0 {
+        return false;
+    }
+    let ak = world_ir::find_prop(line, p0, p1, "arguments");
+    if ak >= 0 {
+        if ak >= p1 || line[ak] != '{' { return false; }
+        a0, a1 = world_ir::match_bracket(line, ak, p1, '{', '}');
+        if a0 != ak || a1 <= a0 + 1 { return false; }
+    } else {
+        a0 = p0;
+        a1 = p1;
+    }
+    return true;
 }
 
 fn wrap_tool_text_result(id_raw: const u8[:], payload_json: const u8[:], is_error: bool, out_resp: u8[>..]&) {
@@ -159,14 +212,13 @@ fn handle_rpc_line<
     }
 
     if method_buf == "tools/call" {
-        let pk = world_ir::find_prop(line, r0, r1, "params");
         var p0: i64 = r0;
         var p1: i64 = r1;
-        if pk >= 0 { p0, p1 = world_ir::match_bracket(line, pk, r1, '{', '}'); }
+        var a0: i64 = r0;
+        var a1: i64 = r1;
         var tool_name: u8[>..] = [];
-        let nk = world_ir::find_prop(line, p0, p1, "name");
-        if nk < 0 || !world_ir::read_str_val(line, nk, p1, tool_name) {
-            agent_protocol::format_jsonrpc_error(id_buf, -32602, "missing tool name", out_resp);
+        if !parse_tool_call_args(line, r0, r1, p0, p1, a0, a1, tool_name) {
+            agent_protocol::format_jsonrpc_error(id_buf, -32602, "invalid params", out_resp);
             return true;
         }
         let tidx = agent_protocol::find_tool(reg, tool_name);
@@ -175,10 +227,6 @@ fn handle_rpc_line<
             agent_protocol::format_jsonrpc_error(id_buf, -32601, "unknown tool", out_resp);
             return true;
         }
-        let ak = world_ir::find_prop(line, p0, p1, "arguments");
-        var a0: i64 = p0;
-        var a1: i64 = p1;
-        if ak >= 0 { a0, a1 = world_ir::match_bracket(line, ak, p1, '{', '}'); }
 
         let hid = reg.tools[tidx].handler_id;
         var payload: u8[>..] = [];
@@ -283,22 +331,17 @@ fn handle_rpc_line_v2<
 ) -> bool {
     let r0, r1 = world_ir::match_bracket(line, 0, line.len, '{', '}');
     if r0 < 0 { out_resp.clear(); return false; }
+    var id_buf: u8[>..] = [];
+    if !extract_rpc_id(line, r0, r1, id_buf) { out_resp.clear(); return false; }
     var method_buf: u8[>..] = [];
     let mk = world_ir::find_prop(line, r0, r1, "method");
     if mk >= 0 && world_ir::read_str_val(line, mk, r1, method_buf) && method_buf == "tools/call" {
-        let pk = world_ir::find_prop(line, r0, r1, "params");
         var p0: i64 = r0; var p1: i64 = r1;
-        if pk >= 0 { p0, p1 = world_ir::match_bracket(line, pk, r1, '{', '}'); }
+        var a0: i64 = r0; var a1: i64 = r1;
         var tool_name: u8[>..] = [];
-        let nk = world_ir::find_prop(line, p0, p1, "name");
-        if nk >= 0 && world_ir::read_str_val(line, nk, p1, tool_name) {
+        if parse_tool_call_args(line, r0, r1, p0, p1, a0, a1, tool_name) {
             let tidx = agent_protocol::find_tool(reg, tool_name);
             if tidx >= 0 && reg.tools[tidx].handler_id >= 8 && reg.tools[tidx].handler_id <= 11 {
-                var id_buf: u8[>..] = [];
-                let _ = extract_rpc_id(line, r0, r1, id_buf);
-                let ak = world_ir::find_prop(line, p0, p1, "arguments");
-                var a0: i64 = p0; var a1: i64 = p1;
-                if ak >= 0 { a0, a1 = world_ir::match_bracket(line, ak, p1, '{', '}'); }
                 let hid = reg.tools[tidx].handler_id;
                 var payload: u8[>..] = [];
                 var ok = true;
@@ -307,7 +350,7 @@ fn handle_rpc_line_v2<
                 } else if hid == 9 {
                     var tname: u8[>..] = [];
                     let tk = world_ir::find_prop(line, a0, a1, "type");
-                    let tid = if tk >= 0 && world_ir::read_str_val(line, tk, a1, tname) { type_registry::find_type(treg, tname) } else { -1 };
+                    let tid = if tk >= 0 && world_ir::read_str_unescaped(line, tk, a1, tname) { type_registry::find_type(treg, tname) } else { -1 };
                     if !type_registry::emit_json_schema(treg, tid, payload) {
                         ok = false;
                         payload.append("{\"error\":\"unknown reflected type\"}");
@@ -326,7 +369,7 @@ fn handle_rpc_line_v2<
                     var snip: u8[>..] = [];
                     var compiled: u8[>..] = [];
                     let sk = world_ir::find_prop(line, a0, a1, "snippet");
-                    if sk >= 0 && world_ir::read_str_val(line, sk, a1, snip) {
+                    if sk >= 0 && world_ir::read_str_unescaped(line, sk, a1, snip) {
                         let rc = surface_shader::compile_surface_hook(snip, compiled);
                         if rc == surface_shader::ERR_OK {
                             payload.append("{\"ok\":true,\"bytes\":"); format(payload, compiled.len); payload.push('}');
@@ -352,6 +395,7 @@ fn handle_rpc_line_v2<
 struct EngineAiContext {
     tod_clk:  time_of_day::Clock       = time_of_day::Clock { .. },
     post_vol: post_volume::VolumeStack = post_volume::VolumeStack { .. },
+    rdg_prof: i32                      = rdg_graph::QUALITY_DESKTOP,
     loaded:   bool                     = false,
 }
 
@@ -374,22 +418,17 @@ fn handle_rpc_line_v3<
 ) -> bool {
     let r0, r1 = world_ir::match_bracket(line, 0, line.len, '{', '}');
     if r0 < 0 { out_resp.clear(); return false; }
+    var id_buf: u8[>..] = [];
+    if !extract_rpc_id(line, r0, r1, id_buf) { out_resp.clear(); return false; }
     var method_buf: u8[>..] = [];
     let mk = world_ir::find_prop(line, r0, r1, "method");
     if mk >= 0 && world_ir::read_str_val(line, mk, r1, method_buf) && method_buf == "tools/call" {
-        let pk = world_ir::find_prop(line, r0, r1, "params");
         var p0: i64 = r0; var p1: i64 = r1;
-        if pk >= 0 { p0, p1 = world_ir::match_bracket(line, pk, r1, '{', '}'); }
+        var a0: i64 = r0; var a1: i64 = r1;
         var tool_name: u8[>..] = [];
-        let nk = world_ir::find_prop(line, p0, p1, "name");
-        if nk >= 0 && world_ir::read_str_val(line, nk, p1, tool_name) {
+        if parse_tool_call_args(line, r0, r1, p0, p1, a0, a1, tool_name) {
             let tidx = agent_protocol::find_tool(reg, tool_name);
-            if tidx >= 0 && reg.tools[tidx].handler_id >= 12 && reg.tools[tidx].handler_id <= 50 {
-                var id_buf: u8[>..] = [];
-                let _ = extract_rpc_id(line, r0, r1, id_buf);
-                let ak = world_ir::find_prop(line, p0, p1, "arguments");
-                var a0: i64 = p0; var a1: i64 = p1;
-                if ak >= 0 { a0, a1 = world_ir::match_bracket(line, ak, p1, '{', '}'); }
+            if tidx >= 0 && reg.tools[tidx].handler_id >= 12 && reg.tools[tidx].handler_id <= 65 {
                 let hid = reg.tools[tidx].handler_id;
                 var payload: u8[>..] = [];
                 var ok = true;
@@ -403,7 +442,7 @@ fn handle_rpc_line_v3<
                     // engine.load_world_ir
                     var wjson: u8[>..] = [];
                     let wk = world_ir::find_prop(line, a0, a1, "world_json");
-                    if wk >= 0 && world_ir::read_str_val(line, wk, a1, wjson) && world_ir::parse_world(wjson[..], ai_world) {
+                    if wk >= 0 && world_ir::read_str_unescaped(line, wk, a1, wjson) && world_ir::parse_world(wjson[..], ai_world) {
                         ctx.loaded = true;
                         format(payload, "{\"loaded\":true,\"nodes\":", ai_world.nodes.len,
                                ",\"post_volumes\":", ai_world.post_volumes.len,
@@ -869,6 +908,258 @@ fn handle_rpc_line_v3<
                     let _ = stream_sources::add_cell(sg, float3 { 500.0, 0.0, 0.0 });
                     let cov = stream_sources::evaluate_streaming_union(sg);
                     format(payload, "{\"covered\":", cov, ",\"full\":", sg.full_count, ",\"hlod\":", sg.hlod_count, "}");
+                } else if hid == 51 || hid == 52 {
+                    // engine.rdg_inspect / engine.rdg_set_profile
+                    var prof_s: u8[>..] = [];
+                    let pk = world_ir::find_prop(line, a0, a1, "profile");
+                    if pk >= 0 { let _ = world_ir::read_str_val(line, pk, a1, prof_s); }
+                    let qbit = if prof_s == "mobile" { rdg_graph::QUALITY_MOBILE }
+                               else if prof_s == "desktop" { rdg_graph::QUALITY_DESKTOP }
+                               else { ctx.rdg_prof };
+                    if hid == 52 { ctx.rdg_prof = qbit; }
+                    let rw = clamp(round(world_ir::prop_f32(line, a0, a1, "w", 1280.0)) as i32, 64, 4096);
+                    let rh = clamp(round(world_ir::prop_f32(line, a0, a1, "h", 720.0)) as i32, 64, 4096);
+                    let hw = max(1, rw / 2); let hh = max(1, rh / 2);
+                    var g = rdg_graph::RdgGraph { .. };
+                    let r_dep  = rdg_graph::add_resource(g, "depth", rw, rh, 10, 3, 4, true);
+                    let r_gbuf = rdg_graph::add_resource(g, "gbuf", rw, rh, 6, 3, 8, false);
+                    let r_ao   = rdg_graph::add_resource(g, "gtao", hw, hh, 6, 3, 8, false);
+                    let r_gi   = rdg_graph::add_resource(g, "ssgi", hw, hh, 6, 3, 8, false);
+                    let r_lit  = rdg_graph::add_resource(g, "lit", rw, rh, 6, 3, 8, false);
+                    let r_blm  = rdg_graph::add_resource(g, "bloom", hw, hh, 6, 3, 8, false);
+                    let r_dof  = rdg_graph::add_resource(g, "dof", rw, rh, 6, 3, 8, false);
+                    let r_dead = rdg_graph::add_resource(g, "dead", rw, rh, 6, 3, 8, false);
+                    let r_swp  = rdg_graph::add_resource(g, "swap", rw, rh, 1, 3, 4, true);
+                    let p0 = rdg_graph::add_pass(g, "gbuf", rdg_graph::QUALITY_ALL);
+                    let _ = rdg_graph::pass_read(g, p0, r_dep); let _ = rdg_graph::pass_write(g, p0, r_gbuf);
+                    let p1 = rdg_graph::add_pass(g, "gtao", rdg_graph::QUALITY_DESKTOP, false, rdg_graph::QUEUE_ASYNC_COMPUTE);
+                    let _ = rdg_graph::pass_read(g, p1, r_dep); let _ = rdg_graph::pass_write(g, p1, r_ao);
+                    let p2 = rdg_graph::add_pass(g, "ssgi", rdg_graph::QUALITY_DESKTOP, false, rdg_graph::QUEUE_ASYNC_COMPUTE);
+                    let _ = rdg_graph::pass_read(g, p2, r_gbuf); let _ = rdg_graph::pass_write(g, p2, r_gi);
+                    let p3 = rdg_graph::add_pass(g, "lit", rdg_graph::QUALITY_ALL);
+                    let _ = rdg_graph::pass_read(g, p3, r_gbuf); let _ = rdg_graph::pass_read(g, p3, r_ao); let _ = rdg_graph::pass_read(g, p3, r_gi);
+                    let _ = rdg_graph::pass_write(g, p3, r_lit);
+                    let p4 = rdg_graph::add_pass(g, "bloom", rdg_graph::QUALITY_ALL);
+                    let _ = rdg_graph::pass_read(g, p4, r_lit); let _ = rdg_graph::pass_write(g, p4, r_blm);
+                    let p5 = rdg_graph::add_pass(g, "dof", rdg_graph::QUALITY_DESKTOP);
+                    let _ = rdg_graph::pass_read(g, p5, r_lit); let _ = rdg_graph::pass_write(g, p5, r_dof);
+                    let p6 = rdg_graph::add_pass(g, "dead", rdg_graph::QUALITY_ALL);
+                    let _ = rdg_graph::pass_read(g, p6, r_lit); let _ = rdg_graph::pass_write(g, p6, r_dead);
+                    let p7 = rdg_graph::add_pass(g, "tonemap", rdg_graph::QUALITY_ALL);
+                    let _ = rdg_graph::pass_read(g, p7, r_lit); let _ = rdg_graph::pass_read(g, p7, r_blm);
+                    if qbit == rdg_graph::QUALITY_DESKTOP { let _ = rdg_graph::pass_read(g, p7, r_dof); }
+                    let _ = rdg_graph::pass_write(g, p7, r_swp);
+                    var sc = rdg_graph::RdgSchedule { .. };
+                    ok = rdg_graph::compile(g, r_swp, qbit, sc);
+                    var bl = rdg_graph::RdgBarrierList { .. };
+                    let bcnt = rdg_graph::emit_barriers_and_fences(g, sc, bl);
+                    let sav = rdg_graph::aliasing_savings_pct(sc.bytes_logical, sc.bytes_physical);
+                    format(payload, "{\"profile\":\"", if qbit == rdg_graph::QUALITY_MOBILE { "mobile" } else { "desktop" },
+                           "\",\"exec_passes\":", sc.exec_count, ",\"culled\":", sc.culled_passes,
+                           ",\"phys_slots\":", sc.phys_count, ",\"savings_pct\":", sav,
+                           ",\"barriers\":", bcnt, ",\"cross_fences\":", bl.fence_count, "}");
+                } else if hid == 53 {
+                    // engine.nanite_stream_stats
+                    let slots = clamp(round(world_ir::prop_f32(line, a0, a1, "slots", 2.0)) as i32, 2, 16);
+                    var nsp = nanite_stream::NaniteStreamPool { .. };
+                    nanite_stream::init(nsp, slots);
+                    let r0p = nanite_stream::register_page(nsp, -1, 0, true, 0, 512, float3 { -1.0, -1.0, -1.0 }, float3 { 1.0, 1.0, 1.0 });
+                    let l1p = nanite_stream::register_page(nsp, r0p, 1, false, 512, 512, float3 { -1.0, -1.0, -1.0 }, float3 { 1.0, 1.0, 1.0 });
+                    let l2p = nanite_stream::register_page(nsp, r0p, 1, false, 1024, 512, float3 { -1.0, -1.0, -1.0 }, float3 { 1.0, 1.0, 1.0 });
+                    nanite_stream::begin_frame(nsp);
+                    let _ = nanite_stream::resolve_drawable_page(nsp, l1p, 8.0);
+                    let _ = nanite_stream::service_faults(nsp, 2);
+                    nanite_stream::begin_frame(nsp);
+                    let fb = nanite_stream::resolve_drawable_page(nsp, l2p, 12.0);
+                    let _ = nanite_stream::service_faults(nsp, 2);
+                    format(payload, "{\"evictions\":", nsp.total_evictions,
+                           ",\"root_pinned\":", if nsp.pages[r0p].resident_slot >= 0 { "true" } else { "false" },
+                           ",\"fallback_page\":", fb, "}");
+                } else if hid == 54 {
+                    // engine.bake_mesh_sdf
+                    let he = clamp(world_ir::prop_f32(line, a0, a1, "half_extent", 2.0), 0.5, 10.0);
+                    var m = geometry::MeshData { .. };
+                    geometry::build_bevel_box(m, float3 { he, he, he }, 0.1, 1);
+                    var atl = mesh_sdf_bake::MdfAtlas { .. };
+                    let bi = mesh_sdf_bake::add_baked_mesh(atl, m, 0.25);
+                    ok = bi >= 0;
+                    let din = if ok { mesh_sdf_bake::sample_brick_local(atl.bricks[bi], float3 { 0.0, 0.0, 0.0 }) } else { 0.0 };
+                    let dout = if ok { mesh_sdf_bake::sample_brick_local(atl.bricks[bi], float3 { he * 2.0, 0.0, 0.0 }) } else { 0.0 };
+                    format(payload, "{\"brick_idx\":", bi, ",\"digest\":", if ok { atl.bricks[bi].digest } else { 0 }, ",\"d_in\":");
+                    profiler::append_fixed2(payload, din);
+                    payload.append(",\"d_out\":");
+                    profiler::append_fixed2(payload, dout);
+                    payload.push('}');
+                } else if hid == 55 {
+                    // engine.compile_material_glsl
+                    let cr = clamp(world_ir::prop_f32(line, a0, a1, "r", 0.2), 0.0, 1.0);
+                    let cg = clamp(world_ir::prop_f32(line, a0, a1, "g", 0.8), 0.0, 1.0);
+                    let cb = clamp(world_ir::prop_f32(line, a0, a1, "b", 0.9), 0.0, 1.0);
+                    var mg = material_graph::Graph { .. };
+                    let nc = material_graph::add_node(mg, material_graph::OP_CONST_VEC3, -1, -1, -1, cr, cg, cb);
+                    let nf = material_graph::add_node(mg, material_graph::OP_FRESNEL, -1, -1, -1, 2.5, 0.0, 0.0);
+                    let nm = material_graph::add_node(mg, material_graph::OP_MUL, nc, nf);
+                    let _ = material_graph::add_node(mg, material_graph::OP_OUT_ALBEDO, nc);
+                    let _ = material_graph::add_node(mg, material_graph::OP_OUT_EMISSIVE, nm);
+                    var glsl: u8[>..] = [];
+                    var vhash: u64 = 0;
+                    ok = material_graph::compile_to_glsl(mg, glsl, vhash);
+                    format(payload, "{\"ok\":", if ok { "true" } else { "false" },
+                           ",\"glsl_bytes\":", glsl.len, ",\"variant_hash\":", vhash, "}");
+                } else if hid == 56 {
+                    // engine.ddc_stats
+                    let bkb = clamp(round(world_ir::prop_f32(line, a0, a1, "budget_kb", 256.0)) as i64, 4, 65536);
+                    var idx = ddc_cache::DdcIndex { .. };
+                    ddc_cache::init(idx, bkb * 1024);
+                    let k1 = ddc_cache::make_key(0xABCDEF01, 1, ddc_cache::PLAT_MACOS_ARM64, 0);
+                    let _ = ddc_cache::put(idx, k1, 4096, false);
+                    let hit = ddc_cache::lookup(idx, k1) >= 0;
+                    format(payload, "{\"entries\":", idx.entries.len, ",\"hits\":", idx.hits,
+                           ",\"used_bytes\":", idx.used_bytes, ",\"warm_hit\":", if hit { "true" } else { "false" }, "}");
+                } else if hid == 57 {
+                    // engine.usd_compose_stage
+                    let ox = world_ir::prop_f32(line, a0, a1, "override_x", 9.0);
+                    var stg = usd_stage::Stage { .. };
+                    let ls = usd_stage::add_layer(stg);
+                    let lb = usd_stage::add_layer(stg);
+                    let _ = usd_stage::add_opinion(stg, usd_stage::LayerOpinion {
+                        layer_rank: lb, prim_hash: 77, has_pos: true, pos: float3 { 1.0, 0.0, 0.0 }, has_mat: true, mat_id: 2, ..
+                    });
+                    let _ = usd_stage::add_opinion(stg, usd_stage::LayerOpinion {
+                        layer_rank: ls, prim_hash: 77, has_pos: true, pos: float3 { ox, 2.0, 0.0 }, ..
+                    });
+                    let cnt = usd_stage::compose(stg);
+                    format(payload, "{\"composed_prims\":", cnt, ",\"mat_id\":",
+                           if cnt > 0 { stg.composed[0].mat_id } else { -1 }, ",\"pos_x\":");
+                    profiler::append_fixed2(payload, if cnt > 0 { stg.composed[0].pos.x } else { 0.0 });
+                    payload.push('}');
+                } else if hid == 58 {
+                    // engine.ofpa_stream_radius
+                    let rad = clamp(world_ir::prop_f32(line, a0, a1, "radius", 50.0), 1.0, 2000.0);
+                    let r2 = rad * rad;
+                    let d1 = length(float3 { 5.0, 0.0, 0.0 });
+                    let d2 = length(float3 { 500.0, 0.0, 0.0 });
+                    let near_c = (if d1 * d1 <= r2 { 1 } else { 0 }) + (if d2 * d2 <= r2 { 1 } else { 0 });
+                    let far_c = 2 - near_c;
+                    format(payload, "{\"near_count\":", near_c, ",\"far_hlod\":", far_c, "}");
+                } else if hid == 59 {
+                    // engine.sculpt_terrain
+                    let sx = world_ir::prop_f32(line, a0, a1, "x", 0.0);
+                    let sz = world_ir::prop_f32(line, a0, a1, "z", 0.0);
+                    let sr = max(0.5, world_ir::prop_f32(line, a0, a1, "radius", 4.0));
+                    let sd = clamp(world_ir::prop_f32(line, a0, a1, "delta", 1.5), -10.0, 10.0);
+                    var tf = terrain::Field { .. };
+                    terrain::init(tf);
+                    var touched: i64 = 0;
+                    for iz in terrain::GRID {
+                        let gz = terrain::grid_z_world(iz);
+                        for ix in terrain::GRID {
+                            let gx = terrain::grid_x_world(ix);
+                            let dist = sqrt((gx - sx) * (gx - sx) + (gz - sz) * (gz - sz));
+                            if dist < sr {
+                                let t = 1.0 - dist / sr;
+                                let idx = terrain::cell_index(ix, iz);
+                                tf.heights[idx] = clamp(tf.heights[idx] + sd * t * t * (3.0 - 2.0 * t), terrain::MIN_H, terrain::MAX_H);
+                                touched += 1;
+                            }
+                        }
+                    }
+                    format(payload, "{\"touched_cells\":", touched, ",\"center_h\":");
+                    profiler::append_fixed2(payload, terrain::sample_height(tf, sx, sz));
+                    payload.push('}');
+                } else if hid == 60 {
+                    // engine.motion_match_query
+                    let tx = world_ir::prop_f32(line, a0, a1, "target_x", 15.0);
+                    var mdb = anim_motion_match::Database { .. };
+                    for i in 256 {
+                        let _ = anim_motion_match::add_frame(mdb, anim_motion_match::PoseFeature {
+                            clip_id: (i / 64) as i32, frame_in_clip: (i % 64) as i32,
+                            fut02_pos: float2 { i * 0.1, 0.0 }, fut05_pos: float2 { i * 0.25, 0.0 }, ..
+                        });
+                    }
+                    var acc = anim_motion_match::AccelIndex { .. };
+                    anim_motion_match::build_aabb_index(mdb, acc);
+                    var mst = anim_motion_match::MatcherState { .. };
+                    let best = anim_motion_match::update_accelerated(mdb, acc, mst, anim_motion_match::PoseFeature {
+                        fut02_pos: float2 { tx, 0.0 }, fut05_pos: float2 { tx * 2.5, 0.0 }, ..
+                    }, 0.016);
+                    format(payload, "{\"best_frame\":", best, ",\"pruned_frames\":", acc.last_pruned,
+                           ",\"visited_frames\":", acc.last_visited, "}");
+                } else if hid == 61 {
+                    // engine.fabrik_solve
+                    let tx = world_ir::prop_f32(line, a0, a1, "tx", 0.8);
+                    let ty = world_ir::prop_f32(line, a0, a1, "ty", 0.9);
+                    var j: float3[4] = [
+                        float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.5, 0.0 },
+                        float3 { 0.0, 1.0, 0.0 }, float3 { 0.0, 1.5, 0.0 },
+                    ];
+                    let err = anim_inertial::solve_fabrik_chain(j[..], float3 { tx, ty, 0.0 }, float3 { 0.0, 0.8, 1.0 }, 12);
+                    format(payload, "{\"err_mm\":");
+                    profiler::append_fixed2(payload, err * 1000.0);
+                    payload.push('}');
+                } else if hid == 62 {
+                    // engine.net_secure_status
+                    let ncli = clamp(round(world_ir::prop_f32(line, a0, a1, "clients", 64.0)) as i64, 1, 64);
+                    var sw = dedicated_server::ServerWorld { .. };
+                    var ss = net_secure_session::ServerSessions { .. };
+                    dedicated_server::init(sw, 60, ncli);
+                    for cid in ncli {
+                        let _ = dedicated_server::join_client(sw, ss, cid, 1000 + (cid as u64), 0x11223344, 0x55667788, float3 { 0.0, 0.0, 0.0 });
+                    }
+                    var pkt: u8[>..] = [];
+                    var out_p: u8[>..] = [];
+                    var c0 = ss.clients[0];
+                    let _ = net_secure_session::seal_packet(c0, "PING", pkt);
+                    let ok1 = net_secure_session::open_packet(ss.clients[0], pkt[..], out_p);
+                    let ok_rep = net_secure_session::open_packet(ss.clients[0], pkt[..], out_p);
+                    let ep = net_secure_session::begin_seamless_travel(ss);
+                    format(payload, "{\"clients\":", ss.active_count,
+                           ",\"auth_ok\":", if ok1 { "true" } else { "false" },
+                           ",\"replay_blocked\":", if !ok_rep { "true" } else { "false" },
+                           ",\"epoch\":", ep, "}");
+                } else if hid == 63 {
+                    // engine.sky_lut_eval
+                    let alt = clamp(world_ir::prop_f32(line, a0, a1, "alt_km", 0.5), 0.0, 80.0);
+                    let cz = clamp(world_ir::prop_f32(line, a0, a1, "cos_z", 0.5), -0.2, 1.0);
+                    let ap = sky_lut::AtmosphereParams { .. };
+                    let tr = sky_lut::eval_transmittance_cpu(ap, alt, cz);
+                    let ph = sky_lut::cloud_dual_phase(cz);
+                    payload.append("{\"trans_r\":"); profiler::append_fixed2(payload, tr.x);
+                    payload.append(",\"trans_g\":"); profiler::append_fixed2(payload, tr.y);
+                    payload.append(",\"trans_b\":"); profiler::append_fixed2(payload, tr.z);
+                    payload.append(",\"cloud_phase\":"); profiler::append_fixed2(payload, ph);
+                    payload.push('}');
+                } else if hid == 64 {
+                    // engine.crash_diag_export
+                    var cr = crash_report::Report { .. };
+                    crash_report::set_context(cr, "kx_mcp", "diag", 1048576, 123);
+                    crash_report::record_breadcrumb(cr, 1, 10, "rdg_compile");
+                    crash_report::record_breadcrumb(cr, 2, 20, "frame_submit");
+                    var jout: u8[>..] = [];
+                    crash_report::export_json(cr, "audit", jout);
+                    format(payload, "{\"json_bytes\":", jout.len, ",\"breadcrumbs\":", cr.count, "}");
+                } else if hid == 65 {
+                    // engine.cook_project
+                    let psz = clamp(round(world_ir::prop_f32(line, a0, a1, "payload_bytes", 1024.0)) as i64, 64, 8192);
+                    var cg = asset_cooker::CookGraph { .. };
+                    let a0c = asset_cooker::add_asset(cg, 1, asset_cooker::ASSET_SCENE, 1024, true, true);
+                    let a1c = asset_cooker::add_asset(cg, 2, asset_cooker::ASSET_MESH, 4096, true, false);
+                    let _ = asset_cooker::add_asset(cg, 3, asset_cooker::ASSET_TEX, 8192, true, false);
+                    let _ = asset_cooker::add_dep(cg, a0c, a1c);
+                    let rep = asset_cooker::analyze_and_treeshake(cg);
+                    var raw: u8[>..] = [];
+                    for i in psz { raw.push(((i % 16) + 65) as u8); }
+                    var lz: u8[>..] = [];
+                    let _ = compress_lz::compress(raw[..], lz);
+                    var lm = patch_manifest::Manifest { build_version: 1, .. };
+                    var rm = patch_manifest::Manifest { build_version: 2, .. };
+                    let _ = patch_manifest::add_chunk(rm, 1, 2, lz.len, patch_manifest::fnv1a_64(lz[..]));
+                    var ps = patch_manifest::PatchSession { .. };
+                    let _ = patch_manifest::begin_patch(ps, lm, rm);
+                    let _ = patch_manifest::stage_chunk_verify(ps, rm, 1, lz[..]);
+                    let _ = patch_manifest::commit_or_rollback(ps);
+                    format(payload, "{\"reachable\":", rep.reachable_count, ",\"pruned\":", rep.pruned_count,
+                           ",\"lz_bytes\":", lz.len, ",\"patch_ver\":", ps.active_version, "}");
                 }
 
                 if ok { reg.calls_ok += 1; } else { reg.calls_fail += 1; }

@@ -20,8 +20,19 @@ root struct Client {
     poll_accum: f32     = 0.0,
 }
 
+fn valid_http_token(s: const u8[:]) -> bool {
+    if s.len == 0 || s.len > 1024 { return false; }
+    for c in s {
+        if c <= 32 || c >= 127 { return false; }
+    }
+    return true;
+}
+
 fn http_get(host: const u8[:], port: i32, path: const u8[:], body: u8[>..]&) -> bool, bool {
     body.clear();
+    if port <= 0 || port > 65535 || !valid_http_token(host) || !valid_http_token(path) {
+        return false, false;
+    }
     let fd = net::connect_tcp(host, port, 400);
     if fd < 0 { return false, false; }
     defer net::close(fd);
@@ -54,7 +65,9 @@ fn parse_u64_part(s: const u8[:], pos: i64&) -> u64, bool {
         let c = s[pos];
         if c == ',' || c == '\n' || c == '\r' { break; }
         if c < '0' || c > '9' { return 0, false; }
-        val = val * 10 + (c - '0');
+        let d = (c - '0') as u64;
+        if val > (18446744073709551615 - d) / 10 { return 0, false; }
+        val = val * 10 + d;
         digits += 1;
         pos += 1;
     }
@@ -149,20 +162,20 @@ fn poll(c: Client&, out_events: net_sync::Event[>..]&, epoch_changed: bool&) -> 
     if !(ok0 && ok1 && ok2) { return false; }
 
     if ep as i64 != c.epoch {
-        epoch_changed = true;
-        c.epoch = ep as i64;
-        c.last_seq = 0;
-        c.digest = digest;
-        // Fetch all events from seq 0 in the newly discovered epoch.
+        // Fetch all events from seq 0 in the newly discovered epoch before advancing cursor.
         path.clear();
         format(path, "/poll/", c.client_id, "/0");
         let c2, o2 = http_get(c.host, c.port, path, body);
-        if !c2 || !o2 || body.len < 4 || body[..3] != "ok," { return true; }
+        if !c2 || !o2 || body.len < 4 || body[..3] != "ok," { return false; }
         pos = 3;
         let ep2, q0  = parse_u64_part(body, pos);
         let _, q1    = parse_u64_part(body, pos);
         let dig2, q2 = parse_u64_part(body, pos);
-        if q0 && q1 && q2 { c.epoch = ep2 as i64; c.digest = dig2; }
+        if !(q0 && q1 && q2) { return false; }
+        epoch_changed = true;
+        c.epoch = ep2 as i64;
+        c.last_seq = 0;
+        c.digest = dig2;
     } else {
         c.digest = digest;
     }

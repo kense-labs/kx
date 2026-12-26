@@ -785,3 +785,158 @@ let FROXEL_ACCUM_CS = """
         }
     }
 """;
+
+// --- UE5 Hillaire (2020) 4-LUT Physical Atmosphere + Raymarched Volumetric Clouds ---
+
+let SKY_TRANSMITTANCE_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+    layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_trans_lut;
+    layout(set = 2, binding = 0) uniform SkyLutUBO {
+        vec4 rayleigh_h;   // xyz: rayleigh scatter, w: rayleigh scale H
+        vec4 mie_cfg;      // x: mie_s, y: mie_e, z: mie_h, w: mie_g
+        vec4 ozone_alt;    // xyz: ozone absorb, w: cam_alt_km
+        vec4 sun_cov;      // xyz: sun_dir, w: cloud_coverage
+        vec4 cloud_time;   // x: base_km, y: top_km, z: sun_illum, w: time_sec
+    };
+
+    void main() {
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+        if (px.x >= 256 || px.y >= 64) return;
+        vec2 uv = (vec2(px) + 0.5) / vec2(256.0, 64.0);
+        float cos_z = uv.x * 2.0 - 1.0;
+        float h = uv.y * 100.0;
+        vec3 origin = vec3(0.0, 6360.0 + h, 0.0);
+        vec3 dir = vec3(sqrt(max(0.0, 1.0 - cos_z * cos_z)), cos_z, 0.0);
+        float r0 = length(origin);
+        float b = dot(origin, dir);
+        float c_top = r0 * r0 - 6460.0 * 6460.0;
+        float disc = max(0.0, b * b - c_top);
+        float t_max = max(0.01, -b + sqrt(disc));
+        vec3 od = vec3(0.0);
+        const int STEPS = 24;
+        float dt = t_max / float(STEPS);
+        for (int i = 0; i < STEPS; i++) {
+            vec3 p = origin + dir * ((float(i) + 0.5) * dt);
+            float alt = max(0.0, length(p) - 6360.0);
+            float dr = exp(-alt / max(0.5, rayleigh_h.w));
+            float dm = exp(-alt / max(0.2, mie_cfg.z));
+            float doz = max(0.0, 1.0 - abs(alt - 25.0) / 15.0);
+            od += (rayleigh_h.xyz * dr + vec3(mie_cfg.y) * dm + ozone_alt.xyz * doz) * dt;
+        }
+        imageStore(u_trans_lut, px, vec4(exp(-od), 1.0));
+    }
+""";
+
+let SKY_MULTISCATTER_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+    layout(set = 0, binding = 0) uniform sampler2D u_trans_lut;
+    layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_ms_lut;
+    layout(set = 2, binding = 0) uniform SkyLutUBO {
+        vec4 rayleigh_h;
+        vec4 mie_cfg;
+        vec4 ozone_alt;
+        vec4 sun_cov;
+        vec4 cloud_time;
+    };
+
+    void main() {
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+        if (px.x >= 32 || px.y >= 32) return;
+        vec2 uv = (vec2(px) + 0.5) / 32.0;
+        vec3 t_sun = textureLod(u_trans_lut, vec2(uv.x, uv.y), 0.0).rgb;
+        float alt = uv.y * 100.0;
+        vec3 sc = rayleigh_h.xyz * exp(-alt / max(0.5, rayleigh_h.w)) + vec3(mie_cfg.x) * exp(-alt / max(0.2, mie_cfg.z));
+        vec3 f_ms = clamp(sc * 18.0, vec3(0.0), vec3(0.75));
+        vec3 psi = (t_sun * sc * 8.0) / max(vec3(0.15), vec3(1.0) - f_ms);
+        imageStore(u_ms_lut, px, vec4(psi, 1.0));
+    }
+""";
+
+let SKY_VIEW_CLOUD_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+    layout(set = 0, binding = 0) uniform sampler2D u_trans_lut;
+    layout(set = 0, binding = 1) uniform sampler2D u_ms_lut;
+    layout(rgba16f, set = 1, binding = 0) writeonly uniform image2D u_skyview_lut;
+    layout(set = 2, binding = 0) uniform SkyLutUBO {
+        vec4 rayleigh_h;
+        vec4 mie_cfg;
+        vec4 ozone_alt;
+        vec4 sun_cov;
+        vec4 cloud_time;
+    };
+
+    float hash31(vec3 p) {
+        p = fract(p * 0.1031);
+        p += dot(p, p.yzx + 33.33);
+        return fract((p.x + p.y) * p.z);
+    }
+
+    float vnoise(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x);
+        float b = mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x);
+        float c = mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x);
+        float d = mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x);
+        return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+    }
+
+    float cloud_fbm(vec3 p) {
+        return 0.55 * vnoise(p) + 0.30 * vnoise(p * 2.13 + vec3(7.1, 1.7, 3.3)) + 0.15 * vnoise(p * 4.3);
+    }
+
+    float hg(float c, float g) {
+        float g2 = g * g;
+        float d = max(0.001, 1.0 + g2 - 2.0 * g * c);
+        return (1.0 - g2) / (12.5663706 * d * sqrt(d));
+    }
+
+    void main() {
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+        if (px.x >= 192 || px.y >= 108) return;
+        vec2 uv = (vec2(px) + 0.5) / vec2(192.0, 108.0);
+        float azim = uv.x * 6.2831853;
+        float elev = (uv.y - 0.5) * 3.1415926;
+        vec3 rd = normalize(vec3(cos(elev) * cos(azim), sin(elev), cos(elev) * sin(azim)));
+        vec3 sun = normalize(sun_cov.xyz);
+        float cos_t = dot(rd, sun);
+        float alt = clamp(ozone_alt.w, 0.01, 50.0);
+
+        vec3 t_view = textureLod(u_trans_lut, vec2(clamp(rd.y * 0.5 + 0.5, 0.01, 0.99), clamp(alt / 100.0, 0.01, 0.99)), 0.0).rgb;
+        vec3 t_sun  = textureLod(u_trans_lut, vec2(clamp(sun.y * 0.5 + 0.5, 0.01, 0.99), clamp(alt / 100.0, 0.01, 0.99)), 0.0).rgb;
+        vec3 ms_val = textureLod(u_ms_lut, vec2(clamp(sun.y * 0.5 + 0.5, 0.01, 0.99), clamp(alt / 100.0, 0.01, 0.99)), 0.0).rgb;
+
+        float pr = 0.0596831 * (1.0 + cos_t * cos_t);
+        float pm = hg(cos_t, mie_cfg.w);
+        vec3 sky = (rayleigh_h.xyz * pr + vec3(mie_cfg.x) * pm) * t_sun * cloud_time.z * 22.0 * (vec3(1.0) - t_view)
+                 + ms_val * cloud_time.z * 0.85;
+
+        // Raymarched Volumetric Clouds with Beer-Powder silver lining in upper hemisphere!
+        float c_trans = 1.0;
+        vec3 c_scat = vec3(0.0);
+        float cov = clamp(sun_cov.w, 0.0, 1.0);
+        if (rd.y > 0.04 && cov > 0.02) {
+            float t0 = (cloud_time.x - alt) / rd.y;
+            float t1 = (cloud_time.y - alt) / rd.y;
+            float dt = max(0.05, (t1 - t0) / 12.0);
+            float phase = 0.72 * hg(cos_t, 0.78) + 0.28 * hg(cos_t, -0.25);
+            for (int i = 0; i < 12; i++) {
+                float t = t0 + (float(i) + 0.5) * dt;
+                vec3 p = rd * t + vec3(cloud_time.w * 0.08, 0.0, cloud_time.w * 0.04);
+                float n = cloud_fbm(p * 0.45);
+                float dens = max(0.0, (n - (1.0 - cov * 0.75)) * 2.8);
+                if (dens > 0.001) {
+                    float step_t = exp(-dens * dt * 1.6);
+                    float powder = 1.0 - exp(-dens * 2.2);
+                    vec3 lit = t_sun * cloud_time.z * (0.35 + 1.8 * phase) * (0.5 + 0.5 * powder) + sky * 0.25;
+                    c_scat += c_trans * lit * (1.0 - step_t);
+                    c_trans *= step_t;
+                    if (c_trans < 0.03) break;
+                }
+            }
+        }
+        vec3 final_col = sky * c_trans + c_scat;
+        imageStore(u_skyview_lut, px, vec4(final_col, c_trans));
+    }
+""";

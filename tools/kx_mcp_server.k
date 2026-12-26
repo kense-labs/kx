@@ -42,6 +42,12 @@ import engine.domain.mesh_uv_check;
 import engine.domain.audio_ducking;
 import engine.domain.asset_registry;
 import engine.domain.world_ir;
+import engine.domain.rdg_graph;
+import engine.domain.mesh_sdf_bake;
+import engine.domain.sky_lut;
+import engine.domain.gameplay_tick;
+import engine.domain.async_io_ring;
+import engine.domain.dedicated_server;
 import engine.interfaces.agent_server;
 
 struct TransformMeta {
@@ -134,6 +140,12 @@ fn main() {
     let _ = type_registry::register_struct(treg, "MeshQaReport", mesh_uv_check::MeshQaReport { .. });
     let _ = type_registry::register_struct(treg, "VoiceSlot", audio_ducking::VoiceSlot { .. });
     let _ = type_registry::register_struct(treg, "AssetMeta", asset_registry::AssetMeta { .. });
+    let _ = type_registry::register_struct(treg, "RdgResource", rdg_graph::RdgResource { .. });
+    let _ = type_registry::register_struct(treg, "MdfBrick", mesh_sdf_bake::MdfBrick { .. });
+    let _ = type_registry::register_struct(treg, "AtmosphereParams", sky_lut::AtmosphereParams { .. });
+    let _ = type_registry::register_struct(treg, "TickFrame", gameplay_tick::TickFrame { .. });
+    let _ = type_registry::register_struct(treg, "IoSlot", async_io_ring::IoSlot { .. });
+    let _ = type_registry::register_struct(treg, "ReplicatedActor", dedicated_server::ReplicatedActor { .. });
 
     var ui_tree = ui_control::Tree { .. };
     let root = ui_control::reset(ui_tree);
