@@ -227,11 +227,17 @@ let PATH_TRACE_CS = """
                 rad += throughput * alb * emit;
             }
 
-            // Next-Event Estimation (NEE) direct sun shadow ray
-            float ndl = max(0.0, dot(n, sun_d));
+            // Wave 16 AB1: Soft-Shadow Cone-Jittered Sun Disc NEE (0.008 rad angular penumbra, 0 new handles!)
+            vec3 sun_up = (abs(sun_d.y) < 0.98) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            vec3 sun_t = normalize(cross(sun_up, sun_d));
+            vec3 sun_b = cross(sun_d, sun_t);
+            float sa = 6.2831853 * rand01(seed);
+            float sr = 0.008 * sqrt(rand01(seed));
+            vec3 sun_sample = normalize(sun_d + (sun_t * cos(sa) + sun_b * sin(sa)) * sr);
+            float ndl = max(0.0, dot(n, sun_sample));
             if (ndl > 0.001) {
                 float sh_t; int sh_tri; vec3 sh_n; int sh_inst;
-                if (!trace_scene(hp + n * 0.002, sun_d, node_cnt, tri_cnt, tlas_cnt, sh_t, sh_tri, sh_n, sh_inst)) {
+                if (!trace_scene(hp + n * 0.002, sun_sample, node_cnt, tri_cnt, tlas_cnt, sh_t, sh_tri, sh_n, sh_inst)) {
                     rad += throughput * alb * (1.0 - met * 0.65) * vec3(1.0, 0.94, 0.84) * (sun_i * 1.8 * ndl / 3.14159265);
                 }
             }
@@ -248,10 +254,18 @@ let PATH_TRACE_CS = """
                 throughput *= alb;
             }
             ro = hp + n * 0.002;
-            if (max(throughput.r, max(throughput.g, throughput.b)) < 0.01) break;
+            float max_tp = max(throughput.r, max(throughput.g, throughput.b));
+            if (max_tp < 0.01) break;
+            // Unbiased Russian Roulette termination after bounce 2
+            if (b >= 2) {
+                float p_surv = clamp(max_tp, 0.12, 0.95);
+                if (rand01(seed) > p_surv) break;
+                throughput /= p_surv;
+            }
         }
 
-        // Progressive unbiased temporal accumulation (1 / (frame_i + 1))
+        // Progressive unbiased temporal accumulation with single-sample firefly clamp
+        rad = clamp(rad, vec3(0.0), vec3(24.0));
         vec2 uv_center = (vec2(px) + 0.5) / vec2(float(w), float(h));
         vec3 accum = rad;
         if (frame_i > 0) {

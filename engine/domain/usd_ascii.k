@@ -8,15 +8,17 @@ import vec;
 import math;
 import engine.domain.world_ir;
 
-let MAX_USD_PRIMS: i64 = 128;
-let MAX_USD_DEPTH: i64 = 16;
+let MAX_USD_PRIMS:  i64 = 128;
+let MAX_USD_DEPTH:  i64 = 16;
+let MAX_USD_MATS:   i64 = 16;
+let MAX_USD_JOINTS: i64 = 32;
 
 let USD_XFORM:  i64 = 0;
 let USD_CUBE:   i64 = 1;
 let USD_SPHERE: i64 = 2;
 let USD_KIND_MAX: i64 = 2;
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (8 LIA SMT obligations) ---
 
 fn valid_usd_prim_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_USD_PRIMS
@@ -50,6 +52,43 @@ fn usd_header_len_ok(len: i64) -> bool
     return len >= 9; // "#usda 1.0"
 }
 
+fn valid_usd_mat_idx(idx: i64, count: i64) -> bool
+    requires count >= 0 && count <= MAX_USD_MATS
+    ensures result == (idx >= 0 && idx < count)
+{
+    return idx >= 0 && idx < count;
+}
+
+fn valid_usd_joint_idx(idx: i64, count: i64) -> bool
+    requires count >= 0 && count <= MAX_USD_JOINTS
+    ensures result == (idx >= 0 && idx < count)
+{
+    return idx >= 0 && idx < count;
+}
+
+fn skel_parent_acyclic_index(idx: i64, parent_idx: i64) -> bool
+    requires idx >= 0 && idx < MAX_USD_JOINTS
+    ensures result == (parent_idx == -1 || (parent_idx >= 0 && parent_idx < idx))
+{
+    return parent_idx == -1 || (parent_idx >= 0 && parent_idx < idx);
+}
+
+struct UsdMaterial {
+    name:         u8[32] = [0; 32],
+    name_len:     i64    = 0,
+    diffuse_rgb:  float3 = float3 { 0.8, 0.8, 0.8 },
+    metallic:     f32    = 0.0,
+    roughness:    f32    = 0.5,
+    emissive_rgb: float3 = float3 { 0.0, 0.0, 0.0 },
+}
+
+struct UsdJoint {
+    name:       u8[32] = [0; 32],
+    name_len:   i64    = 0,
+    parent_idx: i64    = -1,
+    rest_pos:   float3 = float3 { 0.0, 0.0, 0.0 },
+}
+
 struct UsdPrim {
     name:     u8[32] = [0; 32],
     name_len: i64    = 0,
@@ -57,11 +96,40 @@ struct UsdPrim {
     pos:      float3 = float3 { 0.0, 0.0, 0.0 },
     rot_deg:  float3 = float3 { 0.0, 0.0, 0.0 },
     scale:    float3 = float3 { 1.0, 1.0, 1.0 },
+    mat_idx:  i64    = -1,
 }
 
 struct UsdStage {
-    prims:      UsdPrim[128] = [UsdPrim { .. }; 128],
-    prim_count: i64          = 0,
+    prims:       UsdPrim[128]    = [UsdPrim { .. }; 128],
+    prim_count:  i64             = 0,
+    mats:        UsdMaterial[16] = [UsdMaterial { .. }; 16],
+    mat_count:   i64             = 0,
+    joints:      UsdJoint[32]    = [UsdJoint { .. }; 32],
+    joint_count: i64             = 0,
+}
+
+fn add_material(st: UsdStage&, name: const u8[:], diffuse: float3, metallic: f32, roughness: f32, emissive: float3 = float3 { 0.0, 0.0, 0.0 }) -> i64 {
+    if st.mat_count >= MAX_USD_MATS { return -1; }
+    let idx = st.mat_count;
+    var m = UsdMaterial {
+        diffuse_rgb: diffuse, metallic: clamp(metallic, 0.0, 1.0),
+        roughness: clamp(roughness, 0.04, 1.0), emissive_rgb: emissive, ..
+    };
+    m.name_len = copy_name(m.name, name);
+    st.mats[idx] = m;
+    st.mat_count += 1;
+    return idx;
+}
+
+fn add_joint(st: UsdStage&, name: const u8[:], parent_idx: i64, rest_pos: float3) -> i64 {
+    if st.joint_count >= MAX_USD_JOINTS { return -1; }
+    let idx = st.joint_count;
+    if !skel_parent_acyclic_index(idx, parent_idx) { return -1; }
+    var j = UsdJoint { parent_idx: parent_idx, rest_pos: rest_pos, .. };
+    j.name_len = copy_name(j.name, name);
+    st.joints[idx] = j;
+    st.joint_count += 1;
+    return idx;
 }
 
 fn copy_name(dst: u8[32]&, src: const u8[:]) -> i64 {
@@ -99,6 +167,33 @@ fn export_stage_usda(st: const UsdStage&, out_txt: u8[>..]&) -> i64 {
         format(out_txt, "        double3 xformOp:translate = (", p.pos.x, ", ", p.pos.y, ", ", p.pos.z, ")\n");
         format(out_txt, "        float3 xformOp:rotateXYZ = (", p.rot_deg.x, ", ", p.rot_deg.y, ", ", p.rot_deg.z, ")\n");
         format(out_txt, "        float3 xformOp:scale = (", p.scale.x, ", ", p.scale.y, ", ", p.scale.z, ")\n");
+        if valid_usd_mat_idx(p.mat_idx, min(st.mat_count, MAX_USD_MATS)) {
+            format(out_txt, "        rel material:binding = </World/Mat_", p.mat_idx, ">\n");
+        }
+        append_str(out_txt, "    }\n");
+    }
+    let mcnt = min(st.mat_count, MAX_USD_MATS);
+    for mi in mcnt {
+        let m = st.mats[mi];
+        append_str(out_txt, "    def Material \"");
+        for k in m.name_len { out_txt.push(m.name[k]); }
+        append_str(out_txt, "\"\n    {\n        def Shader \"PreviewSurface\"\n        {\n");
+        append_str(out_txt, "            uniform token info:id = \"UsdPreviewSurface\"\n");
+        format(out_txt, "            color3f inputs:diffuseColor = (", m.diffuse_rgb.x, ", ", m.diffuse_rgb.y, ", ", m.diffuse_rgb.z, ")\n");
+        format(out_txt, "            float inputs:metallic = ", m.metallic, "\n");
+        format(out_txt, "            float inputs:roughness = ", m.roughness, "\n");
+        format(out_txt, "            color3f inputs:emissiveColor = (", m.emissive_rgb.x, ", ", m.emissive_rgb.y, ", ", m.emissive_rgb.z, ")\n");
+        append_str(out_txt, "        }\n    }\n");
+    }
+    let jcnt = min(st.joint_count, MAX_USD_JOINTS);
+    if jcnt > 0 {
+        append_str(out_txt, "    def Skeleton \"Rig\"\n    {\n");
+        for ji in jcnt {
+            let j = st.joints[ji];
+            append_str(out_txt, "        # joint \"");
+            for k in j.name_len { out_txt.push(j.name[k]); }
+            format(out_txt, "\" parent=", j.parent_idx, " offset=(", j.rest_pos.x, ", ", j.rest_pos.y, ", ", j.rest_pos.z, ")\n");
+        }
         append_str(out_txt, "    }\n");
     }
     append_str(out_txt, "}\n");
@@ -181,26 +276,32 @@ fn parse_usda(src: const u8[:], out_st: UsdStage&) -> bool {
     }
     if depth != 0 { return false; }
 
-    // Pass 2: Extract `def Cube/Sphere/Xform "name"` blocks & xformOps
+    // Pass 2: Extract `def Cube/Sphere/Xform/Material/Skeleton` blocks, UsdPreviewSurface & UsdSkel joints
     var p: i64 = 0;
     var cur_idx: i64 = -1;
+    var cur_mat: i64 = -1;
+    var in_skel = false;
     var cur_depth: i64 = 0;
     while p < src.len {
         let ch = src[p];
         if ch == '{' { cur_depth += 1; p += 1; continue; }
         if ch == '}' {
             cur_depth -= 1;
-            if cur_depth <= 1 { cur_idx = -1; }
+            if cur_depth <= 1 { cur_idx = -1; cur_mat = -1; in_skel = false; }
             p += 1;
             continue;
         }
         if starts_at(src, p, "def ") {
             p += 4;
             var kind: i64 = -1;
-            if starts_at(src, p, "Cube ")        { kind = USD_CUBE;   p += 5; }
-            else if starts_at(src, p, "Sphere ") { kind = USD_SPHERE; p += 7; }
-            else if starts_at(src, p, "Xform ")  { kind = USD_XFORM;  p += 6; }
-            if kind >= 0 {
+            var is_mat = false;
+            var is_skel = false;
+            if starts_at(src, p, "Cube ")          { kind = USD_CUBE;   p += 5; }
+            else if starts_at(src, p, "Sphere ")   { kind = USD_SPHERE; p += 7; }
+            else if starts_at(src, p, "Xform ")    { kind = USD_XFORM;  p += 6; }
+            else if starts_at(src, p, "Material ") { is_mat = true;     p += 9; }
+            else if starts_at(src, p, "Skeleton ") { is_skel = true;    p += 9; }
+            if kind >= 0 || is_mat || is_skel {
                 while p < src.len && src[p] != '"' && src[p] != '\n' { p += 1; }
                 if p < src.len && src[p] == '"' {
                     p += 1;
@@ -208,17 +309,79 @@ fn parse_usda(src: const u8[:], out_st: UsdStage&) -> bool {
                     while p < src.len && src[p] != '"' && src[p] != '\n' { p += 1; }
                     let n_end = p;
                     if p < src.len && src[p] == '"' { p += 1; }
-                    // Skip outer root "World" container Xform; record all child prims
-                    let is_root = kind == USD_XFORM && cur_depth == 0;
-                    if !is_root && n_end > n_start {
-                        cur_idx = add_prim(out_st, src[n_start..n_end], kind,
-                                           float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+                    if is_mat && n_end > n_start {
+                        cur_mat = add_material(out_st, src[n_start..n_end], float3 { 0.8, 0.8, 0.8 }, 0.0, 0.5);
+                        cur_idx = -1; in_skel = false;
+                    } else if is_skel {
+                        in_skel = true; cur_idx = -1; cur_mat = -1;
+                    } else {
+                        let is_root = kind == USD_XFORM && cur_depth == 0;
+                        if !is_root && n_end > n_start {
+                            cur_idx = add_prim(out_st, src[n_start..n_end], kind,
+                                               float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+                            cur_mat = -1; in_skel = false;
+                        }
                     }
                 }
             }
             continue;
         }
+        if cur_mat >= 0 && cur_mat < out_st.mat_count {
+            if starts_at(src, p, "inputs:diffuseColor") {
+                p += 19;
+                let ok, v = parse_vec3_parens(src, p);
+                if ok { out_st.mats[cur_mat].diffuse_rgb = v; }
+                continue;
+            }
+            if starts_at(src, p, "inputs:emissiveColor") {
+                p += 20;
+                let ok, v = parse_vec3_parens(src, p);
+                if ok { out_st.mats[cur_mat].emissive_rgb = v; }
+                continue;
+            }
+            if starts_at(src, p, "inputs:metallic") {
+                p += 15;
+                while p < src.len && src[p] != '=' && src[p] != '\n' { p += 1; }
+                if p < src.len && src[p] == '=' { p += 1; }
+                let ok, v = parse_f32_tok(src, p);
+                if ok { out_st.mats[cur_mat].metallic = clamp(v, 0.0, 1.0); }
+                continue;
+            }
+            if starts_at(src, p, "inputs:roughness") {
+                p += 16;
+                while p < src.len && src[p] != '=' && src[p] != '\n' { p += 1; }
+                if p < src.len && src[p] == '=' { p += 1; }
+                let ok, v = parse_f32_tok(src, p);
+                if ok { out_st.mats[cur_mat].roughness = clamp(v, 0.04, 1.0); }
+                continue;
+            }
+        }
+        if in_skel && starts_at(src, p, "# joint \"") {
+            p += 9;
+            let ns = p;
+            while p < src.len && src[p] != '"' && src[p] != '\n' { p += 1; }
+            let ne = p;
+            if p < src.len && src[p] == '"' { p += 1; }
+            while p < src.len && !starts_at(src, p, "parent=") && src[p] != '\n' { p += 1; }
+            var par_i: i64 = -1;
+            if starts_at(src, p, "parent=") {
+                p += 7;
+                let okp, pf = parse_f32_tok(src, p);
+                if okp { par_i = round(pf) as i64; }
+            }
+            let okv, rv = parse_vec3_parens(src, p);
+            if ne > ns {
+                let _ = add_joint(out_st, src[ns..ne], par_i, if okv { rv } else { float3 { 0.0, 0.0, 0.0 } });
+            }
+            continue;
+        }
         if cur_idx >= 0 && cur_idx < out_st.prim_count {
+            if starts_at(src, p, "rel material:binding = </World/Mat_") {
+                p += 35;
+                let okm, mf = parse_f32_tok(src, p);
+                if okm { out_st.prims[cur_idx].mat_idx = round(mf) as i64; }
+                continue;
+            }
             if starts_at(src, p, "xformOp:translate") {
                 p += 17;
                 let ok, v = parse_vec3_parens(src, p);

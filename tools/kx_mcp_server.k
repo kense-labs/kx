@@ -14,6 +14,34 @@ import engine.domain.ai_eqs;
 import engine.domain.agent_protocol;
 import engine.domain.type_registry;
 import engine.domain.ui_control;
+import engine.domain.post_volume;
+import engine.domain.time_of_day;
+import engine.domain.ballistics;
+import engine.domain.gas_abilities;
+import engine.domain.squad_tactics;
+import engine.domain.patch_manifest;
+import engine.domain.gameplay_meta;
+import engine.domain.physics_ccd;
+import engine.domain.het_volume;
+import engine.domain.restir_lights;
+import engine.domain.usd_ascii;
+import engine.domain.ai_scene_diff;
+import engine.domain.asset_stream;
+import engine.domain.audio_stream;
+import engine.domain.ai_director;
+import engine.domain.substrate_slab;
+import engine.domain.anim_dynamics;
+import engine.domain.gameplay_cues;
+import engine.domain.movie_queue;
+import engine.domain.post_accessibility;
+import engine.domain.control_rig;
+import engine.domain.debris_sleep;
+import engine.domain.attr_aggregator;
+import engine.domain.celestial_sky;
+import engine.domain.mesh_uv_check;
+import engine.domain.audio_ducking;
+import engine.domain.asset_registry;
+import engine.domain.world_ir;
 import engine.interfaces.agent_server;
 
 struct TransformMeta {
@@ -50,6 +78,7 @@ fn daemon_extra_tool(_hid: i32, _line: const u8[:], _a0: i64, _a1: i64, _out: u8
 fn main() {
     var reg = agent_protocol::ToolRegistry { .. };
     agent_protocol::register_core_engine_tools(reg);
+    agent_protocol::register_ue5_ai_tools(reg);
 
     var w = ecs::World { .. };
     let e1 = ecs::spawn(w);
@@ -71,6 +100,40 @@ fn main() {
     let am = AgentStateMeta { .. };
     let _ = type_registry::register_struct(treg, "TransformMeta", tm);
     let _ = type_registry::register_struct(treg, "AgentStateMeta", am);
+    let _ = type_registry::register_struct(treg, "ColorGradeParams", post_volume::ColorGradeParams { .. });
+    let _ = type_registry::register_struct(treg, "TimeOfDayClock", time_of_day::Clock { .. });
+    let _ = type_registry::register_struct(treg, "SkyState", time_of_day::SkyState { .. });
+    let _ = type_registry::register_struct(treg, "BallisticMaterial", ballistics::BallisticMaterial { .. });
+    let _ = type_registry::register_struct(treg, "Projectile", ballistics::Projectile { .. });
+    let _ = type_registry::register_struct(treg, "AbilitySpec", gas_abilities::AbilitySpec { .. });
+    let _ = type_registry::register_struct(treg, "CoverPoint", squad_tactics::CoverPoint { .. });
+    let _ = type_registry::register_struct(treg, "ChunkDesc", patch_manifest::ChunkDesc { .. });
+    let _ = type_registry::register_struct(treg, "AchievementDef", gameplay_meta::AchievementDef { .. });
+    let _ = type_registry::register_struct(treg, "CcdBody", physics_ccd::CcdBody { .. });
+    let _ = type_registry::register_struct(treg, "TimeOfDaySpec", world_ir::TimeOfDaySpec { .. });
+    let _ = type_registry::register_struct(treg, "PostVolumeSpec", world_ir::PostVolumeSpec { .. });
+    let _ = type_registry::register_struct(treg, "AbilityDefSpec", world_ir::AbilityDefSpec { .. });
+    let _ = type_registry::register_struct(treg, "QuestObjSpec", world_ir::QuestObjSpec { .. });
+    let _ = type_registry::register_struct(treg, "HetVolumeSpec", het_volume::HetVolumeSpec { .. });
+    let _ = type_registry::register_struct(treg, "Reservoir", restir_lights::Reservoir { .. });
+    let _ = type_registry::register_struct(treg, "PointLight", restir_lights::PointLight { .. });
+    let _ = type_registry::register_struct(treg, "DiffEntry", ai_scene_diff::DiffEntry { .. });
+    let _ = type_registry::register_struct(treg, "StreamPage", asset_stream::StreamPage { .. });
+    let _ = type_registry::register_struct(treg, "DirectorState", ai_director::DirectorState { .. });
+    let _ = type_registry::register_struct(treg, "TuneResult", ai_director::TuneResult { .. });
+    let _ = type_registry::register_struct(treg, "AdpcmCodecState", audio_stream::AdpcmCodecState { .. });
+    let _ = type_registry::register_struct(treg, "SlabSpec", substrate_slab::SlabSpec { .. });
+    let _ = type_registry::register_struct(treg, "ChainBone", anim_dynamics::ChainBone { .. });
+    let _ = type_registry::register_struct(treg, "CueSlot", gameplay_cues::CueSlot { .. });
+    let _ = type_registry::register_struct(treg, "RenderJob", movie_queue::RenderJob { .. });
+    let _ = type_registry::register_struct(treg, "AccessProfile", post_accessibility::AccessProfile { .. });
+    let _ = type_registry::register_struct(treg, "RigOp", control_rig::RigOp { .. });
+    let _ = type_registry::register_struct(treg, "DebrisBody", debris_sleep::DebrisBody { .. });
+    let _ = type_registry::register_struct(treg, "AttrMod", attr_aggregator::AttrMod { .. });
+    let _ = type_registry::register_struct(treg, "CelestialState", celestial_sky::CelestialState { .. });
+    let _ = type_registry::register_struct(treg, "MeshQaReport", mesh_uv_check::MeshQaReport { .. });
+    let _ = type_registry::register_struct(treg, "VoiceSlot", audio_ducking::VoiceSlot { .. });
+    let _ = type_registry::register_struct(treg, "AssetMeta", asset_registry::AssetMeta { .. });
 
     var ui_tree = ui_control::Tree { .. };
     let root = ui_control::reset(ui_tree);
@@ -85,12 +148,15 @@ fn main() {
         kind: ui_control::CTRL_BUTTON, flex: 1.0, focusable: true, ..
     });
 
+    var ai_world = world_ir::World { .. };
+    var ai_ctx = agent_server::EngineAiContext { .. };
+    let _ = world_ir::parse_world("{\"title\":\"kx_mcp_default\",\"cameras\":[{\"name\":\"main\",\"pos\":[0,2,6],\"target\":[0,1,0]}],\"quests\":[{\"id\":1,\"prereq\":-1,\"target\":1},{\"id\":2,\"prereq\":0,\"target\":1}]}", ai_world);
     var line: u8[>..] = [];
     var resp: u8[>..] = [];
     while read_line(line) {
         if line.len > 0 {
-            if agent_server::handle_rpc_line_v2(
-                line, reg, treg, ui_tree, w, bp, prof, vis, eqs, resp, daemon_step, daemon_extra_tool
+            if agent_server::handle_rpc_line_v3(
+                line, reg, treg, ui_tree, ai_world, ai_ctx, w, bp, prof, vis, eqs, resp, daemon_step, daemon_extra_tool
             ) {
                 print(resp);
                 flush_stdout();

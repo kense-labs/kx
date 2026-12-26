@@ -239,7 +239,35 @@ verify-k:
 		engine/domain/ballistics.k \
 		engine/domain/voice_chat.k \
 		engine/domain/patch_manifest.k \
-		engine/domain/gameplay_meta.k; do \
+		engine/domain/gameplay_meta.k \
+		engine/domain/ai_diagnostics.k \
+		engine/domain/ai_playtest.k \
+		engine/domain/physics_ccd.k \
+		engine/domain/audio_convolve.k \
+		engine/domain/het_volume.k \
+		engine/domain/restir_lights.k \
+		engine/domain/ai_scene_diff.k \
+		engine/domain/facial_rig.k \
+		engine/domain/surface_cards.k \
+		engine/domain/asset_stream.k \
+		engine/domain/trimesh_bvh.k \
+		engine/domain/audio_stream.k \
+		engine/domain/ai_director.k \
+		engine/domain/substrate_slab.k \
+		engine/domain/anim_dynamics.k \
+		engine/domain/gameplay_cues.k \
+		engine/domain/nav_hpa.k \
+		engine/domain/movie_queue.k \
+		engine/domain/post_accessibility.k \
+		engine/domain/control_rig.k \
+		engine/domain/debris_sleep.k \
+		engine/domain/attr_aggregator.k \
+		engine/domain/rep_graph.k \
+		engine/domain/celestial_sky.k \
+		engine/domain/mesh_uv_check.k \
+		engine/domain/audio_ducking.k \
+		engine/domain/asset_registry.k \
+		engine/domain/stream_sources.k; do \
 		echo "==> k verify $$f"; \
 		$(K) verify "$$f" $(KFLAGS) --solver builtin --stats; \
 	done
@@ -363,7 +391,43 @@ verify-tla-ai:
 		"specs/tla/VoiceJitterOrder.tla:specs/tla/VoiceJitterOrder.cfg" \
 		"specs/tla/VoiceJitterOrder.tla:specs/tla/VoiceJitterOrderLarger.cfg" \
 		"specs/tla/PatchAtomicCommit.tla:specs/tla/PatchAtomicCommit.cfg" \
-		"specs/tla/PatchAtomicCommit.tla:specs/tla/PatchAtomicCommitLarger.cfg"; do \
+		"specs/tla/PatchAtomicCommit.tla:specs/tla/PatchAtomicCommitLarger.cfg" \
+		"specs/tla/AiAuditGate.tla:specs/tla/AiAuditGate.cfg" \
+		"specs/tla/AiAuditGate.tla:specs/tla/AiAuditGateLarger.cfg" \
+		"specs/tla/PlaytestBudgetBound.tla:specs/tla/PlaytestBudgetBound.cfg" \
+		"specs/tla/PlaytestBudgetBound.tla:specs/tla/PlaytestBudgetBoundLarger.cfg" \
+		"specs/tla/CcdToiMonotonic.tla:specs/tla/CcdToiMonotonic.cfg" \
+		"specs/tla/CcdToiMonotonic.tla:specs/tla/CcdToiMonotonicLarger.cfg" \
+		"specs/tla/RestirReservoirInv.tla:specs/tla/RestirReservoirInv.cfg" \
+		"specs/tla/RestirReservoirInv.tla:specs/tla/RestirReservoirInvLarger.cfg" \
+		"specs/tla/FacialBlendNormalized.tla:specs/tla/FacialBlendNormalized.cfg" \
+		"specs/tla/FacialBlendNormalized.tla:specs/tla/FacialBlendNormalizedLarger.cfg" \
+		"specs/tla/ScenePatchAtomic.tla:specs/tla/ScenePatchAtomic.cfg" \
+		"specs/tla/ScenePatchAtomic.tla:specs/tla/ScenePatchAtomicLarger.cfg" \
+		"specs/tla/AssetResidencyBudget.tla:specs/tla/AssetResidencyBudget.cfg" \
+		"specs/tla/AssetResidencyBudget.tla:specs/tla/AssetResidencyBudgetLarger.cfg" \
+		"specs/tla/TriMeshRefitSafety.tla:specs/tla/TriMeshRefitSafety.cfg" \
+		"specs/tla/TriMeshRefitSafety.tla:specs/tla/TriMeshRefitSafetyLarger.cfg" \
+		"specs/tla/AudioStreamRingInv.tla:specs/tla/AudioStreamRingInv.cfg" \
+		"specs/tla/AudioStreamRingInv.tla:specs/tla/AudioStreamRingInvLarger.cfg" \
+		"specs/tla/AnimDynamicsConeInv.tla:specs/tla/AnimDynamicsConeInv.cfg" \
+		"specs/tla/AnimDynamicsConeInv.tla:specs/tla/AnimDynamicsConeInvLarger.cfg" \
+		"specs/tla/GameplayCueRefCount.tla:specs/tla/GameplayCueRefCount.cfg" \
+		"specs/tla/GameplayCueRefCount.tla:specs/tla/GameplayCueRefCountLarger.cfg" \
+		"specs/tla/MovieQueueLifecycle.tla:specs/tla/MovieQueueLifecycle.cfg" \
+		"specs/tla/MovieQueueLifecycle.tla:specs/tla/MovieQueueLifecycleLarger.cfg" \
+		"specs/tla/ControlRigOrderInv.tla:specs/tla/ControlRigOrderInv.cfg" \
+		"specs/tla/ControlRigOrderInv.tla:specs/tla/ControlRigOrderInvLarger.cfg" \
+		"specs/tla/DebrisSleepBudget.tla:specs/tla/DebrisSleepBudget.cfg" \
+		"specs/tla/DebrisSleepBudget.tla:specs/tla/DebrisSleepBudgetLarger.cfg" \
+		"specs/tla/RepGraphBudgetInv.tla:specs/tla/RepGraphBudgetInv.cfg" \
+		"specs/tla/RepGraphBudgetInv.tla:specs/tla/RepGraphBudgetInvLarger.cfg" \
+		"specs/tla/MeshQaGateInv.tla:specs/tla/MeshQaGateInv.cfg" \
+		"specs/tla/MeshQaGateInv.tla:specs/tla/MeshQaGateInvLarger.cfg" \
+		"specs/tla/AudioVoiceStealInv.tla:specs/tla/AudioVoiceStealInv.cfg" \
+		"specs/tla/AudioVoiceStealInv.tla:specs/tla/AudioVoiceStealInvLarger.cfg" \
+		"specs/tla/StreamSourceUnionInv.tla:specs/tla/StreamSourceUnionInv.cfg" \
+		"specs/tla/StreamSourceUnionInv.tla:specs/tla/StreamSourceUnionInvLarger.cfg"; do \
 		spec="$${pair%%:*}"; cfg="$${pair#*:}"; \
 		JAVA="$$JAVA_BIN" TLA2TOOLS_JAR="$$JAR" bash "$$MCD" "$$spec" --config "$$cfg"; \
 	done
@@ -409,5 +473,39 @@ mcp-daemon-test:
 		'{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"engine.tx_rollback","arguments":{}}}' \
 		'{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"engine.audit_ui","arguments":{"width":1280,"height":720}}}' \
 		'{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"engine.compile_surface_shader","arguments":{"snippet":"OUT.roughness = 0.25;"}}}' \
+		'{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"engine.inspect_capabilities","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"engine.audit_world","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"engine.run_playtest","arguments":{"ticks":64}}}' \
+		'{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"engine.set_time_of_day","arguments":{"time_sec":43200,"cloud_cover":0.4}}}' \
+		'{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"engine.set_post_grade","arguments":{"temperature":0.5,"contrast":1.2,"saturation":1.15}}}' \
+		'{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"engine.slice_mesh_preview","arguments":{"plane_y":0.0}}}' \
+		'{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"engine.simulate_ballistics","arguments":{"speed":550,"grazing_deg":12,"thickness":0.15}}}' \
+		'{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"engine.compile_node_graph","arguments":{"r":0.9,"g":0.5,"b":0.2}}}' \
+		'{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"engine.export_usd","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"engine.set_het_volume","arguments":{"density":0.85,"temp_k":2600}}}' \
+		'{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"engine.eval_restir_lights","arguments":{"lights":256,"candidates":16}}}' \
+		'{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"engine.eval_facial_lipsync","arguments":{"emotion":1,"rms":0.3}}}' \
+		'{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"engine.diff_world_ir","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"engine.serialize_world_ir","arguments":{}}}' \
+		'{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"engine.eval_surface_cards","arguments":{"sun_y":0.9}}}' \
+		'{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"engine.step_asset_streamer","arguments":{"vram_kb":512,"io_kb":512}}}' \
+		'{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"engine.raycast_deformable_mesh","arguments":{"lift_y":1.5}}}' \
+		'{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"engine.stream_audio_adpcm","arguments":{"samples":64}}}' \
+		'{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"engine.run_ai_director","arguments":{"hp_pct":40,"luma_pct":15}}}' \
+		'{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"engine.eval_substrate_slab","arguments":{"film_nm":480,"ndotv":0.6}}}' \
+		'{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"engine.step_anim_dynamics","arguments":{"bones":8,"wind_x":4.5}}}' \
+		'{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"engine.dispatch_gameplay_cue","arguments":{"tag":101,"dist":12.0}}}' \
+		'{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"engine.plan_nav_hpa","arguments":{"use_zipline":1}}}' \
+		'{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"engine.step_movie_queue","arguments":{"frames":2,"warmup":2}}}' \
+		'{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"engine.eval_accessibility","arguments":{"cvd_mode":1,"strength":1.0}}}' \
+		'{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"engine.eval_control_rig","arguments":{"ground_y":0.0,"twist":1.2}}}' \
+		'{"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"engine.step_debris_pool","arguments":{"budget":4,"spawn":6}}}' \
+		'{"jsonrpc":"2.0","id":37,"method":"tools/call","params":{"name":"engine.eval_attr_aggregator","arguments":{"base":100000,"add":20000}}}' \
+		'{"jsonrpc":"2.0","id":38,"method":"tools/call","params":{"name":"engine.gather_rep_graph","arguments":{"budget":4,"radius":1}}}' \
+		'{"jsonrpc":"2.0","id":39,"method":"tools/call","params":{"name":"engine.eval_celestial_sky","arguments":{"sun_elev":-15.0,"kp":7}}}' \
+		'{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"engine.audit_mesh_uv","arguments":{"open_hole":0}}}' \
+		'{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"engine.step_audio_ducking","arguments":{"max_voices":2,"dialogue":1}}}' \
+		'{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"engine.query_asset_registry","arguments":{"req_tags":1,"excl_tags":4}}}' \
+		'{"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"engine.eval_stream_sources","arguments":{"drone_on":1}}}' \
 		| ./build/kx_mcp_server > build/mcp_daemon_out.jsonl
-	@python3 -c 'import json; lines=[json.loads(l) for l in open("build/mcp_daemon_out.jsonl")]; assert len(lines)==9; assert all("result" in x and "error" not in x for x in lines); print(f"ok kx_mcp_server live stdio daemon ({len(lines)} JSON-RPC 2.0 roundtrips verified)")'
+	@python3 -c 'import json; lines=[json.loads(l) for l in open("build/mcp_daemon_out.jsonl")]; assert len(lines)==43; assert all("result" in x and "error" not in x for x in lines); cap=json.loads(lines[9]["result"]["content"][0]["text"]); tc=cap["tools_count"]; rt=cap["reflected_types"]; assert tc==50 and rt>=36; qa=json.loads(lines[39]["result"]["content"][0]["text"]); assert qa["passed"] and qa["watertight"]; dk=json.loads(lines[40]["result"]["content"][0]["text"]); assert dk["steals"]==1 and dk["bgm_gain"]<1000; ar=json.loads(lines[41]["result"]["content"][0]["text"]); assert ar["found"]==2 and ar["bundle_kb"]==1792; ss=json.loads(lines[42]["result"]["content"][0]["text"]); assert ss["full"]==2; print(f"ok kx_mcp_server live stdio daemon ({len(lines)} JSON-RPC 2.0 roundtrips, {tc} tools, {rt} reflected types verified)")'

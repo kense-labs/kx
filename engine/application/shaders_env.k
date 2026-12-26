@@ -345,8 +345,14 @@ let SKY_FS = """
         vec4 cam_up;    // xyz: up, w: time_sec
         vec4 sun_dir;   // xyz: sun, w: debug_mode
         vec4 eye_pos;   // xyz: eye, w: weather
-        vec4 atm_extra; // x: cloud_cov, y: mountains_flag, z: sun_intensity, w: unused
+        vec4 atm_extra; // x: cloud_cov, y: mountains_flag, z: sun_intensity, w: aurora_strength (Wave 19 AE1)
     };
+
+    float sky_hash3(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+    }
 
     void main() {
         out_norm_rough = vec4(0.0, 1.0, 0.0, 1.0);
@@ -365,6 +371,29 @@ let SKY_FS = """
         int weather = int(eye_pos.w + 0.5);
         float cj = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         vec3 sky = eval_physical_sky(rd, L, cam_up.w, weather, atm_extra.x, atm_extra.y > 0.5, true, cj);
+        // Wave 19 AE1: Zero-handle, zero-byte Celestial Night Sky (3D Starfield + Moon Disc + Dual-Band Aurora)
+        if (atm_extra.w > 0.001 && rd.y > 0.005) {
+            float aur_s = atm_extra.w;
+            float t_a = cam_up.w;
+            // Crisp 3D spherical starfield
+            vec3 scell = floor(rd * 160.0);
+            float sh = sky_hash3(scell);
+            float star = step(0.992, sh) * (0.6 + 0.4 * sin(t_a * 2.5 + sh * 40.0)) * smoothstep(0.02, 0.25, rd.y);
+            sky += vec3(0.85, 0.92, 1.0) * star * 1.4 * aur_s;
+            // Physical anti-sun lunar disc & atmospheric halo
+            vec3 moon_d = normalize(vec3(-L.x * 0.6, max(0.32, abs(L.y) * 0.55 + 0.25), -L.z * 0.6));
+            float md = dot(rd, moon_d);
+            float m_disc = smoothstep(0.9985, 0.9993, md);
+            float m_halo = pow(max(md, 0.0), 48.0) * 0.28;
+            sky += vec3(0.82, 0.88, 1.0) * (m_disc * 3.2 + m_halo) * aur_s;
+            // Multi-layer undulating Aurora Borealis curtains (557.7nm green -> 630.0nm violet)
+            vec2 ap = rd.xz / max(rd.y + 0.14, 0.14);
+            float w1 = sin(ap.x * 2.1 + t_a * 0.45 + sin(ap.y * 1.7 - t_a * 0.3));
+            float w2 = cos(ap.y * 2.4 - t_a * 0.35 + sin(ap.x * 1.5 + t_a * 0.25));
+            float curtain = pow(clamp(0.5 + 0.5 * w1 * w2, 0.0, 1.0), 1.6) * smoothstep(0.005, 0.10, rd.y) * (1.0 - smoothstep(0.65, 0.98, rd.y));
+            vec3 aur_col = mix(vec3(0.10, 2.40, 0.85), vec3(1.10, 0.28, 1.80), clamp(rd.y * 1.8, 0.0, 1.0));
+            sky += aur_col * curtain * 2.2 * aur_s;
+        }
         out_hdr = vec4(sky * max(atm_extra.z, 0.25), 1.0);
     }
 """;

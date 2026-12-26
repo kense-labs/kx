@@ -141,6 +141,132 @@ fn register_core_engine_tools(reg: ToolRegistry&) {
         "{\"type\":\"object\",\"properties\":{\"snippet\":{\"type\":\"string\"}},\"required\":[\"snippet\"]}", 11, true, false);
 }
 
+// Wave 14 Z4: Register 14 first-class UE5 / AI-Native MCP tools (handler_id 12..25 -> 25 total MCP tools!).
+fn register_ue5_ai_tools(reg: ToolRegistry&) {
+    let _ = register_tool(reg, "engine.inspect_capabilities",
+        "Describe KX engine version, total MCP tools, ClassDB reflected schemas, and AI-Native IR v2 support",
+        "{\"type\":\"object\",\"properties\":{}}", 12, true, false);
+    let _ = register_tool(reg, "engine.load_world_ir",
+        "Parse and load a declarative .kxworld IR v2 JSON document into the live AI session world",
+        "{\"type\":\"object\",\"properties\":{\"world_json\":{\"type\":\"string\"}},\"required\":[\"world_json\"]}", 13, false, true);
+    let _ = register_tool(reg, "engine.audit_world",
+        "Run full static & gameplay self-diagnostics (quest DAG cycles, craft loops, GAS balance, cameras)",
+        "{\"type\":\"object\",\"properties\":{}}", 14, true, false);
+    let _ = register_tool(reg, "engine.run_playtest",
+        "Run deterministic headless AI playtest over live World IR v2 gameplay blocks and return balance JSON",
+        "{\"type\":\"object\",\"properties\":{\"ticks\":{\"type\":\"integer\",\"default\":64}}}", 15, true, false);
+    let _ = register_tool(reg, "engine.set_time_of_day",
+        "Evaluate 24h solar ephemeris, sun direction, color temperature, and cloud shadow state",
+        "{\"type\":\"object\",\"properties\":{\"time_sec\":{\"type\":\"integer\"},\"cloud_cover\":{\"type\":\"number\"}}}", 16, false, true);
+    let _ = register_tool(reg, "engine.set_post_grade",
+        "Blend a spatial PostProcessVolume filmic color grade (temperature, contrast, saturation) at cam_pos",
+        "{\"type\":\"object\",\"properties\":{\"temperature\":{\"type\":\"number\"},\"contrast\":{\"type\":\"number\"},\"saturation\":{\"type\":\"number\"}}}", 17, false, true);
+    let _ = register_tool(reg, "engine.slice_mesh_preview",
+        "Slice a 3D procedural box mesh by an arbitrary plane and return watertight pos/neg/cap triangle counts",
+        "{\"type\":\"object\",\"properties\":{\"plane_y\":{\"type\":\"number\",\"default\":0.0}}}", 18, true, false);
+    let _ = register_tool(reg, "engine.simulate_ballistics",
+        "Simulate RK2 ballistic flight and resolve surface impact (ricochet, penetrate, or stop)",
+        "{\"type\":\"object\",\"properties\":{\"speed\":{\"type\":\"number\"},\"grazing_deg\":{\"type\":\"number\"},\"thickness\":{\"type\":\"number\"}}}", 19, true, false);
+    let _ = register_tool(reg, "engine.eval_narrative",
+        "Evaluate prerequisite-gated quest objective progression and terminal monotonicity",
+        "{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"integer\",\"default\":2}}}", 20, true, false);
+    let _ = register_tool(reg, "engine.eval_crafting",
+        "Validate two-phase atomic multi-ingredient crafting with zero-deduction rollback on shortage",
+        "{\"type\":\"object\",\"properties\":{\"iron\":{\"type\":\"integer\"},\"wood\":{\"type\":\"integer\"}}}", 21, true, false);
+    let _ = register_tool(reg, "engine.eval_gas_ability",
+        "Activate a GAS ability with resource cost, cooldown, and periodic DOT simulation",
+        "{\"type\":\"object\",\"properties\":{\"resource\":{\"type\":\"integer\"},\"cost\":{\"type\":\"integer\"}}}", 22, true, false);
+    let _ = register_tool(reg, "engine.eval_squad_tactics",
+        "Compute AI tactical squad formation slots and flanking orders against a threat coordinate",
+        "{\"type\":\"object\",\"properties\":{\"members\":{\"type\":\"integer\"},\"threat\":{\"type\":\"array\"}}}", 23, true, false);
+    let _ = register_tool(reg, "engine.compile_node_graph",
+        "Validate acyclicity and compile a declarative 2D material node graph into GPU Material VM bytecode",
+        "{\"type\":\"object\",\"properties\":{\"r\":{\"type\":\"number\"},\"g\":{\"type\":\"number\"},\"b\":{\"type\":\"number\"}}}", 24, true, false);
+    let _ = register_tool(reg, "engine.export_usd",
+        "Export the active session world into OpenUSD #usda 1.0 ASCII format with round-trip verification",
+        "{\"type\":\"object\",\"properties\":{}}", 25, true, false);
+    // Wave 15 AA6: 5 more first-class UE5.5 / AI-Native MCP tools (handler_id 26..30 -> 30 total MCP tools!)
+    let _ = register_tool(reg, "engine.set_het_volume",
+        "Configure heterogeneous smoke/fire voxel volume and evaluate Beer-Lambert transmittance + blackbody glow",
+        "{\"type\":\"object\",\"properties\":{\"density\":{\"type\":\"number\"},\"temp_k\":{\"type\":\"number\"}}}", 26, false, true);
+    let _ = register_tool(reg, "engine.eval_restir_lights",
+        "Run UE5.5 MegaLights ReSTIR DI reservoir importance sampling over N dynamic point lights",
+        "{\"type\":\"object\",\"properties\":{\"lights\":{\"type\":\"integer\",\"default\":128},\"candidates\":{\"type\":\"integer\",\"default\":16}}}", 27, true, false);
+    let _ = register_tool(reg, "engine.eval_facial_lipsync",
+        "Evaluate 52-channel FACS emotion preset and real-time audio-to-viseme lip-sync weights",
+        "{\"type\":\"object\",\"properties\":{\"emotion\":{\"type\":\"integer\",\"default\":1},\"rms\":{\"type\":\"number\",\"default\":0.25}}}", 28, true, false);
+    let _ = register_tool(reg, "engine.diff_world_ir",
+        "Compute semantic scene diff against baseline world with destructive-drop safety warnings",
+        "{\"type\":\"object\",\"properties\":{}}", 29, true, false);
+    let _ = register_tool(reg, "engine.serialize_world_ir",
+        "Serialize active .kxworld IR v2 to portable JSON and verify lossless parse round-trip",
+        "{\"type\":\"object\",\"properties\":{}}", 30, true, false);
+    // Wave 16 AB6: 5 more UE5.5 + AI-Native MCP tools (handler_id 31..35 -> 35 total MCP tools!)
+    let _ = register_tool(reg, "engine.eval_surface_cards",
+        "Bake 6-face orthogonal Lumen Mesh Surface Cards and sample cached indirect diffuse radiance",
+        "{\"type\":\"object\",\"properties\":{\"sun_y\":{\"type\":\"number\",\"default\":0.85}}}", 31, true, false);
+    let _ = register_tool(reg, "engine.step_asset_streamer",
+        "Step async Nanite/texture residency streamer with strict VRAM/IO budgets and pinned-safe LRU eviction",
+        "{\"type\":\"object\",\"properties\":{\"vram_kb\":{\"type\":\"integer\",\"default\":512},\"io_kb\":{\"type\":\"integer\",\"default\":512}}}", 32, true, false);
+    let _ = register_tool(reg, "engine.raycast_deformable_mesh",
+        "Deform a TriMesh vertex, execute zero-alloc bottom-up BVH refit, and run exact Moller-Trumbore raycast",
+        "{\"type\":\"object\",\"properties\":{\"lift_y\":{\"type\":\"number\",\"default\":1.5}}}", 33, true, false);
+    let _ = register_tool(reg, "engine.stream_audio_adpcm",
+        "Encode/decode 4:1 IMA-ADPCM audio block and stream through zero-underflow ring buffer",
+        "{\"type\":\"object\",\"properties\":{\"samples\":{\"type\":\"integer\",\"default\":64}}}", 34, true, false);
+    let _ = register_tool(reg, "engine.run_ai_director",
+        "Step L4D-style dynamic pacing director and run monotone coordinate-search exposure/LOD auto-tuner",
+        "{\"type\":\"object\",\"properties\":{\"hp_pct\":{\"type\":\"integer\",\"default\":45},\"luma_pct\":{\"type\":\"integer\",\"default\":18}}}", 35, true, false);
+    // Wave 17 AC6: 5 more UE5.5 + AI-Native MCP tools (handler_id 36..40 -> 40 total MCP tools!)
+    let _ = register_tool(reg, "engine.eval_substrate_slab",
+        "Evaluate UE5.5 Substrate vertical 2-slab layering, Airy thin-film iridescence RGB & anisotropic roughness",
+        "{\"type\":\"object\",\"properties\":{\"film_nm\":{\"type\":\"integer\",\"default\":420},\"ndotv\":{\"type\":\"number\",\"default\":0.65}}}", 36, true, false);
+    let _ = register_tool(reg, "engine.step_anim_dynamics",
+        "Step AnimDynamics/RBAN secondary bone chain with distance constraints, angular cone limits & sphere push-out",
+        "{\"type\":\"object\",\"properties\":{\"bones\":{\"type\":\"integer\",\"default\":8},\"wind_x\":{\"type\":\"number\",\"default\":4.0}}}", 37, true, false);
+    let _ = register_tool(reg, "engine.dispatch_gameplay_cue",
+        "Route Burst-throttled & ref-counted WhileActive GameplayCue events with zero orphan effect leaks",
+        "{\"type\":\"object\",\"properties\":{\"tag\":{\"type\":\"integer\",\"default\":101},\"dist\":{\"type\":\"number\",\"default\":10.0}}}", 38, true, false);
+    let _ = register_tool(reg, "engine.plan_nav_hpa",
+        "Plan hierarchical HPA* cross-region path with dynamic Off-Mesh Jump/Zipline traversal links",
+        "{\"type\":\"object\",\"properties\":{\"use_zipline\":{\"type\":\"integer\",\"default\":1}}}", 39, true, false);
+    let _ = register_tool(reg, "engine.step_movie_queue",
+        "Enqueue and step deterministic Movie Render Queue (MRQ) warm-up gated multi-AOV offline capture",
+        "{\"type\":\"object\",\"properties\":{\"frames\":{\"type\":\"integer\",\"default\":2},\"warmup\":{\"type\":\"integer\",\"default\":2}}}", 40, true, false);
+    // Wave 18 AD6: 5 more UE5.5 + AI-Native MCP tools (handler_id 41..45 -> 45 total MCP tools!)
+    let _ = register_tool(reg, "engine.eval_accessibility",
+        "Evaluate WCAG 2.1 contrast ratio audit and Vienot/Machado CVD colorblind transform RGB",
+        "{\"type\":\"object\",\"properties\":{\"cvd_mode\":{\"type\":\"integer\",\"default\":1},\"strength\":{\"type\":\"number\",\"default\":1.0}}}", 41, true, false);
+    let _ = register_tool(reg, "engine.eval_control_rig",
+        "Evaluate declarative Control Rig VM bytecode (Aim, SpaceSwitch, GroundClamp, TwistDist) on bone poses",
+        "{\"type\":\"object\",\"properties\":{\"ground_y\":{\"type\":\"number\",\"default\":0.0},\"twist\":{\"type\":\"number\",\"default\":1.2}}}", 42, true, false);
+    let _ = register_tool(reg, "engine.step_debris_pool",
+        "Step Chaos Debris Sleep & Recycling budget pool with hysteresis sleeping and blast-radius waking",
+        "{\"type\":\"object\",\"properties\":{\"budget\":{\"type\":\"integer\",\"default\":4},\"spawn\":{\"type\":\"integer\",\"default\":6}}}", 43, true, false);
+    let _ = register_tool(reg, "engine.eval_attr_aggregator",
+        "Evaluate GAS multi-layer attribute aggregator (Base/Add/Mul/Override/Clamp) and zero-drift source dispel",
+        "{\"type\":\"object\",\"properties\":{\"base\":{\"type\":\"integer\",\"default\":100000},\"add\":{\"type\":\"integer\",\"default\":20000}}}", 44, true, false);
+    let _ = register_tool(reg, "engine.gather_rep_graph",
+        "Run UE5 Replication Graph Always/SpatialGrid2D/Dormant actor gathering under per-connection tick budget",
+        "{\"type\":\"object\",\"properties\":{\"budget\":{\"type\":\"integer\",\"default\":4},\"radius\":{\"type\":\"integer\",\"default\":1}}}", 45, true, false);
+    // Wave 19 AE6: 5 more UE5.5 + AI-Native MCP tools (handler_id 46..50 -> 50 total MCP tools milestone!)
+    let _ = register_tool(reg, "engine.eval_celestial_sky",
+        "Evaluate nocturnal celestial sky state (lunar phase irradiance, geomagnetic Kp aurora & starfield visibility)",
+        "{\"type\":\"object\",\"properties\":{\"sun_elev\":{\"type\":\"number\",\"default\":-15.0},\"kp\":{\"type\":\"integer\",\"default\":7}}}", 46, true, false);
+    let _ = register_tool(reg, "engine.audit_mesh_uv",
+        "Run Geometry Script auto box-projection UV unwrap, Gram-Schmidt tangents & watertight manifold mesh QA audit",
+        "{\"type\":\"object\",\"properties\":{\"open_hole\":{\"type\":\"integer\",\"default\":0}}}", 47, true, false);
+    let _ = register_tool(reg, "engine.step_audio_ducking",
+        "Step SoundMix sidechain dialogue ducking envelope and priority-based concurrency voice stealing pool",
+        "{\"type\":\"object\",\"properties\":{\"max_voices\":{\"type\":\"integer\",\"default\":2},\"dialogue\":{\"type\":\"integer\",\"default\":1}}}", 48, true, false);
+    let _ = register_tool(reg, "engine.query_asset_registry",
+        "Query AssetRegistry metadata index by asset kind, required/excluded tag bitmasks & bundle KB totals",
+        "{\"type\":\"object\",\"properties\":{\"req_tags\":{\"type\":\"integer\",\"default\":1},\"excl_tags\":{\"type\":\"integer\",\"default\":4}}}", 49, true, false);
+    let _ = register_tool(reg, "engine.eval_stream_sources",
+        "Evaluate multi-observer World Partition StreamingSource union cell LOD states (FULL/HLOD/UNLOADED)",
+        "{\"type\":\"object\",\"properties\":{\"drone_on\":{\"type\":\"integer\",\"default\":1}}}", 50, true, false);
+}
+
 fn tx_begin(reg: ToolRegistry&, branch_id: i64) -> bool {
     let next_s = next_tx_state(reg.tx_state, TX_OP_BEGIN);
     if next_s < 0 { return false; }

@@ -436,6 +436,9 @@ let DEFERRED_LIT_FS = """
         vec4 fog_params;       // x: fog_density, y: fog_height, z: far_z (280.0), w: sun_intensity
         vec4 ambient_cfg;      // rgb: ambient_tint, w: froxel_near (0.25)
         vec4 cloud_shadow_cfg; // x: cloud_shadow_str, yz: wind offset, w: cloud_coverage (Wave 11 V1)
+        vec4 het_vol_pos;      // xyz: smoke/fire volume center, w: radius (>0.01 active, Wave 15 AA1)
+        vec4 het_vol_cfg;      // x: density, y: fire_temp, z: time_sec, w: scatter_g (Wave 15 AA1)
+        vec4 substrate_cfg;    // x: irid_str, y: film_nm, z: local_fog_dens, w: local_fog_height (Wave 17 AC1)
     };
 
     float cs_hash(vec2 p) {
@@ -547,9 +550,39 @@ let DEFERRED_LIT_FS = """
         vec4 vol = mix(textureLod(froxel_accum, uv_s0, 0.0), textureLod(froxel_accum, uv_s1, 0.0), zf);
         if (dbg == 10) { out_lit = vec4(vol.rgb * 3.0, 1.0); return; }
 
-        // Sky pixels: blend volumetric scattering cleanly over physical sky dome
+        // Sky pixels: blend volumetric scattering + heterogeneous smoke/fire volumes cleanly over physical sky dome
         if (d0 >= 0.9995) {
-            out_lit = vec4(direct * vol.a + vol.rgb, 1.0);
+            vec3 sky_c = direct * vol.a + vol.rgb;
+            if (het_vol_pos.w > 0.01 && dbg == 0) {
+                vec3 vr_dir = normalize(recon_wpos(v_uv, 50.0) - eye_pos.xyz);
+                vec3 voc = eye_pos.xyz - het_vol_pos.xyz;
+                float vb = dot(voc, vr_dir);
+                float vc = dot(voc, voc) - het_vol_pos.w * het_vol_pos.w;
+                float vdisc = vb * vb - vc;
+                if (vdisc > 0.0) {
+                    float vsq = sqrt(vdisc);
+                    float vt0 = max(0.0, -vb - vsq);
+                    float vt1 = -vb + vsq;
+                    if (vt1 > vt0) {
+                        float vstep = (vt1 - vt0) * (1.0 / 12.0);
+                        float vtrans = 1.0;
+                        vec3 vrad = vec3(0.0);
+                        for (int vi = 0; vi < 12; vi++) {
+                            vec3 vp = eye_pos.xyz + vr_dir * (vt0 + (float(vi) + 0.5) * vstep);
+                            vec3 vrel = (vp - het_vol_pos.xyz) / het_vol_pos.w;
+                            float radial = clamp(1.0 - dot(vrel, vrel), 0.0, 1.0);
+                            float turb = cs_fbm(vrel.xz * 2.6 + vec2(0.0, -het_vol_cfg.z * 0.9) + vrel.y * 1.4);
+                            float vdens = radial * (0.55 + 0.85 * turb) * het_vol_cfg.x;
+                            float heat = clamp((0.55 - vrel.y * 0.85) * radial * het_vol_cfg.y * (0.6 + 0.6 * turb), 0.0, 1.8);
+                            vrad += (vec3(9.0, 2.8, 0.42) * heat * heat + vec3(0.09, 0.10, 0.12) * vdens) * vtrans * vstep;
+                            vtrans *= exp(-vdens * vstep * 2.4);
+                            if (vtrans < 0.02) { break; }
+                        }
+                        sky_c = sky_c * vtrans + vrad;
+                    }
+                }
+            }
+            out_lit = vec4(max(sky_c, vec3(0.0)), 1.0);
             return;
         }
 
@@ -689,8 +722,31 @@ let DEFERRED_LIT_FS = """
         }
         vec3 color = direct * contact_sh * vsm_sh * cloud_sh + (diff_ibl + ssgi_bounce + spec_ibl) * coat_att + coat_ibl;
 
+        // Wave 17 AC1a: Zero-handle GPU Substrate Airy Thin-Film Iridescence (0 when disabled!)
+        if (substrate_cfg.x > 0.001 && dbg == 0) {
+            float sin2_t = max(0.0, 1.0 - NdotV * NdotV) / (1.48 * 1.48);
+            float cos_t = sqrt(max(0.04, 1.0 - sin2_t));
+            float opd = 2.0 * 1.48 * substrate_cfg.y * cos_t;
+            vec3 irid_spec = 0.5 + 0.5 * cos(6.2831853 * opd / vec3(650.0, 510.0, 475.0));
+            float fres_irid = 0.08 + 0.92 * pow(1.0 - NdotV, 3.0);
+            float irid_mask = substrate_cfg.x * (0.35 + 0.65 * max(metal, clearcoat)) * (1.0 - rough * 0.55);
+            color += (spec_rad * 0.55 + vec3(0.22)) * irid_spec * fres_irid * irid_mask;
+        }
+
         // 3. Apply 3D Froxel Volumetric Fog (0..160m) + Gentle Far Horizon Aerial Perspective (>65m only, zero milky veil!)
         color = color * vol.a + vol.rgb;
+
+        // Wave 17 AC1b: Zero-handle GPU LocalFogVolume Ground-Hugging Height Slab (0 when disabled!)
+        if (substrate_cfg.z > 0.001 && dbg == 0) {
+            float lf_h = substrate_cfg.w;
+            float lf_dist = min(length(wpos - eye_pos.xyz), 45.0);
+            float avg_y = 0.5 * (eye_pos.y + wpos.y);
+            float slab_w = clamp(1.0 - avg_y / max(0.2, lf_h), 0.0, 1.0);
+            float lf_opt = lf_dist * substrate_cfg.z * slab_w * 0.14;
+            float lf_tr = exp(-lf_opt);
+            vec3 lf_col = mix(vec3(0.45, 0.56, 0.68), vec3(0.95, 0.78, 0.55), pow(max(dot(normalize(wpos - eye_pos.xyz), L), 0.0), 4.0));
+            color = color * lf_tr + lf_col * (1.0 - lf_tr);
+        }
 
         if (weather != 5 && fog_params.x > 0.00001) {
             float dist = length(wpos - eye_pos.xyz);
@@ -710,8 +766,47 @@ let DEFERRED_LIT_FS = """
             color = mix(color, aerial_col, clamp(aerial, 0.0, 0.62));
         }
 
-        // Alpha = 0.0 marks static opaque pixels for TSR Reactive Mask (Pass 5.5 particles/translucency write >0.0!)
-        out_lit = vec4(max(color, vec3(0.0)), 0.0);
+        // Wave 15 AA1: Zero-handle GPU Heterogeneous Smoke/Fire Volume Raymarcher (Beer-Lambert + Blackbody + HG Scatter + TSR Reactive)
+        float het_react = 0.0;
+        if (het_vol_pos.w > 0.01 && dbg == 0) {
+            vec3 vr_dir = normalize(wpos - eye_pos.xyz);
+            float scene_dist = length(wpos - eye_pos.xyz);
+            vec3 voc = eye_pos.xyz - het_vol_pos.xyz;
+            float vb = dot(voc, vr_dir);
+            float vc = dot(voc, voc) - het_vol_pos.w * het_vol_pos.w;
+            float vdisc = vb * vb - vc;
+            if (vdisc > 0.0) {
+                float vsq = sqrt(vdisc);
+                float vt0 = max(0.0, -vb - vsq);
+                float vt1 = min(scene_dist, -vb + vsq);
+                if (vt1 > vt0) {
+                    float vstep = (vt1 - vt0) * (1.0 / 12.0);
+                    float vtrans = 1.0;
+                    vec3 vrad = vec3(0.0);
+                    float cos_t = dot(vr_dir, sun_dir.xyz);
+                    float g = clamp(het_vol_cfg.w, -0.8, 0.8);
+                    float hg = (1.0 - g * g) / pow(max(0.15, 1.0 + g * g - 2.0 * g * cos_t), 1.5);
+                    for (int vi = 0; vi < 12; vi++) {
+                        vec3 vp = eye_pos.xyz + vr_dir * (vt0 + (float(vi) + 0.5) * vstep);
+                        vec3 vrel = (vp - het_vol_pos.xyz) / het_vol_pos.w;
+                        float radial = clamp(1.0 - dot(vrel, vrel), 0.0, 1.0);
+                        float turb = cs_fbm(vrel.xz * 2.6 + vec2(0.0, -het_vol_cfg.z * 0.9) + vrel.y * 1.4);
+                        float vdens = radial * (0.55 + 0.85 * turb) * het_vol_cfg.x;
+                        float heat = clamp((0.55 - vrel.y * 0.85) * radial * het_vol_cfg.y * (0.6 + 0.6 * turb), 0.0, 1.8);
+                        vec3 fire_col = vec3(9.0, 2.8, 0.42) * heat * heat;
+                        vec3 smoke_col = (vec3(0.08, 0.09, 0.11) * (0.35 + 0.45 * hg * fog_params.w)) * vdens;
+                        vrad += (fire_col + smoke_col) * vtrans * vstep;
+                        vtrans *= exp(-vdens * vstep * 2.4);
+                        if (vtrans < 0.02) { break; }
+                    }
+                    color = color * vtrans + vrad;
+                    het_react = clamp(1.0 - vtrans, 0.0, 1.0);
+                }
+            }
+        }
+
+        // Alpha = 0.0 marks static opaque pixels for TSR Reactive Mask (Pass 5.5 particles/translucency & HetVol write >0.0!)
+        out_lit = vec4(max(color, vec3(0.0)), het_react);
     }
 """;
 
@@ -1022,6 +1117,7 @@ let TONEMAP_FS = """
         vec4 glass_origin;
         vec4 glass_x;
         vec4 glass_y;
+        vec4 access_cfg;  // x: cvd_mode (0..3), y: cvd_strength, z: outline_strength, w: outline_depth_thresh (Wave 18 AD1)
         vec4 beads[64];
     };
 
@@ -1284,6 +1380,30 @@ let TONEMAP_FS = """
         float grain_amp = 0.0028 + max(0.0, cine_cfg.z) * 0.085;
         float grain = (hash12(gl_FragCoord.xy + fract(screen_info.w) * 97.0) - 0.5) * grain_amp;
         col = clamp(pow(max(col, vec3(0.0)), vec3(1.0 / 2.2)) + grain, 0.0, 1.0);
+
+        // Wave 18 AD1: Zero-handle Post-Process Depth Sobel Outline + Viénot/Machado CVD Colorblind Accessibility (0 when disabled!)
+        if (access_cfg.z > 0.001) {
+            float dc = textureLod(depth_tex, uv_s, 0.0).r;
+            float dl = textureLod(depth_tex, clamp(uv_s - vec2(px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+            float dr = textureLod(depth_tex, clamp(uv_s + vec2(px.x, 0.0), vec2(0.001), vec2(0.999)), 0.0).r;
+            float du = textureLod(depth_tex, clamp(uv_s - vec2(0.0, px.y), vec2(0.001), vec2(0.999)), 0.0).r;
+            float dd = textureLod(depth_tex, clamp(uv_s + vec2(0.0, px.y), vec2(0.001), vec2(0.999)), 0.0).r;
+            float grad = max(max(abs(dc - dl), abs(dc - dr)), max(abs(dc - du), abs(dc - dd)));
+            float edge = smoothstep(access_cfg.w, access_cfg.w * 2.5, grad);
+            col = mix(col, vec3(0.15, 0.95, 1.0), edge * access_cfg.z);
+        }
+        if (access_cfg.x >= 0.5 && access_cfg.y > 0.001) {
+            int cm = int(access_cfg.x + 0.5);
+            vec3 sim = col;
+            if (cm == 1) {
+                sim = vec3(col.r * 0.625 + col.g * 0.375, col.r * 0.700 + col.g * 0.300, col.g * 0.300 + col.b * 0.700);
+            } else if (cm == 2) {
+                sim = vec3(col.r * 0.567 + col.g * 0.433, col.r * 0.558 + col.g * 0.442, col.g * 0.242 + col.b * 0.758);
+            } else {
+                sim = vec3(col.r * 0.950 + col.g * 0.050, col.g * 0.433 + col.b * 0.567, col.g * 0.475 + col.b * 0.525);
+            }
+            col = clamp(mix(col, sim, access_cfg.y), 0.0, 1.0);
+        }
         out_ldr = vec4(col, 1.0);
     }
 """;

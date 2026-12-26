@@ -306,6 +306,19 @@ struct RenderSettings {
     grade_gain:            float3 = float3 { 1.0, 1.0, 1.0 },
     cloud_shadow_strength: f32    = 0.0,   // 0.0 = off; 0..1 GPU volumetric cloud shadow projection (Wave 11 V1)
     cloud_shadow_offset:   float2 = float2 { 0.0, 0.0 },
+    het_vol_pos:             float3 = float3 { 0.0, 2.0, -2.5 },
+    het_vol_radius:          f32    = 0.0,   // 0.0 = off; >0 GPU heterogeneous smoke/fire volume raymarch (Wave 15 AA1)
+    het_vol_density:         f32    = 1.2,
+    het_vol_fire_temp:       f32    = 1.0,
+    substrate_irid_strength: f32    = 0.0,   // 0.0 = off; 0..1 GPU Substrate Thin-Film Iridescence (Wave 17 AC1)
+    substrate_film_nm:       f32    = 420.0, // 100..1200 nm optical film thickness
+    local_fog_density:       f32    = 0.0,   // 0.0 = off; >0 GPU LocalFogVolume ground-hugging band (Wave 17 AC1)
+    local_fog_height:        f32    = 2.5,   // meters above y=0
+    cvd_mode:                i32    = 0,     // 0=off, 1=Deuteranopia, 2=Protanopia, 3=Tritanopia (Wave 18 AD1)
+    cvd_strength:            f32    = 0.0,   // 0.0 = off; 0..1 CVD colorblind matrix blend
+    outline_strength:        f32    = 0.0,   // 0.0 = off; 0..1 post-process depth-edge outline overlay
+    outline_depth_thresh:    f32    = 0.015, // depth gradient threshold for silhouette outline
+    aurora_strength:         f32    = 0.0,   // 0.0 = off; >0 GPU Celestial Starfield + Moon + Aurora curtains (Wave 19 AE1)
 }
 
 struct TransDrawItem {
@@ -465,6 +478,9 @@ struct DefUBO {
     fog_params:       float4,
     ambient_cfg:      float4,
     cloud_shadow_cfg: float4,
+    het_vol_pos:      float4,
+    het_vol_cfg:      float4,
+    substrate_cfg:    float4,
 }
 
 struct TaaUBO   { screen_px: float4, tsr_cfg: float4 }
@@ -492,6 +508,7 @@ struct PostUBO {
     glass_origin: float4,
     glass_x:      float4,
     glass_y:      float4,
+    access_cfg:   float4,
     beads:        float4[64],
 }
 
@@ -3331,7 +3348,7 @@ fn render_frame(r: Renderer3D&,
         cam_up:    float4 { cam_u.x, cam_u.y, cam_u.z, time_sec },
         sun_dir:   float4 { sun.x, sun.y, sun.z, cfg.debug_mode },
         eye_pos:   float4 { eye.x, eye.y, eye.z, cfg.weather },
-        atm_extra: float4 { cfg.cloud_coverage, if cfg.draw_mountains { 1.0 } else { 0.0 }, cfg.sun_intensity, 0.0 },
+        atm_extra: float4 { cfg.cloud_coverage, if cfg.draw_mountains { 1.0 } else { 0.0 }, cfg.sun_intensity, clamp(cfg.aurora_strength, 0.0, 2.0) },
     });
     gfx::draw(3);
     draws += 1;
@@ -3809,6 +3826,9 @@ fn render_frame(r: Renderer3D&,
         fog_params:       float4 { cfg.fog_density, cfg.fog_height, far_z, cfg.sun_intensity },
         ambient_cfg:      float4 { cfg.ambient_tint.x, cfg.ambient_tint.y, cfg.ambient_tint.z, froxel_near },
         cloud_shadow_cfg: float4 { clamp(cfg.cloud_shadow_strength, 0.0, 1.0), cfg.cloud_shadow_offset.x + time_sec * 0.8, cfg.cloud_shadow_offset.y + time_sec * 0.35, cfg.cloud_coverage },
+        het_vol_pos:      float4 { cfg.het_vol_pos.x, cfg.het_vol_pos.y, cfg.het_vol_pos.z, max(0.0, cfg.het_vol_radius) },
+        het_vol_cfg:      float4 { max(0.0, cfg.het_vol_density), max(0.0, cfg.het_vol_fire_temp), time_sec, 0.45 },
+        substrate_cfg:    float4 { clamp(cfg.substrate_irid_strength, 0.0, 1.0), clamp(cfg.substrate_film_nm, 100.0, 1200.0), max(0.0, cfg.local_fog_density), max(0.1, cfg.local_fog_height) },
     });
     gfx::draw(3);
     gfx::end_pass();
@@ -4191,6 +4211,7 @@ fn render_frame(r: Renderer3D&,
         glass_origin: r.glass_origin,
         glass_x:      r.glass_x,
         glass_y:      r.glass_y,
+        access_cfg:   float4 { cfg.cvd_mode, clamp(cfg.cvd_strength, 0.0, 1.0), clamp(cfg.outline_strength, 0.0, 1.0), max(0.001, cfg.outline_depth_thresh) },
         beads:        pool.glass.beads,
     });
     gfx::draw(3);

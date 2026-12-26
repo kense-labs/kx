@@ -131,6 +131,34 @@ import engine.domain.ballistics;
 import engine.domain.voice_chat;
 import engine.domain.patch_manifest;
 import engine.domain.gameplay_meta;
+import engine.domain.ai_diagnostics;
+import engine.domain.ai_playtest;
+import engine.domain.physics_ccd;
+import engine.domain.audio_convolve;
+import engine.domain.het_volume;
+import engine.domain.restir_lights;
+import engine.domain.ai_scene_diff;
+import engine.domain.facial_rig;
+import engine.domain.surface_cards;
+import engine.domain.asset_stream;
+import engine.domain.trimesh_bvh;
+import engine.domain.audio_stream;
+import engine.domain.ai_director;
+import engine.domain.substrate_slab;
+import engine.domain.anim_dynamics;
+import engine.domain.gameplay_cues;
+import engine.domain.nav_hpa;
+import engine.domain.movie_queue;
+import engine.domain.post_accessibility;
+import engine.domain.control_rig;
+import engine.domain.debris_sleep;
+import engine.domain.attr_aggregator;
+import engine.domain.rep_graph;
+import engine.domain.celestial_sky;
+import engine.domain.mesh_uv_check;
+import engine.domain.audio_ducking;
+import engine.domain.asset_registry;
+import engine.domain.stream_sources;
 import engine.interfaces.runtime;
 import engine.interfaces.sim_env;
 import vec;
@@ -3108,7 +3136,327 @@ fn ue5_parity_domain_tests() {
     assert(gameplay_meta::try_coyote_jump(ib, 7, 2100, 100)); // coyote jump succeeds once!
     assert(!gameplay_meta::try_coyote_jump(ib, 7, 2110, 100)); // double jump strictly blocked!
 
-    print("ok ue5-parity domain (NaniteDAG/QEM, PCG, BlueprintVM, PakStack, SaveGame, EnhancedInput, LocTable, ChromeTrace, TLAS3x4/Oct, NodeGraphUI, OpenUSD, SH9VolLightmap, TearCloth, GASAbilities, TimeOfDay, PoseWarp, BiomeFoliage, NarrativeDAG, AtomicCraft, FMSynth, AnimMontage, XpbdJoints, NetLobby, SquadTactics, CurveAliasArc, PostVolume, MeshSlice, Ballistics, VoiceJitter, PatchManifest, GameplayMeta, CineShake, SmartObj/ZoneGraph, WaterBuoyancy, SplineMesh, KillcamReplay, PsoCache, AcousticsRT60, OFPA3Way, AssetCooker, Groom, CDLOD, MassCrowd, StateTree, ChaosVeh/Field, LumenSDF, VSM, SVT, Iris, LagComp)");
+    // Wave 14 AI-Native Unification & Hardening Checks: .kxworld IR v2 (Z1), AI Self-Diagnostics (Z2),
+    // Deterministic Headless Playtest (Z3), Swept CCD Anti-Tunneling & FIR Convolution Reverb (Z5)!
+    var w_v2 = world_ir::World { .. };
+    let v2_json = "{\"title\":\"ai_v2\",\"cameras\":[{\"name\":\"main\",\"pos\":[0,2,6],\"target\":[0,1,0]}],\"time_of_day\":{\"enabled\":true,\"time_sec\":46800,\"cloud_cover\":0.6,\"cloud_shadow\":0.5},\"post_volumes\":[{\"unbound\":true,\"priority\":5,\"temperature\":0.4,\"contrast\":1.2,\"saturation\":1.1}],\"abilities\":[{\"id\":1,\"cost\":25,\"cooldown_ms\":500,\"duration_ms\":500,\"period_ms\":250,\"hp_delta\":-10}],\"quests\":[{\"id\":1,\"prereq\":-1,\"target\":1},{\"id\":2,\"prereq\":0,\"target\":1}],\"recipes\":[{\"in0\":1,\"cnt0\":2,\"in1\":2,\"cnt1\":1,\"out_item\":50,\"out_count\":1,\"out_atk\":20,\"out_def\":5}],\"squads\":[{\"formation\":0,\"spacing\":2.5,\"members\":4,\"origin\":[0,0,0]}]}";
+    assert(world_ir::parse_world(v2_json, w_v2) && w_v2.time_of_day.enabled && w_v2.post_volumes.len == 1);
+    assert(w_v2.abilities.len == 1 && w_v2.quests.len == 2 && w_v2.recipes.len == 1 && w_v2.squads.len == 1);
+
+    // Z2: AI Self-Diagnostics (Clean World Pass + Cyclic Quest / Free Recipe / Unpayable GAS / Visual Dark & Bright Detection!)
+    var d_ok = ai_diagnostics::DiagReport { .. };
+    assert(ai_diagnostics::audit_world_full(w_v2, d_ok) == 0 && d_ok.passed);
+    var d_json: u8[>..] = [];
+    ai_diagnostics::report_to_json(d_ok, d_json);
+    assert(d_json.len > 30);
+    var w_bad = world_ir::World { .. };
+    assert(world_ir::parse_world("{\"quests\":[{\"id\":1,\"prereq\":1},{\"id\":2,\"prereq\":0}],\"recipes\":[{\"out_item\":9}],\"abilities\":[{\"id\":1,\"cost\":500}]}", w_bad));
+    var d_bad = ai_diagnostics::DiagReport { .. };
+    assert(ai_diagnostics::audit_world_full(w_bad, d_bad) >= 3 && !d_bad.passed);
+    var dark_px: u8[16] = [2, 2, 2, 255, 3, 3, 3, 255, 2, 2, 2, 255, 2, 2, 2, 255];
+    var d_vis = ai_diagnostics::DiagReport { .. };
+    assert(ai_diagnostics::audit_framebuffer_visual(dark_px[..], d_vis) >= 1 && d_vis.entries[0].code == ai_diagnostics::DIAG_TOO_DARK);
+
+    // Z3: Deterministic Headless AI Playtest Harness (Exact same-seed hash reproducibility!)
+    var pt1 = ai_playtest::PlaytestReport { .. };
+    var pt2 = ai_playtest::PlaytestReport { .. };
+    assert(ai_playtest::run_headless_playtest(w_v2, 64, ai_playtest::SCENARIO_DEFAULT, pt1));
+    assert(ai_playtest::run_headless_playtest(w_v2, 64, ai_playtest::SCENARIO_DEFAULT, pt2));
+    assert(pt1.passed && pt1.state_hash == pt2.state_hash && pt1.quests_completed == 2 && pt1.crafts_ok == 1 && pt1.squad_flanks == 4);
+    var pt_json: u8[>..] = [];
+    ai_playtest::playtest_to_json(pt1, pt_json);
+    assert(pt_json.len > 40);
+
+    // Z5a: Swept Continuous Collision Detection (500 m/s fast sphere NEVER tunnels through 0.05m thin wall!)
+    var ccd_b = physics_ccd::CcdBody { pos: float3 { 0.0, 1.0, 0.0 }, vel: float3 { 0.0, 0.0, -500.0 }, radius: 0.25, restitution: 0.8, .. };
+    assert(physics_ccd::advance_ccd_body(ccd_b, float3 { -5.0, 0.0, -2.05 }, float3 { 5.0, 5.0, -2.0 }, 0.016));
+    assert(ccd_b.hits == 1 && ccd_b.pos.z >= -2.0 + 0.20 && ccd_b.vel.z > 300.0); // halted in front & bounced!
+
+    // Z5b: Pure-K FIR Room Impulse Response Convolution Reverb DSP
+    var ir_k = audio_convolve::IrKernel { .. };
+    var cv_st = audio_convolve::ConvolveState { .. };
+    audio_convolve::build_room_ir(ir_k, 32, 0.12, 6);
+    var dry_imp: f32[32] = [0.0; 32];
+    dry_imp[0] = 0.9;
+    var wet_out: f32[32] = [0.0; 32];
+    let cv_pk = audio_convolve::convolve_block(ir_k, cv_st, dry_imp[..], 0.8, wet_out[..]);
+    assert(cv_pk > 0.1 && cv_pk <= 1.0 && abs(wet_out[6]) > 0.02); // early reflection tap audible!
+
+    // Wave 15 Deep UE5.5 + AI-Native Checks: Heterogeneous Smoke/Fire Volume (AA1), MegaLights ReSTIR DI (AA2),
+    // OpenUSD v2 UsdPreviewSurface + UsdSkel (AA3), IR v2 Full Round-Trip Serializer + Semantic Scene Diff (AA4),
+    // 52-Channel FACS Facial Rig + Audio Lip-Sync + PhysAnim Blend (AA5)!
+    var hv = het_volume::VoxelVolume { .. };
+    assert(het_volume::inject_fire_emitter(hv, 3, 2, 3, 0.9, 2600.0) && het_volume::inject_fire_emitter(hv, 3, 3, 3, 0.85, 2400.0));
+    let hv_d1 = het_volume::step_buoyancy_advect(hv, 0.05);
+    assert(hv_d1 > 0.5 && hv.density[het_volume::voxel_linear_idx(3, 4, 3)] > 0.05); // smoke rose via buoyancy!
+    let hv_tr, hv_rad = het_volume::march_ray_cpu(hv, float3 { -0.25, 1.25, 2.0 }, float3 { 0.0, 0.0, -1.0 }, 24);
+    assert(hv_tr < 0.99 && hv_tr >= 0.0 && hv_rad.x > 0.0);
+
+    // AA2: UE5.5 MegaLights / ReSTIR DI Reservoir Sampling over 512 Dynamic Lights + Temporal/Spatial Merge
+    var rl_pool = restir_lights::LightPool { .. };
+    for li in 512 {
+        let ang: f32 = li;
+        let _ = restir_lights::add_light(rl_pool, restir_lights::PointLight {
+            pos: float3 { cos(ang * 0.5) * 4.5, 2.0, sin(ang * 0.5) * 4.5 }, intensity: 30.0, radius: 14.0, ..
+        });
+    }
+    var r_a = restir_lights::Reservoir { .. };
+    var r_b = restir_lights::Reservoir { .. };
+    var r_sd: u32 = 9001;
+    assert(restir_lights::sample_candidates_wrs(rl_pool, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 16, r_sd, r_a));
+    assert(restir_lights::sample_candidates_wrs(rl_pool, float3 { 0.2, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 16, r_sd, r_b));
+    assert(restir_lights::merge_reservoirs(rl_pool, r_a, r_b, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, r_sd));
+    assert(r_a.selected >= 0 && r_a.m <= restir_lights::MAX_HIST_M && r_a.unbiased_w > 0.0);
+
+    // AA3: OpenUSD Industrial v2 (`UsdPreviewSurface` PBR Materials + `UsdSkel` Joints Round-Trip)
+    var ust2 = usd_ascii::UsdStage { .. };
+    let um0 = usd_ascii::add_material(ust2, "GoldMetal", float3 { 0.95, 0.78, 0.32 }, 0.95, 0.18, float3 { 0.1, 0.05, 0.0 });
+    let up0 = usd_ascii::add_prim(ust2, "HeroRig", usd_ascii::USD_CUBE, float3 { 1.0, 2.0, 3.0 }, float3 { 0.0, 0.0, 0.0 }, float3 { 1.0, 1.0, 1.0 });
+    ust2.prims[up0].mat_idx = um0;
+    let uj0 = usd_ascii::add_joint(ust2, "Root", -1, float3 { 0.0, 0.0, 0.0 });
+    let uj1 = usd_ascii::add_joint(ust2, "Spine", uj0, float3 { 0.0, 0.5, 0.0 });
+    assert(um0 == 0 && uj0 == 0 && uj1 == 1 && usd_ascii::add_joint(ust2, "BadCycle", 5, float3 { 0.0, 0.0, 0.0 }) == -1);
+    var usda2: u8[>..] = [];
+    assert(usd_ascii::export_stage_usda(ust2, usda2) == 1);
+    var ust2_re = usd_ascii::UsdStage { .. };
+    assert(usd_ascii::parse_usda(usda2[..], ust2_re) && ust2_re.mat_count == 1 && ust2_re.joint_count == 2);
+    assert(abs(ust2_re.mats[0].metallic - 0.95) < 0.01 && ust2_re.prims[0].mat_idx == 0 && ust2_re.joints[1].parent_idx == 0);
+
+    // AA4: `.kxworld` IR v2 Full Round-Trip Serializer + AI Semantic Scene Diff & Destructive Drop Guard
+    var ser_v2: u8[>..] = [];
+    world_ir::serialize_world_json(w_v2, ser_v2);
+    var w_v2_re = world_ir::World { .. };
+    assert(world_ir::parse_world(ser_v2[..], w_v2_re) && w_v2_re.time_of_day.enabled && w_v2_re.post_volumes.len == 1);
+    assert(w_v2_re.abilities.len == 1 && w_v2_re.quests.len == 2 && w_v2_re.recipes.len == 1 && w_v2_re.squads.len == 1);
+    var w_base = world_ir::World { .. };
+    var w_mod  = world_ir::World { .. };
+    assert(world_ir::parse_world("{\"nodes\":[{\"id\":\"a\",\"pos\":[0,0,0]},{\"id\":\"b\",\"pos\":[2,0,0]}]}", w_base));
+    assert(world_ir::parse_world("{\"nodes\":[{\"id\":\"a\",\"pos\":[1,0,0]},{\"id\":\"c\",\"pos\":[4,0,0]}]}", w_mod));
+    var sdiff = ai_scene_diff::SceneDiff { .. };
+    assert(ai_scene_diff::diff_worlds(w_base, w_mod, sdiff) == 3 && sdiff.nodes_added == 1 && sdiff.nodes_removed == 1 && sdiff.nodes_moved == 1 && !sdiff.destructive_warn);
+    var w_wiped = world_ir::World { .. };
+    assert(world_ir::parse_world("{\"nodes\":[]}", w_wiped));
+    assert(ai_scene_diff::diff_worlds(w_base, w_wiped, sdiff) == 2 && sdiff.destructive_warn); // >50% nodes dropped -> destructive warning!
+
+    // AA5: 52-Channel FACS Facial Rig, Mutual Exclusion, Audio Lip-Sync & Physical Animation Softening
+    var frig = facial_rig::FacialRigState { .. };
+    frig.weights[facial_rig::CH_BLINK_L] = 0.8;
+    facial_rig::apply_emotion_preset(frig, facial_rig::EMO_SURPRISED, 1.0);
+    assert(frig.weights[facial_rig::CH_BLINK_L] + frig.weights[facial_rig::CH_EYE_WIDE_L] <= 1.001); // mutual exclusion holds!
+    var loud_v: f32[8] = [0.3, 0.3, 0.25, 0.25, -0.3, -0.3, -0.25, -0.25];
+    assert(facial_rig::drive_audio_lipsync(frig, loud_v[..], 1.0) == 1 && frig.weights[facial_rig::CH_JAW_OPEN] > 0.5);
+    let pa_p = facial_rig::eval_phys_anim_blend(float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 1.0, 0.5);
+    assert(abs(pa_p.y - 1.0) < 0.05);
+
+    // Wave 16 Checks: Lumen 6-Face Surface Cards (AB1), Async Asset Residency Streamer (AB2),
+    // Deformable TriMesh BVH Refit + Raycast (AB3), IMA-ADPCM 4:1 Audio Streamer (AB4), AI Director & Auto-Tuner (AB5)!
+    var sc_set = surface_cards::MeshCardSet { .. };
+    surface_cards::build_mesh_cards(sc_set, float3 { -2.0, 0.0, -2.0 }, float3 { 2.0, 4.0, 2.0 }, float3 { 0.8, 0.75, 0.7 });
+    let sc_lit = surface_cards::inject_card_direct_light(sc_set, float3 { 0.3, 0.9, 0.2 }, float3 { 2.6, 2.4, 2.1 }, float3 { 0.2, 0.25, 0.35 });
+    let sc_top = surface_cards::sample_surface_card(sc_set, float3 { 0.0, 3.9, 0.0 }, float3 { 0.0, 1.0, 0.0 });
+    let sc_bot = surface_cards::sample_surface_card(sc_set, float3 { 0.0, 0.1, 0.0 }, float3 { 0.0, -1.0, 0.0 });
+    assert(sc_lit >= 16 && sc_top.x > sc_bot.x && sc_bot.x >= 0.0);
+
+    var apg = asset_stream::StreamPager { max_vram_kb: 512, max_io_kb: 512, .. };
+    let ap0 = asset_stream::register_page(apg, 1, 256);
+    let ap1 = asset_stream::register_page(apg, 2, 256);
+    let ap2 = asset_stream::register_page(apg, 3, 256);
+    assert(asset_stream::request_page(apg, ap0, 900, 1) && asset_stream::request_page(apg, ap1, 700, 2));
+    assert(asset_stream::step_streaming(apg, 2) == 2 && apg.used_vram_kb == 512);
+    assert(asset_stream::pin_page(apg, ap0) && asset_stream::request_page(apg, ap2, 950, 3));
+    assert(asset_stream::step_streaming(apg, 3) == 1 && apg.used_vram_kb == 512 && apg.evictions == 1);
+    assert(apg.pages[ap0].state == asset_stream::PAGE_RESIDENT && apg.pages[ap1].state == asset_stream::PAGE_UNLOADED && apg.pages[ap2].state == asset_stream::PAGE_RESIDENT);
+
+    var tm_u = trimesh_bvh::TriMeshBvh { .. };
+    assert(trimesh_bvh::build_grid_mesh(tm_u, 4, 4, 4.0, 4.0) > 0 && tm_u.tri_count == 32);
+    let tm_h0, tm_t0, _ = trimesh_bvh::raycast_trimesh(tm_u, float3 { 0.1, 5.0, 0.1 }, float3 { 0.0, -1.0, 0.0 }, 20.0);
+    assert(tm_h0 && abs((5.0 - tm_t0) - 0.0) < 0.05);
+    for vi in tm_u.vert_count {
+        let vp = tm_u.verts[vi];
+        assert(trimesh_bvh::deform_vertex(tm_u, vi, float3 { vp.x, 1.75, vp.z }));
+    }
+    assert(tm_u.dirty && trimesh_bvh::refit_bvh(tm_u) == tm_u.node_count && !tm_u.dirty && tm_u.refits == 1);
+    let tm_h1, tm_t1, _ = trimesh_bvh::raycast_trimesh(tm_u, float3 { 0.1, 5.0, 0.1 }, float3 { 0.0, -1.0, 0.0 }, 20.0);
+    assert(tm_h1 && abs((5.0 - tm_t1) - 1.75) < 0.05);
+
+    var ad_in: f32[128] = [0.0; 128];
+    for si in 128 { let sf: f32 = si; ad_in[si] = sin(sf * 0.2) * 0.7; }
+    var ad_es = audio_stream::AdpcmCodecState { .. };
+    var ad_enc_b: u8[>..] = [];
+    assert(audio_stream::adpcm_encode_block(ad_es, ad_in[..], ad_enc_b) == 64);
+    var ad_ds = audio_stream::AdpcmCodecState { .. };
+    var ad_dec_b: f32[128] = [0.0; 128];
+    assert(audio_stream::adpcm_decode_block(ad_ds, ad_enc_b[..], ad_dec_b[..]) == 128);
+    var ad_err: f32 = 0.0;
+    for si in 128 { ad_err += abs(ad_in[si] - ad_dec_b[si]); }
+    assert(ad_err / 128.0 < 0.08);
+    var ar_u = audio_stream::AudioStreamRing { .. };
+    assert(audio_stream::ring_push_pcm(ar_u, ad_dec_b[..]) == 128);
+    var ar_out: f32[128] = [0.0; 128];
+    assert(audio_stream::ring_pull_pcm(ar_u, ar_out[..]) == 128 && ar_u.underruns == 0);
+    var ar_under: f32[32] = [1.0; 32];
+    assert(audio_stream::ring_pull_pcm(ar_u, ar_under[..]) == 0 && ar_u.underruns == 1 && ar_under[0] == 0.0 && ar_u.count == 0);
+
+    var dir_u = ai_director::DirectorState { .. };
+    var saw_peak = false;
+    var saw_relax = false;
+    for _ in 12 {
+        let _ = ai_director::step_pacing_director(dir_u, 18, 40);
+        if dir_u.phase == ai_director::PHASE_PEAK { saw_peak = true; }
+        if dir_u.phase == ai_director::PHASE_RELAX { saw_relax = true; }
+    }
+    assert(saw_peak && saw_relax);
+    var tr_u = ai_director::TuneResult { .. };
+    assert(ai_director::auto_tune_exposure_and_lod(12, 55, 20000, 16600, 16, tr_u));
+    assert(tr_u.final_loss < tr_u.initial_loss && tr_u.ev_delta > 0.0 && tr_u.lod_error_px > 1.5);
+
+    // Wave 17 Checks: Substrate Thin-Film/Layering (AC1), AnimDynamics RBAN Chain (AC2),
+    // GameplayCueManager Ref-Count & Burst Throttling (AC3), HPA* Off-Mesh Nav (AC4), Movie Render Queue MRQ (AC5)!
+    let s_top = substrate_slab::SlabSpec { base_rgb: float3 { 0.9, 0.92, 0.96 }, film_nm: 460, ior_milli: 1520, trans_milli: 800, .. };
+    let s_bot = substrate_slab::SlabSpec { base_rgb: float3 { 0.2, 0.4, 0.85 }, .. };
+    let s_rgb1, s_e1 = substrate_slab::eval_substrate_layered(s_top, s_bot, 0.85);
+    let s_rgb2, s_e2 = substrate_slab::eval_substrate_layered(s_top, s_bot, 0.20);
+    let ax_a, ay_a = substrate_slab::aniso_roughness_axes(400, 600);
+    assert(s_e1 <= 1.001 && s_e2 <= 1.001 && ax_a > ay_a && length(s_rgb1 - s_rgb2) > 0.02);
+
+    var dyn_ch = anim_dynamics::DynamicsChain { .. };
+    assert(anim_dynamics::build_chain(dyn_ch, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 }, 8, 0.2, 35, 920) == 8);
+    assert(anim_dynamics::add_sphere_collider(dyn_ch, float3 { 0.0, 1.4, 0.0 }, 0.28) == 0);
+    var tip_d = float3 { 0.0, 0.0, 0.0 };
+    for _ in 12 { tip_d = anim_dynamics::step_chain(dyn_ch, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 }, 0.016, float3 { 6.0, 0.0, 0.0 }, 2); }
+    assert(tip_d.x > 0.02 && dyn_ch.col_pushes >= 1);
+    let seg_d = length(dyn_ch.bones[1].pos - dyn_ch.bones[0].pos);
+    assert(abs(seg_d - 0.2) < 0.01); // distance constraint preserved!
+
+    var cm_u = gameplay_cues::CueManager { burst_budget: 2, max_dist_m: 40.0, .. };
+    assert(gameplay_cues::register_cue(cm_u, 101, 50) == 0);
+    assert(gameplay_cues::execute_burst_cue(cm_u, 101, float3 { 5.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 100) == gameplay_cues::CUE_EV_BURST);
+    assert(gameplay_cues::execute_burst_cue(cm_u, 101, float3 { 5.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 120) == gameplay_cues::CUE_EV_NONE); // cooldown throttled!
+    assert(gameplay_cues::execute_burst_cue(cm_u, 101, float3 { 90.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 200) == gameplay_cues::CUE_EV_NONE); // distance culled!
+    assert(gameplay_cues::add_while_active_cue(cm_u, 101) == gameplay_cues::CUE_EV_ACTIVE);
+    assert(gameplay_cues::add_while_active_cue(cm_u, 101) == gameplay_cues::CUE_EV_NONE);
+    assert(gameplay_cues::remove_while_active_cue(cm_u, 101) == gameplay_cues::CUE_EV_NONE);
+    assert(gameplay_cues::remove_while_active_cue(cm_u, 101) == gameplay_cues::CUE_EV_REMOVE);
+    assert(cm_u.on_active_cnt == 1 && cm_u.on_remove_cnt == 1 && !cm_u.slots[0].active && cm_u.slots[0].ref_count == 0);
+
+    var hg_u = nav_hpa::HpaGraph { .. };
+    let hr0 = nav_hpa::add_region(hg_u, float3 { 0.0, 0.0, 0.0 }, 0);
+    let hr1 = nav_hpa::add_region(hg_u, float3 { 10.0, 0.0, 0.0 }, 0);
+    let hr2 = nav_hpa::add_region(hg_u, float3 { 20.0, 0.0, 0.0 }, 0);
+    let _ = nav_hpa::add_link(hg_u, hr0, hr1, nav_hpa::LINK_WALK, 15, true);
+    let _ = nav_hpa::add_link(hg_u, hr1, hr2, nav_hpa::LINK_WALK, 15, true);
+    let hzl = nav_hpa::add_link(hg_u, hr0, hr2, nav_hpa::LINK_ZIPLINE, 7, false);
+    var hp1 = nav_hpa::HpaPath { .. };
+    assert(nav_hpa::find_hpa_path(hg_u, hr0, hr2, 31, hp1) && hp1.total_cost == 7 && hp1.used_offmesh == 1);
+    assert(nav_hpa::set_link_enabled(hg_u, hzl, false));
+    var hp2 = nav_hpa::HpaPath { .. };
+    assert(nav_hpa::find_hpa_path(hg_u, hr0, hr2, 31, hp2) && hp2.total_cost == 30 && hp2.used_offmesh == 0 && hp2.len == 3);
+
+    var mq_u = movie_queue::MovieQueue { .. };
+    let mj0 = movie_queue::enqueue_job(mq_u, 7, 2, 2, 2, 15, 24);
+    assert(mj0 == 0);
+    // Warmup frames must never emit output frames!
+    assert(!movie_queue::step_queue_subframe(mq_u) && !movie_queue::step_queue_subframe(mq_u) && mq_u.total_out == 0);
+    // 2 frames x 2 temporal subsamples = 4 steps -> 2 emitted frames -> JOB_DONE!
+    assert(!movie_queue::step_queue_subframe(mq_u) && movie_queue::step_queue_subframe(mq_u) && mq_u.total_out == 1);
+    assert(!movie_queue::step_queue_subframe(mq_u) && movie_queue::step_queue_subframe(mq_u) && mq_u.total_out == 2);
+    assert(mq_u.jobs[0].state == movie_queue::JOB_DONE);
+
+    // Wave 18 Checks: Post Accessibility/CVD/WCAG (AD1), Control Rig VM (AD2), Debris Sleep Pool (AD3),
+    // GAS Attribute Aggregator (AD4), Replication Graph Spatial/Dormant Scheduler (AD5)!
+    let cvd_c = post_accessibility::eval_cvd_rgb(float3 { 0.9, 0.2, 0.1 }, post_accessibility::CVD_DEUTERANOPIA, 1.0);
+    let wcag_hi = post_accessibility::eval_wcag_contrast_x10(float3 { 0.95, 0.95, 0.95 }, float3 { 0.05, 0.05, 0.05 });
+    let wcag_lo = post_accessibility::eval_wcag_contrast_x10(float3 { 0.5, 0.5, 0.5 }, float3 { 0.45, 0.45, 0.45 });
+    assert(abs(cvd_c.x - 0.6375) < 0.02 && post_accessibility::wcag_contrast_passes_aa(wcag_hi) && !post_accessibility::wcag_contrast_passes_aa(wcag_lo));
+
+    var cr_u = control_rig::ControlRigVm { .. };
+    let cb0 = control_rig::add_bone(cr_u, float3 { 0.0, -0.4, 0.0 }, float3 { 0.0, 0.0, 1.0 }, 1.2);
+    let cb1 = control_rig::add_bone(cr_u, float3 { 2.0, 1.0, 0.0 }, float3 { 0.0, 0.0, 1.0 }, 0.0);
+    let cb2 = control_rig::add_bone(cr_u, float3 { 0.0, 1.0, 0.0 }, float3 { 0.0, 0.0, 1.0 }, 0.0);
+    let _ = control_rig::add_op(cr_u, control_rig::RigOp { op_kind: control_rig::RIG_OP_GROUND_CLAMP, target_bone: cb0, param0: 0.0, weight: 1.0, .. });
+    let _ = control_rig::add_op(cr_u, control_rig::RigOp { op_kind: control_rig::RIG_OP_SPACE_SWITCH, target_bone: cb2, ref_bone: cb0, aux_bone: cb1, weight: 0.5, .. });
+    let _ = control_rig::add_op(cr_u, control_rig::RigOp { op_kind: control_rig::RIG_OP_TWIST_DIST, target_bone: cb2, ref_bone: cb0, weight: 0.5, .. });
+    let _ = control_rig::add_op(cr_u, control_rig::RigOp { op_kind: control_rig::RIG_OP_AIM, target_bone: cb2, vec_arg: float3 { 1.0, 0.5, 5.0 }, weight: 1.0, .. });
+    assert(control_rig::evaluate_rig(cr_u) == 4 && abs(cr_u.bones[cb0].pos.y) < 0.001 && abs(cr_u.bones[cb2].pos.x - 1.0) < 0.01 && abs(cr_u.bones[cb2].twist_rad - 0.6) < 0.02);
+
+    var dp_u = debris_sleep::DebrisPool { max_awake_budget: 3, sleep_thresh: 3, .. };
+    for si in 5 {
+        let sf: f32 = si;
+        let _ = debris_sleep::spawn_debris(dp_u, float3 { sf * 0.4, 0.2, 0.0 }, float3 { 0.05, 0.0, 0.0 });
+    }
+    assert(dp_u.awake_count == 3);
+    for _ in 6 { let _ = debris_sleep::step_debris_pool(dp_u, 0.016, 0.25); }
+    assert(dp_u.sleep_count == 3 && dp_u.recycled_total == 2);
+    let dw = debris_sleep::wake_in_blast_radius(dp_u, float3 { 1.0, 0.2, 0.0 }, 5.0, 4.0);
+    assert(dw >= 1 && dp_u.awake_count <= 3);
+
+    var agg_u = attr_aggregator::AttrAggregator { .. };
+    let aid_u = attr_aggregator::define_attr(agg_u, 100000, 0, 500000);
+    let _ = attr_aggregator::add_mod(agg_u, aid_u, 1, attr_aggregator::MOD_ADD, 20000, 0);
+    let _ = attr_aggregator::add_mod(agg_u, aid_u, 1, attr_aggregator::MOD_MUL_MILLI, 250, 0);
+    assert(attr_aggregator::evaluate_attr_milli(agg_u, aid_u) == 150000);
+    let _ = attr_aggregator::add_mod(agg_u, aid_u, 2, attr_aggregator::MOD_OVERRIDE, 77000, 10);
+    assert(attr_aggregator::evaluate_attr_milli(agg_u, aid_u) == 77000);
+    assert(attr_aggregator::remove_mods_by_source(agg_u, 2) == 1 && attr_aggregator::evaluate_attr_milli(agg_u, aid_u) == 150000);
+    assert(attr_aggregator::remove_mods_by_source(agg_u, 1) == 2 && attr_aggregator::evaluate_attr_milli(agg_u, aid_u) == 100000);
+
+    var rg_u = rep_graph::RepGraph { .. };
+    let _ = rep_graph::register_actor(rg_u, 10, float3 { 90.0, 0.0, 90.0 }, rep_graph::REP_ALWAYS, 100);
+    let _ = rep_graph::register_actor(rg_u, 20, float3 { 5.0, 0.0, 5.0 }, rep_graph::REP_SPATIAL, 50);
+    let _ = rep_graph::register_actor(rg_u, 30, float3 { 6.0, 0.0, 6.0 }, rep_graph::REP_DORMANT, 50);
+    let _ = rep_graph::register_actor(rg_u, 40, float3 { 95.0, 0.0, 95.0 }, rep_graph::REP_SPATIAL, 50);
+    var rg_out: i64[8] = [0; 8];
+    let rg_n = rep_graph::gather_for_connection(rg_u, float3 { 0.0, 0.0, 0.0 }, 1, 4, rg_out[..]);
+    assert(rg_n == 2 && rg_out[0] == 10 && rg_out[1] == 20); // Always + nearby Spatial; Dormant & far Spatial excluded!
+
+    // Wave 19 Checks: Celestial Sky/Aurora (AE1), Geometry Script UV & Mesh QA (AE2),
+    // Sidechain Ducking & Voice Steal (AE3), AssetRegistry Tag Index (AE4), Multi-Source Streaming Union (AE5)!
+    var cs_night = celestial_sky::CelestialState { .. };
+    var cs_day   = celestial_sky::CelestialState { .. };
+    celestial_sky::eval_celestial_state(-18.0, 500, 8, cs_night);
+    celestial_sky::eval_celestial_state(35.0, 500, 8, cs_day);
+    assert(cs_night.aurora_milli > 500 && cs_night.star_vis_milli > 500 && cs_night.moon_lux > 0.25 && cs_day.aurora_milli == 0);
+
+    var qm_u = mesh_uv_check::QaMesh { .. };
+    mesh_uv_check::build_closed_box_qa(qm_u, float3 { 1.0, 1.0, 1.0 });
+    assert(mesh_uv_check::auto_unwrap_box_uv_and_tangents(qm_u));
+    var qr_ok = mesh_uv_check::MeshQaReport { .. };
+    assert(mesh_uv_check::audit_mesh_topology(qm_u, qr_ok) && qr_ok.watertight && qr_ok.boundary_edges == 0 && qr_ok.non_manifold_edges == 0);
+    qm_u.tri_count -= 1; // punch a hole -> non-watertight!
+    var qr_bad = mesh_uv_check::MeshQaReport { .. };
+    assert(!mesh_uv_check::audit_mesh_topology(qm_u, qr_bad) && !qr_bad.watertight && qr_bad.boundary_edges == 3);
+
+    var dmx = audio_ducking::DuckingMixer { max_voices: 2, .. };
+    assert(audio_ducking::play_voice_with_steal(dmx, 1, 20, 5.0) >= 0);
+    assert(audio_ducking::play_voice_with_steal(dmx, 2, 40, 5.0) >= 0);
+    assert(audio_ducking::play_voice_with_steal(dmx, 3, 10, 5.0) == -1 && dmx.rejected == 1); // lower prio rejected!
+    assert(audio_ducking::play_voice_with_steal(dmx, 4, 90, 2.0) >= 0 && dmx.steals == 1 && dmx.active_voices == 2); // higher prio steals!
+    let bgm1 = audio_ducking::step_sidechain_duck(dmx, true, 250, 100);
+    let bgm2 = audio_ducking::step_sidechain_duck(dmx, true, 250, 100);
+    let bgm3 = audio_ducking::step_sidechain_duck(dmx, false, 250, 100);
+    assert(bgm1 == 750 && bgm2 == 500 && bgm3 == 600);
+
+    var areg = asset_registry::AssetRegistry { .. };
+    let a0 = asset_registry::register_asset(areg, 101, asset_registry::ASSET_MESH, 3, 2, 400, 1);
+    let _  = asset_registry::register_asset(areg, 102, asset_registry::ASSET_MESH, 5, 2, 600, 1);
+    let _  = asset_registry::register_asset(areg, 103, asset_registry::ASSET_TEX,  1, 2, 800, 0);
+    assert(a0 == 0 && asset_registry::update_asset_tags(areg, a0, 3) && areg.items[a0].version == 2);
+    var qids: i64[8] = [0; 8];
+    assert(asset_registry::query_assets(areg, asset_registry::ASSET_MESH, 1, 4, qids[..]) == 1 && qids[0] == 101);
+    assert(asset_registry::bundle_total_kb(areg, 2) == 1800);
+
+    var sgr = stream_sources::SourceGrid { .. };
+    let ss0 = stream_sources::add_source(sgr, float3 { 0.0, 0.0, 0.0 }, 20.0, 50.0);
+    let ss1 = stream_sources::add_source(sgr, float3 { 100.0, 0.0, 0.0 }, 20.0, 50.0);
+    let sc0 = stream_sources::add_cell(sgr, float3 { 5.0, 0.0, 0.0 });
+    let sc1 = stream_sources::add_cell(sgr, float3 { 105.0, 0.0, 0.0 });
+    let sc2 = stream_sources::add_cell(sgr, float3 { 40.0, 0.0, 0.0 });
+    let sc3 = stream_sources::add_cell(sgr, float3 { 500.0, 0.0, 0.0 });
+    assert(stream_sources::evaluate_streaming_union(sgr) == 3 && sgr.cells[sc0].state == stream_sources::CELL_FULL && sgr.cells[sc1].state == stream_sources::CELL_FULL && sgr.cells[sc2].state == stream_sources::CELL_HLOD && sgr.cells[sc3].state == stream_sources::CELL_UNLOADED);
+    assert(stream_sources::set_source_enabled(sgr, ss1, false) && ss0 == 0);
+    assert(stream_sources::evaluate_streaming_union(sgr) == 2 && sgr.cells[sc1].state == stream_sources::CELL_UNLOADED && sgr.cells[sc0].state == stream_sources::CELL_FULL);
+
+    print("ok ue5-parity domain (NaniteDAG/QEM, PCG, BlueprintVM, PakStack, SaveGame, EnhancedInput, LocTable, ChromeTrace, TLAS3x4/Oct, NodeGraphUI, OpenUSDv2, SH9VolLightmap, TearCloth, GASAbilities, TimeOfDay, PoseWarp, BiomeFoliage, NarrativeDAG, AtomicCraft, FMSynth, AnimMontage, XpbdJoints, NetLobby, SquadTactics, CurveAliasArc, PostVolume, MeshSlice, Ballistics, VoiceJitter, PatchManifest, GameplayMeta, WorldIRv2, AiDiagnostics, AiPlaytest, SweptCCD, ConvReverb, HetVolume, ReSTIR512, SceneDiff, FacialFACS, SurfaceCards, AssetStream, TriMeshBVH, AdpcmStream, AiDirector, SubstrateSlab, AnimDynamics, GameplayCues, NavHPA, MovieQueue, PostAccess, ControlRig, DebrisSleep, AttrAgg, RepGraph, CelestialSky, MeshUvQA, AudioDuck, AssetReg, StreamSources, CineShake, SmartObj/ZoneGraph, WaterBuoyancy, SplineMesh, KillcamReplay, PsoCache, AcousticsRT60, OFPA3Way, AssetCooker, Groom, CDLOD, MassCrowd, StateTree, ChaosVeh/Field, LumenSDF, VSM, SVT, Iris, LagComp)");
 }
 
 fn main() {

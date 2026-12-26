@@ -72,6 +72,34 @@ import engine.domain.ballistics;
 import engine.domain.voice_chat;
 import engine.domain.patch_manifest;
 import engine.domain.gameplay_meta;
+import engine.domain.ai_diagnostics;
+import engine.domain.ai_playtest;
+import engine.domain.physics_ccd;
+import engine.domain.audio_convolve;
+import engine.domain.het_volume;
+import engine.domain.restir_lights;
+import engine.domain.ai_scene_diff;
+import engine.domain.facial_rig;
+import engine.domain.surface_cards;
+import engine.domain.asset_stream;
+import engine.domain.trimesh_bvh;
+import engine.domain.audio_stream;
+import engine.domain.ai_director;
+import engine.domain.substrate_slab;
+import engine.domain.anim_dynamics;
+import engine.domain.gameplay_cues;
+import engine.domain.nav_hpa;
+import engine.domain.movie_queue;
+import engine.domain.post_accessibility;
+import engine.domain.control_rig;
+import engine.domain.debris_sleep;
+import engine.domain.attr_aggregator;
+import engine.domain.rep_graph;
+import engine.domain.celestial_sky;
+import engine.domain.mesh_uv_check;
+import engine.domain.audio_ducking;
+import engine.domain.asset_registry;
+import engine.domain.stream_sources;
 import engine.application.physics3d;
 import engine.application.render3d;
 import engine.application.ue5_gpu;
@@ -899,6 +927,320 @@ fn test_unified_ue5_production_pipeline() {
 
     print("ok W1-W13 Wave13 Full-Stack (ColorGradeDiff=", cg_diff, ", SliceTris=", sm_r.pos_tris, "+", sm_r.neg_tris, "/cap=", sm_r.cap_tris,
           ", BallisticBounces=", bp_e2e.bounces, ", VoicePop=OK, PatchVer=", ps_e2e.active_version, ", AchPct=", gameplay_meta::completion_pct(atr_e), "%)");
+
+    // --- Wave 14 Full-Stack AI-Native Visual Self-Audit Loop, IR v2 Runtime Bridge, Headless Playtest, CCD & ConvReverb E2E (Z1..Z6) ---
+    // Z6: Deliberately render an under-exposed frame on Metal -> AI Visual Diagnostics catches DIAG_TOO_DARK -> auto-fix via IR v2 -> PASS!
+    let saved_exp = world.env.exposure_ev;
+    world.env.exposure_ev = -10.0;
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.90, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_dark = gfx::read_pixels(gfx::screen());
+    var diag_dark = ai_diagnostics::DiagReport { .. };
+    assert(ai_diagnostics::audit_framebuffer_visual(px_dark[..], diag_dark) >= 1 && !diag_dark.passed && diag_dark.entries[0].code == ai_diagnostics::DIAG_TOO_DARK);
+
+    // Apply `.kxworld` IR v2 time_of_day + post_volumes automatically & restore exposure -> Visual Audit PASSES!
+    world.env.exposure_ev = saved_exp;
+    world.time_of_day = world_ir::TimeOfDaySpec { enabled: true, time_sec: 46800, latitude_deg: 38, cloud_cover: 0.45, cloud_shadow: 0.40 };
+    world.post_volumes.clear();
+    world.post_volumes.push(world_ir::PostVolumeSpec { unbound: true, priority: 2, temperature: 0.2, contrast: 1.1, saturation: 1.05, .. });
+    var v2_cfg = ucfg;
+    assert(world_runtime::apply_world_ir_v2(world, float3 { 0.0, 2.0, 6.0 }, v2_cfg) >= 2 && v2_cfg.color_grade_enabled);
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.92, 0.016, render3d::DEBUG_PBR, v2_cfg);
+    gfx::flush();
+    let px_healed = gfx::read_pixels(gfx::screen());
+    world.env = saved_env;
+    var diag_ok = ai_diagnostics::DiagReport { .. };
+    assert(ai_diagnostics::audit_framebuffer_visual(px_healed[..], diag_ok) == 0 && diag_ok.passed);
+
+    // Z3 + Z5 Live Integration Checks (Headless Playtest + Swept CCD + FIR Convolution Reverb)
+    var pt_e2e = ai_playtest::PlaytestReport { .. };
+    assert(ai_playtest::run_headless_playtest(world, 48, ai_playtest::SCENARIO_DEFAULT, pt_e2e) && pt_e2e.passed);
+    var ccd_e2e = physics_ccd::CcdBody { pos: float3 { 0.0, 1.0, 0.0 }, vel: float3 { 0.0, 0.0, -400.0 }, radius: 0.25, restitution: 0.7, .. };
+    assert(physics_ccd::advance_ccd_body(ccd_e2e, float3 { -4.0, 0.0, -2.04 }, float3 { 4.0, 4.0, -2.0 }, 0.016) && ccd_e2e.pos.z >= -1.8);
+    var ir_e2e = audio_convolve::IrKernel { .. };
+    var cv_e2e = audio_convolve::ConvolveState { .. };
+    audio_convolve::build_room_ir(ir_e2e, 24, 0.14, 5);
+    var imp_e2e: f32[24] = [0.0; 24]; imp_e2e[0] = 0.85;
+    var rev_e2e: f32[24] = [0.0; 24];
+    let rev_pk = audio_convolve::convolve_block(ir_e2e, cv_e2e, imp_e2e[..], 0.75, rev_e2e[..]);
+    assert(rev_pk > 0.1 && rev_pk <= 1.0);
+
+    print("ok W1-W14 Wave14 AI-Native (DarkLuma=", diag_dark.mean_luma_pct, "%->HealedLuma=", diag_ok.mean_luma_pct,
+          "%, PlaytestTicks=", pt_e2e.ticks_run, ", CcdWallZ=", ccd_e2e.pos.z, ", ConvReverbPeak=", rev_pk, ")");
+
+    // --- Wave 15 Full-Stack GPU Heterogeneous Smoke/Fire Volume, ReSTIR 512-Light, OpenUSD v2, IR v2 Diff & FACS LipSync E2E (AA1..AA5) ---
+    // AA1: Real Apple Metal GPU 3D Heterogeneous Smoke/Fire Volume Raymarch (0 new GPU handles, depth-occluded!)
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.96, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_hv0 = gfx::read_pixels(gfx::screen());
+    var hv_cfg = ucfg;
+    hv_cfg.het_vol_pos = float3 { 0.0, 2.4, 5.5 };
+    hv_cfg.het_vol_radius = 4.5;
+    hv_cfg.het_vol_density = 2.4;
+    hv_cfg.het_vol_fire_temp = 1.8;
+    for _ in 2 {
+        let _ = gfx::frame();
+        world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.96, 0.016, render3d::DEBUG_PBR, hv_cfg);
+        gfx::flush();
+    }
+    let px_hv1 = gfx::read_pixels(gfx::screen());
+    var hv_diff: i64 = 0;
+    for pi in (px_hv0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_hv0[o];     let r1: i64 = px_hv1[o];
+        let g0: i64 = px_hv0[o + 1]; let g1: i64 = px_hv1[o + 1];
+        let b0: i64 = px_hv0[o + 2]; let b1: i64 = px_hv1[o + 2];
+        if abs(r0 - r1) > 4 || abs(g0 - g1) > 4 || abs(b0 - b1) > 4 { hv_diff += 1; }
+    }
+    assert(hv_diff > 1500);
+
+    // AA2..AA5 Live Runtime Integration Checks
+    var rp_e2e = restir_lights::LightPool { .. };
+    for li in 128 {
+        let a: f32 = li;
+        let _ = restir_lights::add_light(rp_e2e, restir_lights::PointLight { pos: float3 { cos(a) * 4.0, 2.0, sin(a) * 4.0 }, intensity: 20.0, radius: 12.0, .. });
+    }
+    var r_e2e = restir_lights::Reservoir { .. };
+    var rsd_e: u32 = 555;
+    assert(restir_lights::sample_candidates_wrs(rp_e2e, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 16, rsd_e, r_e2e) && r_e2e.selected >= 0);
+    var us2 = usd_ascii::UsdStage { .. };
+    let _ = usd_ascii::add_material(us2, "Steel", float3 { 0.8, 0.8, 0.85 }, 0.9, 0.25);
+    let _ = usd_ascii::add_joint(us2, "Root", -1, float3 { 0.0, 0.0, 0.0 });
+    var us2_txt: u8[>..] = [];
+    let _ = usd_ascii::export_stage_usda(us2, us2_txt);
+    var us2_re = usd_ascii::UsdStage { .. };
+    assert(usd_ascii::parse_usda(us2_txt[..], us2_re) && us2_re.mat_count == 1 && us2_re.joint_count == 1);
+    var frig_e = facial_rig::FacialRigState { .. };
+    var pcm_e: f32[8] = [0.28, 0.28, 0.22, 0.22, -0.28, -0.28, -0.22, -0.22];
+    assert(facial_rig::drive_audio_lipsync(frig_e, pcm_e[..], 1.0) == 1);
+    var sd_e = ai_scene_diff::SceneDiff { .. };
+    assert(ai_scene_diff::diff_worlds(world, world, sd_e) == 0 && sd_e.is_empty);
+
+    print("ok W1-W15 Wave15 Full-Stack (HetVolDiff=", hv_diff, ", ReSTIR_Sel=", r_e2e.selected,
+          ", OpenUSDv2=1mat/1jnt, FACS_Vis=", frig_e.active_viseme, ", SceneDiffEmpty=true)");
+
+    // --- Wave 16 Full-Stack PathTracer v3 + Lumen Surface Cards, Async Asset Streamer, Deformable TriMesh BVH, IMA-ADPCM Stream & AI Director (AB1..AB5) ---
+    var sc_e = surface_cards::MeshCardSet { .. };
+    surface_cards::build_mesh_cards(sc_e, float3 { -2.0, 0.0, -2.0 }, float3 { 2.0, 4.0, 2.0 }, float3 { 0.85, 0.8, 0.75 });
+    let sc_e_lit = surface_cards::inject_card_direct_light(sc_e, float3 { 0.3, 0.9, 0.2 }, float3 { 2.5, 2.3, 2.0 }, float3 { 0.2, 0.25, 0.35 });
+    let sc_e_top = surface_cards::sample_surface_card(sc_e, float3 { 0.0, 3.8, 0.0 }, float3 { 0.0, 1.0, 0.0 });
+    assert(sc_e_lit >= 16 && sc_e_top.x > 0.5);
+
+    var pg_e = asset_stream::StreamPager { max_vram_kb: 512, max_io_kb: 512, .. };
+    let pe0 = asset_stream::register_page(pg_e, 10, 256);
+    let pe1 = asset_stream::register_page(pg_e, 11, 256);
+    let pe2 = asset_stream::register_page(pg_e, 12, 256);
+    let _ = asset_stream::request_page(pg_e, pe0, 900, 1);
+    let _ = asset_stream::request_page(pg_e, pe1, 600, 2);
+    assert(asset_stream::step_streaming(pg_e, 2) == 2 && asset_stream::pin_page(pg_e, pe0));
+    let _ = asset_stream::request_page(pg_e, pe2, 980, 3);
+    assert(asset_stream::step_streaming(pg_e, 3) == 1 && pg_e.evictions == 1 && pg_e.pages[pe0].state == asset_stream::PAGE_RESIDENT);
+
+    var tm_e = trimesh_bvh::TriMeshBvh { .. };
+    assert(trimesh_bvh::build_grid_mesh(tm_e, 4, 4, 4.0, 4.0) > 0);
+    for vi in tm_e.vert_count {
+        let p = tm_e.verts[vi];
+        let _ = trimesh_bvh::deform_vertex(tm_e, vi, float3 { p.x, 1.5, p.z });
+    }
+    let tm_rf = trimesh_bvh::refit_bvh(tm_e);
+    let tm_ok, tm_t, _ = trimesh_bvh::raycast_trimesh(tm_e, float3 { 0.1, 6.0, 0.1 }, float3 { 0.0, -1.0, 0.0 }, 20.0);
+    assert(tm_ok && tm_rf > 0 && abs((6.0 - tm_t) - 1.5) < 0.05);
+
+    var pcm_w16: f32[64] = [0.0; 64];
+    for si in 64 { let sf: f32 = si; pcm_w16[si] = sin(sf * 0.25) * 0.65; }
+    var enc_w16: u8[>..] = [];
+    var dec_w16: f32[64] = [0.0; 64];
+    var est_w16 = audio_stream::AdpcmCodecState { .. };
+    var dst_w16 = audio_stream::AdpcmCodecState { .. };
+    assert(audio_stream::adpcm_encode_block(est_w16, pcm_w16[..], enc_w16) == 32);
+    assert(audio_stream::adpcm_decode_block(dst_w16, enc_w16[..], dec_w16[..]) == 64);
+    var ring_w16 = audio_stream::AudioStreamRing { .. };
+    assert(audio_stream::ring_push_pcm(ring_w16, dec_w16[..]) == 64);
+    var out_w16: f32[64] = [0.0; 64];
+    assert(audio_stream::ring_pull_pcm(ring_w16, out_w16[..]) == 64 && ring_w16.underruns == 0);
+
+    var dir_e = ai_director::DirectorState { .. };
+    let sb_e = ai_director::step_pacing_director(dir_e, 30, 35);
+    var tr_e = ai_director::TuneResult { .. };
+    assert(ai_director::auto_tune_exposure_and_lod(15, 55, 19500, 16600, 16, tr_e) && tr_e.final_loss < tr_e.initial_loss);
+
+    print("ok W1-W16 Wave16 Full-Stack (PTv3_SoftSun+RR=Live, CardsLit=", sc_e_lit, ", StreamEvict=", pg_e.evictions,
+          ", TriMeshRefit=", tm_rf, "/HitY=", 6.0 - tm_t, ", ADPCM=64->32B, DirLoss=", tr_e.initial_loss, "->", tr_e.final_loss, "/Spawn=", sb_e, ")");
+
+    // --- Wave 17 Full-Stack Zero-Handle GPU Substrate Thin-Film + LocalFogVolume, AnimDynamics, GameplayCues, HPA* & MRQ (AC1..AC5) ---
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.98, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_sub0 = gfx::read_pixels(gfx::screen());
+    var sub_cfg = ucfg;
+    sub_cfg.substrate_irid_strength = 0.92;
+    sub_cfg.substrate_film_nm = 460.0;
+    sub_cfg.local_fog_density = 0.55;
+    sub_cfg.local_fog_height = 4.2;
+    for _ in 2 {
+        let _ = gfx::frame();
+        world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 0.98, 0.016, render3d::DEBUG_PBR, sub_cfg);
+        gfx::flush();
+    }
+    let px_sub1 = gfx::read_pixels(gfx::screen());
+    var sub_diff: i64 = 0;
+    for pi in (px_sub0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_sub0[o];     let r1: i64 = px_sub1[o];
+        let g0: i64 = px_sub0[o + 1]; let g1: i64 = px_sub1[o + 1];
+        let b0: i64 = px_sub0[o + 2]; let b1: i64 = px_sub1[o + 2];
+        if abs(r0 - r1) > 4 || abs(g0 - g1) > 4 || abs(b0 - b1) > 4 { sub_diff += 1; }
+    }
+    assert(sub_diff > 1500);
+
+    var dyn_e = anim_dynamics::DynamicsChain { .. };
+    assert(anim_dynamics::build_chain(dyn_e, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 }, 8, 0.2, 40, 920) == 8);
+    let _ = anim_dynamics::add_sphere_collider(dyn_e, float3 { 0.0, 1.4, 0.0 }, 0.28);
+    let tip_e = anim_dynamics::step_chain(dyn_e, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 }, 0.016, float3 { 5.0, 0.0, 0.0 }, 2);
+    assert(dyn_e.col_pushes >= 1 && tip_e.y < 2.0);
+
+    var cm_e = gameplay_cues::CueManager { .. };
+    let _ = gameplay_cues::register_cue(cm_e, 501, 50);
+    assert(gameplay_cues::add_while_active_cue(cm_e, 501) == gameplay_cues::CUE_EV_ACTIVE);
+    assert(gameplay_cues::remove_while_active_cue(cm_e, 501) == gameplay_cues::CUE_EV_REMOVE && !cm_e.slots[0].active);
+
+    var hg_e = nav_hpa::HpaGraph { .. };
+    let er0 = nav_hpa::add_region(hg_e, float3 { 0.0, 0.0, 0.0 }, 0);
+    let er1 = nav_hpa::add_region(hg_e, float3 { 10.0, 0.0, 0.0 }, 0);
+    let er2 = nav_hpa::add_region(hg_e, float3 { 20.0, 0.0, 0.0 }, 0);
+    let _ = nav_hpa::add_link(hg_e, er0, er1, nav_hpa::LINK_WALK, 15, true);
+    let _ = nav_hpa::add_link(hg_e, er1, er2, nav_hpa::LINK_WALK, 15, true);
+    let _ = nav_hpa::add_link(hg_e, er0, er2, nav_hpa::LINK_ZIPLINE, 8, false);
+    var hp_e = nav_hpa::HpaPath { .. };
+    assert(nav_hpa::find_hpa_path(hg_e, er0, er2, 31, hp_e) && hp_e.total_cost == 8 && hp_e.used_offmesh == 1);
+
+    var mq_e = movie_queue::MovieQueue { .. };
+    let _ = movie_queue::enqueue_job(mq_e, 1, 2, 2, 2, 15, 24);
+    for _ in 6 { let _ = movie_queue::step_queue_subframe(mq_e); }
+    assert(mq_e.total_out == 2 && mq_e.jobs[0].state == movie_queue::JOB_DONE);
+
+    print("ok W1-W17 Wave17 Full-Stack (SubstrateDiff=", sub_diff, ", AnimDynPush=", dyn_e.col_pushes,
+          ", CuePair=1/1, HpaCost=", hp_e.total_cost, "/OffMesh=", hp_e.used_offmesh, ", MRQ_Emitted=", mq_e.total_out, ")");
+
+    // --- Wave 18 Full-Stack Zero-Handle GPU Post Outline + CVD Accessibility, Control Rig VM, Debris Sleep, AttrAgg & RepGraph (AD1..AD5) ---
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 1.00, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_acc0 = gfx::read_pixels(gfx::screen());
+    var acc_cfg = ucfg;
+    acc_cfg.cvd_mode = 1; // Deuteranopia
+    acc_cfg.cvd_strength = 0.85;
+    acc_cfg.outline_strength = 0.90;
+    acc_cfg.outline_depth_thresh = 0.008;
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 1.00, 0.016, render3d::DEBUG_PBR, acc_cfg);
+    gfx::flush();
+    let px_acc1 = gfx::read_pixels(gfx::screen());
+    var acc_diff: i64 = 0;
+    for pi in (px_acc0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_acc0[o];     let r1: i64 = px_acc1[o];
+        let g0: i64 = px_acc0[o + 1]; let g1: i64 = px_acc1[o + 1];
+        let b0: i64 = px_acc0[o + 2]; let b1: i64 = px_acc1[o + 2];
+        if abs(r0 - r1) > 4 || abs(g0 - g1) > 4 || abs(b0 - b1) > 4 { acc_diff += 1; }
+    }
+    assert(acc_diff > 1500);
+
+    var cr_e = control_rig::ControlRigVm { .. };
+    let eb0 = control_rig::add_bone(cr_e, float3 { 0.0, -0.3, 0.0 }, float3 { 0.0, 0.0, 1.0 }, 1.0);
+    let _ = control_rig::add_op(cr_e, control_rig::RigOp { op_kind: control_rig::RIG_OP_GROUND_CLAMP, target_bone: eb0, param0: 0.0, weight: 1.0, .. });
+    assert(control_rig::evaluate_rig(cr_e) == 1 && abs(cr_e.bones[eb0].pos.y) < 0.001);
+
+    var dp_e = debris_sleep::DebrisPool { max_awake_budget: 4, sleep_thresh: 2, .. };
+    for si in 5 {
+        let sf: f32 = si;
+        let _ = debris_sleep::spawn_debris(dp_e, float3 { sf * 0.4, 0.2, 0.0 }, float3 { 0.05, 0.0, 0.0 });
+        let _ = debris_sleep::step_debris_pool(dp_e, 0.016, 0.25);
+    }
+    assert(dp_e.awake_count <= 4);
+
+    var agg_e = attr_aggregator::AttrAggregator { .. };
+    let ae0 = attr_aggregator::define_attr(agg_e, 100000, 0, 500000);
+    let _ = attr_aggregator::add_mod(agg_e, ae0, 7, attr_aggregator::MOD_ADD, 20000, 0);
+    let _ = attr_aggregator::add_mod(agg_e, ae0, 7, attr_aggregator::MOD_MUL_MILLI, 250, 0);
+    let ae_v1 = attr_aggregator::evaluate_attr_milli(agg_e, ae0);
+    let _ = attr_aggregator::remove_mods_by_source(agg_e, 7);
+    assert(ae_v1 == 150000 && attr_aggregator::evaluate_attr_milli(agg_e, ae0) == 100000);
+
+    var rg_e = rep_graph::RepGraph { .. };
+    let _ = rep_graph::register_actor(rg_e, 1, float3 { 80.0, 0.0, 80.0 }, rep_graph::REP_ALWAYS, 100);
+    let _ = rep_graph::register_actor(rg_e, 2, float3 { 2.0, 0.0, 2.0 }, rep_graph::REP_SPATIAL, 50);
+    let _ = rep_graph::register_actor(rg_e, 3, float3 { 3.0, 0.0, 3.0 }, rep_graph::REP_DORMANT, 50);
+    var rg_eo: i64[8] = [0; 8];
+    let rg_en = rep_graph::gather_for_connection(rg_e, float3 { 0.0, 0.0, 0.0 }, 1, 4, rg_eo[..]);
+    assert(rg_en == 2);
+
+    print("ok W1-W18 Wave18 Full-Stack (AccessDiff=", acc_diff, ", RigOps=1, DebrisAwake=", dp_e.awake_count,
+          "/4, AggVal=", ae_v1, "->100000, RepSent=", rg_en, ")");
+
+    // --- Wave 19 Full-Stack Zero-Byte GPU Aurora/Celestial Sky, Mesh UV QA, Sidechain Ducking, AssetRegistry & Multi-Source Streaming (AE1..AE5) ---
+    let saved_cam0 = world.cameras[0];
+    world.cameras[0].pos = float3 { 0.0, 8.0, 12.0 };
+    world.cameras[0].target = float3 { 0.0, 12.5, -5.0 }; // Look up above gallery ceiling into open night sky!
+    world.env.sun_elevation = -14.0;
+    let _ = gfx::frame();
+    world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 1.02, 0.016, render3d::DEBUG_PBR, ucfg);
+    gfx::flush();
+    let px_aur0 = gfx::read_pixels(gfx::screen());
+    var aur_cfg = ucfg;
+    aur_cfg.aurora_strength = 1.65;
+    for _ in 2 {
+        let _ = gfx::frame();
+        world_runtime::render_camera_ue5(rt, world, r, tf, vfx, 0, 1.02, 0.016, render3d::DEBUG_PBR, aur_cfg);
+        gfx::flush();
+    }
+    let px_aur1 = gfx::read_pixels(gfx::screen());
+    world.env = saved_env;
+    world.cameras[0] = saved_cam0;
+    var aur_diff: i64 = 0;
+    for pi in (px_aur0.len / 4) {
+        let o = pi * 4;
+        let r0: i64 = px_aur0[o];     let r1: i64 = px_aur1[o];
+        let g0: i64 = px_aur0[o + 1]; let g1: i64 = px_aur1[o + 1];
+        let b0: i64 = px_aur0[o + 2]; let b1: i64 = px_aur1[o + 2];
+        if abs(r0 - r1) > 4 || abs(g0 - g1) > 4 || abs(b0 - b1) > 4 { aur_diff += 1; }
+    }
+    assert(aur_diff > 1500);
+
+    var cs_e = celestial_sky::CelestialState { .. };
+    celestial_sky::eval_celestial_state(-15.0, 500, 7, cs_e);
+    assert(cs_e.aurora_milli > 400);
+
+    var qm_e = mesh_uv_check::QaMesh { .. };
+    mesh_uv_check::build_closed_box_qa(qm_e, float3 { 1.0, 1.0, 1.0 });
+    var qr_e = mesh_uv_check::MeshQaReport { .. };
+    assert(mesh_uv_check::auto_unwrap_box_uv_and_tangents(qm_e) && mesh_uv_check::audit_mesh_topology(qm_e, qr_e) && qr_e.watertight);
+
+    var dmx_e = audio_ducking::DuckingMixer { max_voices: 2, .. };
+    let _ = audio_ducking::play_voice_with_steal(dmx_e, 1, 20, 5.0);
+    let _ = audio_ducking::play_voice_with_steal(dmx_e, 2, 40, 5.0);
+    let _ = audio_ducking::play_voice_with_steal(dmx_e, 3, 95, 1.0);
+    let bgm_e = audio_ducking::step_sidechain_duck(dmx_e, true, 200, 80);
+    assert(dmx_e.steals == 1 && bgm_e == 800);
+
+    var areg_e = asset_registry::AssetRegistry { .. };
+    let _ = asset_registry::register_asset(areg_e, 501, asset_registry::ASSET_MESH, 3, 1, 512, 1);
+    let _ = asset_registry::register_asset(areg_e, 502, asset_registry::ASSET_TEX,  1, 1, 1024, 0);
+    var ar_eo: i64[8] = [0; 8];
+    assert(asset_registry::query_assets(areg_e, -1, 1, 0, ar_eo[..]) == 2 && asset_registry::bundle_total_kb(areg_e, 1) == 1536);
+
+    var sg_e = stream_sources::SourceGrid { .. };
+    let _ = stream_sources::add_source(sg_e, float3 { 0.0, 0.0, 0.0 }, 20.0, 50.0);
+    let _ = stream_sources::add_source(sg_e, float3 { 100.0, 0.0, 0.0 }, 20.0, 50.0);
+    let _ = stream_sources::add_cell(sg_e, float3 { 5.0, 0.0, 0.0 });
+    let _ = stream_sources::add_cell(sg_e, float3 { 105.0, 0.0, 0.0 });
+    assert(stream_sources::evaluate_streaming_union(sg_e) == 2 && sg_e.full_count == 2);
+
+    print("ok W1-W19 Wave19 Full-Stack (AuroraDiff=", aur_diff, ", MeshQA=Watertight, DuckGain=", bgm_e,
+          "/Steals=", dmx_e.steals, ", AssetKB=1536, StreamFull=", sg_e.full_count, ")");
 
     // --- WS6: Native Hardware-Compressed KTX2 GPU Upload + SVT GPU Feedback + 1,000 km f64 LWC Rebasing ---
     // Test native BC7 / ASTC_4x4 hardware-compressed KTX2 upload (or RGBA8 fallback) on Metal GPU

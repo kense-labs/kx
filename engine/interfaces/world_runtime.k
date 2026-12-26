@@ -793,7 +793,20 @@ struct Ue5WorldConfig {
     grade_gain:            float3                   = float3 { 1.0, 1.0, 1.0 },
     cloud_shadow_strength: f32                      = 0.0,
     cloud_shadow_offset:   float2                   = float2 { 0.0, 0.0 },
-    origin_f64:            world_stream::WorldPos64 = world_stream::WorldPos64 { .. },
+    het_vol_pos:             float3                   = float3 { 0.0, 2.0, -2.5 },
+    het_vol_radius:          f32                      = 0.0,
+    het_vol_density:         f32                      = 1.2,
+    het_vol_fire_temp:       f32                      = 1.0,
+    substrate_irid_strength: f32                      = 0.0,
+    substrate_film_nm:       f32                      = 420.0,
+    local_fog_density:       f32                      = 0.0,
+    local_fog_height:        f32                      = 2.5,
+    cvd_mode:                i32                      = 0,
+    cvd_strength:            f32                      = 0.0,
+    outline_strength:        f32                      = 0.0,
+    outline_depth_thresh:    f32                      = 0.015,
+    aurora_strength:         f32                      = 0.0,
+    origin_f64:              world_stream::WorldPos64 = world_stream::WorldPos64 { .. },
 }
 
 // Compile every declarative `"material_graphs"` block from `.kxworld` directly into GPU Material VM slots!
@@ -1516,7 +1529,20 @@ fn render_camera_ue5(rt: const Runtime&, world: const world_ir::World&, gfx3d: r
         grade_contrast:        ucfg.grade_contrast,
         grade_gain:            ucfg.grade_gain,
         cloud_shadow_strength: ucfg.cloud_shadow_strength,
-        cloud_shadow_offset:   ucfg.cloud_shadow_offset, ..
+        cloud_shadow_offset:   ucfg.cloud_shadow_offset,
+        het_vol_pos:             ucfg.het_vol_pos,
+        het_vol_radius:          ucfg.het_vol_radius,
+        het_vol_density:         ucfg.het_vol_density,
+        het_vol_fire_temp:       ucfg.het_vol_fire_temp,
+        substrate_irid_strength: ucfg.substrate_irid_strength,
+        substrate_film_nm:       ucfg.substrate_film_nm,
+        local_fog_density:       ucfg.local_fog_density,
+        local_fog_height:        ucfg.local_fog_height,
+        cvd_mode:                ucfg.cvd_mode,
+        cvd_strength:            ucfg.cvd_strength,
+        outline_strength:        ucfg.outline_strength,
+        outline_depth_thresh:    ucfg.outline_depth_thresh,
+        aurora_strength:         ucfg.aurora_strength, ..
     };
     let empty_b: render3d::BoxInstance[>..] = [];
     render3d::render_frame(gfx3d, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b, empty_b,
@@ -2465,4 +2491,38 @@ fn apply_post_volumes(vols: const post_volume::VolumeStack&, cam_pos: float3, uc
         }
     }
     return active;
+}
+
+// One-call `.kxworld` IR v2 runtime bridge: drives TimeOfDay ephemeris + spatial PostProcessVolumes into GPU `ucfg`!
+fn apply_world_ir_v2(w: world_ir::World&, cam_pos: float3, ucfg: Ue5WorldConfig&) -> i64 {
+    var applied: i64 = 0;
+    if w.time_of_day.enabled {
+        var clk = time_of_day::Clock {
+            time_sec: w.time_of_day.time_sec,
+            latitude_deg: w.time_of_day.latitude_deg,
+            cloud_cover: w.time_of_day.cloud_cover,
+            cloud_shadow: w.time_of_day.cloud_shadow, ..
+        };
+        let sky = apply_time_of_day(w, clk);
+        ucfg.cloud_shadow_strength = w.time_of_day.cloud_shadow;
+        ucfg.cloud_shadow_offset = sky.cloud_offset;
+        applied += 1;
+    }
+    if w.post_volumes.len > 0 {
+        var vols = post_volume::VolumeStack { .. };
+        for i in min(w.post_volumes.len, post_volume::MAX_POST_VOLUMES) {
+            let p = w.post_volumes[i];
+            let _ = post_volume::add_volume(vols, post_volume::PostVolume {
+                enabled: p.enabled, unbound: p.unbound, priority: p.priority,
+                box_min: p.box_min, box_max: p.box_max, blend_radius: p.blend_radius,
+                grade: post_volume::ColorGradeParams {
+                    enabled: true, temperature: p.temperature, tint: p.tint,
+                    saturation: p.saturation, contrast: p.contrast,
+                    gain_rgb: p.gain_rgb, lens_flare_boost: p.lens_flare_boost,
+                }, ..
+            });
+        }
+        applied += apply_post_volumes(vols, cam_pos, ucfg);
+    }
+    return applied;
 }

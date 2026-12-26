@@ -25,6 +25,16 @@ import engine.domain.procgen_wfc;
 import engine.domain.mass_crowd;
 import engine.domain.state_tree;
 import engine.domain.chaos_vehicle;
+import engine.domain.restir_lights;
+import engine.domain.physics_ccd;
+import engine.domain.trimesh_bvh;
+import engine.domain.audio_stream;
+import engine.domain.anim_dynamics;
+import engine.domain.nav_hpa;
+import engine.domain.control_rig;
+import engine.domain.attr_aggregator;
+import engine.domain.mesh_uv_check;
+import engine.domain.asset_registry;
 import engine.infrastructure.task_graph;
 import engine.infrastructure.vec_env;
 
@@ -274,4 +284,162 @@ fn main() {
     assert(cv_b.speed_mps > 10.0);
     print("bench kx wave-6: mass32k_crowd=", dt_mass, "ms (ticked=", mc_ticked,
           ") statetree1k=", dt_st, "ms chaos_vehicle1k=", dt_veh, "ms");
+
+    // Wave 15 MegaLights ReSTIR DI (1,000 pixels x 16 candidates across 512 lights + spatial reuse) & Swept CCD 1k benchmark
+    var rpool = restir_lights::LightPool { .. };
+    for li in 512 {
+        let a: f32 = li;
+        let _ = restir_lights::add_light(rpool, restir_lights::PointLight {
+            pos: float3 { cos(a * 0.37) * 6.0, 2.2, sin(a * 0.37) * 6.0 }, intensity: 20.0, radius: 14.0, ..
+        });
+    }
+    var r_prev = restir_lights::Reservoir { .. };
+    var r_cur  = restir_lights::Reservoir { .. };
+    var r_seed: u32 = 4242;
+    var r_hits: i64 = 0;
+    let t18 = clock_ns();
+    for pi in 1000 {
+        let px: f32 = (pi % 32) - 16;
+        let pz: f32 = (pi / 32) - 16;
+        let sp = float3 { px * 0.2, 0.0, pz * 0.2 };
+        if restir_lights::sample_candidates_wrs(rpool, sp, float3 { 0.0, 1.0, 0.0 }, 16, r_seed, r_cur) {
+            let _ = restir_lights::merge_reservoirs(rpool, r_cur, r_prev, sp, float3 { 0.0, 1.0, 0.0 }, r_seed);
+            r_prev = r_cur;
+            if r_cur.selected >= 0 { r_hits += 1; }
+        }
+    }
+    let dt_restir = (clock_ns() - t18) / 1000000.0;
+    assert(r_hits == 1000);
+
+    var ccd_hits: i64 = 0;
+    let t19 = clock_ns();
+    for _ in 1000 {
+        var cb = physics_ccd::CcdBody { pos: float3 { 0.0, 1.0, 0.0 }, vel: float3 { 0.0, 0.0, -450.0 }, radius: 0.25, restitution: 0.7, .. };
+        if physics_ccd::advance_ccd_body(cb, float3 { -5.0, 0.0, -2.05 }, float3 { 5.0, 5.0, -2.0 }, 0.016) { ccd_hits += 1; }
+    }
+    let dt_ccd = (clock_ns() - t19) / 1000000.0;
+    assert(ccd_hits == 1000);
+    print("bench kx wave-15: restir512_1kpx=", dt_restir, "ms (hits=", r_hits, ") ccd1k_sweep=", dt_ccd, "ms");
+
+    // Wave 16 Benchmarks: Deformable TriMesh BVH 1,000x bottom-up refits + 4,096-sample IMA-ADPCM 4:1 stream
+    var tm_b = trimesh_bvh::TriMeshBvh { .. };
+    let tm_nodes = trimesh_bvh::build_grid_mesh(tm_b, 8, 8, 8.0, 8.0);
+    assert(tm_nodes > 0 && tm_b.tri_count == 128);
+    let t20 = clock_ns();
+    var tm_hits: i64 = 0;
+    for ri in 1000 {
+        let rf: f32 = ri % 10;
+        let _ = trimesh_bvh::deform_vertex(tm_b, 40, float3 { 0.0, 0.25 + rf * 0.1, 0.0 });
+        let _ = trimesh_bvh::refit_bvh(tm_b);
+        let h_ok, _, _ = trimesh_bvh::raycast_trimesh(tm_b, float3 { 0.1, 5.0, 0.1 }, float3 { 0.0, -1.0, 0.0 }, 15.0);
+        if h_ok { tm_hits += 1; }
+    }
+    let dt_tm = (clock_ns() - t20) / 1000000.0;
+    assert(tm_hits == 1000);
+
+    var pcm_b: f32[256] = [0.0; 256];
+    for si in 256 { let sf: f32 = si; pcm_b[si] = sin(sf * 0.18) * 0.75; }
+    var enc_b: u8[>..] = [];
+    var dec_b: f32[256] = [0.0; 256];
+    var out_b: f32[256] = [0.0; 256];
+    var ad_enc = audio_stream::AdpcmCodecState { .. };
+    var ad_dec = audio_stream::AdpcmCodecState { .. };
+    var aring  = audio_stream::AudioStreamRing { .. };
+    let t21 = clock_ns();
+    var ad_tot: i64 = 0;
+    for _ in 16 {
+        let nb = audio_stream::adpcm_encode_block(ad_enc, pcm_b[..], enc_b);
+        let nd = audio_stream::adpcm_decode_block(ad_dec, enc_b[..], dec_b[..]);
+        let _ = audio_stream::ring_push_pcm(aring, dec_b[..nd]);
+        ad_tot += audio_stream::ring_pull_pcm(aring, out_b[..]);
+        assert(nb == 128 && nd == 256);
+    }
+    let dt_adpcm = (clock_ns() - t21) / 1000000.0;
+    assert(ad_tot == 4096 && aring.underruns == 0);
+    print("bench kx wave-16: trimesh_refit1k=", dt_tm, "ms (hits=", tm_hits, ") adpcm_stream4k=", dt_adpcm, "ms (samples=", ad_tot, ")");
+
+    // Wave 17 Benchmarks: AnimDynamics 16-bone chain x 1,000 steps + HPA* Off-Mesh cross-region 1,000 plans
+    var ad_ch = anim_dynamics::DynamicsChain { .. };
+    assert(anim_dynamics::build_chain(ad_ch, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 }, 16, 0.15, 40, 920) == 16);
+    let _ = anim_dynamics::add_sphere_collider(ad_ch, float3 { 0.15, 1.3, 0.0 }, 0.3);
+    let t22 = clock_ns();
+    var ad_tip_acc: f32 = 0.0;
+    for si in 1000 {
+        let sf: f32 = si;
+        let tp = anim_dynamics::step_chain(ad_ch, float3 { 0.0, 2.0, 0.0 }, float3 { 0.0, -1.0, 0.0 }, 0.016, float3 { sin(sf * 0.1) * 4.0, 0.0, 1.5 }, 2);
+        ad_tip_acc += abs(tp.x) + abs(tp.y);
+    }
+    let dt_adyn = (clock_ns() - t22) / 1000000.0;
+    assert(ad_tip_acc > 10.0);
+
+    var hg_b = nav_hpa::HpaGraph { .. };
+    for ri in 16 {
+        let rf: f32 = ri;
+        let _ = nav_hpa::add_region(hg_b, float3 { rf * 10.0, 0.0, 0.0 }, ri / 4);
+    }
+    for ri in 15 { let _ = nav_hpa::add_link(hg_b, ri, ri + 1, nav_hpa::LINK_WALK, 12, true); }
+    let _ = nav_hpa::add_link(hg_b, 2, 10, nav_hpa::LINK_ZIPLINE, 10, false);
+    let _ = nav_hpa::add_link(hg_b, 5, 13, nav_hpa::LINK_JUMP, 14, true);
+    let t23 = clock_ns();
+    var hpa_ok: i64 = 0;
+    var hpa_p = nav_hpa::HpaPath { .. };
+    for _ in 1000 {
+        if nav_hpa::find_hpa_path(hg_b, 0, 15, 31, hpa_p) && hpa_p.used_offmesh >= 1 { hpa_ok += 1; }
+    }
+    let dt_hpa = (clock_ns() - t23) / 1000000.0;
+    assert(hpa_ok == 1000);
+    print("bench kx wave-17: anim_dyn1k=", dt_adyn, "ms (clamps=", ad_ch.cone_clamps, ") nav_hpa1k=", dt_hpa, "ms (ok=", hpa_ok, ")");
+
+    // Wave 18 Benchmarks: Control Rig VM 16-bone x 1,000 evals + GAS Attribute Aggregator 32-Mod x 1,000 evals
+    var cr_vm = control_rig::ControlRigVm { .. };
+    for bi in 16 {
+        let bf: f32 = bi;
+        let _ = control_rig::add_bone(cr_vm, float3 { bf * 0.2, 0.5 - bf * 0.1, 0.0 }, float3 { 0.0, 0.0, 1.0 }, 1.0);
+    }
+    for bi in 1..16 {
+        let _ = control_rig::add_op(cr_vm, control_rig::RigOp { op_kind: control_rig::RIG_OP_GROUND_CLAMP, target_bone: bi, param0: 0.0, weight: 1.0, .. });
+        let _ = control_rig::add_op(cr_vm, control_rig::RigOp { op_kind: control_rig::RIG_OP_TWIST_DIST, target_bone: bi, ref_bone: 0, weight: 0.5, .. });
+    }
+    let t24 = clock_ns();
+    var cr_ops: i64 = 0;
+    for _ in 1000 { cr_ops += control_rig::evaluate_rig(cr_vm); }
+    let dt_cr = (clock_ns() - t24) / 1000000.0;
+    assert(cr_ops == 30000);
+
+    var agg_b = attr_aggregator::AttrAggregator { .. };
+    let aid_b = attr_aggregator::define_attr(agg_b, 100000, 0, 1000000);
+    for mi in 16 {
+        let _ = attr_aggregator::add_mod(agg_b, aid_b, mi + 1, attr_aggregator::MOD_ADD, 1000, 0);
+        let _ = attr_aggregator::add_mod(agg_b, aid_b, mi + 1, attr_aggregator::MOD_MUL_MILLI, 25, 0);
+    }
+    let t25 = clock_ns();
+    var agg_acc: i64 = 0;
+    for _ in 1000 { agg_acc += attr_aggregator::evaluate_attr_milli(agg_b, aid_b); }
+    let dt_agg = (clock_ns() - t25) / 1000000.0;
+    assert(agg_acc == 162400000);
+    print("bench kx wave-18: control_rig1k=", dt_cr, "ms (ops=", cr_ops, ") attr_agg1k=", dt_agg, "ms (val_m=", agg_acc / 1000, ")");
+
+    // Wave 19 Benchmarks: Geometry Script UV + Watertight QA 1,000x + AssetRegistry 128-asset query 1,000x
+    var qm_b = mesh_uv_check::QaMesh { .. };
+    mesh_uv_check::build_closed_box_qa(qm_b, float3 { 1.0, 1.0, 1.0 });
+    var qr_b = mesh_uv_check::MeshQaReport { .. };
+    let t26 = clock_ns();
+    var qa_ok: i64 = 0;
+    for _ in 1000 {
+        if mesh_uv_check::auto_unwrap_box_uv_and_tangents(qm_b) && mesh_uv_check::audit_mesh_topology(qm_b, qr_b) { qa_ok += 1; }
+    }
+    let dt_qa = (clock_ns() - t26) / 1000000.0;
+    assert(qa_ok == 1000);
+
+    var ar_b = asset_registry::AssetRegistry { .. };
+    for ai in 128 {
+        let _ = asset_registry::register_asset(ar_b, 1000 + ai, ai % 6, (ai % 4) | 1, ai % 8, 64 + ai, ai % 3);
+    }
+    var ar_out: i64[128] = [0; 128];
+    let t27 = clock_ns();
+    var ar_hits: i64 = 0;
+    for _ in 1000 { ar_hits += asset_registry::query_assets(ar_b, asset_registry::ASSET_MESH, 1, 2, ar_out[..]); }
+    let dt_ar = (clock_ns() - t27) / 1000000.0;
+    assert(ar_hits > 10000);
+    print("bench kx wave-19: mesh_qa1k=", dt_qa, "ms (ok=", qa_ok, ") asset_reg1k=", dt_ar, "ms (hits=", ar_hits, ")");
 }

@@ -314,22 +314,86 @@ struct BlueprintSpec {
     inst_count: i64                   = 0,
 }
 
+// --- Wave 14 Z1: Unified AI-Native `.kxworld` IR v2 Declarative Specs ---
+
+struct TimeOfDaySpec {
+    enabled:      bool = false,
+    time_sec:     i64  = 43200,
+    latitude_deg: i64  = 38,
+    cloud_cover:  f32  = 0.35,
+    cloud_shadow: f32  = 0.0,
+}
+
+struct PostVolumeSpec {
+    enabled:          bool   = true,
+    unbound:          bool   = false,
+    priority:         i64    = 0,
+    box_min:          float3 = float3 { -10.0, -10.0, -10.0 },
+    box_max:          float3 = float3 {  10.0,  10.0,  10.0 },
+    blend_radius:     f32    = 2.0,
+    temperature:      f32    = 0.0,
+    tint:             f32    = 0.0,
+    saturation:       f32    = 1.0,
+    contrast:         f32    = 1.0,
+    gain_rgb:         float3 = float3 { 1.0, 1.0, 1.0 },
+    lens_flare_boost: f32    = 0.0,
+}
+
+struct AbilityDefSpec {
+    ability_id:     i64 = 1,
+    cost_resource:  i64 = 10,
+    cooldown_ms:    i64 = 1000,
+    duration_ms:    i64 = 1000,
+    period_ms:      i64 = 500,
+    hp_delta:       i64 = -10,
+    blocked_tags:   u32 = 0,
+    grant_tags:     u32 = 0,
+}
+
+struct QuestObjSpec {
+    obj_id:       i64 = 1,
+    prereq_idx:   i64 = -1,
+    target_count: i64 = 1,
+}
+
+struct CraftRecipeSpec {
+    in_item:   i64[3] = [0; 3],
+    in_count:  i64[3] = [0; 3],
+    out_item:  i64    = 0,
+    out_count: i64    = 1,
+    out_atk:   i64    = 0,
+    out_def:   i64    = 0,
+}
+
+struct SquadSpec {
+    formation:    i64    = 0,
+    spacing_m:    f32    = 2.5,
+    member_count: i64    = 4,
+    origin:       float3 = float3 { 0.0, 0.0, 0.0 },
+}
+
 root struct World {
-    title:      u8[64]                    = [0; 64],
-    title_len:  i64                       = 0,
-    env:        EnvironmentSpec           = EnvironmentSpec { .. },
-    cameras:    CameraSpec[>..]           = [],
-    textures:   TextureSpec[>..]          = [],
-    mats:       MaterialSpec[>..]         = [],
-    mat_graphs: MaterialGraphSpec[>..]    = [],
-    blueprints: BlueprintSpec[>..]        = [],
-    meshes:     MeshSpec[>..]             = [],
-    nodes:      NodeSpec[>..]             = [],
-    scatters:   ScatterSpec[>..]          = [],
-    lights:     LightSpec[>..]            = [],
-    anims:    AnimSpec[>..]     = [],
-    tweens:   TweenSpec[>..]    = [],
-    valid:    bool              = false,
+    title:        u8[64]                    = [0; 64],
+    title_len:    i64                       = 0,
+    env:          EnvironmentSpec           = EnvironmentSpec { .. },
+    time_of_day:  TimeOfDaySpec             = TimeOfDaySpec { .. },
+    cameras:      CameraSpec[>..]           = [],
+    textures:     TextureSpec[>..]          = [],
+    mats:         MaterialSpec[>..]         = [],
+    mat_graphs:   MaterialGraphSpec[>..]    = [],
+    blueprints:   BlueprintSpec[>..]        = [],
+    meshes:       MeshSpec[>..]             = [],
+    nodes:        NodeSpec[>..]             = [],
+    scatters:     ScatterSpec[>..]          = [],
+    lights:       LightSpec[>..]            = [],
+    anims:        AnimSpec[>..]             = [],
+    tweens:       TweenSpec[>..]            = [],
+    post_volumes: PostVolumeSpec[>..]       = [],
+    abilities:    AbilityDefSpec[>..]       = [],
+    quests:       QuestObjSpec[>..]         = [],
+    recipes:      CraftRecipeSpec[>..]      = [],
+    squads:       SquadSpec[>..]            = [],
+    valid:        bool                      = false,
 }
 
 // Names come from JSON string spans. Truncate only between complete UTF-8
@@ -393,6 +457,7 @@ fn eq_name32_pair(a: const u8[32]&, alen: i64, b: const u8[32]&, blen: i64) -> b
 fn clear_world(w: World&) {
     w.title_len = 0;
     w.env = EnvironmentSpec { .. };
+    w.time_of_day = TimeOfDaySpec { .. };
     w.cameras.clear();
     w.textures.clear();
     w.mats.clear();
@@ -404,6 +469,11 @@ fn clear_world(w: World&) {
     w.lights.clear();
     w.anims.clear();
     w.tweens.clear();
+    w.post_volumes.clear();
+    w.abilities.clear();
+    w.quests.clear();
+    w.recipes.clear();
+    w.squads.clear();
     w.valid = false;
 }
 
@@ -1240,6 +1310,117 @@ fn parse_world_impl(src: const u8[:], w: World&, clear_first: bool) -> bool {
         }
     }
 
+    // Wave 14 Z1: Optional Declarative IR v2 Blocks (time_of_day, post_volumes, abilities, quests, recipes, squads)
+    let todk = find_prop(src, r0, r1, "time_of_day");
+    if todk >= 0 {
+        let t0, t1 = match_bracket(src, todk, r1, '{', '}');
+        if t0 >= 0 {
+            w.time_of_day.enabled = prop_bool(src, t0, t1, "enabled", true);
+            w.time_of_day.time_sec = round(prop_f32(src, t0, t1, "time_sec", 43200.0)) as i64;
+            w.time_of_day.latitude_deg = round(prop_f32(src, t0, t1, "latitude_deg", 38.0)) as i64;
+            w.time_of_day.cloud_cover = prop_f32(src, t0, t1, "cloud_cover", 0.35);
+            w.time_of_day.cloud_shadow = prop_f32(src, t0, t1, "cloud_shadow", 0.0);
+        }
+    }
+    let pvk = find_prop(src, r0, r1, "post_volumes");
+    if pvk >= 0 {
+        let a0, a1 = match_bracket(src, pvk, r1, '[', ']');
+        if a0 >= 0 {
+            var scan = a0 + 1;
+            while scan < a1 && w.post_volumes.len < 16 {
+                let o0, o1 = next_array_obj(src, scan, a1);
+                if o0 < 0 { break; }
+                var pv = PostVolumeSpec { .. };
+                pv.enabled = prop_bool(src, o0, o1, "enabled", true);
+                pv.unbound = prop_bool(src, o0, o1, "unbound", false);
+                pv.priority = round(prop_f32(src, o0, o1, "priority", 0.0)) as i64;
+                pv.box_min = prop_vec3(src, o0, o1, "box_min", pv.box_min);
+                pv.box_max = prop_vec3(src, o0, o1, "box_max", pv.box_max);
+                pv.blend_radius = prop_f32(src, o0, o1, "blend_radius", 2.0);
+                pv.temperature = prop_f32(src, o0, o1, "temperature", 0.0);
+                pv.tint = prop_f32(src, o0, o1, "tint", 0.0);
+                pv.saturation = prop_f32(src, o0, o1, "saturation", 1.0);
+                pv.contrast = prop_f32(src, o0, o1, "contrast", 1.0);
+                pv.gain_rgb = prop_vec3(src, o0, o1, "gain_rgb", pv.gain_rgb);
+                pv.lens_flare_boost = prop_f32(src, o0, o1, "lens_flare_boost", 0.0);
+                w.post_volumes.push(pv);
+            }
+        }
+    }
+    let abk = find_prop(src, r0, r1, "abilities");
+    if abk >= 0 {
+        let a0, a1 = match_bracket(src, abk, r1, '[', ']');
+        if a0 >= 0 {
+            var scan = a0 + 1;
+            while scan < a1 && w.abilities.len < 32 {
+                let o0, o1 = next_array_obj(src, scan, a1);
+                if o0 < 0 { break; }
+                var ab = AbilityDefSpec { .. };
+                ab.ability_id = round(prop_f32(src, o0, o1, "id", 1.0)) as i64;
+                ab.cost_resource = round(prop_f32(src, o0, o1, "cost", 10.0)) as i64;
+                ab.cooldown_ms = round(prop_f32(src, o0, o1, "cooldown_ms", 1000.0)) as i64;
+                ab.duration_ms = round(prop_f32(src, o0, o1, "duration_ms", 1000.0)) as i64;
+                ab.period_ms = round(prop_f32(src, o0, o1, "period_ms", 500.0)) as i64;
+                ab.hp_delta = round(prop_f32(src, o0, o1, "hp_delta", -10.0)) as i64;
+                w.abilities.push(ab);
+            }
+        }
+    }
+    let qk = find_prop(src, r0, r1, "quests");
+    if qk >= 0 {
+        let a0, a1 = match_bracket(src, qk, r1, '[', ']');
+        if a0 >= 0 {
+            var scan = a0 + 1;
+            while scan < a1 && w.quests.len < 32 {
+                let o0, o1 = next_array_obj(src, scan, a1);
+                if o0 < 0 { break; }
+                var q = QuestObjSpec { .. };
+                q.obj_id = round(prop_f32(src, o0, o1, "id", 1.0)) as i64;
+                q.prereq_idx = round(prop_f32(src, o0, o1, "prereq", -1.0)) as i64;
+                q.target_count = round(prop_f32(src, o0, o1, "target", 1.0)) as i64;
+                w.quests.push(q);
+            }
+        }
+    }
+    let rk = find_prop(src, r0, r1, "recipes");
+    if rk >= 0 {
+        let a0, a1 = match_bracket(src, rk, r1, '[', ']');
+        if a0 >= 0 {
+            var scan = a0 + 1;
+            while scan < a1 && w.recipes.len < 32 {
+                let o0, o1 = next_array_obj(src, scan, a1);
+                if o0 < 0 { break; }
+                var rc = CraftRecipeSpec { .. };
+                rc.in_item[0] = round(prop_f32(src, o0, o1, "in0", 0.0)) as i64;
+                rc.in_count[0] = round(prop_f32(src, o0, o1, "cnt0", 0.0)) as i64;
+                rc.in_item[1] = round(prop_f32(src, o0, o1, "in1", 0.0)) as i64;
+                rc.in_count[1] = round(prop_f32(src, o0, o1, "cnt1", 0.0)) as i64;
+                rc.out_item = round(prop_f32(src, o0, o1, "out_item", 0.0)) as i64;
+                rc.out_count = round(prop_f32(src, o0, o1, "out_count", 1.0)) as i64;
+                rc.out_atk = round(prop_f32(src, o0, o1, "out_atk", 0.0)) as i64;
+                rc.out_def = round(prop_f32(src, o0, o1, "out_def", 0.0)) as i64;
+                w.recipes.push(rc);
+            }
+        }
+    }
+    let sqk = find_prop(src, r0, r1, "squads");
+    if sqk >= 0 {
+        let a0, a1 = match_bracket(src, sqk, r1, '[', ']');
+        if a0 >= 0 {
+            var scan = a0 + 1;
+            while scan < a1 && w.squads.len < 8 {
+                let o0, o1 = next_array_obj(src, scan, a1);
+                if o0 < 0 { break; }
+                var sq = SquadSpec { .. };
+                sq.formation = round(prop_f32(src, o0, o1, "formation", 0.0)) as i64;
+                sq.spacing_m = prop_f32(src, o0, o1, "spacing", 2.5);
+                sq.member_count = round(prop_f32(src, o0, o1, "members", 4.0)) as i64;
+                sq.origin = prop_vec3(src, o0, o1, "origin", sq.origin);
+                w.squads.push(sq);
+            }
+        }
+    }
+
     if w.cameras.len == 0 {
         var dc = CameraSpec { .. };
         dc.name_len = copy_name32("default", dc.name);
@@ -1802,6 +1983,70 @@ fn serialize_world_json(w: const World&, out: u8[>..]&) {
             out.append(",\"delay\":"); fmt_f3(out, tw.delay);
             format(out, ",\"loops\":", tw.loops, ",\"ping_pong\":", if tw.ping_pong { "true" } else { "false" },
                    ",\"parallel\":", if tw.parallel { "true" } else { "false" }, "}");
+        }
+    }
+    if w.time_of_day.enabled {
+        out.append("\n  ],\n  \"time_of_day\": {");
+        format(out, "\"enabled\":true,\"time_sec\":", w.time_of_day.time_sec,
+               ",\"latitude_deg\":", w.time_of_day.latitude_deg, ",\"cloud_cover\":");
+        fmt_f3(out, w.time_of_day.cloud_cover);
+        out.append(",\"cloud_shadow\":"); fmt_f3(out, w.time_of_day.cloud_shadow);
+        out.append("},\n  \"_v2_tail\": [");
+    }
+    if w.post_volumes.len > 0 {
+        out.append("\n  ],\n  \"post_volumes\": [\n");
+        for i in w.post_volumes.len {
+            let p = w.post_volumes[i];
+            if i > 0 { out.append(",\n"); }
+            format(out, "    {\"enabled\":", if p.enabled { "true" } else { "false" },
+                   ",\"unbound\":", if p.unbound { "true" } else { "false" },
+                   ",\"priority\":", p.priority, ",\"temperature\":");
+            fmt_f3(out, p.temperature); out.append(",\"tint\":"); fmt_f3(out, p.tint);
+            out.append(",\"saturation\":"); fmt_f3(out, p.saturation);
+            out.append(",\"contrast\":"); fmt_f3(out, p.contrast);
+            out.append(",\"box_min\":"); write_vec3(out, p.box_min);
+            out.append(",\"box_max\":"); write_vec3(out, p.box_max);
+            out.append(",\"gain_rgb\":"); write_vec3(out, p.gain_rgb);
+            out.push('}');
+        }
+    }
+    if w.abilities.len > 0 {
+        out.append("\n  ],\n  \"abilities\": [\n");
+        for i in w.abilities.len {
+            let a = w.abilities[i];
+            if i > 0 { out.append(",\n"); }
+            format(out, "    {\"id\":", a.ability_id, ",\"cost\":", a.cost_resource,
+                   ",\"cooldown_ms\":", a.cooldown_ms, ",\"duration_ms\":", a.duration_ms,
+                   ",\"period_ms\":", a.period_ms, ",\"hp_delta\":", a.hp_delta, "}");
+        }
+    }
+    if w.quests.len > 0 {
+        out.append("\n  ],\n  \"quests\": [\n");
+        for i in w.quests.len {
+            let q = w.quests[i];
+            if i > 0 { out.append(",\n"); }
+            format(out, "    {\"id\":", q.obj_id, ",\"prereq\":", q.prereq_idx, ",\"target\":", q.target_count, "}");
+        }
+    }
+    if w.recipes.len > 0 {
+        out.append("\n  ],\n  \"recipes\": [\n");
+        for i in w.recipes.len {
+            let r = w.recipes[i];
+            if i > 0 { out.append(",\n"); }
+            format(out, "    {\"in0\":", r.in_item[0], ",\"cnt0\":", r.in_count[0],
+                   ",\"in1\":", r.in_item[1], ",\"cnt1\":", r.in_count[1],
+                   ",\"out_item\":", r.out_item, ",\"out_count\":", r.out_count,
+                   ",\"out_atk\":", r.out_atk, ",\"out_def\":", r.out_def, "}");
+        }
+    }
+    if w.squads.len > 0 {
+        out.append("\n  ],\n  \"squads\": [\n");
+        for i in w.squads.len {
+            let sq = w.squads[i];
+            if i > 0 { out.append(",\n"); }
+            format(out, "    {\"formation\":", sq.formation, ",\"members\":", sq.member_count, ",\"spacing\":");
+            fmt_f3(out, sq.spacing_m); out.append(",\"origin\":"); write_vec3(out, sq.origin);
+            out.push('}');
         }
     }
     out.append("\n  ]\n}\n");
