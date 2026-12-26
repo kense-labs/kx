@@ -1122,7 +1122,15 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
                ",\"vsm_us\":", pt.vsm_us, ",\"svt_us\":", pt.svt_us,
                ",\"lumen_us\":", pt.lumen_us, ",\"deferred_us\":", pt.deferred_us,
                ",\"total_us\":", pt.total_us, ",\"gpu_draws\":", pt.gpu_draws,
-               ",\"gpu_computes\":", pt.gpu_computes, "}");
+               ",\"gpu_computes\":", pt.gpu_computes,
+               ",\"frame_cpu_us\":", gfx3d.last_frame_cpu_us,
+               ",\"gpu_finish_us\":", gfx3d.last_gpu_finish_us,
+               ",\"vram_bytes\":", gfx3d.last_vram_bytes,
+               ",\"handles\":", gfx3d.last_handle_count,
+               ",\"pso_manifest_loaded\":", if gfx3d.pso_manifest_loaded { "true" } else { "false" },
+               ",\"pso_manifest_entries\":", gfx3d.pso_manifest_entries,
+               ",\"pso_manifest_hits\":", gfx3d.pso_manifest_hits,
+               ",\"pso_manifest_misses\":", gfx3d.pso_manifest_misses, "}");
     } else if op_name == "set_data_layer" {
         let lk = world_ir::find_prop(line, a0, a1, "layer");
         let act = world_ir::prop_bool(line, a0, a1, "active", true);
@@ -1169,6 +1177,7 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
 fn run_world_cli() -> i64 {
     var world_path: u8[>..] = [];
     world_path.append("games/voyager/scenes/wet_forest_rally.kxworld");
+    var pso_manifest_path: u8[>..] = [];
     var patch_path: u8[>..] = [];
     var out_dir: u8[>..] = [];
     out_dir.append("build/voyager_out");
@@ -1204,7 +1213,7 @@ fn run_world_cli() -> i64 {
     var a: i64 = 1;
     while a < argv.len {
         if argv[a] == "--help" || argv[a] == "-h" {
-            print("Usage: kx_world [--world FILE.kxworld] [--patch FILE] [--render-all | --headless | --session | --mcp]");
+            print("Usage: kx_world [--world FILE.kxworld] [--pso-manifest FILE.kxpak|pso_manifest.bin] [--patch FILE] [--render-all | --headless | --session | --mcp]");
             print("Default: interactive studio. --session uses NDJSON. --mcp uses JSON-RPC over stdio.");
             print("Render: --out-dir DIR --report FILE --inspect FILE --hud-snap FILE --aovs beauty,normal,gtao,ssgi,ssr");
             print("Options: --width 320..3840 --height 180..2160 --camera INDEX --warmup 1..120 --sim-frames 0..600");
@@ -1233,6 +1242,7 @@ fn run_world_cli() -> i64 {
             }
             if argv[a] == "--inspect-mesh" { inspect_mesh_path.clear(); inspect_mesh_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--world" { world_path.clear(); world_path.append(argv[a + 1]); a += 2; continue; }
+            if argv[a] == "--pso-manifest" { pso_manifest_path.clear(); pso_manifest_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--patch" { patch_path.clear(); patch_path.append(argv[a + 1]); a += 2; continue; }
             if argv[a] == "--out-dir" { out_dir.clear(); out_dir.append(argv[a + 1]); has_out_dir_arg = true; a += 2; continue; }
             if argv[a] == "--report" { report_path.clear(); report_path.append(argv[a + 1]); a += 2; continue; }
@@ -1386,6 +1396,10 @@ fn run_world_cli() -> i64 {
     render3d::init(gfx3d);
     defer render3d::shutdown(gfx3d);
     defer physics3d::shutdown(phys);
+    if pso_manifest_path.len > 0 && !render3d::load_pso_manifest_file(gfx3d, pso_manifest_path[..]) {
+        write_stderr(str("kx_world: rejected PSO manifest ", pso_manifest_path, "\n"));
+        return 1;
+    }
 
     // --- Headless `.pipe` Eval + Export + Voyager OpenPBR GPU Render ---
     if pipe_path.len > 0 && pipe_render_path.len > 0 {

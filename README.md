@@ -9,15 +9,40 @@ KX is a deterministic 2D & Voyager-class 3D world/game engine written in pure [K
 ## KX v4.0 first vertical slice
 
 The current worktree contains the first KX v4.0 implementation slice. It
-connects versioned shader and PSO artifacts, live G-buffer PSO warm-up, a
+connects versioned shader and PSO artifacts, a KPS2 SHA-256 PSO envelope, live G-buffer PSO warm-up, a
 double-context frame pipeline, deterministic multi-core chunk work and the
 100,000-instance GPU benchmark to the production renderer. `kx_cook` emits a
-versioned PSO manifest inside the cooked pak and verifies it during `--verify`.
+versioned PSO and KCM3 dependency manifests inside the cooked pak and verifies
+both during `--verify`.
 
-The SDL_GPU fallback remains the active backend. Native Metal, D3D12 and
+The SDL_GPU fallback remains the active backend. Runtime PSO manifest loading
+is connected to `Renderer3D` and `kx_world --pso-manifest`, with malformed
+records rejected before frame zero. Native Metal, D3D12 and
 Vulkan queue, heap, descriptor, mesh shader and ray query paths remain gated
 until their implementations and four-machine evidence are available. See the
 [v4.0 plan](docs/KX_V4_PLAN.zh-CN.md) and the [RHI v2 plan](https://github.com/kense-labs/k-gfx/blob/main/RHI_V2_PLAN.md).
+
+The release evidence is fail-closed. `make v4-baseline` records the KX and
+`k-gfx` revisions, lockfile digests, domain-module count and host toolchain
+without inventing performance measurements. `make kx-server-pressure-test`
+builds the live server and runs 64 real loopback UDP endpoints with packet
+loss, jitter, duplicate packets and wire reordering. The command fails if any
+socket handle remains live. Four-machine performance fields remain pending
+until Metal, D3D12, Vulkan and AMD D700 captures are available.
+`make gpu-bench FRAMES=900 REPORT=performance.json BACKEND=Metal HARDWARE_EVIDENCE=1` can emit a `kx.v4.performance.v1` report. Measured captures must pass `make v4-gate REPORT=performance.json`. The gate
+rejects identity-only reports, missing metrics, runtime shader compilation,
+frame-time budget violations, non-zero handles and captures without hardware
+evidence.
+
+Run `make v4-host-preflight HOST=mac-arm64 BACKEND=Metal OUT_FILE=preflight.json`
+before a physical capture. Add `SSH_TARGET=4090` or another configured SSH
+target for remote hosts. The preflight records real toolchain and driver probes
+and returns non-zero when a required probe is unavailable.
+
+`make kx-server-pressure-test REPORT=network.json` writes a live
+`kx.v4.network.v1` report. `make network-gate REPORT=network.json` requires 64
+real UDP endpoints, packet loss, wire reordering, duplicates, jitter, seamless
+travel, spatial delta evidence and zero socket handles.
 
 ## Robot Use
 

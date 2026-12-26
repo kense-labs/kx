@@ -9,6 +9,7 @@ import engine.domain.dedicated_server;
 import engine.domain.net_udp;
 import engine.infrastructure.udp_transport;
 import engine.infrastructure.net_secure_transport;
+import engine.infrastructure.asset_io;
 
 // Send two authenticated packets in reverse sequence order. The receiver must
 // accept the newer packet first and then accept the older packet through its
@@ -69,7 +70,18 @@ fn drain_secure_server(sock: const udp_transport::Socket&,
     }
 }
 
-fn run_self_test() {
+fn capture_report_arg(out: u8[>..]&) {
+    let argv = args();
+    var i: i64 = 1;
+    while i < argv.len {
+        if argv[i] == "--report" && i + 1 < argv.len {
+            out.clear(); out.append(argv[i + 1]); return;
+        }
+        i += 1;
+    }
+}
+
+fn run_self_test(report_path: const u8[:]) {
     var sw = dedicated_server::ServerWorld { .. };
     var sessions = net_secure_session::ServerSessions { .. };
     dedicated_server::init(sw, 60, 64);
@@ -146,6 +158,9 @@ fn run_self_test() {
     var stress_drop:   i64 = 0;
     var stress_accept: i64 = 0;
     var stress_reject: i64 = 0;
+    var stress_reordered: i64 = 0;
+    var stress_duplicates: i64 = 0;
+    var stress_jitter_max_ms: i64 = 0;
     for tick in 1..9 {
         for cid in 64 {
             var first:  u8[>..] = [];
@@ -168,12 +183,16 @@ fn run_self_test() {
                                     srv_sock.port, drop_first, drop_second)
             };
             stress_wire += sent;
+            stress_reordered += 1;
         }
         var dup_payload: u8[>..] = [];
         format(dup_payload, "DUP_", tick);
         stress_wire += send_duplicate(c0_sock, sessions.clients[0], dup_payload[..], srv_sock.port);
+        stress_duplicates += 1;
         // Real bounded high-jitter scheduling between batches (0..100 ms).
-        sleep_ms(((tick * 37) % 101) as i32);
+        let jitter_ms = ((tick * 37) % 101) as i64;
+        if jitter_ms > stress_jitter_max_ms { stress_jitter_max_ms = jitter_ms; }
+        sleep_ms(jitter_ms as i32);
         drain_secure_server(srv_sock, sessions, sw, stress_accept, stress_reject);
     }
     sleep_ms(20);
@@ -191,16 +210,38 @@ fn run_self_test() {
     udp_transport::close(c1_sock);
     udp_transport::close(c0_sock);
     udp_transport::close(srv_sock);
-    assert(udp_transport::live_handles(srv_sock) == 0 &&
-           udp_transport::live_handles(c0_sock) == 0 &&
-           udp_transport::live_handles(c1_sock) == 0);
-    for i in 62 { assert(udp_transport::live_handles(stress_socks[i]) == 0); }
+    var handles_end = udp_transport::live_handles(srv_sock) +
+                      udp_transport::live_handles(c0_sock) +
+                      udp_transport::live_handles(c1_sock);
+    for i in 62 { handles_end += udp_transport::live_handles(stress_socks[i]); }
+    assert(handles_end == 0);
     print("ok kx_server 64p authoritative UDP (clients=64 rx=", sw.packets_rx,
           " rejected=", sw.rejected_rx, " pressure_accept=", stress_accept,
           " pressure_reject=", stress_reject, " dropped=", stress_drop,
+          " loss_bps=", (stress_drop * 10000) / max(1, stress_wire),
+          " reordered_pairs=", stress_reordered, " duplicate_batches=", stress_duplicates,
+          " jitter_max_ms=", stress_jitter_max_ms,
           " delta_actors=", packed_n, " epoch=2 handles=0)");
+
+    if report_path.len > 0 {
+        var report: u8[>..] = [];
+        format(report, "{\"schema\":\"kx.v4.network.v1\",\"status\":\"measured\",",
+               "\"clients\":64,\"impairment_seed\":37,\"wire_packets\":", stress_wire,
+               ",\"dropped_packets\":", stress_drop,
+               ",\"accepted_packets\":", stress_accept,
+               ",\"rejected_packets\":", stress_reject,
+               ",\"reordered_pairs\":", stress_reordered,
+               ",\"duplicate_batches\":", stress_duplicates,
+               ",\"jitter_max_ms\":", stress_jitter_max_ms,
+               ",\"loss_bps\":", (stress_drop * 10000) / max(1, stress_wire),
+               ",\"snapshot_delta_actors\":", packed_n,
+               ",\"travel_epoch\":2,\"handles_end\":", handles_end, "}");
+        assert(asset_io::save_text(report_path, report[..]));
+    }
 }
 
 fn main() {
-    run_self_test();
+    var report_path: u8[>..] = [];
+    capture_report_arg(report_path);
+    run_self_test(report_path[..]);
 }

@@ -5,6 +5,7 @@
 import std;
 import vec;
 import os;
+import gfx;
 import engine.domain.geometry;
 import engine.domain.world_ir;
 import engine.domain.asset_cooker;
@@ -17,6 +18,8 @@ import engine.domain.patch_manifest;
 import engine.domain.pso_cache;
 import engine.infrastructure.asset_io;
 import engine.infrastructure.ddc_store;
+import engine.infrastructure.pso_manifest;
+import engine.infrastructure.cook_manifest;
 
 fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
             plat_id: i32, verify_pak: bool) {
@@ -110,8 +113,15 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
         vs_hash: br.digest, fs_hash: digest_lz, mrt_mask: 15, ..
     });
     var pso_bytes: u8[>..] = [];
-    assert(pso_cache::serialize_manifest(pso_c, pso_bytes));
+    assert(pso_manifest::encode(pso_c, pso_bytes));
     assert(pak_archive::builder_add(pak_b, "cooked/pso_manifest.bin", pso_bytes[..]));
+    // Persist the complete dependency graph and source identity next to the
+    // PSO cache. Runtime tools can reject stale graph data before loading an
+    // incremental cook result.
+    var cook_bytes: u8[>..] = [];
+    let world_digest = gfx::artifact_digest256(world_src[..]);
+    assert(cook_manifest::encode(cg, plat_id, world_digest, cook_bytes));
+    assert(pak_archive::builder_add(pak_b, "cooked/cook_manifest.kxcook", cook_bytes[..]));
     var w_lz: u8[>..] = [];
     if world_src.len > 0 {
         assert(compress_lz::compress(world_src[..], w_lz));
@@ -152,7 +162,17 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
         var ext_pso: u8[>..] = [];
         assert(pak_archive::extract(disk_pak[..], arc, "cooked/pso_manifest.bin", ext_pso));
         var pso_check = pso_cache::Cache { .. };
-        assert(pso_cache::deserialize_manifest(ext_pso[..], pso_check) && pso_check.count == 1);
+        assert(pso_manifest::decode(ext_pso[..], pso_check) && pso_check.count == 1);
+        var corrupt_pso = ext_pso;
+        if corrupt_pso.len > 72 { corrupt_pso[72] ^= 1; }
+        var rejected_pso = pso_cache::Cache { .. };
+        assert(!pso_manifest::decode(corrupt_pso[..], rejected_pso));
+        var ext_cook: u8[>..] = [];
+        assert(pak_archive::extract(disk_pak[..], arc, "cooked/cook_manifest.kxcook", ext_cook));
+        assert(cook_manifest::validate(ext_cook[..], plat_id));
+        var corrupt_cook = ext_cook;
+        if corrupt_cook.len > cook_manifest::HEADER_BYTES { corrupt_cook[cook_manifest::HEADER_BYTES] ^= 1; }
+        assert(!cook_manifest::validate(corrupt_cook[..], plat_id));
         var ext_lz: u8[>..] = [];
         assert(pak_archive::extract(disk_pak[..], arc, "cooked/hero.kxnanite.lz", ext_lz));
         var dec_nan: u8[>..] = [];
@@ -171,11 +191,13 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
               " reachable=", rep.reachable_count, " pruned=", rep.pruned_count,
               " world_raw=", world_src.len, "B world_lz=", w_lz.len, "B pak=", pak_bytes.len,
               "B pso_manifest=", pso_bytes.len, "B verified=", verify_pak,
+              " cook_manifest=", cook_bytes.len, "B",
               " patch_ver=", ps.active_version);
     } else {
         print("ok kx_cook: reachable=", rep.reachable_count, " pruned=", rep.pruned_count,
               " nanite_raw=", nanite_raw.len, "B kxlz=", lz_blob.len, "B pak=", pak_bytes.len,
               "B pso_manifest=", pso_bytes.len, "B ddc_hits=", ddc_idx.hits,
+              " cook_manifest=", cook_bytes.len, "B",
               " patch_ver=", ps.active_version);
     }
 }

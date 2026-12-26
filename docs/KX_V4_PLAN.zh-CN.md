@@ -125,13 +125,17 @@ make leak-test
 - `rdg_runtime.k` 在分配 transient texture 前编译同步计划，并把固定容量快照保存到 live pool。动态 root owner 不再嵌套，避免 K 类型系统阻断 Studio 主路径。
 - `render3d.k` 在 live frame 前调用 `validate_sync_plan`，非法 queue、资源、步骤或 fence 关系立即 fail-closed。
 - `k-gfx` 的 `DeviceCaps` 已有保守的 async compute、heap aliasing、bindless、mesh shader 和 ray query 字段。SDL_GPU v1 下这些字段保持 false。
-- `k-gfx` 已接入第一垂直切片的 `ShaderArtifact`、`PsoArtifact`、严格 digest/version 校验、compute artifact 加载和 live `warm_pipeline`。坏 artifact 在进入 C backend 前被拒绝，PSO warm 失败会释放新句柄并返回失败。
-- `render3d::init` 现在针对真实四 MRT G-buffer 目标执行主 PSO 预热，`Renderer3D.pso_warm_ok` 作为启动门禁。`pso_cache::Cache` 记录主路径 shader key，`kx_cook` 将版本化 PSO manifest 写入 `.kxpak` 并在 `--verify` 路径回读校验。当前运行时使用同一 key 做 live warm，Cook manifest 的启动加载接入仍需下一步落地。
+- `k-gfx` 已接入第一垂直切片的 `ShaderArtifact`、`PsoArtifact`、纯 K SHA-256 digest、v1 兼容读取、compute artifact 加载和 live `warm_pipeline`。坏 artifact 在进入 C backend 前被拒绝，PSO warm 失败会释放新句柄并返回失败。
+- `render3d::init` 现在针对真实四 MRT G-buffer 目标执行主 PSO 预热，`Renderer3D.pso_warm_ok` 作为启动门禁。`pso_cache::Cache` 记录主路径 shader key，`kx_cook` 将版本化 PSO manifest 写入 `.kxpak` 并在 `--verify` 路径回读校验。`render3d::load_pso_manifest_file` 和 `kx_world --pso-manifest` 已把 manifest 校验接入 live 启动路径，错误 manifest 会在首帧前拒绝。
+- `engine/infrastructure/pso_manifest.k` 在 legacy PSO1 body 外增加 KPS2 envelope、SDL backend/device/compiler identity 和 k-gfx SHA-256 body digest。Cook、runtime loader 和 UE5 vertical slice 共用同一 codec，旧 PSO1 只读兼容。
+- `engine/infrastructure/cook_manifest.k` 已接入 `kx_cook` 主路径。KCM3 使用 SHA-256 记录平台、完整资产依赖边、可达闭包、源场景 digest 和 body digest，写入 `.kxpak` 并在 `--verify` 中执行损坏负测试，增量重烘焙可以据此拒绝陈旧 graph。
 - `frame_pipeline.k` 提供两个固定上下文、提交 serial 和显式软件回收点。`render3d::render_frame` 直接调用 begin、并行确定性 chunk hash、record、submit。`gpu_frame_bench.k` 固定生成 100,000 个实例，执行 60 帧并硬断言 P99 ≤16.67ms、尖峰 ≤33.34ms、句柄归零。
 - 新增 `FramePipeline.tla` 与 planted mutant，覆盖双上下文所有权、提交/回收守恒和最多两个 live context。Native K builtin 验证对 `frame_pipeline.k` 为 6/6 obligations，unknown、counterexample、vacuous、weak_spec、failed 均为 0。
 - `k-gfx/RHI_V2_PLAN.md` 记录了原生后端的 API 边界、artifact 格式和硬件退出条件。
+- `tools/v4_baseline.py` 现在生成 `kx.v4.baseline.v3`，同时记录 KX/k-gfx 提交、工作树状态、两份 lockfile 摘要和当前 domain 模块数。性能字段保持空值，直到对应硬件完成真实采样。
+- `make kx-server-pressure-test` 显式暴露 64 endpoint 压力门禁。它复用 live `kx_server`，在真实 UDP socket 上注入确定性丢包、抖动、重复包和乱序，并要求所有 socket handles 最终归零。
 
-这组改动建立了 v4 的第一真实接入边界。它没有把 SDL_GPU 的单队列或逻辑 Texture slot 误称为原生多队列或 placed-resource heap。当前 artifact digest 是首切片使用的 64-bit FNV-1a，256-bit cook digest、Metal/D3D12/Vulkan 原生队列与 heap 仍需后续后端实现。四机实测和完整链接门禁仍是硬阻断。
+这组改动建立了 v4 的第一真实接入边界。SDL_GPU 仍报告单 graphics queue，逻辑 Texture slot 仍使用兼容资源路径，原生多队列、placed-resource heap、Bindless、Mesh Shader 和 Ray Query 继续由 capability bits fail-closed 控制。k-gfx 已提供 SHA-256 artifact digest 和 manifest codec，Metal/D3D12/Vulkan 原生操作、四机实测和完整链接门禁仍是硬阻断。
 
 ## 6. 发布判定
 

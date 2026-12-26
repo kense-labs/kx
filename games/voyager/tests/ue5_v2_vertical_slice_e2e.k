@@ -31,6 +31,8 @@ import engine.domain.ui_control;
 import engine.domain.type_registry;
 import engine.domain.input_map;
 import engine.domain.crash_report;
+import engine.domain.pso_cache;
+import engine.infrastructure.pso_manifest;
 import engine.application.rdg_runtime;
 import engine.application.render3d;
 import engine.application.physics3d;
@@ -50,6 +52,19 @@ fn main() {
     // --- Pillar 1: Live GPU RDG Transient Aliasing + Dead-Pass Culling + Mobile Profile ---
     var r = render3d::Renderer3D { .. };
     render3d::init(r);
+    // Cooked PSO manifest must be consumable by the live Renderer3D owner
+    // before any frame is rendered. Exercise the same binary loader used by
+    // kx_world, including cache hit telemetry on a pre-warmed G-buffer key.
+    var pso_manifest: u8[>..] = [];
+    assert(pso_manifest::encode(r.pso_cache, pso_manifest));
+    assert(asset_io::ensure_dir("build/v2_slice_tmp"));
+    var corrupt_manifest: u8[2] = [0, 255];
+    assert(asset_io::save_text("build/v2_slice_tmp/pso_manifest_corrupt.bin", corrupt_manifest[..]));
+    assert(!render3d::load_pso_manifest_file(r, "build/v2_slice_tmp/pso_manifest_corrupt.bin"));
+    assert(r.pso_manifest_rejected && !r.pso_manifest_loaded);
+    assert(asset_io::save_text("build/v2_slice_tmp/pso_manifest.bin", pso_manifest[..]));
+    assert(render3d::load_pso_manifest_file(r, "build/v2_slice_tmp/pso_manifest.bin"));
+    assert(r.pso_manifest_loaded && r.pso_manifest_entries >= 1 && r.pso_manifest_hits >= 1);
     assert(render3d::compile_rdg_pool(r, 640, 360, rdg_graph::QUALITY_DESKTOP, true, true));
     let desktop_exec = r.ue5_rdg.sched.exec_count;
     let desktop_culled = r.ue5_rdg.sched.culled_passes;

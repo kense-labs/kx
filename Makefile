@@ -21,7 +21,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test net-ue5-test agent mcp mcp-test
+.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline v4-host-preflight v4-gate network-gate bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test kx-server-pressure-test net-ue5-test agent mcp mcp-test
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -141,7 +141,17 @@ v4-baseline:
 	python3 -B tools/v4_baseline.py --out "$(if $(OUT_FILE),$(OUT_FILE),reports/v4_baseline/$(shell uname -s)-$(ARCH)/identity.json)" \
 		--backend "$(if $(BACKEND),$(BACKEND),unknown)" \
 		--scene "$(if $(SCENE),$(SCENE),kx_v4_100k_instances)" \
-		--notes "identity capture only; populate measurements from a real run"
+		--notes "identity capture only; populate measurements from a real run; schema includes k-gfx revision, lock digests and domain module count"
+
+v4-host-preflight:
+	@test -n "$(HOST)" || (echo "HOST=<name> is required" >&2; exit 2)
+	@test -n "$(BACKEND)" || (echo "BACKEND=<Metal|D3D12|Vulkan|SDL_GPU> is required" >&2; exit 2)
+	@test -n "$(OUT_FILE)" || (echo "OUT_FILE=<preflight.json> is required" >&2; exit 2)
+	python3 -B tools/v4_host_preflight.py --host "$(HOST)" --backend "$(BACKEND)" --out "$(OUT_FILE)" $(if $(SSH_TARGET),--ssh-target "$(SSH_TARGET)")
+
+v4-gate:
+	@test -n "$(REPORT)" || (echo "REPORT=<performance.json> is required" >&2; exit 2)
+	python3 -B tools/validate_v4_report.py --report "$(REPORT)" --release
 
 verify-k:
 	@set -e; \
@@ -551,12 +561,20 @@ ue5-v3-test:
 kx-server-test:
 	@mkdir -p build
 	$(K) build tools/kx_server.k $(KFLAGS) -o build/kx_server
-	./build/kx_server --self-test
+	./build/kx_server --self-test $(if $(REPORT),--report "$(REPORT)")
+
+# Explicit release-gate alias. `kx_server --self-test` is a live 64-endpoint
+# UDP pressure run with deterministic loss, jitter, duplicate and reordering.
+kx-server-pressure-test: kx-server-test
+
+network-gate:
+	@test -n "$(REPORT)" || (echo "REPORT=<network.json> is required" >&2; exit 2)
+	python3 -B tools/validate_network_report.py --report "$(REPORT)"
 
 gpu-bench:
 	@mkdir -p build
 	$(K) build benchmarks/gpu_frame_bench.k $(KFLAGS) -O2 -o build/gpu_frame_bench
-	./build/gpu_frame_bench
+	./build/gpu_frame_bench $(if $(REPORT),--report "$(REPORT)") $(if $(BACKEND),--backend "$(BACKEND)") $(if $(FRAMES),--frames "$(FRAMES)") $(if $(HARDWARE_EVIDENCE),--hardware-evidence)
 
 net-ue5-test:
 	@mkdir -p build

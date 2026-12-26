@@ -47,7 +47,11 @@ import engine.application.rdg_runtime;
 import engine.domain.rdg_graph;
 import engine.domain.frame_pipeline;
 import engine.domain.pso_cache;
+import engine.domain.patch_manifest;
 import engine.infrastructure.task_graph;
+import engine.infrastructure.asset_io;
+import engine.domain.pak_archive;
+import engine.infrastructure.pso_manifest;
 
 // 12 AOV Diagnostic Debug Views (for artists AND multimodal LLM visual self-critique!)
 let DEBUG_PBR:             i32 = 0;
@@ -767,6 +771,17 @@ root struct Renderer3D {
     last_upload_count:         i64                = 0,
     last_gpu_indirect_batches: i64                = 0,
     last_gpu_stats:            gfx::FrameStats    = gfx::FrameStats { .. },
+    // Startup PSO manifest and live frame telemetry. The manifest is loaded
+    // through the same Renderer3D instance that owns the warmed G-buffer PSO.
+    pso_manifest_loaded:       bool               = false,
+    pso_manifest_rejected:     bool               = false,
+    pso_manifest_entries:      i64                = 0,
+    pso_manifest_hits:         i64                = 0,
+    pso_manifest_misses:       i64                = 0,
+    last_frame_cpu_us:         i64                = 0,
+    last_gpu_finish_us:        i64                = 0,
+    last_vram_bytes:           i64                = 0,
+    last_handle_count:         i64                = 0,
     hiz_valid:                 bool               = false,
     hiz_vp:                    gfx::mat4          = gfx::mat4_identity,
     csm_c2_frame:              i64                = -1,
@@ -2131,6 +2146,15 @@ fn shutdown(r: Renderer3D&) {
     r.has_history = false;
     r.hiz_valid = false;
     r.last_gpu_indirect_batches = 0;
+    r.pso_manifest_loaded = false;
+    r.pso_manifest_rejected = false;
+    r.pso_manifest_entries = 0;
+    r.pso_manifest_hits = 0;
+    r.pso_manifest_misses = 0;
+    r.last_frame_cpu_us = 0;
+    r.last_gpu_finish_us = 0;
+    r.last_vram_bytes = 0;
+    r.last_handle_count = 0;
     r.last_draw_calls = 0;
     r.last_lights = 0;
     r.last_drawn = 0;
@@ -2600,7 +2624,7 @@ fn init(r: Renderer3D&) {
     pbr_desc.formats[5] = gfx::VERTEX_UBYTE4_NORM;
     r.pbr_pipe = gfx::pipeline(box_vs, pbr_fs, pbr_desc);
     let _, _ = pso_cache::record_or_hit(r.pso_cache, pso_cache::PsoKey {
-        vs_hash: gfx::artifact_hash(box_vs), fs_hash: gfx::artifact_hash(pbr_fs), mrt_mask: 15, ..
+        vs_hash: patch_manifest::fnv1a_64(box_vs), fs_hash: patch_manifest::fnv1a_64(pbr_fs), mrt_mask: 15, ..
     });
     var wire_desc = pbr_desc; wire_desc.wireframe = true; wire_desc.cull = gfx::CULL_NONE;
     r.wire_pipe = gfx::pipeline(box_vs, pbr_fs, wire_desc);
@@ -2799,6 +2823,51 @@ fn init(r: Renderer3D&) {
     r.ibl_baked = false;
     r.probe_captured = false;
     r.ready = true;
+}
+
+// Load a cooked PSO manifest before the first live frame. The input may be a
+// raw pso_manifest.bin or a .kxpak produced by kx_cook. A malformed, stale or
+// otherwise unrecognised manifest is rejected without changing the live cache.
+fn load_pso_manifest_file(r: Renderer3D&, path: const u8[:]) -> bool {
+    if path.len == 0 || !r.ready { return false; }
+    var raw: u8[>..] = [];
+    if !asset_io::load_bytes(path, raw) { r.pso_manifest_rejected = true; return false; }
+    var manifest: u8[>..] = [];
+    if raw.len >= 4 && raw[0] == 'K' && raw[1] == 'X' && raw[2] == 'P' && raw[3] == 'K' {
+        var arc = pak_archive::Archive { .. };
+        if !pak_archive::mount(raw[..], arc) ||
+           !pak_archive::extract(raw[..], arc, "cooked/pso_manifest.bin", manifest) {
+            r.pso_manifest_rejected = true;
+            return false;
+        }
+    } else {
+        manifest.append(raw[..]);
+    }
+    var cooked = pso_cache::Cache { .. };
+    if !pso_manifest::decode(manifest[..], cooked) || cooked.count <= 0 {
+        r.pso_manifest_rejected = true;
+        return false;
+    }
+    // Merge only validated records. The actual graphics PSO was warmed during
+    // init, while this merge makes the cooked identity part of live telemetry.
+    // Build in a temporary cache so a capacity failure cannot partially mutate
+    // the live renderer state.
+    var merged = r.pso_cache;
+    var merged_hits: i64 = 0;
+    var merged_misses: i64 = 0;
+    for i in cooked.count {
+        let slot, hit = pso_cache::record_or_hit(merged, cooked.entries[i]);
+        if slot < 0 { r.pso_manifest_rejected = true; return false; }
+        if hit { merged_hits += 1; }
+        else { merged_misses += 1; }
+    }
+    r.pso_cache = merged;
+    r.pso_manifest_hits += merged_hits;
+    r.pso_manifest_misses += merged_misses;
+    r.pso_manifest_entries = cooked.count;
+    r.pso_manifest_loaded = true;
+    r.pso_manifest_rejected = false;
+    return true;
 }
 
 fn step_gpu_particles(r: Renderer3D&, dt: f32, time_sec: f32) {
@@ -3065,6 +3134,7 @@ fn render_frame(r: Renderer3D&,
                 eye:          float3, target: float3, time_sec: f32, dt: f32,
                 extra_lights: const GpuLight[:], cfg: RenderSettings,
                 spheres: const BoxInstance[:] = []) {
+    let frame_cpu_t0 = gfx::ticks_us();
     let sz = gfx::screen_size();
     if sz.x < 1 || sz.y < 1 || !r.ready || !flush_models(r) { return; }
     let r_scale = clamp(cfg.render_scale, 0.5, 1.0);
@@ -4381,6 +4451,14 @@ fn render_frame(r: Renderer3D&,
     gfx::draw(3);
     gfx::end_pass();
     r.last_gpu_stats = gfx::frame_stats();
+    r.last_frame_cpu_us = gfx::ticks_us() - frame_cpu_t0;
+    // SDL_GPU v1 does not expose a portable GPU completion timestamp. Native
+    // backends populate this field through the k-gfx frame telemetry adapter.
+    r.last_gpu_finish_us = 0;
+    // SDL_GPU v1 has no portable VRAM counter. Native adapters update this
+    // field when their device telemetry is available.
+    r.last_vram_bytes = 0;
+    r.last_handle_count = live_handles(r);
     let _frame_serial = frame_pipeline::submit_frame(r.frame_pipeline);
 }
 

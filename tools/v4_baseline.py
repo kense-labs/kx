@@ -9,6 +9,7 @@ machine and never changes source files.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform
 import subprocess
@@ -28,6 +29,30 @@ def git_revision(root: Path) -> str | None:
     return run_text(["git", "-C", str(root), "rev-parse", "HEAD"])
 
 
+def git_worktree_clean(root: Path) -> bool | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return result.stdout.strip() == ""
+
+
+def sha256_file(path: Path) -> str | None:
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
 def compiler_version() -> str | None:
     return run_text(["k", "--version"])
 
@@ -37,8 +62,10 @@ def zig_version() -> str | None:
 
 
 def make_record(args: argparse.Namespace, root: Path) -> dict[str, object]:
+    gfx_root = root.parent / "k-gfx"
+    domain_modules = sorted((root / "engine" / "domain").glob("*.k"))
     return {
-        "schema": "kx.v4.baseline.v1",
+        "schema": "kx.v4.baseline.v3",
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
         "host": args.host,
         "backend": args.backend,
@@ -55,18 +82,29 @@ def make_record(args: argparse.Namespace, root: Path) -> dict[str, object]:
         },
         "revisions": {
             "kx": git_revision(root),
+            "k_gfx": git_revision(gfx_root),
+            "kx_worktree_clean": git_worktree_clean(root),
+            "k_gfx_worktree_clean": git_worktree_clean(gfx_root),
+        },
+        "inputs": {
+            "kx_lock_sha256": sha256_file(root / "k.lock"),
+            "k_gfx_lock_sha256": sha256_file(gfx_root / "k.lock"),
+            "engine_domain_module_count": len(domain_modules),
         },
         "measurements": {
             "frame_count": None,
             "cpu_submit_p50_us": None,
             "cpu_submit_p95_us": None,
             "frame_time_p99_us": None,
+            "max_frame_time_us": None,
             "gpu_time_p99_us": None,
             "peak_vram_bytes": None,
+            "queue_wait_count": None,
             "pso_warm_hit_rate_pct": None,
             "shader_compile_count_after_warmup": None,
             "handles_end": None,
         },
+        "hardware_evidence": False,
         "status": "identity_only",
         "notes": args.notes,
     }
