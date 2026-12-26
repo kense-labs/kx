@@ -20,6 +20,8 @@ SDL_GPU fallback 仍是当前实际后端。运行时 PSO manifest 已接入 `Re
 
 `make kx-server-pressure-test REPORT=network.json` 会把真实 64 UDP endpoint 压测写成 `kx.v4.network.v1` 报告。`make network-gate REPORT=network.json` 要求报告包含丢包、乱序、重复包、抖动、无缝切图、空间增量同步和零 socket handle 证据。
 
+新增的 Iris 复制 envelope 使用 schema、单调 sequence、baseline 和 field mask，报告还必须包含 `replication_schema_version`、`replication_packets`、`replication_fields`、`replication_bytes` 与 `replication_acks`。`make v4-wiring-audit` 会从生产源码检查 RHI、RDG、帧上下文、Nanite、Lumen、VSM、SVT、Cook、PSO、Server 的 live 调用边。Cook 的 KCM3 manifest 会拒绝零 source digest、非法记录、重复 ID、越界边和 reachability 不一致，并在旧 manifest 不可读时全量重烘焙。
+
 ## Robot Use 机器人仿真
 
 **[把 Agent 接入 KX Voyager V7](docs/agent-mcp.md)**。运行 `make agent` 构建，再用 `python3 -B tools/kx_mcp.py` 启动本地 MCP。11 个机器人工具和 44 个世界工具共用一个连接。用 `robot_use` 执行任务，或通过 `robot_step` 以 120 Hz 操作电机。回放核验后可把当前姿态加载到 [V7 世界](docs/voyager.md)中观察。只需 CPU 时加 `--robot-only`。

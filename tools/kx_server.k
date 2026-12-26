@@ -7,6 +7,8 @@ import os;
 import engine.domain.net_secure_session;
 import engine.domain.dedicated_server;
 import engine.domain.net_udp;
+import engine.domain.net_bitstream;
+import engine.domain.net_iris;
 import engine.infrastructure.udp_transport;
 import engine.infrastructure.net_secure_transport;
 import engine.infrastructure.asset_io;
@@ -43,6 +45,14 @@ fn send_duplicate(sock: const udp_transport::Socket&,
     if udp_transport::send(sock, pkt[..], "127.0.0.1", dst_port) { sent += 1; }
     if udp_transport::send(sock, pkt[..], "127.0.0.1", dst_port) { sent += 1; }
     return sent;
+}
+
+fn encode_iris_payload(bw: const net_bitstream::BitWriter&, out: u8[>..]&) {
+    assert(net_bitstream::encode_packet_bytes(bw, out));
+}
+
+fn decode_iris_payload(payload: const u8[:], out: net_bitstream::BitWriter&) -> bool {
+    return net_bitstream::decode_packet_bytes(payload, out);
 }
 
 fn drain_secure_server(sock: const udp_transport::Socket&,
@@ -82,6 +92,14 @@ fn capture_report_arg(out: u8[>..]&) {
 }
 
 fn run_self_test(report_path: const u8[:]) {
+    // Invalidate any previous artifact before opening sockets. If the live
+    // pressure run aborts, the gate must observe `pending` instead of a stale
+    // passing report from an earlier invocation.
+    if report_path.len > 0 {
+        var pending_report: u8[>..] = [];
+        format(pending_report, "{\"schema\":\"kx.v4.network.v1\",\"status\":\"pending\"}");
+        assert(asset_io::save_text(report_path, pending_report[..]));
+    }
     var sw = dedicated_server::ServerWorld { .. };
     var sessions = net_secure_session::ServerSessions { .. };
     dedicated_server::init(sw, 60, 64);
@@ -130,6 +148,47 @@ fn run_self_test(report_path: const u8[:]) {
     assert(net_secure_transport::recv_secure_udp(srv_sock, sessions.clients[1], msg, from_p, 100));
     assert(msg[..] == "INP_C1_T1");
     sw.packets_rx += 1;
+
+    // Live Iris reflection replication over the authenticated server path.
+    // The packet carries a versioned schema, monotonic sequence and baseline
+    // sequence inside the encrypted UDP payload, then is acknowledged only
+    // after the client shadow applies it successfully.
+    var iris_srv = net_iris::ReplicationState { .. };
+    var iris_cli = net_iris::ReplicationState { .. };
+    assert(net_iris::spawn_obj(iris_srv, a_near, sw.actors[a_near].net_id as u32,
+                               sw.actors[a_near].pos, float4 { 0.0, 0.0, 0.0, 1.0 }, 100, 1));
+    assert(net_iris::spawn_obj(iris_srv, a_far, sw.actors[a_far].net_id as u32,
+                               sw.actors[a_far].pos, float4 { 0.0, 0.0, 0.0, 1.0 }, 100, 2));
+    var iris_bw = net_bitstream::BitWriter { .. };
+    var iris_payload: u8[>..] = [];
+    var iris_rx_payload: u8[>..] = [];
+    var iris_rx_bw = net_bitstream::BitWriter { .. };
+    assert(net_iris::pack_delta(iris_srv, 0, iris_bw) == 2);
+    let iris_seq1 = net_iris::last_sent_sequence(iris_srv, 0);
+    encode_iris_payload(iris_bw, iris_payload);
+    assert(net_secure_transport::send_secure_udp(srv_sock, sessions.clients[0], "127.0.0.1", c0_sock.port, iris_payload[..]));
+    assert(net_secure_transport::recv_secure_udp(c0_sock, cli0, iris_rx_payload, from_p, 100));
+    assert(decode_iris_payload(iris_rx_payload[..], iris_rx_bw));
+    assert(net_iris::apply_delta(iris_cli, iris_rx_bw) == 2);
+    assert(iris_cli.last_applied_sequence == iris_seq1 && iris_cli.last_applied_baseline == 0);
+    assert(net_iris::ack_conn_sequence(iris_srv, 0, iris_seq1));
+    assert(net_iris::apply_delta(iris_cli, iris_rx_bw) == 0);
+    net_iris::set_pos(iris_srv, a_near, sw.actors[a_near].pos + float3 { 1.0, 0.0, 0.0 });
+    net_iris::set_health(iris_srv, a_near, 90);
+    assert(net_iris::pack_delta(iris_srv, 0, iris_bw) == 1);
+    let iris_seq2 = net_iris::last_sent_sequence(iris_srv, 0);
+    assert(iris_seq2 == iris_seq1 + 1 && iris_srv.baseline_sequence[0] == iris_seq1);
+    encode_iris_payload(iris_bw, iris_payload);
+    assert(net_secure_transport::send_secure_udp(srv_sock, sessions.clients[0], "127.0.0.1", c0_sock.port, iris_payload[..]));
+    assert(net_secure_transport::recv_secure_udp(c0_sock, cli0, iris_rx_payload, from_p, 100));
+    assert(decode_iris_payload(iris_rx_payload[..], iris_rx_bw));
+    assert(net_iris::apply_delta(iris_cli, iris_rx_bw) == 1);
+    assert(iris_cli.last_applied_sequence == iris_seq2 && iris_cli.last_applied_baseline == iris_seq1);
+    assert(net_iris::ack_conn_sequence(iris_srv, 0, iris_seq2));
+    let replication_packets: i64 = 2;
+    let replication_fields = iris_srv.fields_sent;
+    let replication_bytes = iris_srv.bytes_sent;
+    let replication_acks: i64 = 2;
 
     // Replay & Tamper rejection check
     var replay_raw: u8[>..] = [];
@@ -235,6 +294,11 @@ fn run_self_test(report_path: const u8[:]) {
                ",\"jitter_max_ms\":", stress_jitter_max_ms,
                ",\"loss_bps\":", (stress_drop * 10000) / max(1, stress_wire),
                ",\"snapshot_delta_actors\":", packed_n,
+               ",\"replication_schema_version\":", net_iris::REPLICATION_SCHEMA_VERSION,
+               ",\"replication_packets\":", replication_packets,
+               ",\"replication_fields\":", replication_fields,
+               ",\"replication_bytes\":", replication_bytes,
+               ",\"replication_acks\":", replication_acks,
                ",\"travel_epoch\":2,\"handles_end\":", handles_end, "}");
         assert(asset_io::save_text(report_path, report[..]));
     }

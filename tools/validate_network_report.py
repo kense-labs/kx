@@ -31,6 +31,8 @@ def main() -> int:
         "clients", "wire_packets", "dropped_packets", "accepted_packets",
         "rejected_packets", "reordered_pairs", "duplicate_batches",
         "jitter_max_ms", "loss_bps", "snapshot_delta_actors",
+        "replication_schema_version", "replication_packets",
+        "replication_fields", "replication_bytes", "replication_acks",
         "travel_epoch", "handles_end",
     )
     values = {}
@@ -57,6 +59,12 @@ def main() -> int:
         return fail("accepted plus rejected packets must equal wire packets")
     if values["snapshot_delta_actors"] != 1:
         return fail("spatial delta must contain exactly one near actor")
+    if values["replication_schema_version"] != 1:
+        return fail("replication schema version must equal 1")
+    if values["replication_packets"] < 2 or values["replication_acks"] != values["replication_packets"]:
+        return fail("replication packets must be acknowledged exactly once")
+    if values["replication_fields"] < 5 or values["replication_bytes"] <= 0:
+        return fail("replication field-mask evidence is missing")
     if values["travel_epoch"] != 2:
         return fail("seamless travel epoch must advance to 2")
     if values["handles_end"] != 0:

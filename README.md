@@ -44,6 +44,15 @@ and returns non-zero when a required probe is unavailable.
 real UDP endpoints, packet loss, wire reordering, duplicates, jitter, seamless
 travel, spatial delta evidence and zero socket handles.
 
+The Iris replication envelope carries a schema version, monotonic sequence,
+baseline and field mask. Network reports must include
+`replication_schema_version`, `replication_packets`, `replication_fields`,
+`replication_bytes` and `replication_acks`. `make v4-wiring-audit` checks live
+source edges for RHI, RDG, frame context, Nanite, Lumen, VSM, SVT, Cook, PSO
+and server paths. KCM3 rejects zero source digests, invalid records, duplicate
+IDs, out-of-range edges and reachability mismatches, and falls back to a full
+recook when the previous manifest is unreadable.
+
 ## Robot Use
 
 **[Connect an Agent to Voyager V7](docs/agent-mcp.md)** with `make agent` and `python3 -B tools/kx_mcp.py`. The local MCP service exposes 11 robot tools alongside 44 world tools. Use `robot_use` for a task, or control motors at 120 Hz with `robot_step`. Verify the session and load an observation-only snapshot into the V7 renderer. For CPU-only operation append `--robot-only`.

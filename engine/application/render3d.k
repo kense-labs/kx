@@ -810,6 +810,7 @@ root struct Renderer3D {
     burst_count:               i64                = 0,
     ready:                     bool               = false,
     pso_warm_ok:               bool               = false,
+    pso_artifact_validated:    bool               = false,
 }
 
 // --- Upgraded Built-In Primitive Meshes (Beveled Cubes, Smooth Cylinders, Organic Conifers!) ---
@@ -1297,6 +1298,22 @@ fn mk_rt(w: i32, h: i32) -> gfx::Texture {
         format: gfx::RGBA16F, usage: gfx::SAMPLED | gfx::COLOR_TARGET,
         width:  max(1, w), height: max(1, h),
     });
+}
+
+// Build the bounded identity used by k-gfx's validated shader and PSO path.
+// The embedded source remains the backend input for SDL_GPU compatibility, but
+// no pipeline is created unless its stage, byte hash, SHA-256 digest and active
+// backend format all agree with this record.
+fn shader_artifact_for(code: const u8[:], stage: i32) -> gfx::ShaderArtifact {
+    gfx::ShaderArtifact {
+        format: gfx::shader_format_active(),
+        stage: stage,
+        entry_hash: gfx::artifact_hash("main"),
+        byte_len: code.len,
+        byte_hash: gfx::artifact_hash(code),
+        byte_digest: gfx::artifact_digest256(code),
+        ..
+    }
 }
 
 fn safe_normalize(v: float3, fallback: float3) -> float3 {
@@ -2175,6 +2192,7 @@ fn shutdown(r: Renderer3D&) {
     frame_pipeline::reset(r.frame_pipeline);
     r.pso_cache = pso_cache::Cache { .. };
     r.pso_warm_ok = false;
+    r.pso_artifact_validated = false;
     r.rt_w = 0;
     r.rt_h = 0;
     r.rt_int_w = 0;
@@ -2614,6 +2632,8 @@ fn init(r: Renderer3D&) {
 
     let pbr_fs = embed_shader("frag", shaders_pbr::PBR_FS);
     let box_vs = embed_shader("vert", shaders_pbr::BOX_PBR_VS);
+    let pbr_vs_artifact = shader_artifact_for(box_vs, gfx::VERTEX);
+    let pbr_fs_artifact = shader_artifact_for(pbr_fs, gfx::FRAGMENT);
     let mesh_vs = embed_shader("vert", shaders_pbr::MESH_PBR_VS);
     let skin_vs = embed_shader("vert", shaders_pbr::SKIN_PBR_VS);
     let terr_vs = embed_shader("vert", shaders_pbr::TERRAIN_PBR_VS);
@@ -2622,7 +2642,6 @@ fn init(r: Renderer3D&) {
         cull: gfx::CULL_BACK, depth_test: true, depth_write: true, instance_location: 2,
     };
     pbr_desc.formats[5] = gfx::VERTEX_UBYTE4_NORM;
-    r.pbr_pipe = gfx::pipeline(box_vs, pbr_fs, pbr_desc);
     let _, _ = pso_cache::record_or_hit(r.pso_cache, pso_cache::PsoKey {
         vs_hash: patch_manifest::fnv1a_64(box_vs), fs_hash: patch_manifest::fnv1a_64(pbr_fs), mrt_mask: 15, ..
     });
@@ -2769,11 +2788,6 @@ fn init(r: Renderer3D&) {
         wrap_u:     gfx::CLAMP, wrap_v: gfx::CLAMP, wrap_w: gfx::CLAMP, max_anisotropy: 16.0,
     });
 
-    if !core_handles_valid(r) {
-        shutdown(r);
-        return;
-    }
-
     // Bake Split-Sum GGX BRDF Integration LUT ONCE at startup!
     gfx::begin_pass(r.brdf_lut, gfx::Texture { 0 }, float4 { 0.0, 0.0, 0.0, 1.0 });
     gfx::bind(r.brdf_pipe);
@@ -2815,8 +2829,35 @@ fn init(r: Renderer3D&) {
     warm_pass.color[2] = r.gbuf_alb_metal;
     warm_pass.color[3] = r.gbuf_vel_extra;
     warm_pass.depth = r.hdr_depth;
-    r.pso_warm_ok = gfx::warm_pipeline(r.pbr_pipe, warm_pass);
-    if !r.pso_warm_ok {
+
+    // Materialize the PBR G-buffer pipeline only through the validated
+    // ShaderArtifact + PsoArtifact path. The target descriptors are queried
+    // from the live textures so a stale cook record cannot warm a mismatched
+    // format, sample count or depth attachment.
+    let hdr_info = gfx::texture_info(r.hdr_direct);
+    let norm_info = gfx::texture_info(r.gbuf_norm_rough);
+    let alb_info = gfx::texture_info(r.gbuf_alb_metal);
+    let vel_info = gfx::texture_info(r.gbuf_vel_extra);
+    let depth_info = gfx::texture_info(r.hdr_depth);
+    var pbr_pso = gfx::PsoArtifact {
+        vertex_hash: pbr_vs_artifact.byte_hash,
+        fragment_hash: pbr_fs_artifact.byte_hash,
+        color_count: 4,
+        samples: hdr_info.samples,
+        vertex_digest: pbr_vs_artifact.byte_digest,
+        fragment_digest: pbr_fs_artifact.byte_digest,
+        ..
+    };
+    pbr_pso.color_formats[0] = hdr_info.format;
+    pbr_pso.color_formats[1] = norm_info.format;
+    pbr_pso.color_formats[2] = alb_info.format;
+    pbr_pso.color_formats[3] = vel_info.format;
+    pbr_pso.depth_format = depth_info.format;
+    r.pbr_pipe = gfx::pipeline_from_pso_artifact(
+        box_vs, pbr_fs, pbr_vs_artifact, pbr_fs_artifact, pbr_pso, warm_pass, pbr_desc);
+    r.pso_artifact_validated = r.pbr_pipe.id != 0;
+    r.pso_warm_ok = r.pso_artifact_validated;
+    if !r.pso_artifact_validated || !core_handles_valid(r) {
         shutdown(r);
         return;
     }

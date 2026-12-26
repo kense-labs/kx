@@ -52,6 +52,7 @@ fn main() {
     // --- Pillar 1: Live GPU RDG Transient Aliasing + Dead-Pass Culling + Mobile Profile ---
     var r = render3d::Renderer3D { .. };
     render3d::init(r);
+    assert(r.pso_artifact_validated && r.pso_warm_ok && r.pbr_pipe.id != 0);
     // Cooked PSO manifest must be consumable by the live Renderer3D owner
     // before any frame is rendered. Exercise the same binary loader used by
     // kx_world, including cache hit telemetry on a pre-warmed G-buffer key.

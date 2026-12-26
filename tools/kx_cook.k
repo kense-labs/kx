@@ -21,6 +21,63 @@ import engine.infrastructure.ddc_store;
 import engine.infrastructure.pso_manifest;
 import engine.infrastructure.cook_manifest;
 
+fn digest_mesh_source(m: const world_ir::MeshSpec&, idx: i64) -> u64 {
+    var canonical: u8[>..] = [];
+    format(canonical, "mesh|", idx, "|", m.name[..m.name_len], "|", m.kind, "|",
+           m.path[..m.path_len], "|", m.size.x, "|", m.size.y, "|", m.size.z,
+           "|", m.p0, "|", m.p1, "|", m.p2, "|", m.seed, "|", m.subdivide,
+           "|", m.crease_deg, "|", m.script[..m.script_len]);
+    return patch_manifest::fnv1a_64(canonical[..]);
+}
+
+fn digest_material_source(m: const world_ir::MaterialSpec&, idx: i64) -> u64 {
+    var canonical: u8[>..] = [];
+    format(canonical, "material|", idx, "|", m.name[..m.name_len], "|",
+           m.base_color.x, "|", m.base_color.y, "|", m.base_color.z, "|",
+           m.roughness, "|", m.metallic, "|", m.clearcoat, "|",
+           m.clearcoat_roughness, "|", m.sss, "|", m.sheen, "|", m.bump,
+           "|", m.uv_scale, "|", m.emissive.x, "|", m.emissive.y, "|",
+           m.emissive.z, "|", m.transmission, "|", m.ior, "|", m.proc_id,
+           "|", m.albedo_tex[..m.albedo_tex_len], "|", m.normal_tex[..m.normal_tex_len]);
+    return patch_manifest::fnv1a_64(canonical[..]);
+}
+
+fn digest_texture_source(t: const world_ir::TextureSpec&, idx: i64) -> u64 {
+    var canonical: u8[>..] = [];
+    format(canonical, "texture|", idx, "|", t.name[..t.name_len], "|",
+           t.preset[..t.preset_len], "|", t.title[..t.title_len], "|",
+           t.subtitle[..t.sub_len], "|", t.bg_color[0], "|", t.bg_color[1],
+           "|", t.bg_color[2], "|", t.bg_color[3], "|", t.accent[0], "|",
+           t.accent[1], "|", t.accent[2], "|", t.accent[3], "|", t.text_color[0],
+           "|", t.text_color[1], "|", t.text_color[2], "|", t.text_color[3],
+           "|", t.weathering, "|", t.seed);
+    return patch_manifest::fnv1a_64(canonical[..]);
+}
+
+fn texture_name_matches(name: const u8[:], t: const world_ir::TextureSpec&) -> bool {
+    if name.len != t.name_len { return false; }
+    for i in name.len { if name[i] != t.name[i] { return false; } }
+    return name.len > 0;
+}
+
+fn load_previous_cook_graph(out_dir: const u8[:], platform: i32,
+                            out_graph: asset_cooker::CookGraph&) -> bool {
+    out_graph.clear();
+    var pak_path: u8[>..] = [];
+    pak_path.append(out_dir);
+    pak_path.append("/game.kxpak");
+    var disk_pak: u8[>..] = [];
+    if !asset_io::load_bytes(pak_path[..], disk_pak) { return false; }
+    var arc = pak_archive::Archive { .. };
+    if !pak_archive::mount(disk_pak[..], arc) { return false; }
+    var old_manifest: u8[>..] = [];
+    if !pak_archive::extract(disk_pak[..], arc, "cooked/cook_manifest.kxcook", old_manifest) {
+        return false;
+    }
+    var old_source = gfx::ArtifactDigest256 { .. };
+    return cook_manifest::decode_graph(old_manifest[..], platform, out_graph, old_source);
+}
+
 fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
             plat_id: i32, verify_pak: bool) {
     assert(asset_io::ensure_dir(out_dir));
@@ -40,29 +97,70 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
         parsed_meshes = w.meshes.len;
         parsed_mats = w.mats.len;
         let a_scene = asset_cooker::add_asset(cg, 1001, asset_cooker::ASSET_SCENE, world_src.len, true, true);
-        let lim_m = min(w.meshes.len, 24);
+        assert(asset_cooker::set_source_digest(cg, a_scene,
+            patch_manifest::fnv1a_64(world_src[..])));
+        var texture_assets: i64[128] = [-1; 128];
+        let lim_tex = min(w.textures.len, asset_cooker::MAX_COOK_ASSETS);
+        for ti in lim_tex {
+            let at = asset_cooker::add_asset(cg, (4000 + ti) as u64, asset_cooker::ASSET_TEX, 4096, true, false);
+            assert(at >= 0);
+            texture_assets[ti] = at;
+            assert(asset_cooker::set_source_digest(cg, at, digest_texture_source(w.textures[ti], ti)));
+        }
+        // Consume the bounded CookGraph budget instead of silently dropping
+        // production assets at an arbitrary 24-item cap.
+        let lim_m = min(w.meshes.len, asset_cooker::MAX_COOK_ASSETS);
         for mi in lim_m {
             let am = asset_cooker::add_asset(cg, (2000 + mi) as u64, asset_cooker::ASSET_MESH, 8192, true, false);
-            if am >= 0 { let _ = asset_cooker::add_dep(cg, a_scene, am); }
+            assert(am >= 0);
+            assert(asset_cooker::set_source_digest(cg, am, digest_mesh_source(w.meshes[mi], mi)));
+            assert(asset_cooker::add_dep(cg, a_scene, am));
         }
-        let lim_mt = min(w.mats.len, 24);
+        let lim_mt = min(w.mats.len, asset_cooker::MAX_COOK_ASSETS);
         for ti in lim_mt {
             let at = asset_cooker::add_asset(cg, (3000 + ti) as u64, asset_cooker::ASSET_MAT, 1024, true, false);
-            if at >= 0 { let _ = asset_cooker::add_dep(cg, a_scene, at); }
+            assert(at >= 0);
+            assert(asset_cooker::set_source_digest(cg, at, digest_material_source(w.mats[ti], ti)));
+            assert(asset_cooker::add_dep(cg, a_scene, at));
+            for tx in lim_tex {
+                let tex_idx = texture_assets[tx];
+                let tex = w.textures[tx];
+                if texture_name_matches(w.mats[ti].albedo_tex[..w.mats[ti].albedo_tex_len], tex) ||
+                   texture_name_matches(w.mats[ti].normal_tex[..w.mats[ti].normal_tex_len], tex) {
+                    assert(asset_cooker::add_dep(cg, at, tex_idx));
+                }
+            }
         }
-        // Synthetic unreachable orphan texture verified pruned by BFS tree-shaker
-        let _ = asset_cooker::add_asset(cg, 9999, asset_cooker::ASSET_TEX, 65536, true, false);
+        // Synthetic unreachable orphan texture verified pruned by BFS tree-shaker.
+        // It still receives a source identity because KCM3 serializes the full
+        // graph before reachability pruning and refuses zero-digest records.
+        let orphan = asset_cooker::add_asset(cg, 9999, asset_cooker::ASSET_TEX, 65536, true, false);
+        assert(orphan >= 0);
+        assert(asset_cooker::set_source_digest(cg, orphan,
+            patch_manifest::fnv1a_64("kx.synthetic.orphan_texture")));
     } else {
         let a_scene = asset_cooker::add_asset(cg, 1001, asset_cooker::ASSET_SCENE, 4096, true, true);
         let a_mesh = asset_cooker::add_asset(cg, 1002, asset_cooker::ASSET_MESH, 16384, true, false);
         let a_mat = asset_cooker::add_asset(cg, 1003, asset_cooker::ASSET_MAT, 2048, true, false);
         let _ = asset_cooker::add_asset(cg, 1004, asset_cooker::ASSET_TEX, 65536, true, false);
+        assert(asset_cooker::set_source_digest(cg, a_scene, patch_manifest::fnv1a_64("kx.synthetic.scene")));
+        assert(asset_cooker::set_source_digest(cg, a_mesh, patch_manifest::fnv1a_64("kx.synthetic.mesh")));
+        assert(asset_cooker::set_source_digest(cg, a_mat, patch_manifest::fnv1a_64("kx.synthetic.material")));
+        assert(asset_cooker::set_source_digest(cg, 3, patch_manifest::fnv1a_64("kx.synthetic.texture")));
         assert(asset_cooker::add_dep(cg, a_scene, a_mesh));
         assert(asset_cooker::add_dep(cg, a_mesh, a_mat));
     }
 
     let rep = asset_cooker::analyze_and_treeshake(cg);
     assert(rep.ok && rep.reachable_count >= 1 && rep.pruned_count >= 1 && rep.missing_count == 0);
+
+    // Reuse is decided from the previous validated manifest, never from a
+    // filename or timestamp. A missing/corrupt manifest is a cold cook and
+    // therefore marks every current asset dirty rather than claiming a hit.
+    var previous_graph = asset_cooker::CookGraph { .. };
+    let previous_valid = load_previous_cook_graph(out_dir, plat_id, previous_graph);
+    let delta = asset_cooker::compute_dirty_closure(cg, previous_graph, previous_valid);
+    assert(delta.valid && delta.dirty_count + delta.cache_hit_count == delta.total_assets);
 
     // 2. Bake 8x8x8 Mesh Distance Field (MDF) brick + Quantized `.kxnanite` Cluster Page
     var box_m = geometry::MeshData { .. };
@@ -121,6 +219,11 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
     var cook_bytes: u8[>..] = [];
     let world_digest = gfx::artifact_digest256(world_src[..]);
     assert(cook_manifest::encode(cg, plat_id, world_digest, cook_bytes));
+    var zero_digest_graph = asset_cooker::CookGraph { .. };
+    assert(asset_cooker::copy_graph(cg, zero_digest_graph));
+    zero_digest_graph.assets[0].source_digest = 0;
+    var zero_digest_manifest: u8[>..] = [];
+    assert(!cook_manifest::encode(zero_digest_graph, plat_id, world_digest, zero_digest_manifest));
     assert(pak_archive::builder_add(pak_b, "cooked/cook_manifest.kxcook", cook_bytes[..]));
     var w_lz: u8[>..] = [];
     if world_src.len > 0 {
@@ -148,7 +251,10 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
            ",\"pak_bytes\":", pak_bytes.len, ",\"kxlz_bytes\":", lz_blob.len,
            ",\"pso_manifest_bytes\":", pso_bytes.len,
            ",\"digest_u64\":", digest_lz, ",\"reachable\":", rep.reachable_count,
-           ",\"pruned\":", rep.pruned_count, "}");
+           ",\"pruned\":", rep.pruned_count,
+           ",\"incremental_previous\":", if previous_valid { "true" } else { "false" },
+           ",\"dirty_assets\":", delta.dirty_count,
+           ",\"cache_hit_assets\":", delta.cache_hit_count, "}");
     var man_path: u8[>..] = [];
     man_path.append(out_dir);
     man_path.append("/patch_manifest.json");
@@ -173,6 +279,12 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
         var corrupt_cook = ext_cook;
         if corrupt_cook.len > cook_manifest::HEADER_BYTES { corrupt_cook[cook_manifest::HEADER_BYTES] ^= 1; }
         assert(!cook_manifest::validate(corrupt_cook[..], plat_id));
+        var zero_source = ext_cook;
+        let source_field = cook_manifest::HEADER_BYTES + 24;
+        if zero_source.len >= source_field + 8 {
+            for j in source_field..(source_field + 8) { zero_source[j] = 0; }
+        }
+        assert(!cook_manifest::validate(zero_source[..], plat_id));
         var ext_lz: u8[>..] = [];
         assert(pak_archive::extract(disk_pak[..], arc, "cooked/hero.kxnanite.lz", ext_lz));
         var dec_nan: u8[>..] = [];
@@ -192,12 +304,16 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
               " world_raw=", world_src.len, "B world_lz=", w_lz.len, "B pak=", pak_bytes.len,
               "B pso_manifest=", pso_bytes.len, "B verified=", verify_pak,
               " cook_manifest=", cook_bytes.len, "B",
+              " previous=", previous_valid, " dirty=", delta.dirty_count,
+              " cache_hits=", delta.cache_hit_count,
               " patch_ver=", ps.active_version);
     } else {
         print("ok kx_cook: reachable=", rep.reachable_count, " pruned=", rep.pruned_count,
               " nanite_raw=", nanite_raw.len, "B kxlz=", lz_blob.len, "B pak=", pak_bytes.len,
               "B pso_manifest=", pso_bytes.len, "B ddc_hits=", ddc_idx.hits,
               " cook_manifest=", cook_bytes.len, "B",
+              " previous=", previous_valid, " dirty=", delta.dirty_count,
+              " cache_hits=", delta.cache_hit_count,
               " patch_ver=", ps.active_version);
     }
 }

@@ -74,6 +74,18 @@ fn main() {
 
     var bw_tx = net_bitstream::BitWriter { .. };
     assert(net_iris::pack_delta(srv_rep, 0, bw_tx) == 2);
+    var framed_delta: u8[>..] = [];
+    assert(net_bitstream::encode_packet_bytes(bw_tx, framed_delta));
+    var framed_bw = net_bitstream::BitWriter { .. };
+    assert(net_bitstream::decode_packet_bytes(framed_delta[..], framed_bw));
+    var framed_cli = net_iris::ReplicationState { .. };
+    assert(net_iris::apply_delta(framed_cli, framed_bw) == 2);
+    var schema_bad_cli = net_iris::ReplicationState { schema_version: 2, .. };
+    assert(net_iris::apply_delta(schema_bad_cli, framed_bw) == 0);
+    framed_delta.push(0); // trailing bytes are rejected by the exact envelope parser
+    assert(!net_bitstream::decode_packet_bytes(framed_delta[..], framed_bw));
+    let first_rep_seq = net_iris::last_sent_sequence(srv_rep, 0);
+    assert(first_rep_seq == 1 && srv_rep.schema_version == net_iris::REPLICATION_SCHEMA_VERSION);
     // Simulate packet 1 dropped in transit (server never receives Ack -> dirty bits stay set!)
     // Retransmit packet 2 over REAL OS UDP loopback socket!
     assert(send_iris_udp(srv_sock, bw_tx, 2, cli_sock.port));
@@ -81,6 +93,8 @@ fn main() {
     var rx_seq: u32 = 0;
     assert(recv_iris_udp(cli_sock, bw_rx, rx_seq, 250) && rx_seq == 2);
     assert(net_iris::apply_delta(cli_rep, bw_rx) == 2);
+    assert(cli_rep.last_applied_sequence == first_rep_seq && cli_rep.last_applied_baseline == 0);
+    assert(net_iris::apply_delta(cli_rep, bw_rx) == 0); // duplicate sequence is rejected
     assert(cli_rep.objs[2].health == 95 && cli_rep.objs[2].tags == 0x00A5 && abs(cli_rep.objs[2].pos.x - 6.25) < 0.05);
     assert(cli_rep.objs[7].health == 70 && cli_rep.objs[7].tags == 0x003C && abs(cli_rep.objs[7].pos.z - 3.25) < 0.05);
 
@@ -92,7 +106,9 @@ fn main() {
     var ah: u8[>..] = [];
     var ap: i32 = 0;
     assert(udp_transport::recv(srv_sock, ack_rx, ah, ap, 250) && ack_rx[0] == 'A' && ap == cli_sock.port);
-    net_iris::ack_conn(srv_rep, 0);
+    assert(net_iris::ack_conn_sequence(srv_rep, 0, first_rep_seq));
+    assert(net_iris::last_ack_sequence(srv_rep, 0) == first_rep_seq);
+    assert(!net_iris::ack_conn_sequence(srv_rep, 0, first_rep_seq));
     assert(net_iris::pack_delta(srv_rep, 0, bw_tx) == 0);
 
     // 2. Client-Side Prediction + Authoritative Server UDP Reconciliation + 64-Tick Lag-Comp Hitbox Rewind!
@@ -107,6 +123,10 @@ fn main() {
     net_iris::set_pos(srv_rep, 2, auth_pos);
     net_iris::set_health(srv_rep, 2, 90);
     assert(net_iris::pack_delta(srv_rep, 0, bw_tx) == 1);
+    let second_rep_seq = net_iris::last_sent_sequence(srv_rep, 0);
+    assert(second_rep_seq == first_rep_seq + 1 && srv_rep.baseline_sequence[0] == first_rep_seq);
+    var out_of_order_cli = net_iris::ReplicationState { .. };
+    assert(net_iris::apply_delta(out_of_order_cli, bw_tx) == 0); // baseline 1 requires packet 1
     assert(send_iris_udp(srv_sock, bw_tx, 3, cli_sock.port));
     assert(recv_iris_udp(cli_sock, bw_rx, rx_seq, 250) && rx_seq == 3);
     assert(net_iris::apply_delta(cli_rep, bw_rx) == 1);

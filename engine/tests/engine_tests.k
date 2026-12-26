@@ -2744,6 +2744,25 @@ fn ue5_parity_domain_tests() {
     let crep_bad = asset_cooker::collect_cooked_indices(cg, cooked_ids);
     assert(!crep_bad.ok && crep_bad.missing_count == 1 && cooked_ids.len == 0);
 
+    // Incremental cook delta: changing one material dirties its material,
+    // direct mesh consumer and scene parent through the reverse closure.
+    assert(asset_cooker::set_source_digest(cg, idx_scene, 101));
+    assert(asset_cooker::set_source_digest(cg, idx_mesh, 202));
+    assert(asset_cooker::set_source_digest(cg, idx_mat, 303));
+    assert(asset_cooker::set_source_digest(cg, idx_tex, 404));
+    assert(asset_cooker::set_source_digest(cg, 4, 505));
+    assert(asset_cooker::set_source_digest(cg, 5, 606));
+    var previous_cg = asset_cooker::CookGraph { .. };
+    assert(asset_cooker::copy_graph(cg, previous_cg));
+    assert(asset_cooker::set_source_digest(cg, idx_mat, 999));
+    let delta = asset_cooker::compute_dirty_closure(cg, previous_cg, true);
+    assert(delta.valid && delta.dirty_count == 3 && delta.cache_hit_count == 3);
+    assert(delta.dirty[idx_scene] && delta.dirty[idx_mesh] && delta.dirty[idx_mat] &&
+           !delta.dirty[idx_tex]);
+    var cold_graph = asset_cooker::CookGraph { .. };
+    let cold = asset_cooker::compute_dirty_closure(cg, cold_graph, false);
+    assert(cold.valid && cold.cold_start && cold.dirty_count == 6 && cold.cache_hit_count == 0);
+
     // Wave 9 Domain Checks: Two-Level TLAS/BLAS (T1), CameraShake (T2), Smart Objects & ZoneGraph (T3),
     // Gerstner Water Buoyancy (T4), 3D Catmull-Rom Spline Mesh (T5), Replay Killcam & PSO Cache (T6)!
     var unit_blas = bvh_gpu::BvhScene { .. };

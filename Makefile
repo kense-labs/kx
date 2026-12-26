@@ -21,7 +21,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline v4-host-preflight v4-gate network-gate bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test kx-server-pressure-test net-ue5-test agent mcp mcp-test
+.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline v4-host-preflight v4-wiring-audit v4-gate network-gate bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test kx-server-pressure-test net-ue5-test agent mcp mcp-test
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -148,6 +148,9 @@ v4-host-preflight:
 	@test -n "$(BACKEND)" || (echo "BACKEND=<Metal|D3D12|Vulkan|SDL_GPU> is required" >&2; exit 2)
 	@test -n "$(OUT_FILE)" || (echo "OUT_FILE=<preflight.json> is required" >&2; exit 2)
 	python3 -B tools/v4_host_preflight.py --host "$(HOST)" --backend "$(BACKEND)" --out "$(OUT_FILE)" $(if $(SSH_TARGET),--ssh-target "$(SSH_TARGET)")
+
+v4-wiring-audit:
+	python3 -B tools/v4_wiring_audit.py --root . $(if $(OUT_FILE),--out "$(OUT_FILE)")
 
 v4-gate:
 	@test -n "$(REPORT)" || (echo "REPORT=<performance.json> is required" >&2; exit 2)

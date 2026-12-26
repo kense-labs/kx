@@ -6,7 +6,6 @@ namespace cook_manifest;
 import std;
 import gfx;
 import engine.domain.asset_cooker;
-import engine.domain.patch_manifest;
 
 let MANIFEST_MAGIC: u32 = 0x334D434B; // "KCM3"
 let MANIFEST_VERSION: u32 = 3;
@@ -62,15 +61,25 @@ fn body_bytes(g: const asset_cooker::CookGraph&, out: u8[>..]&) -> bool {
     out.clear();
     for i in ac {
         let a = g.assets[i];
+        if a.kind < asset_cooker::ASSET_MESH || a.kind > asset_cooker::ASSET_AUDIO ||
+           a.byte_size < 0 || a.byte_size > 4294967295 ||
+           !asset_cooker::source_digest_valid(a.source_digest) { return false; }
+        for j in i {
+            if g.assets[j].id == a.id { return false; }
+        }
         push_u64(out, a.id);
         push_u32(out, a.kind as u32);
         push_u32(out, a.byte_size as u32);
         push_u32(out, if a.exists { 1 } else { 0 });
         push_u32(out, if a.is_root { 1 } else { 0 });
-        push_u64(out, patch_manifest::fnv1a_64(str(a.id, ":", a.kind, ":", a.byte_size)));
+        // The final 64-bit field is the source digest, not a structural hash.
+        // This makes per-asset cache reuse independent of unrelated world edits.
+        push_u64(out, a.source_digest);
     }
     for i in ec {
         let e = g.edges[i];
+        if !asset_cooker::valid_cook_asset_idx(e.from_idx, ac) ||
+           !asset_cooker::valid_cook_asset_idx(e.to_idx, ac) { return false; }
         push_u64(out, e.from_idx as u64);
         push_u64(out, e.to_idx as u64);
     }
@@ -100,10 +109,15 @@ fn encode(g: const asset_cooker::CookGraph&, platform: i32,
     out.len == HEADER_BYTES + body.len && out.len <= MAX_MANIFEST_BYTES
 }
 
-fn validate(buf: const u8[:], expected_platform: i32) -> bool {
+fn decode_graph_impl(buf: const u8[:], expected_platform: i32,
+                     out_graph: asset_cooker::CookGraph&,
+                     out_source_digest: gfx::ArtifactDigest256&) -> bool {
+    out_graph.clear();
     if buf.len < HEADER_BYTES || buf.len > MAX_MANIFEST_BYTES { return false; }
     if read_u32(buf, 0) != MANIFEST_MAGIC || read_u32(buf, 4) != MANIFEST_VERSION { return false; }
     if read_u32(buf, 8) as i32 != expected_platform { return false; }
+    let source_digest = read_digest(buf, 24);
+    if !digest_nonzero(source_digest) { return false; }
     let asset_count = read_u32(buf, 12) as i64;
     let edge_count = read_u32(buf, 16) as i64;
     let reachable_count = read_u32(buf, 20) as i64;
@@ -113,7 +127,65 @@ fn validate(buf: const u8[:], expected_platform: i32) -> bool {
        edge_count < 0 || edge_count > asset_cooker::MAX_COOK_EDGES ||
        reachable_count <= 0 || reachable_count > asset_count ||
        body_len != asset_count * ASSET_RECORD_BYTES + edge_count * EDGE_RECORD_BYTES ||
-       buf.len != HEADER_BYTES + body_len { return false; }
-    digest_nonzero(body_digest) && gfx::artifact_digest_equal(
-        gfx::artifact_digest256(buf[HEADER_BYTES..]), body_digest)
+       buf.len != HEADER_BYTES + body_len || !digest_nonzero(body_digest) ||
+       !gfx::artifact_digest_equal(gfx::artifact_digest256(buf[HEADER_BYTES..]), body_digest) {
+        return false;
+    }
+
+    var off: i64 = HEADER_BYTES;
+    for i in asset_count {
+        if off + ASSET_RECORD_BYTES > buf.len { out_graph.clear(); return false; }
+        let id = read_u64(buf, off);
+        let kind = read_u32(buf, off + 8) as i64;
+        let byte_size = read_u32(buf, off + 12) as i64;
+        let exists_flag = read_u32(buf, off + 16);
+        let root_flag = read_u32(buf, off + 20);
+        let source_u64 = read_u64(buf, off + 24);
+        if kind < asset_cooker::ASSET_MESH || kind > asset_cooker::ASSET_AUDIO ||
+           exists_flag > 1 || root_flag > 1 || !asset_cooker::source_digest_valid(source_u64) {
+            out_graph.clear(); return false;
+        }
+        for j in i {
+            if out_graph.assets[j].id == id { out_graph.clear(); return false; }
+        }
+        let idx = asset_cooker::add_asset(out_graph, id, kind, byte_size,
+                                          exists_flag == 1, root_flag == 1);
+        if idx != i || !asset_cooker::set_source_digest(out_graph, idx, source_u64) {
+            out_graph.clear(); return false;
+        }
+        off += ASSET_RECORD_BYTES;
+    }
+    for i in edge_count {
+        if off + EDGE_RECORD_BYTES > buf.len { out_graph.clear(); return false; }
+        let from_u64 = read_u64(buf, off);
+        let to_u64 = read_u64(buf, off + 8);
+        if from_u64 >= asset_count as u64 || to_u64 >= asset_count as u64 {
+            out_graph.clear(); return false;
+        }
+        if !asset_cooker::add_dep(out_graph, from_u64 as i64, to_u64 as i64) {
+            out_graph.clear(); return false;
+        }
+        off += EDGE_RECORD_BYTES;
+    }
+    if off != buf.len { out_graph.clear(); return false; }
+    let rep = asset_cooker::analyze_and_treeshake(out_graph);
+    if !rep.ok || rep.reachable_count != reachable_count {
+        out_graph.clear(); return false;
+    }
+    out_source_digest = source_digest;
+    return true;
+}
+
+// Decode the previous graph only when all structural, digest and reachability
+// checks pass. Callers must treat false as a cold, fail-closed cook.
+fn decode_graph(buf: const u8[:], expected_platform: i32,
+                out_graph: asset_cooker::CookGraph&,
+                out_source_digest: gfx::ArtifactDigest256&) -> bool {
+    return decode_graph_impl(buf, expected_platform, out_graph, out_source_digest);
+}
+
+fn validate(buf: const u8[:], expected_platform: i32) -> bool {
+    var graph = asset_cooker::CookGraph { .. };
+    var source_digest = gfx::ArtifactDigest256 { .. };
+    return decode_graph_impl(buf, expected_platform, graph, source_digest);
 }

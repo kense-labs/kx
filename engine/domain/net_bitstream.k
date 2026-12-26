@@ -10,6 +10,15 @@ import math;
 let MAX_PACKET_BYTES: i64 = 1400;
 let MAX_PACKET_BITS:  i64 = 11200; // 1400 * 8
 
+// A transport envelope carries the exact bit length before the bounded payload.
+// Keeping this codec beside the bit writer prevents each server path from
+// inventing a subtly different packet framing rule.
+fn valid_packet_bits(bits: i64) -> bool
+    ensures result == (bits >= 1 && bits <= MAX_PACKET_BITS)
+{
+    return bits >= 1 && bits <= MAX_PACKET_BITS;
+}
+
 // Formal bit-width validator (native K verification target).
 fn valid_bit_count(bits: i64) -> bool
     ensures result == (bits >= 1 && bits <= 32)
@@ -50,6 +59,39 @@ struct BitReader {
 
 fn writer_bytes_used(bw: const BitWriter&) -> i64 {
     return (bw.bit_pos + 7) / 8;
+}
+
+// Encode a bitstream as [little-endian bit length, packed bytes].
+// Empty, failed, and over-sized writers fail closed without emitting bytes.
+fn encode_packet_bytes(bw: const BitWriter&, out: u8[>..]&) -> bool
+{
+    out.clear();
+    if bw.error || !valid_packet_bits(bw.bit_pos) { return false; }
+    let bits = bw.bit_pos;
+    out.push((bits & 255) as u8);
+    out.push(((bits >> 8) & 255) as u8);
+    out.push(((bits >> 16) & 255) as u8);
+    out.push(((bits >> 24) & 255) as u8);
+    let n = writer_bytes_used(bw);
+    if n <= 0 || n > MAX_PACKET_BYTES { out.clear(); return false; }
+    for i in n { out.push(bw.bytes[i]); }
+    return true;
+}
+
+// Decode the exact envelope emitted by `encode_packet_bytes`.
+// Trailing bytes are rejected so authenticated callers cannot smuggle an
+// unaccounted extension past the replication decoder.
+fn decode_packet_bytes(payload: const u8[:], out: BitWriter&) -> bool {
+    out = BitWriter { .. };
+    if payload.len < 4 { return false; }
+    let bits: i64 = payload[0] | ((payload[1] as i64) << 8) |
+                   ((payload[2] as i64) << 16) | ((payload[3] as i64) << 24);
+    if !valid_packet_bits(bits) { return false; }
+    let n = (bits + 7) / 8;
+    if n <= 0 || n > MAX_PACKET_BYTES || payload.len != 4 + n { return false; }
+    out.bit_pos = bits;
+    for i in n { out.bytes[i] = payload[4 + i]; }
+    return true;
 }
 
 fn reader_from_writer(bw: const BitWriter&) -> BitReader {
