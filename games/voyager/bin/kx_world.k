@@ -41,6 +41,7 @@ import engine.domain.ui_control;
 import engine.domain.material_graph;
 import engine.domain.pcg_graph;
 import engine.domain.ai_grid;
+import engine.domain.frame_pipeline;
 import games.voyager.presentation.studio_hud;
 import games.voyager.presentation.editor_panel;
 
@@ -1127,6 +1128,12 @@ fn exec_voyager_op(op_name: const u8[:], line: const u8[:], a0: i64, a1: i64,
                ",\"gpu_finish_us\":", gfx3d.last_gpu_finish_us,
                ",\"vram_bytes\":", gfx3d.last_vram_bytes,
                ",\"handles\":", gfx3d.last_handle_count,
+               ",\"frame_context_live\":", frame_pipeline::live_context_count(gfx3d.frame_pipeline),
+               ",\"frame_submitted\":", gfx3d.frame_pipeline.frames_submitted,
+               ",\"frame_completed_serial\":", gfx3d.frame_pipeline.completed_serial,
+               ",\"frame_retire_count\":", gfx3d.frame_pipeline.retire_count,
+               ",\"frame_retire_rejects\":", gfx3d.frame_pipeline.retire_rejects,
+               ",\"frame_last_retire_serial\":", gfx3d.frame_pipeline.last_retire_serial,
                ",\"rhi_backend_kind\":", gfx3d.rhi_backend_kind,
                ",\"rhi_native_operation_mask\":", gfx3d.rhi_native_operation_mask,
                ",\"rhi_fallback_active\":", if gfx3d.rhi_fallback_active { "true" } else { "false" },

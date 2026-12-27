@@ -16,6 +16,7 @@ import engine.domain.node_graph_ui;
 import engine.domain.sequencer;
 import engine.domain.terrain;
 import engine.domain.world_ir;
+import engine.domain.frame_pipeline;
 import engine.application.render3d;
 import engine.application.rdg_runtime;
 import engine.application.ui_renderer;
@@ -373,6 +374,12 @@ fn export_insights_json(ed: const EditorState&, r: const render3d::Renderer3D&, 
            ",\"gpu_finish_us\":", r.last_gpu_finish_us,
            ",\"vram_bytes\":", r.last_vram_bytes,
            ",\"handles\":", r.last_handle_count,
+           ",\"frame_context_live\":", frame_pipeline::live_context_count(r.frame_pipeline),
+           ",\"frame_submitted\":", r.frame_pipeline.frames_submitted,
+           ",\"frame_completed_serial\":", r.frame_pipeline.completed_serial,
+           ",\"frame_retire_count\":", r.frame_pipeline.retire_count,
+           ",\"frame_retire_rejects\":", r.frame_pipeline.retire_rejects,
+           ",\"frame_last_retire_serial\":", r.frame_pipeline.last_retire_serial,
            ",\"rhi_backend_kind\":", r.rhi_backend_kind,
            ",\"rhi_native_operation_mask\":", r.rhi_native_operation_mask,
            ",\"rhi_fallback_active\":", if r.rhi_fallback_active { "true" } else { "false" },

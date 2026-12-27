@@ -19,6 +19,7 @@ SCHEMA = "kx.v4.wiring.v1"
 CHECKS = (
     ("render.rdg_sync", "engine/application/render3d.k", "rdg_runtime::validate_sync_plan"),
     ("render.frame_context", "engine/application/render3d.k", "frame_pipeline::begin_frame"),
+    ("render.fence_retire", "engine/application/render3d.k", "frame_pipeline::retire_completed"),
     ("render.task_scope", "engine/application/render3d.k", "task_graph::parallel_hash_range"),
     ("render.nanite", "engine/application/render3d.k", "nanite_scene_cull_pass"),
     ("render.lumen", "engine/application/render3d.k", "lumen_multi_update_and_trace"),
@@ -26,6 +27,8 @@ CHECKS = (
     ("render.virtual_texture", "engine/application/render3d.k", "svt_gpu_step"),
     ("render.pso_warm", "engine/application/render3d.k", "gfx::pipeline_from_pso_artifact"),
     ("world.pso_loader", "games/voyager/bin/kx_world.k", "load_pso_manifest_file"),
+    ("world.frame_telemetry", "games/voyager/bin/kx_world.k", "frame_retire_rejects"),
+    ("studio.frame_telemetry", "games/voyager/presentation/editor_panel.k", "frame_completed_serial"),
     ("cook.pso_manifest", "tools/kx_cook.k", "pso_manifest::encode"),
     ("cook.dependency_manifest", "tools/kx_cook.k", "cook_manifest::encode"),
     ("server.pressure_report", "tools/kx_server.k", "kx.v4.network.v1"),
