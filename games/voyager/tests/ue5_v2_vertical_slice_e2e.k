@@ -163,6 +163,10 @@ fn main() {
                 r.frame_pipeline.context1_sort_items + r.frame_pipeline.context1_uniform_items;
     assert(work0 > 0 || work1 > 0);
     assert(r.last_gpu_finish_us >= 0 && r.last_vram_bytes >= 0);
+    assert(r.rhi_native_operation_mask == 0 || !r.rhi_fallback_active);
+    if r.rhi_backend_kind == gfx::BACKEND_SDL_GPU {
+        assert(r.rhi_fallback_active && r.rhi_native_operation_mask == 0);
+    }
     print("ok P2 StreamingNanite(evict=", nsp.total_evictions, ") + MDF_Bake(in=", d_in, " out=", d_out,
           ") + MaterialGLSL(", mat_glsl.len, "B) + TSRv2 GPU");
 

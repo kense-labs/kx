@@ -782,6 +782,12 @@ root struct Renderer3D {
     last_gpu_finish_us:        i64                = 0,
     last_vram_bytes:           i64                = 0,
     last_handle_count:         i64                = 0,
+    // RHI capability truth captured from the live backend. Bits are queue
+    // submit, fence wait, heap alias and bindless table in that order.
+    rhi_backend_kind:          i32               = gfx::BACKEND_SDL_GPU,
+    rhi_native_operation_mask: u32               = 0,
+    rhi_fallback_active:       bool              = true,
+    rhi_caps:                  gfx::DeviceCaps   = gfx::DeviceCaps { .. },
     hiz_valid:                 bool               = false,
     hiz_vp:                    gfx::mat4          = gfx::mat4_identity,
     csm_c2_frame:              i64                = -1,
@@ -2172,6 +2178,10 @@ fn shutdown(r: Renderer3D&) {
     r.last_gpu_finish_us = 0;
     r.last_vram_bytes = 0;
     r.last_handle_count = 0;
+    r.rhi_backend_kind = gfx::BACKEND_SDL_GPU;
+    r.rhi_native_operation_mask = 0;
+    r.rhi_fallback_active = true;
+    r.rhi_caps = gfx::DeviceCaps { .. };
     r.last_draw_calls = 0;
     r.last_lights = 0;
     r.last_drawn = 0;
@@ -2497,6 +2507,23 @@ fn init_shapes(r: Renderer3D&, exact: bool) {
 
 fn init(r: Renderer3D&) {
     if r.ready { shutdown(r); }
+    r.rhi_backend_kind = gfx::backend_kind();
+    r.rhi_caps = gfx::caps();
+    r.rhi_native_operation_mask = 0;
+    if gfx::native_operation_supported(gfx::NATIVE_OP_QUEUE_SUBMIT) {
+        r.rhi_native_operation_mask |= 1;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_FENCE_WAIT) {
+        r.rhi_native_operation_mask |= 2;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_HEAP_ALIAS) {
+        r.rhi_native_operation_mask |= 4;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_BINDLESS_TABLE) {
+        r.rhi_native_operation_mask |= 8;
+    }
+    r.rhi_fallback_active = r.rhi_backend_kind == gfx::BACKEND_SDL_GPU ||
+                            r.rhi_native_operation_mask == 0;
     init_shapes(r, false);
     var verts:   Vertex[>..] = [];
     var indices: u16[>..]    = [];
