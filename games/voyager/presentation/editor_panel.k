@@ -424,8 +424,17 @@ fn render_editor_overlay_world(ed: EditorState&, ut: ui_control::Tree&, r: const
     });
     ui_control::set_text(ut, tv_root, if w.title_len > 0 { w.title[..w.title_len] } else { "World" });
 
-    let show_n = min(w.nodes.len, 6);
-    for ni in show_n {
+    // Keep the outliner bounded while making every live node reachable. The
+    // page follows the selected world node, so navigation never falls back to
+    // a fixed preview subset.
+    let page_size: i64 = 12;
+    let focus_node = if selected_node >= 0 && selected_node < w.nodes.len { selected_node } else { 0 };
+    let page_start = (focus_node / page_size) * page_size;
+    let page_end = min(w.nodes.len, page_start + page_size);
+    let page_text = str("Nodes ", page_start + 1, "-", page_end, "/", w.nodes.len);
+    let page = ui_control::add_control(ut, insp, "outliner_page", ui_control::Control { kind: ui_control::CTRL_LABEL, .. });
+    ui_control::set_text(ut, page, page_text);
+    for ni in page_start..page_end {
         let nd = w.nodes[ni];
         let tv = ui_control::add_control(ut, insp, "tv_node", ui_control::Control {
             kind: ui_control::CTRL_TREE_VIEW, flex: 1.0, tree_depth: 1, expanded: (ni == selected_node), ..
