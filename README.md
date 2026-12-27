@@ -68,6 +68,9 @@ the resolver cache, and verifies the configured Git remote. Use `FORCE_DNS=1`
 only when an explicit DNS refresh is required. A browser or VPN can have a
 separate network path from a sandboxed terminal, so a browser check alone does
 not prove that Git can open SSH or HTTPS sockets.
+If DNS succeeds but SSH port 22 remains blocked, switch the remote explicitly
+to `https://github.com/kense-labs/kx.git` and use the configured GitHub
+credential helper.
 
 ## Robot Use
 

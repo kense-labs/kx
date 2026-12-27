@@ -26,7 +26,7 @@ SDL_GPU fallback 仍是当前实际后端。运行时 PSO manifest 已接入 `Re
 
 ### macOS GitHub 访问
 
-如果 macOS resolver 无法解析 `github.com`，请在真实 Terminal 中运行 `tools/fix_github_dns_macos.sh "Wi-Fi"`。脚本会先检查 resolver，只有解析失败时才修改 DNS，随后刷新缓存并验证 Git remote。确需强制刷新时再设置 `FORCE_DNS=1`。浏览器或 VPN 可能使用独立网络路径，浏览器能打开 GitHub 并不能证明沙箱终端可以建立 SSH 或 HTTPS socket。
+如果 macOS resolver 无法解析 `github.com`，请在真实 Terminal 中运行 `tools/fix_github_dns_macos.sh "Wi-Fi"`。脚本会先检查 resolver，只有解析失败时才修改 DNS，随后刷新缓存并验证 Git remote。确需强制刷新时再设置 `FORCE_DNS=1`。浏览器或 VPN 可能使用独立网络路径，浏览器能打开 GitHub 并不能证明沙箱终端可以建立 SSH 或 HTTPS socket。如果 DNS 已恢复但 SSH 的 22 端口仍被阻断，可显式把 remote 改为 `https://github.com/kense-labs/kx.git`，再使用已配置的 GitHub credential helper。
 
 ## Robot Use 机器人仿真
 
