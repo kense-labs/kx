@@ -58,6 +58,14 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
             || source == "games.breach.presentation.hud"
             || source == "games.breach.interfaces.sync_client";
     }
+    // The live renderer owns these runtime boundaries. Keep the native
+    // adapters behind this explicit allowlist instead of allowing arbitrary
+    // application-to-infrastructure imports.
+    if source == "engine.application.render3d" && (target == "engine.infrastructure.task_graph"
+        || target == "engine.infrastructure.asset_io"
+        || target == "engine.infrastructure.pso_manifest") {
+        return true;
+    }
     let b = layer(target);
     if b == 0 || b == ENTRY { return false; }
     if context(source) != context(target) && !starts(target, "engine.") { return false; }
