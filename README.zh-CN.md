@@ -4,7 +4,7 @@
 
 KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 与对标寒霜（Frostbite）的 3D 游戏引擎。纯领域层通过 [KRun](https://github.com/kense-labs/krun) 执行确定性固定步长模拟；3D 运行时集成了 Box3D 多线程刚体破坏、实时可形变弹坑地形、`JOINT_WHEEL` 装甲载具、多通道 SDL3 GPU 渲染器（CSM + PBR + SSAO + Bloom/ACES + 16k GPU 计算粒子）、射线遮挡 HDR 空间音频，以及可交互展示游戏 **`KX Breach`（破壁靶场）**（`games/breach`）。
 
-[机器人仿真](#robot-use-机器人仿真) · [构建与测试](#构建引擎) · [KX v4 企业 GA 执行计划](docs/KX_ENTERPRISE_GA_EXECUTION_PLAN.zh-CN.md) · [KX Breach 3D 展示](#kx-breach-3d-展示) · [形式化验证](#形式化验证) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
+[机器人仿真](#robot-use-机器人仿真) · [构建与测试](#构建引擎) · [KX v4 企业 GA 执行计划](docs/KX_ENTERPRISE_GA_EXECUTION_PLAN.zh-CN.md) · [k-gfx v2 发布准备](docs/KX_GFX_V2_RELEASE_PREP.zh-CN.md) · [KX Breach 3D 展示](#kx-breach-3d-展示) · [形式化验证](#形式化验证) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
 
 ## KX v4.0 第一垂直切片
 
