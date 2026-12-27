@@ -92,6 +92,8 @@ G2、G3、G4 在 G1 后并行。G7、G8、G9 在 G5 后并行。关键路径是 
 4. 只有 retire serial 完成后才能复用 frame context。
 5. 记录 CPU submit、queue wait、GPU duration、P50/P95/P99、VRAM 和 live handles。
 
+当前实现已将 `begin_frame` 和 `retire_completed` 分离。submitted context 不会再被隐式当作已完成，SDL fallback 只使用显式 frame boundary 回收，原生后端接入后必须由真实 Fence completion serial 驱动回收。`FramePipeline.tla` 同步建模了 serial、FenceComplete 和 Reclaim 约束。
+
 固定验收场景包含 100,000 个实例、百万级三角形、动态 VSM 多光源和室内 Lumen 多次反弹。四机 60 FPS 硬门槛为 P99 `<=16.67ms`，任何帧尖峰 `<=33.34ms`。RTX 4090 和 Apple Silicon 的目标档为 120 FPS，CPU submit P99 `<=8ms`。
 
 ### G6 图形规模化

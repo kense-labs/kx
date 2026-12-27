@@ -90,6 +90,7 @@ MUTANTS = [
     ("AsyncIoRing", "/\\ inFlight < MaxInFlight", "/\\ TRUE"),
     ("GameplayTickOrder", "/\\ nxt = stage + 1", "/\\ TRUE"),
     ("FramePipeline", "state' = [state EXCEPT ![active] = \"submitted\"]", "state' = state"),
+    ("FramePipeline", "/\\ \E c \\in Ctx : state[c] = \"submitted\" /\\ ctxSerial[c] <= completedSerial", "/\\ \\E c \\in Ctx : state[c] = \"submitted\""),
 ]
 
 def main():

@@ -32,6 +32,7 @@ import engine.domain.type_registry;
 import engine.domain.input_map;
 import engine.domain.crash_report;
 import engine.domain.pso_cache;
+import engine.domain.frame_pipeline;
 import engine.infrastructure.pso_manifest;
 import engine.application.rdg_runtime;
 import engine.application.render3d;
@@ -167,6 +168,20 @@ fn main() {
     if r.rhi_backend_kind == gfx::BACKEND_SDL_GPU {
         assert(r.rhi_fallback_active && r.rhi_native_operation_mask == 0);
     }
+    // A submitted context cannot be reused until an observed completion
+    // serial retires it. This is the live state-machine negative path behind
+    // the renderer's fallback frame-boundary retirement.
+    var retire_probe = frame_pipeline::FramePipeline { .. };
+    assert(frame_pipeline::begin_frame(retire_probe, 4, 2));
+    let retire_s0 = frame_pipeline::submit_frame(retire_probe);
+    assert(retire_s0 > 0);
+    assert(frame_pipeline::begin_frame(retire_probe, 4, 2));
+    let retire_s1 = frame_pipeline::submit_frame(retire_probe);
+    assert(retire_s1 > retire_s0);
+    assert(!frame_pipeline::begin_frame(retire_probe, 4, 2));
+    assert(frame_pipeline::retire_completed(retire_probe, retire_s0));
+    assert(frame_pipeline::begin_frame(retire_probe, 4, 2));
+    assert(retire_probe.retire_count == 1 && retire_probe.retire_rejects == 0);
     print("ok P2 StreamingNanite(evict=", nsp.total_evictions, ") + MDF_Bake(in=", d_in, " out=", d_out,
           ") + MaterialGLSL(", mat_glsl.len, "B) + TSRv2 GPU");
 

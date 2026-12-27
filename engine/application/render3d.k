@@ -3226,6 +3226,15 @@ fn render_frame(r: Renderer3D&,
     let rock_count = min(rocks.len, 256);
     let minst_count = min(mesh_insts.len, MAX_MESH_INST);
 
+    // SDL_GPU has no portable fence handle. Its frame boundary is the only
+    // completion signal available to the fallback path, so retire submitted
+    // contexts explicitly before reusing one. Native backends must replace
+    // this branch with a real fence wait before advertising native RHI bits.
+    if r.rhi_fallback_active && r.frame_pipeline.next_serial > 1 {
+        let _ = frame_pipeline::retire_completed(r.frame_pipeline,
+                                                  r.frame_pipeline.next_serial - 1);
+    }
+
     // First vertical slice of the multi-core frame pipeline.  The logical
     // input count is retained before backend-specific draw caps so a 100k
     // instance scene exercises the same double-buffered CPU submission path

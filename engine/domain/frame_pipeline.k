@@ -63,12 +63,10 @@ fn can_begin(active: i64, state0: i32, state1: i32) -> bool
     requires state0 >= FRAME_STATE_FREE && state0 <= FRAME_STATE_SUBMITTED
     requires state1 >= FRAME_STATE_FREE && state1 <= FRAME_STATE_SUBMITTED
     ensures result == (active == -1 &&
-        (state0 == FRAME_STATE_FREE || state1 == FRAME_STATE_FREE ||
-         (state0 == FRAME_STATE_SUBMITTED && state1 == FRAME_STATE_SUBMITTED)))
+        (state0 == FRAME_STATE_FREE || state1 == FRAME_STATE_FREE))
 {
     return active == -1 &&
-        (state0 == FRAME_STATE_FREE || state1 == FRAME_STATE_FREE ||
-         (state0 == FRAME_STATE_SUBMITTED && state1 == FRAME_STATE_SUBMITTED));
+        (state0 == FRAME_STATE_FREE || state1 == FRAME_STATE_FREE);
 }
 
 struct FramePipeline {
@@ -79,6 +77,9 @@ struct FramePipeline {
     frames_started:      i64  = 0,
     frames_submitted:    i64  = 0,
     last_begin_ok:       bool = false,
+    retire_count:        i64  = 0,
+    retire_rejects:      i64  = 0,
+    last_retire_serial:  i64  = 0,
     context0_state:      i32  = FRAME_STATE_FREE,
     context0_generation: i64  = 0,
     context0_instances:  i64  = 0,
@@ -111,6 +112,9 @@ fn reset(p: FramePipeline&) {
     p.frames_started = 0;
     p.frames_submitted = 0;
     p.last_begin_ok = false;
+    p.retire_count = 0;
+    p.retire_rejects = 0;
+    p.last_retire_serial = 0;
     p.context0_state = FRAME_STATE_FREE;
     p.context0_generation = 0;
     p.context0_instances = 0;
@@ -151,17 +155,7 @@ fn begin_frame(p: FramePipeline&, instance_count: i64, chunk_size: i64 = 1024) -
     var idx: i64 = -1;
     if p.context0_state == FRAME_STATE_FREE { idx = 0; }
     else if p.context1_state == FRAME_STATE_FREE { idx = 1; }
-    else if p.context0_serial <= p.context1_serial {
-        p.completed_serial = max(p.completed_serial, p.context0_serial);
-        p.context0_state = FRAME_STATE_FREE;
-        p.context0_serial = 0;
-        idx = 0;
-    } else {
-        p.completed_serial = max(p.completed_serial, p.context1_serial);
-        p.context1_state = FRAME_STATE_FREE;
-        p.context1_serial = 0;
-        idx = 1;
-    }
+    else { return false; }
     if idx == 0 {
         p.context0_state = FRAME_STATE_RECORDING;
         p.context0_generation = p.next_generation;
@@ -273,8 +267,18 @@ fn submit_frame(p: FramePipeline&) -> i64
     return serial;
 }
 
+fn valid_completion_serial(completed_serial: i64, next_serial: i64) -> bool
+    requires completed_serial >= 0 && completed_serial < MAX_FRAME_SERIAL
+    requires next_serial >= 1 && next_serial < MAX_FRAME_SERIAL
+    ensures result == (completed_serial < next_serial)
+{
+    return completed_serial < next_serial;
+}
+
 fn retire(p: FramePipeline&, serial: i64) -> bool
     requires serial >= 0 && serial < MAX_FRAME_SERIAL
+    requires p.completed_serial >= 0 && p.completed_serial < MAX_FRAME_SERIAL
+    requires p.next_serial >= 1 && p.next_serial < MAX_FRAME_SERIAL
 {
     if serial <= p.completed_serial || serial >= p.next_serial { return false; }
     var retired = false;
@@ -289,6 +293,26 @@ fn retire(p: FramePipeline&, serial: i64) -> bool
         retired = true;
     }
     if retired { p.completed_serial = serial; }
+    return retired;
+}
+
+// Retire only work covered by an observed completion serial. Reuse stays
+// separate from begin_frame so a backend fence or the explicit fallback frame
+// boundary authorizes every transition back to FREE.
+fn retire_completed(p: FramePipeline&, completed_serial: i64) -> bool
+    requires completed_serial >= 0 && completed_serial < MAX_FRAME_SERIAL
+    requires p.completed_serial >= 0 && p.completed_serial < MAX_FRAME_SERIAL
+    requires p.next_serial >= 1 && p.next_serial < MAX_FRAME_SERIAL
+{
+    if !valid_completion_serial(completed_serial, p.next_serial) || completed_serial <= p.completed_serial {
+        p.retire_rejects += 1;
+        return false;
+    }
+    let retired = retire(p, completed_serial);
+    if retired {
+        p.retire_count += 1;
+        p.last_retire_serial = completed_serial;
+    }
     return retired;
 }
 
