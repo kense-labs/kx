@@ -44,6 +44,17 @@ def scene_digest(root: Path, scene: str, scene_file: str) -> str | None:
     return sha256_file(candidate) if candidate.is_file() else None
 
 
+def locked_package_version(root: Path, package: str) -> str | None:
+    try:
+        for line in (root / "k.lock").read_text(encoding="utf-8").splitlines():
+            fields = line.split("\t")
+            if len(fields) >= 4 and fields[1] == package:
+                return fields[3]
+    except OSError:
+        return None
+    return None
+
+
 def identity(root: Path, host: str, backend: str, scene: str, scene_file: str) -> dict[str, object]:
     gfx_root = root.parent / "k-gfx"
     return {
@@ -55,6 +66,7 @@ def identity(root: Path, host: str, backend: str, scene: str, scene_file: str) -
         "k_gfx_commit": git_revision(gfx_root),
         "kx_lock_sha256": sha256_file(root / "k.lock"),
         "k_gfx_lock_sha256": sha256_file(gfx_root / "k.lock"),
+        "k_gfx_locked_version": locked_package_version(root, "gfx"),
         "kx_worktree_clean": git_worktree_clean(root),
         "k_gfx_worktree_clean": git_worktree_clean(gfx_root),
         "compiler": run_text(["k", "--version"]),
@@ -159,6 +171,13 @@ def validate_report(report: dict[str, object], root: Path, max_age_hours: float)
             errors.append(f"identity.{field} is required")
     if ident.get("kx_worktree_clean") is not True or ident.get("k_gfx_worktree_clean") is not True:
         errors.append("both source worktrees must be clean")
+    locked_version = ident.get("k_gfx_locked_version")
+    try:
+        version_tuple = tuple(int(part) for part in str(locked_version).split(".")[:3])
+    except ValueError:
+        version_tuple = ()
+    if len(version_tuple) != 3 or version_tuple < (2, 0, 0):
+        errors.append("k.lock must pin k-gfx >= 2.0.0")
     if report.get("status") == "measured" and not isinstance(ident.get("scene_sha256"), str):
         errors.append("identity.scene_sha256 is required")
     current = identity(root, str(ident.get("host", "")), str(backend or ""), str(ident.get("scene", "")), "")
