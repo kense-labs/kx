@@ -254,6 +254,10 @@ fn self_test() {
     assert(!allowed("games.breach.domain.scenarios", "gfx"));
     assert(!allowed("games.breach.bin.breach", "fixtures.relay.domain.grid"));
     assert(allowed("engine.application.render3d", "gfx"));
+    assert(allowed("engine.application.render3d", "engine.infrastructure.task_graph"));
+    assert(allowed("engine.application.render3d", "engine.infrastructure.asset_io"));
+    assert(allowed("engine.application.render3d", "engine.infrastructure.pso_manifest"));
+    assert(!allowed("engine.application.scenery", "engine.infrastructure.task_graph"));
     assert(allowed("engine.application.physics3d", "physics"));
     assert(allowed("engine.application.robotics", "physics"));
     assert(allowed("sim.robot.interfaces.model", "json"));
