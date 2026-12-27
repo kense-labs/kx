@@ -104,6 +104,8 @@ G2、G3、G4 在 G1 后并行。G7、G8、G9 在 G5 后并行。关键路径是 
 - SVT 使用带 mip、压缩格式、来源 digest 和 Fence owner 的 tile manifest，支持预算、预取、eviction 和损坏 tile 回退。
 - Substrate permutation key 进入 PSO manifest，材质增量烘焙只触发受影响 permutation。
 
+当前 live SVT pass 已将 feedback 数量、上传数量、预算、cache hit/miss 和 eviction 进入 Renderer3D 及 Studio telemetry。真实 mip 级资产驻留和跨后端 Fence 证据仍是 G6 退出条件。
+
 ### G7 资产、物理和动画
 
 - HLOD 由 Cook 生成代理网格、简化参数和 digest，由 WorldPartition 加载。

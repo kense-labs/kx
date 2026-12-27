@@ -782,6 +782,12 @@ root struct Renderer3D {
     last_gpu_finish_us:        i64                = 0,
     last_vram_bytes:           i64                = 0,
     last_handle_count:         i64                = 0,
+    svt_feedback_count:        i64                = 0,
+    svt_uploaded_tiles:        i64                = 0,
+    svt_upload_budget:         i64                = 0,
+    svt_cache_hits:            i64                = 0,
+    svt_cache_misses:          i64                = 0,
+    svt_cache_evictions:       i64                = 0,
     // RHI capability truth captured from the live backend. Bits are queue
     // submit, fence wait, heap alias and bindless table in that order.
     rhi_backend_kind:          i32               = gfx::BACKEND_SDL_GPU,
@@ -2178,6 +2184,12 @@ fn shutdown(r: Renderer3D&) {
     r.last_gpu_finish_us = 0;
     r.last_vram_bytes = 0;
     r.last_handle_count = 0;
+    r.svt_feedback_count = 0;
+    r.svt_uploaded_tiles = 0;
+    r.svt_upload_budget = 0;
+    r.svt_cache_hits = 0;
+    r.svt_cache_misses = 0;
+    r.svt_cache_evictions = 0;
     r.rhi_backend_kind = gfx::BACKEND_SDL_GPU;
     r.rhi_native_operation_mask = 0;
     r.rhi_fallback_active = true;
@@ -3887,6 +3899,12 @@ fn render_frame(r: Renderer3D&,
         if r.ue5_svt.ready {
             let _, _ = ue5_gpu::svt_gpu_step(r.ue5_svt, r.hdr_depth, int_w, int_h,
                                              eye, fwd, cam_r, cam_u, tan_hf, aspect, near_z, far_z);
+            r.svt_feedback_count = r.ue5_svt.last_fb_cnt;
+            r.svt_uploaded_tiles = r.ue5_svt.last_uploaded;
+            r.svt_upload_budget = r.ue5_svt.cache.uploads_budget;
+            r.svt_cache_hits = r.ue5_svt.cache.hits;
+            r.svt_cache_misses = r.ue5_svt.cache.misses;
+            r.svt_cache_evictions = r.ue5_svt.cache.evictions;
         }
         svt_us += gfx::ticks_us() - ts0;
     }

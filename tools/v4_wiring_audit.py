@@ -25,6 +25,7 @@ CHECKS = (
     ("render.lumen", "engine/application/render3d.k", "lumen_multi_update_and_trace"),
     ("render.vsm", "engine/application/render3d.k", "vsm_gpu_mark_and_shade"),
     ("render.virtual_texture", "engine/application/render3d.k", "svt_gpu_step"),
+    ("render.virtual_texture_residency", "engine/application/render3d.k", "svt_cache_evictions"),
     ("render.pso_warm", "engine/application/render3d.k", "gfx::pipeline_from_pso_artifact"),
     ("world.pso_loader", "games/voyager/bin/kx_world.k", "load_pso_manifest_file"),
     ("world.frame_telemetry", "games/voyager/bin/kx_world.k", "frame_retire_rejects"),
