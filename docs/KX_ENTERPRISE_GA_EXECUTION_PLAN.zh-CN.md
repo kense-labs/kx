@@ -15,7 +15,7 @@ KX 只有同时满足以下六项才可以标记为 GA。
 
 当前工作树已经有以下本地证据。
 
-- KX `cbc9c32`，k-gfx `0bd989e`。
+- KX `77218a5`，k-gfx `0bd989e`。
 - 176 个 domain 模块通过 `k verify`，新增 Cook 和网络模块的 obligations 均为 SMT verified，错误计数为 0。
 - `v4-wiring-audit` 15/15，`engine_tests`、`kx_cook`、KPSO artifact check 和网络报告正负门禁通过。
 - Cook 已支持 KCM3 source digest、依赖闭包、材质和纹理变更传播。
@@ -28,6 +28,8 @@ KX 只有同时满足以下六项才可以标记为 GA。
 - 真实四机性能、显存、零句柄和长时间 soak 报告尚未采集。
 - 当前沙箱禁止 loopback UDP bind，网络真实运行只能保留 pending，不能转成 measured。
 - 全量 AOT/PSO、HLOD、真实 Virtual Texture mip 驻留、USDC、Sleep Islands、压缩 Motion Matching 和完整 Studio dock 仍需进入主路径。
+
+为验证本地 k-gfx v2 的 K 契约，已使用 `/private/tmp` 临时项目将 `gfx` 指向本地工作树。该配置只用于开发期验证，发布候选仍必须使用 Git 依赖并重新生成正式 `k.lock`。
 
 ## 2. 第一性原理和工程约束
 
