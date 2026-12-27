@@ -24,6 +24,10 @@ SDL_GPU fallback 仍是当前实际后端。运行时 PSO manifest 已接入 `Re
 
 新增的 Iris 复制 envelope 使用 schema、单调 sequence、baseline 和 field mask，报告还必须包含 `replication_schema_version`、`replication_packets`、`replication_fields`、`replication_bytes` 与 `replication_acks`。`make v4-wiring-audit` 会从生产源码检查 RHI、RDG、帧上下文、Nanite、Lumen、VSM、SVT、Cook、PSO、Server 的 live 调用边。Cook 的 KCM3 manifest 会拒绝零 source digest、非法记录、重复 ID、越界边和 reachability 不一致，并在旧 manifest 不可读时全量重烘焙。
 
+### macOS GitHub 访问
+
+如果 macOS resolver 无法解析 `github.com`，请在真实 Terminal 中运行 `tools/fix_github_dns_macos.sh "Wi-Fi"`。脚本会先检查 resolver，只有解析失败时才修改 DNS，随后刷新缓存并验证 Git remote。确需强制刷新时再设置 `FORCE_DNS=1`。浏览器或 VPN 可能使用独立网络路径，浏览器能打开 GitHub 并不能证明沙箱终端可以建立 SSH 或 HTTPS socket。
+
 ## Robot Use 机器人仿真
 
 **[把 Agent 接入 KX Voyager V7](docs/agent-mcp.md)**。运行 `make agent` 构建，再用 `python3 -B tools/kx_mcp.py` 启动本地 MCP。11 个机器人工具和 44 个世界工具共用一个连接。用 `robot_use` 执行任务，或通过 `robot_step` 以 120 Hz 操作电机。回放核验后可把当前姿态加载到 [V7 世界](docs/voyager.md)中观察。只需 CPU 时加 `--robot-only`。

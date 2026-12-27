@@ -59,6 +59,16 @@ and server paths. KCM3 rejects zero source digests, invalid records, duplicate
 IDs, out-of-range edges and reachability mismatches, and falls back to a full
 recook when the previous manifest is unreadable.
 
+### GitHub access on macOS
+
+When a local macOS resolver cannot resolve `github.com`, run
+`tools/fix_github_dns_macos.sh "Wi-Fi"` from a real Terminal session. The
+helper checks the resolver first, changes DNS only when resolution fails, flushes
+the resolver cache, and verifies the configured Git remote. Use `FORCE_DNS=1`
+only when an explicit DNS refresh is required. A browser or VPN can have a
+separate network path from a sandboxed terminal, so a browser check alone does
+not prove that Git can open SSH or HTTPS sockets.
+
 ## Robot Use
 
 **[Connect an Agent to Voyager V7](docs/agent-mcp.md)** with `make agent` and `python3 -B tools/kx_mcp.py`. The local MCP service exposes 11 robot tools alongside 44 world tools. Use `robot_use` for a task, or control motors at 120 Hz with `robot_step`. Verify the session and load an observation-only snapshot into the V7 renderer. For CPU-only operation append `--robot-only`.
