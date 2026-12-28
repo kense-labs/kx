@@ -20,7 +20,7 @@ CASES = (
 
 
 def extract(code):
-    parts = [common(code)]
+    parts = [common(code), '#define k_abort(code,file,line) __CPROVER_assert(0, "K runtime trap")']
     for ty in ("k_u64", "k_i32"):
         parts.append(unique(code, rf"^typedef [^;\n]+\b{ty} K_ALIGN1;"))
     parts.append(unique(code, r"^typedef struct \{\n    uint8_t \*top;\n\} k_stack;"))

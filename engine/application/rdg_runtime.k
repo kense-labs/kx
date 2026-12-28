@@ -356,3 +356,102 @@ fn compile_live_render3d_pool(pool: RdgPool&, wi: i32, hi: i32, iwi: i32, ihi: i
 
     return compile_and_allocate(pool, g, r_swap, wi, hi, quality_bit);
 }
+
+// Shared by the threaded renderer and the standalone JIT frame test.
+
+struct MeshBindings {
+    pipeline: u32,
+    vertices: u32,
+    indices: u32,
+    srgb: u32,
+    linear: u32,
+    materials: u32,
+    sampler: u32,
+    owner: i64,
+}
+
+// Validate before narrowing the cooked range to the native signed ABI.
+fn valid_draw_range(first: i64, count: i64, slot: i64) -> bool
+    ensures result == (first >= 0 && count >= 0 && count <= 2147483647 &&
+                       first <= 2147483647 - count && slot >= 0 && slot <= 2147483647)
+{
+    if first < 0 || count < 0 || count > 2147483647 || slot < 0 || slot > 2147483647 {
+        return false;
+    }
+    first <= 2147483647 - count
+}
+
+fn draw_indexed(native: const gfx::NativeRhiDevice&, mesh: const MeshBindings&,
+           first: i64, count: i64, slot: i64) -> bool {
+    if !valid_draw_range(first, count, slot) { return false; }
+    if count == 0 { return true; }
+    gfx::native_draw_indexed_textures(native, mesh.pipeline, mesh.vertices, mesh.indices,
+                                      first as i32, count as i32, mesh.srgb, mesh.linear,
+                                      mesh.materials, mesh.sampler, slot as i32, mesh.owner) == 1
+}
+
+// The Vulkan adapter exposes bounded indexed SSBOs, not unrestricted bindless
+// resources. Keep graphics presentation independent from this compute path.
+fn vulkan_compute_mask_valid(mask: u32) -> bool
+    ensures result == (mask == 65751)
+{
+    mask == 1 + 2 + 4 + 16 + 64 + 128 + 65536
+}
+
+// Vulkan guarantees at least 65535 groups along X. Each group writes
+// 32 words, consuming 64 bytes per source stream.
+fn interleave_size_valid(left: i64, right: i64, output: i64) -> bool
+    ensures result == (left > 0 && left <= 4194240 && right == left && output == left * 2)
+{
+    if left <= 0 || left > 65535 * 64 || right != left { return false; }
+    output == left * 2
+}
+
+fn interleave_streams(device: const gfx::NativeRhiDevice&, left: const u8[:], right: const u8[:],
+                      output: u8[:], owner: i64) -> bool {
+    if device.backend != gfx::BACKEND_VULKAN || owner <= 0 ||
+       !interleave_size_valid(left.len, right.len, output.len) || left.len % 4 != 0 { return false; }
+    let signal = gfx::native_next_serial(device);
+    if signal <= 0 || gfx::native_owner_acquire(device, owner) != 1 { return false; }
+    let table = gfx::native_descriptor_table_create(device, 3);
+    let pipeline = gfx::native_pipeline_create(device, gfx::NATIVE_PIPELINE_INTERLEAVE, owner);
+    let a = gfx::native_resource_create(device, gfx::NATIVE_RESOURCE_BUFFER, left.len, owner);
+    let b = gfx::native_resource_create(device, gfx::NATIVE_RESOURCE_BUFFER, right.len, owner);
+    let dst = gfx::native_resource_create(device, gfx::NATIVE_RESOURCE_BUFFER, output.len, owner);
+    var ok = table.id != 0 && pipeline != 0 && a != 0 && b != 0 && dst != 0 &&
+             gfx::native_resource_upload(device, a, 0, left, owner) == 1 &&
+             gfx::native_resource_upload(device, b, 0, right, owner) == 1 &&
+             gfx::native_command_begin(device, gfx::QUEUE_GRAPHICS, signal - 1, signal, owner) == 1;
+    if ok {
+        let groups = ((output.len + 127) / 128) as i32;
+        ok = gfx::native_compute_encoder_begin(device, owner) == 1 &&
+             gfx::native_bind_interleave(device, a, b, dst, owner) == 1 &&
+             gfx::native_dispatch(device, pipeline, groups, 1, 1, owner) == 1 &&
+             gfx::native_encoder_end(device) == 1 && gfx::native_command_end(device) == 1;
+        if !ok { gfx::native_command_abort(device); }
+    }
+    if ok {
+        var waited = gfx::native_fence_wait(device, gfx::QUEUE_GRAPHICS, signal);
+        if waited == 0 && gfx::native_failure_code() == gfx::NATIVE_FAILURE_FENCE_TIMEOUT {
+            waited = gfx::native_fence_wait(device, gfx::QUEUE_GRAPHICS, signal);
+        }
+        ok = waited == 1 && gfx::native_resource_readback(device, dst, output, owner) == 1;
+    }
+    if dst != 0 && !gfx::native_resource_release(device, dst, owner) { ok = false; }
+    if b != 0 && !gfx::native_resource_release(device, b, owner) { ok = false; }
+    if a != 0 && !gfx::native_resource_release(device, a, owner) { ok = false; }
+    if pipeline != 0 && !gfx::native_pipeline_release(device, pipeline, owner) { ok = false; }
+    if table.id != 0 && !gfx::native_descriptor_table_release(device, table) { ok = false; }
+    gfx::native_owner_release(device, owner) == 1 && ok
+}
+
+fn probe_vulkan_compute(device: const gfx::NativeRhiDevice&) -> bool {
+    let left: u8[8] = [1, 2, 3, 4, 9, 10, 11, 12];
+    let right: u8[8] = [5, 6, 7, 8, 13, 14, 15, 16];
+    var result_bytes: u8[16] = [0; 16];
+    if !interleave_streams(device, left[..], right[..], result_bytes[..], 0x4B585F564B) { return false; }
+    for i in 0..16 {
+        if result_bytes[i] != (i + 1) as u8 { return false; }
+    }
+    true
+}

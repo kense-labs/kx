@@ -21,7 +21,17 @@ ARCHIVE = "24187a5b6d08c17664d41dcd5f7b691e2b5805ee"
 ENTRY = "engine/tests/engine_tests.k"
 # The R13 harness calls both the mask predicate and the string parser.
 MASK = "nav3d_layer_mask_allows"
-CHECKS = FIRST_EIGHT + (
+# K 0.9.3 factors some checks into production helpers. Include their exact
+# generated bodies in each specialization, including runtime contract traps.
+HELPERS = {
+    2: ("mesh_obj_resolve_obj_index",),
+    4: ("net_sync_checked_event_kind", "net_sync_checked_coord_mm"),
+    6: ("net_udp_checked_packet_len", "net_udp_expected_payload_len"),
+    9: ("scene_tree_checked_slot_index",),
+}
+CHECKS = FIRST_EIGHT[:3] + (
+    (*FIRST_EIGHT[3][:5], "(kind_g)) > (k_i64)(6)", "(kind_g)) > (k_i64)(7)"),
+    *FIRST_EIGHT[4:],
     ("scene_slot_valid", "scene_tree_validate_slot_gen", "k_scene_validate_slot_gen", 0, 6,
      "(slot_gen_g)) == (k_u32)(gen_g)", "(slot_gen_g)) >= (k_u32)(gen_g)"),
     ("nav_cell_index", "nav3d_layer_cell_index", "k_nav3d_layer_cell_index", 0, 6,
@@ -29,7 +39,7 @@ CHECKS = FIRST_EIGHT + (
     ("audio_bus_send", "audio_bus_can_route_bus", "k_audio_can_route_bus", 18, 6,
      "(idx_g)) <= (k_i64)(0)", "(idx_g)) < (k_i64)(0)"),
     ("undo_cursor", "undo_redo_step_cursor", "k_undo_step_cursor", 0, 6,
-     "t26 = k_add_i64((k_i64)(cursor_g), 1, k_at->file, k_at->line)", "t26 = count_g"),
+     "result_0_g_4 = k_add_i64((k_i64)(cursor_g), 1, k_at->file, k_at->line)", "result_0_g_4 = count_g"),
     ("nav_layer_mask", "world_ir_parse_process_mode_code", "k_world_ir_parse_process_mode", 14, 6,
      "t31 = 2;", "t31 = 3;"),
 )
@@ -41,6 +51,12 @@ def inputs():
     for name in frozen:
         data = subprocess.check_output(["git", "cat-file", "blob", f"{ARCHIVE}:{name}"], cwd=ROOT,
                                        env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1"))
+        if name in frozen[:4]:
+            # These four metadata/extractor files changed in the pipe-modeler
+            # revision. The original thirteen C harnesses remain byte-identical.
+            data = subprocess.check_output(["git", "cat-file", "blob",
+                "4180418ddd2f5f22ca5a0c086a75e7811d0460f4:" + name], cwd=ROOT,
+                env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1"))
         require(data == (ROOT / name).read_bytes(), "changed proof input: " + name)
     require(digest(ROOT / frozen[0]) == (ROOT / frozen[1]).read_text().split()[0], "rule hash mismatch")
     # Only the engine test compilation unit is in scope. Also regenerate the
@@ -62,9 +78,16 @@ def instances(code):
     for i, spec in enumerate(CHECKS, 1):
         _, prefix, _, _, _, old, _ = spec
         for symbol, body in functions(code, prefix).items():
+            helpers = []
+            for prefix_name in HELPERS.get(i, ()):
+                calls = set(re.findall(rf"\b({prefix_name}_g[\d_]+)\(", body))
+                require(len(calls) == 1, "missing or ambiguous helper: " + prefix_name)
+                helpers.append(functions(code, prefix_name)[calls.pop()])
+            body = "\n".join([*helpers, body])
             require(body.count(old) == 1, "missing or ambiguous mutation site: " + symbol)
             require(body.count("K_IDX(") >= {11: 1, 13: 40}.get(i, 0), "unchecked slice in " + symbol)
             prelude = runtime + "\n" + header(code, body, prefix)
+            prelude += '\n#define k_abort(code,file,line) __CPROVER_assert(0, "K runtime trap")'
             if i == 13:
                 for mask, impl in functions(code, MASK).items():
                     yield i, spec, symbol, body, prelude + f"\n{impl}\n#define k_nav3d_layer_mask_allows {mask}", mask

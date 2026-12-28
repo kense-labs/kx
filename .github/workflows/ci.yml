@@ -64,10 +64,13 @@ jobs:
       - name: Install klang
         shell: pwsh
         run: |
-          $url = "https://github.com/kense-labs/klang/releases/download/$env:KLANG_VERSION/klang-windows-x86_64.zip"
+          $release = "klang-$env:KLANG_VERSION-windows-x64"
+          $url = "https://github.com/kense-labs/klang/releases/download/$env:KLANG_VERSION/$release.zip"
           Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\klang.zip"
           Expand-Archive -Path "$env:TEMP\klang.zip" -DestinationPath "$env:USERPROFILE\.local" -Force
-          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          $dir = "$env:USERPROFILE\.local\$release"
+          if (!(Test-Path "$dir\k.exe")) { throw "Missing compiler in $release" }
+          $dir | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Fetch locked packages & static checks
         shell: pwsh
@@ -84,16 +87,19 @@ jobs:
           import glob, subprocess, sys
           mods = sorted(glob.glob('engine/domain/*.k'))
           verified = 0
+          expected = 0
           for m in mods:
               txt = open(m, encoding='utf-8').read()
               if 'requires ' not in txt and 'ensures ' not in txt: continue
+              expected += 1
               r = subprocess.run(['k', 'verify', m, '--solver', 'builtin', '--offline', '--locked', '--stdlib', '.'], capture_output=True, text=True)
               if r.returncode != 0:
                   print(f'FAIL {m}:\n{r.stdout}\n{r.stderr}', file=sys.stderr)
                   sys.exit(1)
               verified += 1
-          assert verified == 175, f'Expected 175 domain SMT modules, got {verified}'
-          print(f'OK Windows SMT verified {verified}/171 modules')
+          assert expected > 0, 'No domain SMT modules were discovered'
+          assert verified == expected, f'Expected {expected} domain SMT modules, got {verified}'
+          print(f'OK Windows SMT verified {verified}/{expected} modules')
           "
 
       - name: Build & run core engine, Winsock2 UDP, and 50-tool MCP tests

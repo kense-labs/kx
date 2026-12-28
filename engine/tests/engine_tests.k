@@ -118,6 +118,8 @@ import engine.domain.asset_cooker;
 import engine.domain.smart_object;
 import engine.domain.water_buoyancy;
 import engine.domain.spline_mesh;
+import engine.domain.runtime_object;
+import engine.interfaces.runtime;
 import engine.domain.replay_stream;
 import engine.domain.pso_cache;
 import engine.domain.node_graph_ui;
@@ -1611,13 +1613,19 @@ fn phase1_core_and_perf() {
     var rhist = undo_redo::History { .. };
     var rbp = snapshot::BranchPool { .. };
     var rprof = profiler::Tracker { .. };
-    runtime::init(rcfg, rclk, rw, rtree, rsh, rag, rtw, rhist, rbp, rprof);
+    var robj = runtime::ObjectRuntime { .. };
+    runtime::init(rcfg, rclk, rw, rtree, rsh, rag, rtw, rhist, rbp, rprof, robj);
+    let runtime_entity = runtime::spawn_object(robj, 1, 0);
+    assert(runtime::object_is_alive(robj, runtime_entity));
+    assert(runtime::audit_objects(robj));
     let re = ecs::spawn(rw);
     ecs::put(rw, re, 1, 42, 0);
     let rb = runtime::fork_branch(rbp, rw);
     let stepped = runtime::step_frame(rcfg, rclk, 0.051, rw, rtree, rnav, rag, rtw);
     assert(stepped == 3 && rclk.tick == 3);
     assert(runtime::restore_branch(rbp, rb, rclk, rw) && rclk.tick == 0);
+    assert(runtime::destroy_object(robj, runtime_entity));
+    assert(runtime_object::is_clean(robj.registry));
 
     print("ok phase1 core (SoA SparseSet128, QueryCache, SpatialHash3D, BVH, Delta/BranchPool, ParallelWave, Profiler JSON, Unified Runtime)");
 }
@@ -3745,6 +3753,44 @@ fn ue5_v3_domain_tests() {
     print("ok ue5-v3 domain (RdgAsyncBarriers, Sky4LUT, AsyncIoRing, GameplayTick6Stage, DedicatedServer64p)");
 }
 
+fn runtime_object_domain_tests() {
+    var objects = runtime::ObjectRuntime { .. };
+    runtime::init_objects(objects);
+    assert(runtime::audit_objects(objects));
+
+    let player = runtime::spawn_object(objects, 7, 3);
+    let camera = runtime::spawn_object(objects, 8, 5);
+    assert(player.generation == 1 && camera.generation == 1);
+    assert(runtime::object_is_alive(objects, player));
+    assert(runtime::object_is_alive(objects, camera));
+    assert(runtime_object::flags(objects.registry, player) == 3);
+    assert(runtime_object::live_count(objects.registry) == 2);
+
+    assert(runtime::destroy_object(objects, player));
+    assert(!runtime::object_is_alive(objects, player));
+    let replacement = runtime::spawn_object(objects, 9, 11);
+    assert(replacement.slot == player.slot && replacement.generation != player.generation);
+    assert(!runtime::object_is_alive(objects, player));
+    assert(runtime::object_is_alive(objects, replacement));
+    assert(runtime_object::flags(objects.registry, replacement) == 11);
+    assert(runtime_object::audit(objects.registry));
+
+    assert(runtime::destroy_object(objects, camera));
+    assert(runtime::destroy_object(objects, replacement));
+    assert(runtime_object::is_clean(objects.registry));
+    assert(runtime::audit_objects(objects));
+
+    var exhausted = runtime::ObjectRuntime { .. };
+    let first = runtime::spawn_object(exhausted, 10);
+    assert(runtime::destroy_object(exhausted, first));
+    exhausted.registry.slots[first.slot].generation = runtime_object::MAX_OBJECT_GENERATION;
+    let after_wrap = runtime::spawn_object(exhausted, 11);
+    assert(after_wrap.slot != first.slot && after_wrap.generation == 1);
+    assert(runtime::destroy_object(exhausted, after_wrap));
+    assert(runtime_object::is_clean(exhausted.registry));
+    print("ok runtime object registry (generation, anti-ABA, audit, clean shutdown)");
+}
+
 fn main() {
     let pause = timing::Hold { at: 105, duration: 35 };
     assert(timing::local(pause, 100) == 100 && timing::local(pause, 121) == 105);
@@ -3766,6 +3812,7 @@ fn main() {
     audit_adversarial_regression_tests();
     ue5_v2_domain_tests();
     ue5_v3_domain_tests();
+    runtime_object_domain_tests();
     engine_pipeline();
     sessions();
     graphics();

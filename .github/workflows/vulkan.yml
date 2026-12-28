@@ -1,0 +1,35 @@
+name: KX Vulkan hardware
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: [self-hosted, Linux, vulkan]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: k --version
+      - run: k install --locked
+      - run: k audit
+      - run: k verify engine/application/rdg_runtime.k --solver builtin --stats --offline --locked --stdlib .
+      - run: k verify engine/tests/vulkan_compute_e2e.k --solver builtin --stats --offline --locked --stdlib .
+      - run: |
+          mkdir -p build
+          k build engine/tests/vulkan_compute_e2e.k --locked --stdlib . -o build/vulkan_compute
+          set -o pipefail
+          build/vulkan_compute | tee build/vulkan.log
+          grep -Fx 'ok KX Vulkan SPIR-V interleave and recovery' build/vulkan.log
+      - name: Verify and run Vulkan indexed draw and KX scene
+        env:
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+          VK_LAYER_VALIDATE_SYNC: "1"
+        run: |
+          set -eo pipefail
+          for f in engine/application/render3d.k engine/tests/native_draw_e2e.k games/voyager/tests/native_scene_frame_e2e.k; do
+            k verify "$f" --solver builtin --stats --offline --locked --stdlib .
+          done
+          python3 tools/native_scene_e2e.py 2>&1 | tee build/vulkan-frame.log
+          ! grep -E 'VUID-|SYNC-HAZARD|Validation Error' build/vulkan-frame.log

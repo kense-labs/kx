@@ -117,6 +117,11 @@ let SPOT_SHADOW_SIZE: i64 = 1024;
 // First vertical-slice capacity. Existing callers remain source-compatible,
 // while the live renderer can upload and cull the fixed 100k acceptance scene.
 let MAX_INSTANCES:      i64 = 100000;
+let NATIVE_SCENE_MAX_VERTICES: i64 = 450000;
+let NATIVE_SCENE_MAX_INDICES:  i64 = 1350000;
+let NATIVE_SCENE_MAX_MATERIALS: i64 = 256;
+let NATIVE_SCENE_TEXTURE_LAYERS: i32 = 8;
+let NATIVE_COOKED_VERTEX_BYTES: i64 = 52;
 let MAX_CYLINDERS:      i64 = 1024;
 let MAX_SPHERES:        i64 = 256;
 let MAX_MODELS:         i64 = 16;
@@ -159,6 +164,26 @@ struct BoxInstance {
     material: float4,
 }
 
+struct NativeSceneVertex {
+    position: float4,
+    color:    float4,
+    uv:       float2,
+    padding:  float2,
+}
+
+struct NativeSceneMaterial {
+    base_color: float4,
+    params:     float4,
+    texture_layers0: float4,
+    texture_layers1: float4,
+}
+
+struct NativeSceneRange {
+    index_start: i64 = 0,
+    index_count: i64 = 0,
+    material_slot: i64 = 0,
+}
+
 // Per-instance record for arbitrary glTF / OBJ / Procedural geometry::MeshVertex meshes!
 struct MeshInstance {
     position:  float3 = float3 { 0.0, 0.0, 0.0 },
@@ -172,6 +197,7 @@ struct MeshInstance {
 
 struct MeshDrawBatch {
     mesh_id:      i64  = -1,
+    material_id:  i64  = -1,
     start:        i64  = 0,
     count:        i64  = 0,
     cast_shadow:  bool = true,
@@ -185,6 +211,12 @@ struct MeshDrawBatch {
 struct CustomMesh {
     vb:          gfx::Buffer = gfx::Buffer { 0 },
     ib:          gfx::Buffer = gfx::Buffer { 0 },
+    // Native Metal staging keeps an offset into Renderer3D's cooked byte
+    // arena beside the SDL_GPU buffers. The mesh pool remains fixed-size.
+    native_geometry_offset: i64 = 0,
+    native_geometry_bytes:  i64 = 0,
+    native_vertex_count:    i64 = 0,
+    native_index_count:     i64 = 0,
     index_count: i64         = 0,
     aabb_min:    float3      = float3 { -1.0, -1.0, -1.0 },
     aabb_max:    float3      = float3 { 1.0, 1.0, 1.0 },
@@ -606,6 +638,7 @@ root struct Renderer3D {
 
     // Arbitrary Custom glTF / OBJ / Parametric Mesh Pool
     custom_meshes: CustomMesh[192] = [CustomMesh { .. }; 192],
+    native_mesh_geometry: u8[>..] = [],
 
     // Graphics & Compute Pipelines
     texgen_pipe:          gfx::Pipeline        = gfx::Pipeline { 0 },
@@ -789,9 +822,54 @@ root struct Renderer3D {
     svt_cache_misses:          i64                = 0,
     svt_cache_evictions:       i64                = 0,
     // RHI capability truth captured from the live backend. Bits are queue
-    // submit, fence wait, heap alias and bindless table in that order.
+    // submit, fence wait, heap alias, bindless, command buffer, render
+    // encoder, compute encoder, resource ownership, swapchain, indexed draw,
+    // texture upload and post process in that order.
     rhi_backend_kind:          i32               = gfx::BACKEND_SDL_GPU,
     rhi_native_operation_mask: u32               = 0,
+    rhi_native_probe_ok:       bool              = false,
+    rhi_native_probe_failures: i64               = 0,
+    rhi_native_swapchain_available: bool        = false,
+    rhi_native_failure_code:   i32               = gfx::NATIVE_FAILURE_NONE,
+    rhi_native_failure_count:  i64               = 0,
+    rhi_native_frame_path:     bool              = false,
+    native_scene_ready:        bool              = false,
+    native_scene_owner:        i64               = 0,
+    native_scene_pipeline:     u32               = 0,
+    native_scene_compute_pipeline: u32           = 0,
+    native_scene_mesh_pipeline: u32              = 0,
+    native_scene_post_pipeline: u32              = 0,
+    native_scene_buffer:       u32               = 0,
+    native_scene_index_buffer: u32               = 0,
+    native_scene_material_buffer: u32            = 0,
+    native_scene_texture:      u32               = 0,
+    native_scene_linear_texture: u32             = 0,
+    native_scene_sampler:      u32               = 0,
+    native_scene_target:       u32               = 0,
+    native_scene_depth_target: u32               = 0,
+    native_scene_texture_layers: i32             = 0,
+    native_scene_texture_width: i32              = 0,
+    native_scene_texture_height: i32             = 0,
+    native_scene_texture_mips: i32               = 0,
+    native_scene_linear_texture_width: i32       = 0,
+    native_scene_linear_texture_height: i32      = 0,
+    native_scene_linear_texture_mips: i32        = 0,
+    native_scene_material_slots: i32             = 0,
+    native_scene_cooked_index_count: i64         = 0,
+    native_material_count: i32                  = 0,
+    native_material_layers: i32[256]            = [-1; 256],
+    native_material_normal_layers: i32[256]     = [-1; 256],
+    native_material_roughness_layers: i32[256]  = [-1; 256],
+    native_material_metallic_layers: i32[256]   = [-1; 256],
+    native_material_ao_layers: i32[256]         = [-1; 256],
+    native_material_emissive_layers: i32[256]   = [-1; 256],
+    native_uploaded_image_layers: i32            = 0,
+    native_scene_target_width: i32               = 0,
+    native_scene_target_height: i32              = 0,
+    native_scene_serial:       i64               = 0,
+    native_scene_pass_mask:    u32               = 0,
+    native_scene_pass_count:   i64               = 0,
+    native_scene_vertex_count: i64               = 0,
     rhi_fallback_active:       bool              = true,
     rhi_caps:                  gfx::DeviceCaps   = gfx::DeviceCaps { .. },
     hiz_valid:                 bool               = false,
@@ -1199,19 +1277,31 @@ fn register_mesh(r: Renderer3D&, mesh: const geometry::MeshData&) -> i64 {
     if !r.ready || mesh.verts.len == 0 || mesh.indices.len == 0 { return -1; }
     for i in MAX_CUSTOM_MESHES {
         if !r.custom_meshes[i].used {
-            let vb = gfx::vertex_buffer(bytes_of(mesh.verts));
-            let ib = gfx::index_buffer(bytes_of(mesh.indices));
-            if vb.id == 0 || ib.id == 0 {
+            // Vulkan uploads the cooked ranges into its own frame buffers.
+            let direct = r.rhi_backend_kind == gfx::BACKEND_VULKAN && r.rhi_native_frame_path;
+            let vb = if direct { gfx::Buffer { 0 } } else { gfx::vertex_buffer(bytes_of(mesh.verts)) };
+            let ib = if direct { gfx::Buffer { 0 } } else { gfx::index_buffer(bytes_of(mesh.indices)) };
+            if !direct && (vb.id == 0 || ib.id == 0) {
                 if vb.id != 0 { gfx::release(vb); }
                 if ib.id != 0 { gfx::release(ib); }
                 return -1;
             }
+            let geometry_offset = r.native_mesh_geometry.len;
+            let vertex_bytes = bytes_of(mesh.verts);
+            let index_bytes = bytes_of(mesh.indices);
+            r.native_mesh_geometry.append(vertex_bytes);
+            r.native_mesh_geometry.append(index_bytes);
             r.custom_meshes[i] = CustomMesh {
-                vb:          vb, ib: ib,
-                index_count: mesh.indices.len,
-                aabb_min:    mesh.aabb_min,
-                aabb_max:    mesh.aabb_max,
-                used:        true,
+                vb:                  vb,
+                ib:                  ib,
+                native_geometry_offset: geometry_offset,
+                native_geometry_bytes:  vertex_bytes.len + index_bytes.len,
+                native_vertex_count:    mesh.verts.len,
+                native_index_count:     mesh.indices.len,
+                index_count:         mesh.indices.len,
+                aabb_min:            mesh.aabb_min,
+                aabb_max:            mesh.aabb_max,
+                used:                true,
             };
             return i;
         }
@@ -1232,6 +1322,7 @@ fn clear_custom_meshes(r: Renderer3D&) {
     for i in MAX_CUSTOM_MESHES {
         if r.custom_meshes[i].used { release_mesh(r, i); }
     }
+    r.native_mesh_geometry.clear();
     r.breach_pine_id = -1;
 }
 
@@ -1814,6 +1905,7 @@ fn submit_multimesh_pool(pool: const render_server::MultiMeshPool&,
         if pushed > 0 {
             out_batches.push(MeshDrawBatch {
                 mesh_id:     e.mesh_id,
+                material_id: if pushed > 0 { round(out_insts[start].mat_flags.x) as i64 } else { -1 },
                 start:       start,
                 count:       pushed,
                 cast_shadow: e.cast_shadow,
@@ -1888,11 +1980,223 @@ fn prepare_mesh(asset: const gltf::Asset&, origin: float3, scale: f32,
     return true;
 }
 
+// Some platform decoders return a partial image for truncated glTF data.
+// Check the container terminator before replacing or uploading any layer.
+fn native_scene_image_bounds(offset: i64, length: i64, total: i64) -> bool
+    requires valid_size: total >= 0
+    ensures valid_range: result == (offset >= 0 && length > 0 && length <= total && offset <= total - length)
+{
+    offset >= 0 && length > 0 && length <= total && offset <= total - length
+}
+
+fn native_scene_image_complete(payload: const u8[:]) -> bool {
+    let n = payload.len;
+    if n >= 4 && payload[0] == 255 && payload[1] == 216 {
+        return payload[n - 2] == 255 && payload[n - 1] == 217;
+    }
+    if n < 45 { return false; }
+    let signature: u8[8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    let end_chunk: u8[12] = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+    for i in 8 { if payload[i] != signature[i] { return false; } }
+    for i in 12 { if payload[n - 12 + i] != end_chunk[i] { return false; } }
+    true
+}
+
+fn native_scene_image_payload(asset: const gltf::Asset&, texture_id: i64) -> const u8[:], bool {
+    if texture_id < 0 || texture_id >= asset.texture_sources.len { return asset.image_bytes[0..0], false; }
+    let image_id = asset.texture_sources[texture_id];
+    if image_id < 0 || image_id >= asset.images.len || image_id >= 256 { return asset.image_bytes[0..0], false; }
+    let image = asset.images[image_id];
+    if !native_scene_image_bounds(image.byte_offset, image.byte_length, asset.image_bytes.len) {
+        return asset.image_bytes[0..0], false;
+    }
+    let payload = asset.image_bytes[image.byte_offset..image.byte_offset + image.byte_length];
+    return payload, native_scene_image_complete(payload);
+}
+
+fn native_scene_prepare_texture_array(r: Renderer3D&, native: const gfx::NativeRhiDevice&,
+                                      payload: const u8[:], srgb: bool,
+                                      resource: u32&, width: i32&, height: i32&, mips: i32&) -> bool {
+    if payload.len <= 0 || r.native_scene_owner <= 0 { return false; }
+    let candidate = gfx::native_texture_array_create_image(native, payload, NATIVE_SCENE_TEXTURE_LAYERS,
+                                                           0, srgb, r.native_scene_owner);
+    if candidate == 0 { return false; }
+    let candidate_width = gfx::native_resource_info(native, candidate, gfx::NATIVE_RESOURCE_INFO_WIDTH);
+    let candidate_height = gfx::native_resource_info(native, candidate, gfx::NATIVE_RESOURCE_INFO_HEIGHT);
+    let candidate_mips = gfx::native_resource_info(native, candidate, gfx::NATIVE_RESOURCE_INFO_MIPS);
+    let candidate_srgb = gfx::native_resource_info(native, candidate, gfx::NATIVE_RESOURCE_INFO_SRGB);
+    let expected_srgb = if srgb { 1 } else { 0 };
+    if candidate_width <= 0 || candidate_height <= 0 || candidate_mips <= 0 ||
+       candidate_srgb != expected_srgb {
+        let _ = gfx::native_resource_release(native, candidate, r.native_scene_owner);
+        return false;
+    }
+    if resource != 0 && width == candidate_width && height == candidate_height &&
+       mips == candidate_mips && gfx::native_resource_info(native, resource, gfx::NATIVE_RESOURCE_INFO_SRGB) == candidate_srgb {
+        let _ = gfx::native_resource_release(native, candidate, r.native_scene_owner);
+        return true;
+    }
+    if resource != 0 && !gfx::native_resource_release(native, resource, r.native_scene_owner) {
+        let _ = gfx::native_resource_release(native, candidate, r.native_scene_owner);
+        return false;
+    }
+    resource = candidate;
+    width = candidate_width;
+    height = candidate_height;
+    mips = candidate_mips;
+    true
+}
+
+fn native_scene_texture_layer(r: const Renderer3D&, asset: const gltf::Asset&,
+                              image_layers: i32[256]&, next_layer: i32&,
+                              texture: u32, srgb: bool, texture_id: i64) -> i32, bool {
+    if texture_id < 0 { return -1, true; }
+    if texture_id >= asset.texture_sources.len { return -1, false; }
+    let image_id = asset.texture_sources[texture_id];
+    if image_id < 0 || image_id >= asset.images.len || image_id >= 256 { return -1, false; }
+    if image_layers[image_id] >= 0 { return image_layers[image_id], true; }
+    if next_layer >= NATIVE_SCENE_TEXTURE_LAYERS { return -1, false; }
+    let payload, valid = native_scene_image_payload(asset, texture_id);
+    if !valid { return -1, false; }
+    let native = gfx::native_rhi_device(r.rhi_caps, r.rhi_backend_kind);
+    let expected_srgb = if srgb { 1 } else { 0 };
+    if texture == 0 || gfx::native_resource_info(native, texture, gfx::NATIVE_RESOURCE_INFO_SRGB) != expected_srgb {
+        return -1, false;
+    }
+    // Keep cooked image IDs stable across the two colour spaces where
+    // possible. Sparse source IDs use the first free slot in this array.
+    var occupied: bool[NATIVE_SCENE_TEXTURE_LAYERS] = [false; NATIVE_SCENE_TEXTURE_LAYERS];
+    for assigned in image_layers {
+        if assigned >= 0 && assigned < NATIVE_SCENE_TEXTURE_LAYERS { occupied[assigned] = true; }
+    }
+    var layer = image_id as i32;
+    if layer >= NATIVE_SCENE_TEXTURE_LAYERS || occupied[layer] {
+        layer = 0;
+        while layer < NATIVE_SCENE_TEXTURE_LAYERS && occupied[layer] { layer += 1; }
+    }
+    if layer >= NATIVE_SCENE_TEXTURE_LAYERS { return -1, false; }
+    if gfx::native_texture_array_upload_image_ex(native, texture, layer, payload, true,
+                                                 r.native_scene_owner) != 1 { return -1, false; }
+    image_layers[image_id] = layer;
+    next_layer += 1;
+    return layer, true;
+}
+
+fn native_scene_upload_asset_textures(r: Renderer3D&, asset: const gltf::Asset&) -> bool {
+    if !r.native_scene_ready { return true; }
+    if asset.materials.len > 256 { return false; }
+    let native = gfx::native_rhi_device(r.rhi_caps, r.rhi_backend_kind);
+    if r.native_scene_serial > 0 &&
+       gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, r.native_scene_serial) != 1 { return false; }
+    var srgb_image_layers: i32[256] = [-1; 256];
+    var linear_image_layers: i32[256] = [-1; 256];
+    r.native_material_layers = [-1; 256];
+    r.native_material_normal_layers = [-1; 256];
+    r.native_material_roughness_layers = [-1; 256];
+    r.native_material_metallic_layers = [-1; 256];
+    r.native_material_ao_layers = [-1; 256];
+    r.native_material_emissive_layers = [-1; 256];
+    var next_srgb_layer: i32 = 0;
+    var next_linear_layer: i32 = 0;
+    var first_srgb_texture: i64 = -1;
+    var first_linear_texture: i64 = -1;
+    for material in asset.materials {
+        if first_srgb_texture < 0 && material.base_color_texture >= 0 { first_srgb_texture = material.base_color_texture; }
+        if first_srgb_texture < 0 && material.emissive_texture >= 0 { first_srgb_texture = material.emissive_texture; }
+        if first_linear_texture < 0 && material.normal_texture >= 0 { first_linear_texture = material.normal_texture; }
+        if first_linear_texture < 0 && material.roughness_texture >= 0 { first_linear_texture = material.roughness_texture; }
+        if first_linear_texture < 0 && material.metallic_texture >= 0 { first_linear_texture = material.metallic_texture; }
+        if first_linear_texture < 0 && material.occlusion_texture >= 0 { first_linear_texture = material.occlusion_texture; }
+    }
+    if first_srgb_texture >= 0 {
+        let payload, payload_ok = native_scene_image_payload(asset, first_srgb_texture);
+        if !payload_ok || !native_scene_prepare_texture_array(r, native, payload, true,
+                                                              r.native_scene_texture,
+                                                              r.native_scene_texture_width,
+                                                              r.native_scene_texture_height,
+                                                              r.native_scene_texture_mips) { return false; }
+    }
+    if first_linear_texture >= 0 {
+        let payload, payload_ok = native_scene_image_payload(asset, first_linear_texture);
+        if !payload_ok || !native_scene_prepare_texture_array(r, native, payload, false,
+                                                              r.native_scene_linear_texture,
+                                                              r.native_scene_linear_texture_width,
+                                                              r.native_scene_linear_texture_height,
+                                                              r.native_scene_linear_texture_mips) { return false; }
+    }
+    for mi in asset.materials.len {
+        let material = asset.materials[mi];
+        let base_layer, base_ok = native_scene_texture_layer(r, asset, srgb_image_layers, next_srgb_layer,
+                                                             r.native_scene_texture, true, material.base_color_texture);
+        if !base_ok { return false; }
+        let normal_layer, normal_ok = native_scene_texture_layer(r, asset, linear_image_layers, next_linear_layer,
+                                                                 r.native_scene_linear_texture, false, material.normal_texture);
+        if !normal_ok { return false; }
+        let roughness_layer, roughness_ok = native_scene_texture_layer(r, asset, linear_image_layers, next_linear_layer,
+                                                                       r.native_scene_linear_texture, false, material.roughness_texture);
+        if !roughness_ok { return false; }
+        let metallic_layer, metallic_ok = native_scene_texture_layer(r, asset, linear_image_layers, next_linear_layer,
+                                                                     r.native_scene_linear_texture, false, material.metallic_texture);
+        if !metallic_ok { return false; }
+        let ao_layer, ao_ok = native_scene_texture_layer(r, asset, linear_image_layers, next_linear_layer,
+                                                         r.native_scene_linear_texture, false, material.occlusion_texture);
+        if !ao_ok { return false; }
+        let emissive_layer, emissive_ok = native_scene_texture_layer(r, asset, srgb_image_layers, next_srgb_layer,
+                                                                     r.native_scene_texture, true, material.emissive_texture);
+        if !emissive_ok { return false; }
+        r.native_material_layers[mi] = if base_layer >= 0 { base_layer } else { 0 };
+        r.native_material_normal_layers[mi] = normal_layer;
+        r.native_material_roughness_layers[mi] = roughness_layer;
+        r.native_material_metallic_layers[mi] = metallic_layer;
+        r.native_material_ao_layers[mi] = ao_layer;
+        r.native_material_emissive_layers[mi] = emissive_layer;
+    }
+    r.native_material_count = asset.materials.len as i32;
+    r.native_uploaded_image_layers = next_srgb_layer + next_linear_layer;
+    true
+}
+
+// The Vulkan frame profile requires every operation through descriptor tables
+// except bindless. The headless interleave profile cannot authorize a window.
+fn vulkan_frame_supported(mask: u32, swapchain: bool, bindless: bool) -> bool
+    ensures exact_profile: result == (mask == 131063 && swapchain && !bindless)
+{
+    swapchain && !bindless && mask == 131071 - 8
+}
+
+fn native_scene_disable(r: Renderer3D&) {
+    // An exclusive WSI window has no SDL_GPU swapchain to fall back to.
+    if r.rhi_backend_kind == gfx::BACKEND_VULKAN && r.rhi_native_frame_path { r.ready = false; }
+    r.rhi_native_frame_path = false;
+    r.rhi_fallback_active = true;
+    r.rhi_native_probe_ok = false;
+    r.rhi_native_swapchain_available = false;
+    r.rhi_native_operation_mask = 0;
+    r.rhi_caps.has_async_compute = false;
+    r.rhi_caps.has_heap_aliasing = false;
+    r.rhi_caps.has_bindless = false;
+    r.rhi_caps.has_mesh_shader = false;
+    r.rhi_caps.has_ray_query = false;
+}
+
+fn native_scene_asset_failure(r: Renderer3D&) {
+    if !r.native_scene_ready { return; }
+    native_scene_disable(r);
+    r.rhi_native_probe_failures += 1;
+    r.rhi_native_failure_code = gfx::native_failure_code();
+    r.rhi_native_failure_count = gfx::native_failure_count();
+}
+
 fn upload_asset(r: Renderer3D&, asset: const gltf::Asset&, origin: float3, scale: f32) -> bool {
     var ranges:    gltf::DrawRange[>..] = [];
     var instances: BoxInstance[>..]     = [];
     var mesh = MeshUpload { .. };
-    if !r.ready || !prepare_mesh(asset, origin, scale, ranges, instances, mesh) { return false; }
+    if !r.ready { return false; }
+    if !native_scene_upload_asset_textures(r, asset) {
+        native_scene_asset_failure(r);
+        return false;
+    }
+    if !prepare_mesh(asset, origin, scale, ranges, instances, mesh) { return false; }
     unload_asset(r);
     r.asset_vb = mesh.vb; r.asset_ib = mesh.ib; r.asset_instances = mesh.instances;
     r.asset_draws.append(ranges[..]);
@@ -1970,6 +2274,10 @@ fn load_model(r: Renderer3D&, slot: i64, bytes: const u8[:], origin: float3, sca
     instances.append(r.model_parts[old.first + old.count..]);
     var ranges: gltf::DrawRange[>..] = [];
     var mesh = MeshUpload { .. };
+    if !native_scene_upload_asset_textures(r, asset) {
+        native_scene_asset_failure(r);
+        return false;
+    }
     if !prepare_mesh(asset, origin, scale, ranges, instances, mesh) { return false; }
     unload_model(r, slot);
     release_buf(r.model_instances);
@@ -2056,6 +2364,49 @@ fn draw_models(r: const Renderer3D&, frust: const culling::Frustum&, shadow: boo
 }
 
 fn shutdown(r: Renderer3D&) {
+    if r.native_scene_ready && r.native_scene_owner > 0 {
+        let native = gfx::native_rhi_device(r.rhi_caps, r.rhi_backend_kind);
+        if r.native_scene_serial > 0 {
+            let _ = gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, r.native_scene_serial);
+        }
+        if r.native_scene_pipeline != 0 {
+            let _ = gfx::native_pipeline_release(native, r.native_scene_pipeline, r.native_scene_owner);
+        }
+        if r.native_scene_compute_pipeline != 0 {
+            let _ = gfx::native_pipeline_release(native, r.native_scene_compute_pipeline, r.native_scene_owner);
+        }
+        if r.native_scene_mesh_pipeline != 0 {
+            let _ = gfx::native_pipeline_release(native, r.native_scene_mesh_pipeline, r.native_scene_owner);
+        }
+        if r.native_scene_post_pipeline != 0 {
+            let _ = gfx::native_pipeline_release(native, r.native_scene_post_pipeline, r.native_scene_owner);
+        }
+        if r.native_scene_buffer != 0 {
+            let _ = gfx::native_resource_release(native, r.native_scene_buffer, r.native_scene_owner);
+        }
+        if r.native_scene_index_buffer != 0 {
+            let _ = gfx::native_resource_release(native, r.native_scene_index_buffer, r.native_scene_owner);
+        }
+        if r.native_scene_material_buffer != 0 {
+            let _ = gfx::native_resource_release(native, r.native_scene_material_buffer, r.native_scene_owner);
+        }
+        if r.native_scene_texture != 0 {
+            let _ = gfx::native_resource_release(native, r.native_scene_texture, r.native_scene_owner);
+        }
+        if r.native_scene_linear_texture != 0 {
+            let _ = gfx::native_resource_release(native, r.native_scene_linear_texture, r.native_scene_owner);
+        }
+        if r.native_scene_sampler != 0 {
+            let _ = gfx::native_sampler_release(native, r.native_scene_sampler, r.native_scene_owner);
+        }
+        if r.native_scene_target != 0 {
+            let _ = gfx::native_resource_release(native, r.native_scene_target, r.native_scene_owner);
+        }
+        if r.native_scene_depth_target != 0 {
+            let _ = gfx::native_resource_release(native, r.native_scene_depth_target, r.native_scene_owner);
+        }
+        let _ = gfx::native_owner_release(native, r.native_scene_owner);
+    }
     clear_skinned_meshes(r);
     clear_custom_meshes(r);
     clear_subviewports(r);
@@ -2192,6 +2543,49 @@ fn shutdown(r: Renderer3D&) {
     r.svt_cache_evictions = 0;
     r.rhi_backend_kind = gfx::BACKEND_SDL_GPU;
     r.rhi_native_operation_mask = 0;
+    r.rhi_native_probe_ok = false;
+    r.rhi_native_probe_failures = 0;
+    r.rhi_native_swapchain_available = false;
+    r.rhi_native_failure_code = gfx::NATIVE_FAILURE_NONE;
+    r.rhi_native_failure_count = 0;
+    r.rhi_native_frame_path = false;
+    r.native_scene_ready = false;
+    r.native_scene_owner = 0;
+    r.native_scene_pipeline = 0;
+    r.native_scene_compute_pipeline = 0;
+    r.native_scene_mesh_pipeline = 0;
+    r.native_scene_post_pipeline = 0;
+    r.native_scene_buffer = 0;
+    r.native_scene_index_buffer = 0;
+    r.native_scene_material_buffer = 0;
+    r.native_scene_texture = 0;
+    r.native_scene_linear_texture = 0;
+    r.native_scene_sampler = 0;
+    r.native_scene_target = 0;
+    r.native_scene_depth_target = 0;
+    r.native_scene_texture_layers = 0;
+    r.native_scene_texture_width = 0;
+    r.native_scene_texture_height = 0;
+    r.native_scene_texture_mips = 0;
+    r.native_scene_linear_texture_width = 0;
+    r.native_scene_linear_texture_height = 0;
+    r.native_scene_linear_texture_mips = 0;
+    r.native_scene_material_slots = 0;
+    r.native_scene_cooked_index_count = 0;
+    r.native_material_count = 0;
+    r.native_material_layers = [-1; 256];
+    r.native_material_normal_layers = [-1; 256];
+    r.native_material_roughness_layers = [-1; 256];
+    r.native_material_metallic_layers = [-1; 256];
+    r.native_material_ao_layers = [-1; 256];
+    r.native_material_emissive_layers = [-1; 256];
+    r.native_uploaded_image_layers = 0;
+    r.native_scene_target_width = 0;
+    r.native_scene_target_height = 0;
+    r.native_scene_serial = 0;
+    r.native_scene_pass_mask = 0;
+    r.native_scene_pass_count = 0;
+    r.native_scene_vertex_count = 0;
     r.rhi_fallback_active = true;
     r.rhi_caps = gfx::DeviceCaps { .. };
     r.last_draw_calls = 0;
@@ -2224,6 +2618,18 @@ fn shutdown(r: Renderer3D&) {
 
 fn live_handles(r: const Renderer3D&) -> i64 {
     var n: i64 = 0;
+    if r.native_scene_pipeline != 0 { n += 1; }
+    if r.native_scene_compute_pipeline != 0 { n += 1; }
+    if r.native_scene_mesh_pipeline != 0 { n += 1; }
+    if r.native_scene_post_pipeline != 0 { n += 1; }
+    if r.native_scene_buffer != 0 { n += 1; }
+    if r.native_scene_index_buffer != 0 { n += 1; }
+    if r.native_scene_material_buffer != 0 { n += 1; }
+    if r.native_scene_texture != 0 { n += 1; }
+    if r.native_scene_linear_texture != 0 { n += 1; }
+    if r.native_scene_sampler != 0 { n += 1; }
+    if r.native_scene_target != 0 { n += 1; }
+    if r.native_scene_depth_target != 0 { n += 1; }
     n += ue5_gpu::nanite_scene_live_handles(r.ue5_nanite);
     n += ue5_gpu::lumen_multi_live_handles(r.ue5_lumen);
     n += ue5_gpu::vsm_gpu_live_handles(r.ue5_vsm);
@@ -2518,9 +2924,16 @@ fn init_shapes(r: Renderer3D&, exact: bool) {
 }
 
 fn init(r: Renderer3D&) {
-    if r.ready { shutdown(r); }
+    if r.ready || r.native_scene_ready { shutdown(r); }
+    // The gfx package clears the screen through an SDL_GPU command buffer
+    // during open(). Complete that bootstrap submission before probing the
+    // isolated native Metal stream, otherwise the ownership guard correctly
+    // rejects the probe as a mixed submission.
+    gfx::flush();
     r.rhi_backend_kind = gfx::backend_kind();
     r.rhi_caps = gfx::caps();
+    r.rhi_native_probe_ok = false;
+    r.rhi_native_probe_failures = 0;
     r.rhi_native_operation_mask = 0;
     if gfx::native_operation_supported(gfx::NATIVE_OP_QUEUE_SUBMIT) {
         r.rhi_native_operation_mask |= 1;
@@ -2531,11 +2944,338 @@ fn init(r: Renderer3D&) {
     if gfx::native_operation_supported(gfx::NATIVE_OP_HEAP_ALIAS) {
         r.rhi_native_operation_mask |= 4;
     }
-    if gfx::native_operation_supported(gfx::NATIVE_OP_BINDLESS_TABLE) {
-        r.rhi_native_operation_mask |= 8;
+    if gfx::native_operation_supported(gfx::NATIVE_OP_DESCRIPTOR_TABLE) {
+        // Operation 17 is a fixed table. Bit 3 remains reserved for bindless.
+        r.rhi_native_operation_mask |= 65536;
     }
-    r.rhi_fallback_active = r.rhi_backend_kind == gfx::BACKEND_SDL_GPU ||
-                            r.rhi_native_operation_mask == 0;
+    if gfx::native_operation_supported(gfx::NATIVE_OP_COMMAND_BUFFER) {
+        r.rhi_native_operation_mask |= 16;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_RENDER_ENCODER) {
+        r.rhi_native_operation_mask |= 32;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_COMPUTE_ENCODER) {
+        r.rhi_native_operation_mask |= 64;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_RESOURCE_OWNERSHIP) {
+        r.rhi_native_operation_mask |= 128;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_INDEXED_DRAW) {
+        r.rhi_native_operation_mask |= 512;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_TEXTURE_UPLOAD) {
+        r.rhi_native_operation_mask |= 1024;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_POST_PROCESS) {
+        r.rhi_native_operation_mask |= 2048;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_TEXTURE_ARRAY) {
+        r.rhi_native_operation_mask |= 4096;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_DEPTH_ATTACHMENT) {
+        r.rhi_native_operation_mask |= 8192;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_TEXTURE_ARRAY_IMAGE) {
+        r.rhi_native_operation_mask |= 16384;
+    }
+    if gfx::native_operation_supported(gfx::NATIVE_OP_SAMPLER) {
+        r.rhi_native_operation_mask |= 32768;
+    }
+    let probe_native = gfx::native_rhi_device(r.rhi_caps, r.rhi_backend_kind);
+    let has_native_swapchain = r.rhi_backend_kind != gfx::BACKEND_SDL_GPU &&
+                               gfx::native_swapchain_available(probe_native);
+    if has_native_swapchain { r.rhi_native_operation_mask |= 256; }
+    // Probe the native adapter before advertising its operations. The native
+    // frame path is enabled only after command, encoder, ownership, swapchain
+    // and fence work all complete successfully.
+    if r.rhi_backend_kind != gfx::BACKEND_SDL_GPU {
+        let required_mask = if r.rhi_backend_kind == gfx::BACKEND_D3D12 {
+            if has_native_swapchain { 131063 } else { 130807 }
+        } else if has_native_swapchain { 65527 } else { 65271 };
+        if r.rhi_backend_kind == gfx::BACKEND_VULKAN && !has_native_swapchain {
+            r.rhi_native_swapchain_available = false;
+            r.rhi_native_probe_ok = !has_native_swapchain && !r.rhi_caps.has_bindless &&
+                rdg_runtime::vulkan_compute_mask_valid(r.rhi_native_operation_mask) &&
+                rdg_runtime::probe_vulkan_compute(probe_native);
+            if r.rhi_native_probe_ok {
+                print("backend=Vulkan operation=swapchain code=unsupported location=render3d.init active_render_path=SDL_GPU quality=possible performance=possible resource_correctness=unaffected");
+            }
+        } else if (r.rhi_backend_kind == gfx::BACKEND_VULKAN &&
+                   vulkan_frame_supported(r.rhi_native_operation_mask, has_native_swapchain, r.rhi_caps.has_bindless)) ||
+                  (r.rhi_backend_kind != gfx::BACKEND_VULKAN && r.rhi_native_operation_mask == required_mask) {
+            let native = probe_native;
+            let heap = gfx::native_heap_create(native, 65536, 256);
+            let descriptor_table = if gfx::native_operation_supported(gfx::NATIVE_OP_DESCRIPTOR_TABLE) {
+                gfx::native_descriptor_table_create(native, 32)
+            } else { gfx::NativeDescriptorTable {} };
+            let start_serial = gfx::native_next_serial(native);
+            let submit = gfx::native_queue_submit(native, gfx::QUEUE_GRAPHICS, start_serial - 1, start_serial);
+            let waited = if submit == 1 {
+                gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, start_serial)
+            } else { gfx::RHI_UNSUPPORTED };
+            let owner: i64 = 0x4B585F524849;
+            let owner_ok = gfx::native_owner_acquire(native, owner) == 1;
+            let target = if owner_ok {
+                gfx::native_texture_create(native, 4, 4, owner)
+            } else { 0 };
+            let depth = if target != 0 {
+                gfx::native_depth_create(native, 4, 4, owner)
+            } else { 0 };
+            let srgb_texture_array = if depth != 0 {
+                gfx::native_texture_array_create_ex(native, 1, 1, NATIVE_SCENE_TEXTURE_LAYERS, 1, true, owner)
+            } else { 0 };
+            let linear_texture_array = if srgb_texture_array != 0 {
+                gfx::native_texture_array_create_ex(native, 1, 1, NATIVE_SCENE_TEXTURE_LAYERS, 1, false, owner)
+            } else { 0 };
+            let probe_texels: u8[4] = [255, 255, 255, 255];
+            let probe_png: u8[70] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+                               0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137,
+                               0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 175, 224,
+                               240, 31, 0, 5, 224, 2, 95, 120, 149, 254, 100, 0, 0, 0, 0,
+                               73, 69, 78, 68, 174, 66, 96, 130];
+            let texture_array_ok = if srgb_texture_array != 0 && linear_texture_array != 0 {
+                gfx::native_texture_array_upload(native, srgb_texture_array, 0, probe_texels[..], owner) == 1 &&
+                gfx::native_texture_array_upload(native, linear_texture_array, 0, probe_texels[..], owner) == 1
+            } else { false };
+            let texture_image_ok = if srgb_texture_array != 0 && linear_texture_array != 0 {
+                gfx::native_texture_array_upload_image(native, srgb_texture_array, 1, probe_png[..], owner) == 1 &&
+                gfx::native_texture_array_upload_image(native, linear_texture_array, 1, probe_png[..], owner) == 1
+            } else { false };
+            let sampler_desc = gfx::SamplerDesc { min_filter: gfx::LINEAR, mag_filter: gfx::LINEAR,
+                                                   mip_filter: gfx::LINEAR, wrap_u: gfx::REPEAT,
+                                                   wrap_v: gfx::REPEAT, max_anisotropy: 4.0, .. };
+            let sampler = if linear_texture_array != 0 {
+                gfx::native_sampler_create(native, sampler_desc, owner)
+            } else { 0 };
+            var render_ok = false;
+            if owner_ok && target != 0 && depth != 0 && srgb_texture_array != 0 &&
+               linear_texture_array != 0 && sampler != 0 && texture_array_ok && waited == 1 {
+                if gfx::native_command_begin(native, gfx::QUEUE_GRAPHICS, start_serial, start_serial + 1, owner) == 1 {
+                    if gfx::native_render_encoder_begin_depth(native, target, depth, owner) == 1 {
+                        render_ok = gfx::native_encoder_end(native) == 1 &&
+                                    gfx::native_command_end(native) == 1;
+                    }
+                    if !render_ok { gfx::native_command_abort(native); }
+                }
+            }
+            let render_waited = if render_ok {
+                gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, start_serial + 1)
+            } else { gfx::RHI_UNSUPPORTED };
+            var compute_ok = false;
+            if render_waited == 1 {
+                if gfx::native_command_begin(native, gfx::QUEUE_GRAPHICS, start_serial + 1, start_serial + 2, owner) == 1 {
+                    if gfx::native_compute_encoder_begin(native, owner) == 1 {
+                        compute_ok = gfx::native_encoder_end(native) == 1 &&
+                                     gfx::native_command_end(native) == 1;
+                    }
+                    if !compute_ok { gfx::native_command_abort(native); }
+                }
+            }
+            let compute_waited = if compute_ok {
+                gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, start_serial + 2)
+            } else { gfx::RHI_UNSUPPORTED };
+            var swapchain_ok = !has_native_swapchain;
+            if has_native_swapchain && compute_waited == 1 {
+                let drawable = gfx::native_swapchain_acquire(native, 640, 360, owner);
+                if drawable != 0 {
+                    if gfx::native_command_begin(native, gfx::QUEUE_GRAPHICS, start_serial + 2, start_serial + 3, owner) == 1 {
+                        if gfx::native_render_encoder_begin(native, drawable, owner) == 1 {
+                            swapchain_ok = gfx::native_encoder_end(native) == 1 &&
+                                            gfx::native_swapchain_present(native, drawable, owner) &&
+                                            gfx::native_command_end(native) == 1;
+                        }
+                        if !swapchain_ok { gfx::native_command_abort(native); }
+                    } else {
+                        gfx::native_command_abort(native);
+                    }
+                    let swap_waited = if swapchain_ok {
+                        gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, start_serial + 3)
+                    } else { gfx::RHI_UNSUPPORTED };
+                    if swapchain_ok && swap_waited == 1 {
+                        swapchain_ok = gfx::native_resource_release(native, drawable, owner);
+                    } else {
+                        swapchain_ok = false;
+                        gfx::native_command_abort(native);
+                    }
+                }
+            }
+            let resource_released = if target != 0 && render_waited == 1 {
+                gfx::native_resource_release(native, target, owner)
+            } else { false };
+            let depth_released = if depth != 0 && render_waited == 1 {
+                gfx::native_resource_release(native, depth, owner)
+            } else { false };
+            let srgb_texture_released = if srgb_texture_array != 0 && render_waited == 1 {
+                gfx::native_resource_release(native, srgb_texture_array, owner)
+            } else { false };
+            let linear_texture_released = if linear_texture_array != 0 && render_waited == 1 {
+                gfx::native_resource_release(native, linear_texture_array, owner)
+            } else { false };
+            let sampler_released = if sampler != 0 && render_waited == 1 {
+                gfx::native_sampler_release(native, sampler, owner)
+            } else { false };
+            let descriptor_table_released = if descriptor_table.id != 0 {
+                gfx::native_descriptor_table_release(native, descriptor_table)
+            } else { !gfx::native_operation_supported(gfx::NATIVE_OP_DESCRIPTOR_TABLE) };
+            let heap_released = if heap.id != 0 {
+                gfx::native_heap_release(native, heap)
+            } else { false };
+            let owner_released = if owner_ok {
+                gfx::native_owner_release(native, owner) == 1
+            } else { false };
+            r.rhi_native_probe_ok = heap.id != 0 && submit == 1 && waited == 1 &&
+                owner_ok && target != 0 && depth != 0 && srgb_texture_array != 0 && linear_texture_array != 0 &&
+                sampler != 0 && texture_array_ok && texture_image_ok &&
+                render_ok && render_waited == 1 && compute_ok && compute_waited == 1 &&
+                resource_released && depth_released && srgb_texture_released && linear_texture_released && sampler_released &&
+                owner_released && heap_released && descriptor_table_released && swapchain_ok;
+            r.rhi_native_swapchain_available = r.rhi_native_probe_ok &&
+                                              has_native_swapchain && swapchain_ok;
+        }
+        r.rhi_native_failure_code = gfx::native_failure_code();
+        r.rhi_native_failure_count = gfx::native_failure_count();
+        if !r.rhi_native_probe_ok {
+            r.rhi_native_probe_failures += 1;
+            // A capability bit is published only after the corresponding
+            // object probe succeeds. Keep telemetry and the runtime contract
+            // aligned when a device rejects the probe.
+            r.rhi_native_operation_mask = 0;
+            r.rhi_caps.has_async_compute = false;
+            r.rhi_caps.has_heap_aliasing = false;
+            r.rhi_caps.has_bindless = false;
+            r.rhi_caps.has_mesh_shader = false;
+            r.rhi_caps.has_ray_query = false;
+        }
+    }
+    r.rhi_native_frame_path = false;
+    r.rhi_fallback_active = true;
+    if r.rhi_native_probe_ok && r.rhi_native_swapchain_available {
+        let native = gfx::native_rhi_device(r.rhi_caps, r.rhi_backend_kind);
+        let owner: i64 = 0x4B585F5343454E45;
+        let acquired = gfx::native_owner_acquire(native, owner) == 1;
+        let pipeline = if acquired {
+            gfx::native_pipeline_create(native, gfx::NATIVE_PIPELINE_TRIANGLE, owner)
+        } else { 0 };
+        let compute_pipeline = if pipeline != 0 {
+            gfx::native_pipeline_create(native, gfx::NATIVE_PIPELINE_COMPUTE_NOOP, owner)
+        } else { 0 };
+        let mesh_pipeline = if compute_pipeline != 0 {
+            gfx::native_pipeline_create(native, gfx::NATIVE_PIPELINE_MESH_TEXTURED, owner)
+        } else { 0 };
+        let post_pipeline = if mesh_pipeline != 0 {
+            gfx::native_pipeline_create(native, gfx::NATIVE_PIPELINE_POST, owner)
+        } else { 0 };
+        let buffer_bytes = native_scene_vertex_bytes(NATIVE_SCENE_MAX_VERTICES);
+        let index_bytes = NATIVE_SCENE_MAX_INDICES * 4;
+        let buffer = if pipeline != 0 && compute_pipeline != 0 && mesh_pipeline != 0 && post_pipeline != 0 {
+            gfx::native_resource_create(native, gfx::NATIVE_RESOURCE_BUFFER,
+                                        buffer_bytes, owner)
+        } else { 0 };
+        let index_buffer = if buffer != 0 {
+            gfx::native_resource_create(native, gfx::NATIVE_RESOURCE_INDEX_BUFFER, index_bytes, owner)
+        } else { 0 };
+        let material_zero: NativeSceneMaterial[1] = [default<NativeSceneMaterial>()];
+        let material = if index_buffer != 0 {
+            gfx::native_resource_create(native, gfx::NATIVE_RESOURCE_MATERIAL_BUFFER,
+                                        bytes_of(material_zero).len * NATIVE_SCENE_MAX_MATERIALS, owner)
+        } else { 0 };
+        let texture = if material != 0 {
+            gfx::native_texture_array_create_ex(native, 1, 1, NATIVE_SCENE_TEXTURE_LAYERS, 1, true, owner)
+        } else { 0 };
+        let linear_texture = if texture != 0 {
+            gfx::native_texture_array_create_ex(native, 1, 1, NATIVE_SCENE_TEXTURE_LAYERS, 1, false, owner)
+        } else { 0 };
+        let screen = gfx::screen_size();
+        let sampler_desc = gfx::SamplerDesc { min_filter: gfx::LINEAR, mag_filter: gfx::LINEAR,
+                                               mip_filter: gfx::LINEAR, wrap_u: gfx::REPEAT,
+                                               wrap_v: gfx::REPEAT, max_anisotropy: 4.0, .. };
+        let sampler = if linear_texture != 0 {
+            gfx::native_sampler_create(native, sampler_desc, owner)
+        } else { 0 };
+        let target = if sampler != 0 {
+            gfx::native_texture_create(native, max(1, screen.x), max(1, screen.y), owner)
+        } else { 0 };
+        let depth_target = if target != 0 {
+            gfx::native_depth_create(native, max(1, screen.x), max(1, screen.y), owner)
+        } else { 0 };
+        let material_probe = if material != 0 {
+            gfx::native_resource_upload(native, material, 0, bytes_of(material_zero), owner) == 1
+        } else { false };
+        let texture_probe_data: u8[4] = [255, 255, 255, 255];
+        var texture_probe = texture != 0 && linear_texture != 0 && sampler != 0;
+        for layer in NATIVE_SCENE_TEXTURE_LAYERS {
+            if texture_probe && (gfx::native_texture_array_upload(native, texture, layer, texture_probe_data[..], owner) != 1 ||
+                                 gfx::native_texture_array_upload(native, linear_texture, layer, texture_probe_data[..], owner) != 1) {
+                texture_probe = false;
+            }
+        }
+        if pipeline != 0 && compute_pipeline != 0 && mesh_pipeline != 0 && post_pipeline != 0 &&
+           buffer != 0 && index_buffer != 0 && material != 0 && texture != 0 && linear_texture != 0 &&
+           sampler != 0 && target != 0 && depth_target != 0 &&
+           material_probe && texture_probe && acquired {
+            r.native_scene_ready = true;
+            r.native_scene_owner = owner;
+            r.native_scene_pipeline = pipeline;
+            r.native_scene_compute_pipeline = compute_pipeline;
+            r.native_scene_mesh_pipeline = mesh_pipeline;
+            r.native_scene_post_pipeline = post_pipeline;
+            r.native_scene_buffer = buffer;
+            r.native_scene_index_buffer = index_buffer;
+            r.native_scene_material_buffer = material;
+            r.native_scene_texture = texture;
+            r.native_scene_linear_texture = linear_texture;
+            r.native_scene_sampler = sampler;
+            r.native_scene_target = target;
+            r.native_scene_depth_target = depth_target;
+            r.native_scene_texture_layers = NATIVE_SCENE_TEXTURE_LAYERS;
+            r.native_scene_texture_width = gfx::native_resource_info(native, texture, gfx::NATIVE_RESOURCE_INFO_WIDTH);
+            r.native_scene_texture_height = gfx::native_resource_info(native, texture, gfx::NATIVE_RESOURCE_INFO_HEIGHT);
+            r.native_scene_texture_mips = gfx::native_resource_info(native, texture, gfx::NATIVE_RESOURCE_INFO_MIPS);
+            r.native_scene_linear_texture_width = gfx::native_resource_info(native, linear_texture, gfx::NATIVE_RESOURCE_INFO_WIDTH);
+            r.native_scene_linear_texture_height = gfx::native_resource_info(native, linear_texture, gfx::NATIVE_RESOURCE_INFO_HEIGHT);
+            r.native_scene_linear_texture_mips = gfx::native_resource_info(native, linear_texture, gfx::NATIVE_RESOURCE_INFO_MIPS);
+            r.native_scene_material_slots = 2;
+            r.native_scene_cooked_index_count = 0;
+            r.native_scene_target_width = max(1, screen.x);
+            r.native_scene_target_height = max(1, screen.y);
+            r.native_scene_serial = 0;
+            r.rhi_native_frame_path = true;
+            r.rhi_fallback_active = false;
+        } else {
+            if depth_target != 0 { let _ = gfx::native_resource_release(native, depth_target, owner); }
+            if target != 0 { let _ = gfx::native_resource_release(native, target, owner); }
+            if texture != 0 { let _ = gfx::native_resource_release(native, texture, owner); }
+            if linear_texture != 0 { let _ = gfx::native_resource_release(native, linear_texture, owner); }
+            if sampler != 0 { let _ = gfx::native_sampler_release(native, sampler, owner); }
+            if material != 0 { let _ = gfx::native_resource_release(native, material, owner); }
+            if index_buffer != 0 { let _ = gfx::native_resource_release(native, index_buffer, owner); }
+            if buffer != 0 { let _ = gfx::native_resource_release(native, buffer, owner); }
+            if post_pipeline != 0 { let _ = gfx::native_pipeline_release(native, post_pipeline, owner); }
+            if mesh_pipeline != 0 { let _ = gfx::native_pipeline_release(native, mesh_pipeline, owner); }
+            if compute_pipeline != 0 { let _ = gfx::native_pipeline_release(native, compute_pipeline, owner); }
+            if pipeline != 0 { let _ = gfx::native_pipeline_release(native, pipeline, owner); }
+            if acquired { let _ = gfx::native_owner_release(native, owner); }
+            r.rhi_native_probe_failures += 1;
+            r.rhi_native_failure_code = gfx::native_failure_code();
+            r.rhi_native_failure_count = gfx::native_failure_count();
+            native_scene_disable(r);
+            // Probe failures may leave a drawable or partially created
+            // resource table behind. Reinitialize the native adapter before
+            // falling back so a later init cannot inherit stale ownership.
+            let recover_size = gfx::screen_size();
+            let _ = gfx::native_recover(native, max(1, recover_size.x), max(1, recover_size.y));
+        }
+    }
+    if r.rhi_backend_kind == gfx::BACKEND_VULKAN && has_native_swapchain {
+        // WSI owns this window. Never bake SDL_GPU pipelines or submit a
+        // managed frame to it, even after a partial native initialization.
+        r.ready = r.rhi_native_frame_path && r.native_scene_ready;
+        if !r.ready {
+            print("backend=Vulkan operation=scene_init code=", r.rhi_native_failure_code,
+                  " location=render3d.init quality=unavailable performance=unavailable resource_correctness=protected");
+        }
+        return;
+    }
     init_shapes(r, false);
     var verts:   Vertex[>..] = [];
     var indices: u16[>..]    = [];
@@ -2902,6 +3642,7 @@ fn init(r: Renderer3D&) {
     }
     r.ibl_baked = false;
     r.probe_captured = false;
+    if r.rhi_native_frame_path { gfx::flush(); }
     r.ready = true;
 }
 
@@ -3205,6 +3946,449 @@ fn camera_projection(eye: float3, target: float3, up: float3, fov: f32,
     };
 }
 
+fn native_scene_vertex_bytes(vertex_count: i64) -> i64
+    requires bounded: vertex_count >= 0 && vertex_count <= NATIVE_SCENE_MAX_VERTICES
+    ensures exact_stride: result == vertex_count * 48
+    ensures non_negative_result: result >= 0
+{
+    return vertex_count * 48;
+}
+
+fn native_scene_index_bytes(index_count: i64) -> i64
+    requires bounded: index_count >= 0 && index_count <= NATIVE_SCENE_MAX_INDICES
+    ensures exact_stride: result == index_count * 4
+    ensures non_negative_result: result >= 0
+{
+    return index_count * 4;
+}
+
+fn native_scene_push_vertex(vertices: NativeSceneVertex[>..]&, position: float3,
+                            color: float4, uv: float2) -> bool {
+    if vertices.len >= NATIVE_SCENE_MAX_VERTICES { return false; }
+    vertices.push(NativeSceneVertex {
+        position: float4 { position.x, position.y, position.z, 1.0 },
+        color: color,
+        uv: uv,
+        padding: float2 { 0.0, 0.0 },
+    });
+    true
+}
+
+fn native_scene_push_index(indices: u32[>..]&, index: i64) -> bool {
+    if index < 0 || index >= NATIVE_SCENE_MAX_VERTICES || indices.len >= NATIVE_SCENE_MAX_INDICES {
+        return false;
+    }
+    indices.push(index as u32);
+    true
+}
+
+fn native_scene_push_triangle(vertices: NativeSceneVertex[>..]&, indices: u32[>..]&,
+                              a: float3, b: float3, c: float3, color: float4) -> bool {
+    if vertices.len + 3 > NATIVE_SCENE_MAX_VERTICES || indices.len + 3 > NATIVE_SCENE_MAX_INDICES {
+        return false;
+    }
+    let base = vertices.len;
+    if !native_scene_push_vertex(vertices, a, color, float2 { 0.0, 0.0 }) ||
+       !native_scene_push_vertex(vertices, b, color, float2 { 1.0, 0.0 }) ||
+       !native_scene_push_vertex(vertices, c, color, float2 { 0.5, 1.0 }) {
+        return false;
+    }
+    native_scene_push_index(indices, base) &&
+    native_scene_push_index(indices, base + 1) &&
+    native_scene_push_index(indices, base + 2)
+}
+
+fn native_scene_color(bytes: u8[4], tint: float4) -> float4 {
+    float4 {
+        clamp((bytes[0] as f32) / 255.0 * tint.x, 0.0, 1.0),
+        clamp((bytes[1] as f32) / 255.0 * tint.y, 0.0, 1.0),
+        clamp((bytes[2] as f32) / 255.0 * tint.z, 0.0, 1.0),
+        clamp((bytes[3] as f32) / 255.0 * tint.w, 0.0, 1.0),
+    }
+}
+
+fn native_scene_emit_box(vertices: NativeSceneVertex[>..]&, indices: u32[>..]&,
+                         b: const BoxInstance&, tint: float4) -> bool {
+    let cx = clamp(b.position.x * 0.04, -0.9, 0.9);
+    let cy = clamp(-b.position.z * 0.04 + b.position.y * 0.025, -0.9, 0.9);
+    let sx = clamp(max(0.025, b.half.x * 0.015), 0.025, 0.18);
+    let sy = clamp(max(0.025, b.half.z * 0.015), 0.025, 0.18);
+    let color = native_scene_color(b.color, tint);
+    native_scene_push_triangle(vertices, indices,
+        float3 { cx - sx, cy - sy, 0.0 },
+        float3 { cx + sx, cy - sy, 0.0 },
+        float3 { cx, cy + sy, 0.0 }, color)
+}
+
+fn native_scene_emit_terrain(vertices: NativeSceneVertex[>..]&, indices: u32[>..]&,
+                             tf: const terrain::Field&) -> i64 {
+    if tf.heights.len != terrain::CELLS { return 0; }
+    let stride = max(1, terrain::GRID / 8);
+    var emitted: i64 = 0;
+    var gz0: i64 = 0;
+    while gz0 < terrain::GRID - 1 {
+        let gz1 = min(terrain::GRID - 1, gz0 + stride);
+        var gx0: i64 = 0;
+        while gx0 < terrain::GRID - 1 {
+            let gx1 = min(terrain::GRID - 1, gx0 + stride);
+            let h00 = terrain::height_at_grid(tf, gx0, gz0);
+            let h10 = terrain::height_at_grid(tf, gx1, gz0);
+            let h01 = terrain::height_at_grid(tf, gx0, gz1);
+            let h11 = terrain::height_at_grid(tf, gx1, gz1);
+            let p00 = float3 { terrain::grid_x_world(gx0) * 0.04, h00 * 0.025 - 0.15, -terrain::grid_z_world(gz0) * 0.04 };
+            let p10 = float3 { terrain::grid_x_world(gx1) * 0.04, h10 * 0.025 - 0.15, -terrain::grid_z_world(gz0) * 0.04 };
+            let p01 = float3 { terrain::grid_x_world(gx0) * 0.04, h01 * 0.025 - 0.15, -terrain::grid_z_world(gz1) * 0.04 };
+            let p11 = float3 { terrain::grid_x_world(gx1) * 0.04, h11 * 0.025 - 0.15, -terrain::grid_z_world(gz1) * 0.04 };
+            let shade = clamp(0.28 + ((h00 + h10 + h01 + h11) * 0.0625), 0.08, 0.72);
+            let color = float4 { shade * 0.62, shade * 0.78, shade * 0.48, 1.0 };
+            let base = vertices.len;
+            if vertices.len + 4 > NATIVE_SCENE_MAX_VERTICES || indices.len + 6 > NATIVE_SCENE_MAX_INDICES { return emitted; }
+            if !native_scene_push_vertex(vertices, p00, color, float2 { 0.0, 0.0 }) ||
+               !native_scene_push_vertex(vertices, p10, color, float2 { 1.0, 0.0 }) ||
+               !native_scene_push_vertex(vertices, p11, color, float2 { 1.0, 1.0 }) ||
+               !native_scene_push_vertex(vertices, p01, color, float2 { 0.0, 1.0 }) {
+                return emitted;
+            }
+            if !native_scene_push_index(indices, base) || !native_scene_push_index(indices, base + 1) ||
+               !native_scene_push_index(indices, base + 2) || !native_scene_push_index(indices, base) ||
+               !native_scene_push_index(indices, base + 2) || !native_scene_push_index(indices, base + 3) {
+                return emitted;
+            }
+            emitted += 6;
+            gx0 += stride;
+        }
+        gz0 += stride;
+    }
+    emitted
+}
+
+fn native_scene_emit_indexed_instance(vertices: NativeSceneVertex[>..]&, indices: u32[>..]&,
+                                      source_vertices: const Vertex[:], source_indices: const u16[:],
+                                      position: float3, scale: float3, color: float4) -> bool {
+    if vertices.len + source_vertices.len > NATIVE_SCENE_MAX_VERTICES ||
+       indices.len + source_indices.len > NATIVE_SCENE_MAX_INDICES { return false; }
+    let base = vertices.len;
+    for v in source_vertices {
+        let px = clamp(position.x * 0.04, -0.9, 0.9) + v.pos.x * scale.x * 0.04;
+        let py = clamp(-position.z * 0.04 + position.y * 0.025, -0.9, 0.9) + v.pos.y * scale.y * 0.04;
+        let pz = v.pos.z * scale.z * 0.04;
+        if !native_scene_push_vertex(vertices, float3 { px, py, pz }, color,
+                                     float2 { clamp(v.pos.x * 0.5 + 0.5, 0.0, 1.0), clamp(v.pos.z * 0.5 + 0.5, 0.0, 1.0) }) {
+            return false;
+        }
+    }
+    for id in source_indices {
+        if !native_scene_push_index(indices, base + id) { return false; }
+    }
+    true
+}
+
+fn native_scene_read_u32(bytes: const u8[:], offset: i64) -> u32 {
+    if offset < 0 || offset > bytes.len - 4 { return 0; }
+    (bytes[offset] as u32) |
+    ((bytes[offset + 1] as u32) << 8) |
+    ((bytes[offset + 2] as u32) << 16) |
+    ((bytes[offset + 3] as u32) << 24)
+}
+
+fn native_scene_read_f32(bytes: const u8[:], offset: i64) -> f32 {
+    let value = binary::f32_of_bits(native_scene_read_u32(bytes, offset));
+    if is_finite(value) { value } else { 0.0 }
+}
+
+// Copy cooked geometry into the native staging arena. Each instance gets its
+// own draw range and material slot so the Metal encoder receives the original
+// u32 index order and the texture-array layer selected by mat_flags.x.
+fn native_scene_emit_cooked_meshes(r: const Renderer3D&, vertices: NativeSceneVertex[>..]&, indices: u32[>..]&,
+                                   materials: NativeSceneMaterial[>..]&, ranges: NativeSceneRange[>..]&,
+                                   mesh_insts: const MeshInstance[:], mesh_batches: const MeshDrawBatch[:]) -> i64 {
+    if mesh_insts.len <= 0 { return 0; }
+    if mesh_batches.len <= 0 { return -1; }
+    let count = min(mesh_insts.len, MAX_MESH_INST);
+    var emitted: i64 = 0;
+    for b in mesh_batches {
+        if b.count <= 0 || b.mesh_id < 0 || b.mesh_id >= MAX_CUSTOM_MESHES ||
+           !r.custom_meshes[b.mesh_id].used { return -1; }
+        let cm = r.custom_meshes[b.mesh_id];
+        if cm.native_vertex_count <= 0 || cm.native_index_count <= 0 ||
+           cm.native_geometry_offset < 0 || cm.native_geometry_bytes <= 0 { return -1; }
+        let geometry_end = cm.native_geometry_offset + cm.native_geometry_bytes;
+        if geometry_end > r.native_mesh_geometry.len { return -1; }
+        let geometry = r.native_mesh_geometry[cm.native_geometry_offset..geometry_end];
+        let vertex_bytes = cm.native_vertex_count * NATIVE_COOKED_VERTEX_BYTES;
+        if vertex_bytes + cm.native_index_count * 4 > geometry.len { return -1; }
+        for k in b.count {
+            let ii = b.start + k;
+            if ii < 0 || ii >= count { return -1; }
+            if materials.len >= NATIVE_SCENE_MAX_MATERIALS { return -1; }
+            let m = mesh_insts[ii];
+            let start = indices.len;
+            let tint = native_scene_color(m.color, float4 { 0.72, 0.86, 1.0, 1.0 });
+            let base = vertices.len;
+            if vertices.len + cm.native_vertex_count > NATIVE_SCENE_MAX_VERTICES ||
+               indices.len + cm.native_index_count > NATIVE_SCENE_MAX_INDICES { return -1; }
+            for v in cm.native_vertex_count {
+                let off = v * NATIVE_COOKED_VERTEX_BYTES;
+                let vertex_color: u8[4] = [geometry[off + 48], geometry[off + 49],
+                                            geometry[off + 50], geometry[off + 51]];
+                let px = clamp(m.position.x * 0.04, -0.9, 0.9) + native_scene_read_f32(geometry, off) * m.scale.x * 0.04;
+                let py = clamp(-m.position.z * 0.04 + m.position.y * 0.025, -0.9, 0.9) + native_scene_read_f32(geometry, off + 4) * m.scale.y * 0.04;
+                let pz = native_scene_read_f32(geometry, off + 8) * m.scale.z * 0.04;
+                vertices.push(NativeSceneVertex {
+                    position: float4 { px, py, pz, 1.0 },
+                    color: native_scene_color(vertex_color, tint),
+                    uv: float2 { native_scene_read_f32(geometry, off + 40),
+                                  native_scene_read_f32(geometry, off + 44) },
+                    padding: float2 { 0.0, 0.0 },
+                });
+            }
+            for j in cm.native_index_count {
+                let id = native_scene_read_u32(geometry, vertex_bytes + j * 4);
+                if id >= cm.native_vertex_count { return -1; }
+                indices.push(base as u32 + id);
+            }
+            let material_id = if b.material_id >= 0 { b.material_id } else { round(m.mat_flags.x) as i64 };
+            let mapped_layer = if material_id >= 0 && material_id < r.native_material_count &&
+                                  r.native_material_layers[material_id] >= 0 {
+                r.native_material_layers[material_id]
+            } else { -1 };
+            let layer = if mapped_layer >= 0 { mapped_layer as i64 }
+                        else { clamp(material_id, 0, NATIVE_SCENE_TEXTURE_LAYERS as i64 - 1) };
+            let normal_layer = if material_id >= 0 && material_id < r.native_material_count
+                                  { r.native_material_normal_layers[material_id] } else { -1 };
+            let roughness_layer = if material_id >= 0 && material_id < r.native_material_count
+                                     { r.native_material_roughness_layers[material_id] } else { -1 };
+            let metallic_layer = if material_id >= 0 && material_id < r.native_material_count
+                                    { r.native_material_metallic_layers[material_id] } else { -1 };
+            let ao_layer = if material_id >= 0 && material_id < r.native_material_count
+                              { r.native_material_ao_layers[material_id] } else { -1 };
+            let emissive_layer = if material_id >= 0 && material_id < r.native_material_count
+                                    { r.native_material_emissive_layers[material_id] } else { -1 };
+            let slot = materials.len;
+            materials.push(NativeSceneMaterial {
+                base_color: tint,
+                params: float4 { 0.0, 0.0, layer as f32, 0.0 },
+                texture_layers0: float4 { normal_layer as f32, roughness_layer as f32,
+                                         metallic_layer as f32, ao_layer as f32 },
+                texture_layers1: float4 { emissive_layer as f32, 0.0, 0.0, 0.0 },
+            });
+            ranges.push(NativeSceneRange {
+                index_start: start,
+                index_count: indices.len - start,
+                material_slot: slot,
+            });
+            emitted += indices.len - start;
+        }
+    }
+    emitted
+}
+
+fn native_scene_emit_pines(vertices: NativeSceneVertex[>..]&, indices: u32[>..]&,
+                           pines: const BoxInstance[:]) -> i64 {
+    var source_vertices: Vertex[>..] = [];
+    var source_indices: u16[>..] = [];
+    build_pine_crown(source_vertices, source_indices);
+    var emitted: i64 = 0;
+    for b in pines {
+        let color = native_scene_color(b.color, float4 { 0.18, 0.78, 0.28, 1.0 });
+        if !native_scene_emit_indexed_instance(vertices, indices, source_vertices[..], source_indices[..],
+                                               b.position, b.half, color) { return emitted; }
+        emitted += source_indices.len;
+    }
+    emitted
+}
+
+fn native_scene_recreate_targets(r: Renderer3D&, native: const gfx::NativeRhiDevice&,
+                                 width: i32, height: i32) -> bool {
+    if width <= 0 || height <= 0 || r.native_scene_owner <= 0 ||
+       r.native_scene_target == 0 || r.native_scene_depth_target == 0 { return false; }
+    if width == r.native_scene_target_width && height == r.native_scene_target_height { return true; }
+    if r.native_scene_serial > 0 &&
+       gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, r.native_scene_serial) != 1 { return false; }
+    let new_target = gfx::native_texture_create(native, width, height, r.native_scene_owner);
+    let new_depth = if new_target != 0 {
+        gfx::native_depth_create(native, width, height, r.native_scene_owner)
+    } else { 0 };
+    if new_target == 0 || new_depth == 0 {
+        if new_depth != 0 { let _ = gfx::native_resource_release(native, new_depth, r.native_scene_owner); }
+        if new_target != 0 { let _ = gfx::native_resource_release(native, new_target, r.native_scene_owner); }
+        return false;
+    }
+    let old_target = r.native_scene_target;
+    let old_depth = r.native_scene_depth_target;
+    if !gfx::native_resource_release(native, old_target, r.native_scene_owner) ||
+       !gfx::native_resource_release(native, old_depth, r.native_scene_owner) {
+        let _ = gfx::native_resource_release(native, new_depth, r.native_scene_owner);
+        let _ = gfx::native_resource_release(native, new_target, r.native_scene_owner);
+        return false;
+    }
+    r.native_scene_target = new_target;
+    r.native_scene_depth_target = new_depth;
+    r.native_scene_target_width = width;
+    r.native_scene_target_height = height;
+    r.native_scene_serial = 0;
+    true
+}
+
+fn native_scene_frame(r: Renderer3D&, boxes: const BoxInstance[:], cylinders: const BoxInstance[:],
+                      cones: const BoxInstance[:], shards: const BoxInstance[:], pines: const BoxInstance[:],
+                      grass: const BoxInstance[:], rocks: const BoxInstance[:],
+                      mesh_insts: const MeshInstance[:], mesh_batches: const MeshDrawBatch[:],
+                      tf: const terrain::Field&, cfg: RenderSettings, width: i32, height: i32) -> bool
+    requires positive_extent: width > 0 && height > 0
+{
+    let frame_cpu_t0 = gfx::ticks_us();
+    if !r.rhi_native_frame_path || !r.native_scene_ready || r.native_scene_owner <= 0 ||
+       r.native_scene_mesh_pipeline == 0 || r.native_scene_post_pipeline == 0 ||
+       r.native_scene_compute_pipeline == 0 || r.native_scene_buffer == 0 ||
+       r.native_scene_index_buffer == 0 || r.native_scene_material_buffer == 0 ||
+       r.native_scene_texture == 0 || r.native_scene_linear_texture == 0 ||
+       r.native_scene_sampler == 0 || r.native_scene_target == 0 ||
+       r.native_scene_depth_target == 0 { return false; }
+    let native = gfx::native_rhi_device(r.rhi_caps, r.rhi_backend_kind);
+    if !native_scene_recreate_targets(r, native, width, height) { return false; }
+    if r.native_scene_serial > 0 &&
+       gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, r.native_scene_serial) != 1 { return false; }
+
+    var vertices: NativeSceneVertex[>..] = [];
+    var indices: u32[>..] = [];
+    var materials: NativeSceneMaterial[>..] = [];
+    materials.push(NativeSceneMaterial {
+        base_color: float4 { 1.0, 1.0, 1.0, 1.0 },
+        params: float4 { 0.0, 0.0, 0.0, 0.0 },
+        texture_layers0: float4 { -1.0, -1.0, -1.0, -1.0 },
+        texture_layers1: float4 { -1.0, 0.0, 0.0, 0.0 },
+    });
+    materials.push(NativeSceneMaterial {
+        base_color: float4 { 1.0, 1.0, 1.0, 1.0 },
+        params: float4 { 0.7, 0.0, 0.0, 0.0 },
+        texture_layers0: float4 { -1.0, -1.0, -1.0, -1.0 },
+        texture_layers1: float4 { -1.0, 0.0, 0.0, 0.0 },
+    });
+    let scene_material_slot: i64 = 1;
+    let terrain_start = indices.len;
+    if cfg.draw_terrain { let _ = native_scene_emit_terrain(vertices, indices, tf); }
+    let terrain_range = NativeSceneRange { index_start: terrain_start, index_count: indices.len - terrain_start, material_slot: scene_material_slot };
+    let actor_start = indices.len;
+    for b in boxes { if !native_scene_emit_box(vertices, indices, b, float4 { 1.0, 1.0, 1.0, 1.0 }) { break; } }
+    for b in cylinders { if !native_scene_emit_box(vertices, indices, b, float4 { 0.95, 0.78, 0.52, 1.0 }) { break; } }
+    for b in cones { if !native_scene_emit_box(vertices, indices, b, float4 { 0.95, 0.48, 0.26, 1.0 }) { break; } }
+    for b in shards { if !native_scene_emit_box(vertices, indices, b, float4 { 0.62, 0.78, 1.0, 1.0 }) { break; } }
+    for b in grass { if !native_scene_emit_box(vertices, indices, b, float4 { 0.34, 0.92, 0.38, 1.0 }) { break; } }
+    for b in rocks { if !native_scene_emit_box(vertices, indices, b, float4 { 0.66, 0.62, 0.56, 1.0 }) { break; } }
+    let actor_range = NativeSceneRange { index_start: actor_start, index_count: indices.len - actor_start, material_slot: scene_material_slot };
+    var mesh_ranges: NativeSceneRange[>..] = [];
+    let cooked_index_count = native_scene_emit_cooked_meshes(r, vertices, indices, materials, mesh_ranges,
+                                                              mesh_insts, mesh_batches);
+    if cooked_index_count < 0 { return false; }
+    if mesh_insts.len > 0 && mesh_ranges.len <= 0 { return false; }
+    if cooked_index_count > 0 && mesh_ranges.len <= 0 { return false; }
+    if mesh_ranges.len > NATIVE_SCENE_MAX_MATERIALS - 2 { return false; }
+    if mesh_ranges.len > 0 {
+        for range in mesh_ranges {
+            if range.material_slot < 2 || range.material_slot >= materials.len { return false; }
+        }
+    }
+    let pine_start = indices.len;
+    let _ = native_scene_emit_pines(vertices, indices, pines);
+    let pine_range = NativeSceneRange { index_start: pine_start, index_count: indices.len - pine_start, material_slot: scene_material_slot };
+    if vertices.len <= 0 || vertices.len > NATIVE_SCENE_MAX_VERTICES ||
+       indices.len <= 0 || indices.len > NATIVE_SCENE_MAX_INDICES { return false; }
+
+    let post_material = NativeSceneMaterial {
+        base_color: float4 { 1.0, 1.0, 1.0, 1.0 },
+        params: float4 { cfg.exposure_ev, cfg.bloom_strength, cfg.ambient_tint.z, 0.0 },
+        texture_layers0: float4 { -1.0, -1.0, -1.0, -1.0 },
+        texture_layers1: float4 { -1.0, 0.0, 0.0, 0.0 },
+    };
+    materials[0] = post_material;
+    let material_bytes = materials[..];
+    if gfx::native_resource_upload(native, r.native_scene_buffer, 0, bytes_of(vertices), r.native_scene_owner) != 1 ||
+       gfx::native_resource_upload(native, r.native_scene_index_buffer, 0, bytes_of(indices), r.native_scene_owner) != 1 ||
+       gfx::native_resource_upload(native, r.native_scene_material_buffer, 0, bytes_of(material_bytes), r.native_scene_owner) != 1 {
+        return false;
+    }
+    if r.native_uploaded_image_layers <= 0 {
+        let checker: u8[4] = [255, 255, 255, 255];
+        if gfx::native_texture_array_upload(native, r.native_scene_texture, 0, checker[..], r.native_scene_owner) != 1 ||
+           gfx::native_texture_array_upload(native, r.native_scene_linear_texture, 0, checker[..], r.native_scene_owner) != 1 { return false; }
+    }
+    let logical_count = frame_pipeline::clamp_instance_count(
+        boxes.len + cylinders.len + cones.len + shards.len + pines.len + grass.len + rocks.len + mesh_insts.len);
+    if !frame_pipeline::begin_frame(r.frame_pipeline, logical_count, 1024) { return false; }
+    let signal = gfx::native_next_serial(native);
+    if signal <= 0 { return false; }
+    let target = gfx::native_swapchain_acquire(native, width, height, r.native_scene_owner);
+    if target == 0 { return false; }
+    if gfx::native_command_begin(native, gfx::QUEUE_GRAPHICS, signal - 1, signal, r.native_scene_owner) != 1 {
+        gfx::native_command_abort(native);
+        return false;
+    }
+    var ok = gfx::native_compute_encoder_begin(native, r.native_scene_owner) == 1;
+    if ok { ok = gfx::native_dispatch(native, r.native_scene_compute_pipeline, 1, 1, 1, r.native_scene_owner) == 1; }
+    if ok { ok = gfx::native_encoder_end(native) == 1; }
+    if ok { ok = gfx::native_render_encoder_begin_depth(native, r.native_scene_target, r.native_scene_depth_target, r.native_scene_owner) == 1; }
+    let bindings = rdg_runtime::MeshBindings {
+        pipeline: r.native_scene_mesh_pipeline, vertices: r.native_scene_buffer,
+        indices: r.native_scene_index_buffer, srgb: r.native_scene_texture,
+        linear: r.native_scene_linear_texture, materials: r.native_scene_material_buffer,
+        sampler: r.native_scene_sampler, owner: r.native_scene_owner,
+    };
+    if ok { ok = rdg_runtime::draw_indexed(native, bindings, terrain_range.index_start, terrain_range.index_count, terrain_range.material_slot); }
+    if ok { ok = rdg_runtime::draw_indexed(native, bindings, actor_range.index_start, actor_range.index_count, actor_range.material_slot); }
+    if ok {
+        for mesh_range in mesh_ranges {
+            if !rdg_runtime::draw_indexed(native, bindings, mesh_range.index_start, mesh_range.index_count, mesh_range.material_slot) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    if ok { ok = rdg_runtime::draw_indexed(native, bindings, pine_range.index_start, pine_range.index_count, pine_range.material_slot); }
+    if ok { ok = gfx::native_encoder_end(native) == 1; }
+    if ok { ok = gfx::native_render_encoder_begin(native, target, r.native_scene_owner) == 1; }
+    if ok { ok = gfx::native_draw_post(native, r.native_scene_post_pipeline, r.native_scene_target, r.native_scene_material_buffer, r.native_scene_owner) == 1; }
+    if ok { ok = gfx::native_encoder_end(native) == 1; }
+    if ok { ok = gfx::native_swapchain_present(native, target, r.native_scene_owner); }
+    if ok { ok = gfx::native_command_end(native) == 1; }
+    if !ok { gfx::native_command_abort(native); return false; }
+    r.native_scene_serial = signal;
+    if gfx::native_fence_wait(native, gfx::QUEUE_GRAPHICS, signal) != 1 {
+        gfx::native_command_abort(native);
+        return false;
+    }
+    if !gfx::native_resource_release(native, target, r.native_scene_owner) { return false; }
+    var pass_mask: u32 = 0;
+    var pass_count: i64 = 0;
+    if terrain_range.index_count > 0 { pass_mask |= 1; pass_count += 1; }
+    if actor_range.index_count > 0 { pass_mask |= 2; pass_count += 1; }
+    if mesh_ranges.len > 0 { pass_mask |= 4; pass_count += 1; }
+    if pine_range.index_count > 0 { pass_mask |= 8; pass_count += 1; }
+    pass_mask |= 16;
+    pass_count += 1;
+    let draw_calls = pass_count + max(0, mesh_ranges.len - 1);
+    r.native_scene_pass_mask = pass_mask;
+    r.native_scene_pass_count = pass_count;
+    r.native_scene_vertex_count = vertices.len;
+    r.native_scene_material_slots = materials.len as i32;
+    r.native_scene_cooked_index_count = cooked_index_count;
+    r.last_draw_calls = draw_calls;
+    r.last_drawn = logical_count;
+    r.last_gpu_stats = gfx::FrameStats {
+        draw_calls: draw_calls,
+        compute_dispatches: 1,
+        render_passes: 2,
+        bytes_uploaded: bytes_of(vertices).len + bytes_of(indices).len + bytes_of(material_bytes).len + 16,
+        ..
+    };
+    r.last_frame_cpu_us = max(0, gfx::ticks_us() - frame_cpu_t0);
+    r.last_gpu_finish_us = max(0, gfx::gpu_finish_us());
+    r.last_vram_bytes = max(0, gfx::vram_bytes());
+    r.last_handle_count = live_handles(r);
+    let _ = frame_pipeline::submit_frame(r.frame_pipeline);
+    true
+}
+
 fn render_frame(r: Renderer3D&,
                 boxes:        const BoxInstance[:], cylinders: const BoxInstance[:],
                 cones:        const BoxInstance[:], shards: const BoxInstance[:],
@@ -3216,7 +4400,61 @@ fn render_frame(r: Renderer3D&,
                 spheres: const BoxInstance[:] = []) {
     let frame_cpu_t0 = gfx::ticks_us();
     let sz = gfx::screen_size();
-    if sz.x < 1 || sz.y < 1 || !r.ready || !flush_models(r) { return; }
+    if sz.x < 1 || sz.y < 1 || !r.ready { return; }
+    if r.rhi_native_frame_path {
+        if native_scene_frame(r, boxes, cylinders, cones, shards, pines, grass, rocks,
+                             mesh_insts, mesh_batches, tf, cfg, sz.x, sz.y) { return; }
+        if r.rhi_backend_kind == gfx::BACKEND_VULKAN {
+            print("backend=Vulkan operation=frame code=", gfx::native_failure_code(),
+                  " location=render3d.render_frame quality=unavailable performance=unavailable resource_correctness=protected");
+        }
+        native_scene_disable(r);
+        r.rhi_native_probe_failures += 1;
+        frame_pipeline::reset(r.frame_pipeline);
+        r.rhi_native_failure_code = gfx::native_failure_code();
+        r.rhi_native_failure_count = gfx::native_failure_count();
+        if r.rhi_native_failure_code != gfx::NATIVE_FAILURE_NONE {
+            let native = gfx::native_rhi_device(r.rhi_caps, r.rhi_backend_kind);
+            let _ = gfx::native_recover(native, sz.x, sz.y);
+            r.native_scene_ready = false;
+            r.native_scene_owner = 0;
+            r.native_scene_pipeline = 0;
+            r.native_scene_compute_pipeline = 0;
+            r.native_scene_mesh_pipeline = 0;
+            r.native_scene_post_pipeline = 0;
+            r.native_scene_buffer = 0;
+            r.native_scene_index_buffer = 0;
+            r.native_scene_material_buffer = 0;
+            r.native_scene_texture = 0;
+            r.native_scene_linear_texture = 0;
+            r.native_scene_sampler = 0;
+            r.native_scene_target = 0;
+            r.native_scene_depth_target = 0;
+            r.native_scene_texture_layers = 0;
+            r.native_scene_texture_width = 0;
+            r.native_scene_texture_height = 0;
+            r.native_scene_texture_mips = 0;
+            r.native_scene_linear_texture_width = 0;
+            r.native_scene_linear_texture_height = 0;
+            r.native_scene_linear_texture_mips = 0;
+            r.native_material_count = 0;
+            r.native_material_layers = [-1; 256];
+            r.native_material_normal_layers = [-1; 256];
+            r.native_material_roughness_layers = [-1; 256];
+            r.native_material_metallic_layers = [-1; 256];
+            r.native_material_ao_layers = [-1; 256];
+            r.native_material_emissive_layers = [-1; 256];
+            r.native_uploaded_image_layers = 0;
+            r.native_scene_target_width = 0;
+            r.native_scene_target_height = 0;
+            r.native_scene_serial = 0;
+            r.rhi_native_probe_ok = false;
+            r.rhi_native_swapchain_available = false;
+            r.rhi_native_operation_mask = 0;
+        }
+        return;
+    }
+    if !flush_models(r) { return; }
     let r_scale = clamp(cfg.render_scale, 0.5, 1.0);
     ensure_targets(r, sz.x, sz.y, r_scale);
     if !rt_handles_valid(r) { return; }
@@ -3238,11 +4476,10 @@ fn render_frame(r: Renderer3D&,
     let rock_count = min(rocks.len, 256);
     let minst_count = min(mesh_insts.len, MAX_MESH_INST);
 
-    // SDL_GPU has no portable fence handle. Its frame boundary is the only
-    // completion signal available to the fallback path, so retire submitted
-    // contexts explicitly before reusing one. Native backends must replace
-    // this branch with a real fence wait before advertising native RHI bits.
-    if r.rhi_fallback_active && r.frame_pipeline.next_serial > 1 {
+    // SDL_GPU has no portable fence, so its frame boundary remains the
+    // fallback completion signal. Native frames retire through their Metal
+    // shared-event wait in native_scene_frame before returning.
+    if r.frame_pipeline.next_serial > 1 {
         let _ = frame_pipeline::retire_completed(r.frame_pipeline,
                                                   r.frame_pipeline.next_serial - 1);
     }

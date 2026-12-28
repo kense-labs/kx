@@ -1,0 +1,19 @@
+name: KX D3D12 hardware
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: [self-hosted, Windows, X64, d3d12]
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+      - run: k --version
+      - run: k install --locked
+      - run: k audit
+      - run: k verify engine/application/rdg_runtime.k --solver builtin --stats --offline --locked --stdlib .
+      - run: python tools/native_scene_e2e.py --warm

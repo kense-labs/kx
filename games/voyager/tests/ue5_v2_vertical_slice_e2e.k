@@ -164,9 +164,16 @@ fn main() {
                 r.frame_pipeline.context1_sort_items + r.frame_pipeline.context1_uniform_items;
     assert(work0 > 0 || work1 > 0);
     assert(r.last_gpu_finish_us >= 0 && r.last_vram_bytes >= 0);
-    assert(r.rhi_native_operation_mask == 0 || !r.rhi_fallback_active);
+    assert(r.rhi_native_operation_mask == 0 || r.rhi_native_probe_ok);
+    assert(r.rhi_native_probe_failures == 0 || r.rhi_native_operation_mask == 0);
+    // Native Metal command encoders and swapchain ownership are probed
+    // independently from the live SDL_GPU draw path. The full scene draw
+    // encoder integration remains fail-closed, so the frame path stays off.
+    assert(!r.rhi_native_frame_path);
+    assert(r.rhi_native_failure_code >= gfx::NATIVE_FAILURE_NONE &&
+           r.rhi_native_failure_code <= gfx::NATIVE_FAILURE_SWAPCHAIN);
     if r.rhi_backend_kind == gfx::BACKEND_SDL_GPU {
-        assert(r.rhi_fallback_active && r.rhi_native_operation_mask == 0);
+        assert(r.rhi_fallback_active && !r.rhi_native_frame_path && r.rhi_native_operation_mask == 0);
     }
     // A submitted context cannot be reused until an observed completion
     // serial retires it. This is the live state-machine negative path behind

@@ -17,7 +17,9 @@ CASES = (
     ("specs/tla/DestructionSync.frozen", b"deadlock on", b"deadlock off", "unreviewed input"),
     ("bmc/nav_layer_mask.c", b"cover:", b"skip:", "unreviewed input"),
     ("verification/current-v7-bmc.py", b"--unwinding-assertions", b"--no-unwinding-assertions", "unreviewed input"),
-    ("bmc/extracted.h", None, b"\n", "unexpected file in bmc"),
+    ("bmc/extracted.h", None, b"\n", "bmc: missing=[] extra=['bmc/extracted.h']"),
+    ("specs/tla/XpbdJointBreakMonotonic.cfg", b"Joints = {1, 2}", b"Joints = {1}", "modified proof input"),
+    ("specs/tla/shadow.cfg", None, b"\n", "specs/tla: missing=[] extra=['specs/tla/shadow.cfg']"),
     ("verification/extracted.h", None, b"\n", "shadowed UDP header"),
     ("verification/unexpected.c", None, b"__CPROVER_assume(0);", "unexpected solver directive"),
 )
@@ -63,7 +65,7 @@ def check_logs(run):
                 rejected += 1
             else:
                 raise ValueError("accepted invalid result for " + case)
-    if rejected != 85:
+    if rejected != 90:
         raise ValueError("incomplete CBMC log cases")
     print(f"PASS: {rejected} invalid log, status or mutation combinations rejected.")
 
@@ -82,7 +84,7 @@ def main():
         root = Path(folder) / "copy"
         subprocess.run(["git", "clone", "--quiet", "--local", "--shared", "--no-checkout",
                         str(ROOT), str(root)], check=True)
-        for name in [driver, *inputs["source_files"], *inputs["proof_files"], *inputs["helpers"]]:
+        for name in [driver, *inputs["source_files"], *inputs["proof_files"], *inputs["inventory"], *inputs["helpers"]]:
             dest = root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, dest)

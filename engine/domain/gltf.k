@@ -47,6 +47,12 @@ struct AccessorInfo {
 
 struct MaterialInfo {
     base_color: float4 = float4 { 1.0, 1.0, 1.0, 1.0 },
+    base_color_texture: i64 = -1,
+    normal_texture: i64 = -1,
+    roughness_texture: i64 = -1,
+    metallic_texture: i64 = -1,
+    occlusion_texture: i64 = -1,
+    emissive_texture: i64 = -1,
     roughness:  f32    = 1.0,
     metallic:   f32    = 1.0,
     emissive:            float3 = float3 { 0.0, 0.0, 0.0 },
@@ -55,6 +61,11 @@ struct MaterialInfo {
     sheen:               f32    = 0.0,
     transmission:        f32    = 0.0,
     ior:                 f32    = 1.5,
+}
+
+struct ImageInfo {
+    byte_offset: i64 = 0,
+    byte_length: i64 = 0,
 }
 
 struct Primitive {
@@ -135,6 +146,9 @@ root struct Asset {
     indices:       u32[>..]        = [],
     nodes:         NodeInfo[>..]   = [],
     materials:     MaterialInfo[>..] = [],
+    texture_sources: i64[>..]      = [],
+    images:        ImageInfo[>..]  = [],
+    image_bytes:   u8[>..]        = [],
     buffer_bytes:  u8[>..]         = [],
     accessor_count: i64            = 0,
     mesh_count:    i64             = 0,
@@ -304,6 +318,7 @@ fn clear_asset(out: Asset&) {
     out.rest_pose.clear(); out.animations.clear(); out.channels.clear(); out.keys.clear();
     out.joints.clear(); out.weights.clear(); out.indices.clear();
     out.nodes.clear(); out.materials.clear(); out.buffer_bytes.clear();
+    out.texture_sources.clear(); out.images.clear(); out.image_bytes.clear();
     out.accessor_count = 0; out.mesh_count = 0; out.skin_count = 0;
     out.valid = false;
 }
@@ -336,6 +351,13 @@ fn field(n: json::Node?, key: const u8[:], missing: i64 = -1) -> i64 {
 }
 
 fn finite(v: f32) -> bool { return (binary::bits_of_f32(v) & 0x7f800000) != 0x7f800000; }
+
+fn valid_image_range(offset: i64, length: i64, total: i64) -> bool
+    requires offset >= 0 && length >= 0 && total >= 0
+    ensures result == (offset <= total && length <= total - offset)
+{
+    return offset <= total && length <= total - offset;
+}
 
 fn vector(n: json::Node?, dst: f32[:]) -> bool {
     if count(n) != dst.len { return false; }
@@ -411,6 +433,15 @@ fn read_principled(node: json::Node?, m: MaterialInfo&) -> bool {
     return true;
 }
 
+// Texture slots use -1 for an absent reference and a bounded unsigned index
+// for a live glTF texture. Keeping this rule in one verified helper prevents
+// malformed optional slots from reaching the native texture-array owner.
+fn valid_material_texture_id(texture_id: i64) -> bool
+    ensures result == (texture_id == -1 || (texture_id >= 0 && texture_id <= MAX_U32_VAL))
+{
+    return texture_id == -1 || (texture_id >= 0 && texture_id <= MAX_U32_VAL);
+}
+
 fn read_materials(arr: json::Node?, out: Asset&) -> bool {
     if count(arr) < 0 || count(arr) > MAX_PARTS { return false; }
     var cur = first(arr);
@@ -426,6 +457,28 @@ fn read_materials(arr: json::Node?, out: Asset&) -> bool {
             for x in a { if x < 0.0 || x > 1.0 { return false; } }
             m.base_color = float4 { a[0], a[1], a[2], a[3] };
         }
+        let base_texture = json::member(p, "baseColorTexture");
+        if base_texture && !object(base_texture) { return false; }
+        m.base_color_texture = field(base_texture, "index");
+        let mr_texture = json::member(p, "metallicRoughnessTexture");
+        if mr_texture && !object(mr_texture) { return false; }
+        m.roughness_texture = field(mr_texture, "index");
+        m.metallic_texture = m.roughness_texture;
+        let normal_texture = json::member(cur, "normalTexture");
+        let occlusion_texture = json::member(cur, "occlusionTexture");
+        let emissive_texture = json::member(cur, "emissiveTexture");
+        if (normal_texture && !object(normal_texture)) ||
+           (occlusion_texture && !object(occlusion_texture)) ||
+           (emissive_texture && !object(emissive_texture)) { return false; }
+        m.normal_texture = field(normal_texture, "index");
+        m.occlusion_texture = field(occlusion_texture, "index");
+        m.emissive_texture = field(emissive_texture, "index");
+        if !valid_material_texture_id(m.base_color_texture) ||
+           !valid_material_texture_id(m.normal_texture) ||
+           !valid_material_texture_id(m.roughness_texture) ||
+           !valid_material_texture_id(m.metallic_texture) ||
+           !valid_material_texture_id(m.occlusion_texture) ||
+           !valid_material_texture_id(m.emissive_texture) { return false; }
         m.metallic = factor(json::member(p, "metallicFactor"));
         m.roughness = factor(json::member(p, "roughnessFactor"));
         if m.metallic < 0.0 || m.roughness < 0.0 { return false; }
@@ -603,6 +656,73 @@ fn read_views(arr: json::Node?, buffers: const BufferRange[:], views: View[>..]&
         if target != -1 && target != 34962 && target != 34963 { return false; }
         views.push(View { buffer: id, start: buffers[id].start + start, offset: start, size: size, stride: stride, target: target });
         cur .= cur.next;
+    }
+    return true;
+}
+
+fn read_images(doc: json::Node?, views: const View[:], out: Asset&) -> bool {
+    let arr = json::member(doc, "images");
+    if count(arr) < 0 || count(arr) > MAX_PARTS { return false; }
+    var cur = first(arr);
+    var decoded: u8[>..] = [];
+    while cur {
+        if !object(cur) { return false; }
+        let mime = json::member(cur, "mimeType");
+        let mime_value, has_mime = json::as_string(mime);
+        if mime && !has_mime { return false; }
+        if has_mime && !(mime_value == "image/png" || mime_value == "image/jpeg" || mime_value == "image/jpg") {
+            return false;
+        }
+        let view_id = field(cur, "bufferView");
+        let uri_node = json::member(cur, "uri");
+        let uri, has_uri = json::as_string(uri_node);
+        if uri_node && !has_uri { return false; }
+        if view_id >= 0 {
+            if has_uri || view_id >= views.len { return false; }
+            let view = views[view_id];
+            if view.start < 0 || view.size <= 0 || !valid_image_range(view.start, view.size, out.buffer_bytes.len) {
+                return false;
+            }
+            let offset = out.image_bytes.len;
+            out.image_bytes.append(out.buffer_bytes[view.start..view.start + view.size]);
+            out.images.push(ImageInfo { byte_offset: offset, byte_length: view.size });
+        } else {
+            if view_id < -1 || !has_uri || uri.len < 12 || uri[..5] != "data:" { return false; }
+            var comma: i64 = 5;
+            while comma < uri.len && uri[comma] != ',' { comma += 1; }
+            if comma >= uri.len || comma < 12 || uri[comma - 7..comma] != ";base64" { return false; }
+            if !decode_base64(uri[comma + 1..], decoded) || decoded.len <= 0 { return false; }
+            let offset = out.image_bytes.len;
+            out.image_bytes.append(decoded[..]);
+            out.images.push(ImageInfo { byte_offset: offset, byte_length: decoded.len });
+        }
+        cur .= cur.next;
+    }
+    return true;
+}
+
+fn read_texture_sources(doc: json::Node?, out: Asset&) -> bool {
+    let arr = json::member(doc, "textures");
+    if count(arr) < 0 || count(arr) > MAX_PARTS { return false; }
+    var cur = first(arr);
+    while cur {
+        if !object(cur) { return false; }
+        let source = field(cur, "source");
+        if source < -1 || source >= out.images.len { return false; }
+        out.texture_sources.push(source);
+        cur .= cur.next;
+    }
+    for material in out.materials {
+        let texture_ids: i64[6] = [material.base_color_texture, material.normal_texture,
+                                   material.roughness_texture, material.metallic_texture,
+                                   material.occlusion_texture, material.emissive_texture];
+        for texture_id in texture_ids {
+            if texture_id >= 0 {
+                if texture_id >= out.texture_sources.len { return false; }
+                let image = out.texture_sources[texture_id];
+                if image < 0 || image >= out.images.len { return false; }
+            }
+        }
     }
     return true;
 }
@@ -867,6 +987,8 @@ fn parse_document(src: const u8[:], bin: const u8[:], external: bool, out: Asset
     }
     if !read_buffers(doc, bin, external, false, ranges, out)
        || !read_views(json::member(doc, "bufferViews"), ranges[..], views)
+       || !read_images(doc, views[..], out)
+       || !read_texture_sources(doc, out)
        || !read_accessors(access, views[..], acc) || !read_skins(skins, acc[..], out)
        || !read_animations(json::member(doc, "animations"), acc[..], out) { return false; }
     // Publish the same checked ranges used by the dense decoder to clients

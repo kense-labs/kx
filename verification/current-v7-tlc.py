@@ -30,7 +30,11 @@ def archived(name):
 
 def plan():
     # Read data only. No importing, rewriting or executing the historical verifier.
-    tree = ast.parse(archived("verification/verify.py"))
+    # Read the original V7 plan from the immutable archive. The checkout
+    # also has pipe-modeler cases with a different results manifest.
+    tree = ast.parse(subprocess.check_output(
+        ["git", "cat-file", "blob", f"{ARCHIVE}:verification/verify.py"], cwd=ROOT,
+        env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")))
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "verify_tla")
     targets = {n.targets[0].id: ast.literal_eval(n.value) for n in fn.body if isinstance(n, ast.Assign)}
     specs = [(spec, cfg, None) for spec, configs in targets["specs"] for cfg in configs]

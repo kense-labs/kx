@@ -13,20 +13,19 @@ KX 只有同时满足以下六项才可以标记为 GA。
 5. **可恢复**。设备丢失、坏 artifact、坏 Cook 产物、网络版本不兼容和中断升级都能 fail-closed，完成清理或安全回滚。
 6. **可支持**。API、资产格式、网络 schema、升级手册、回滚手册、SBOM、许可证和已知限制齐全。
 
-当前工作树已经有以下本地证据。
+以下为前期基线的本地证据。
 
 - KX `77218a5`，k-gfx `0bd989e`。
-- 176 个 domain 模块通过 `k verify`，新增 Cook 和网络模块的 obligations 均为 SMT verified，错误计数为 0。
-- `v4-wiring-audit` 15/15，`engine_tests`、`kx_cook`、KPSO artifact check 和网络报告正负门禁通过。
+- 177 个 domain 模块通过 `k verify`，新增 Cook、网络和运行时对象模块的 obligations 均为 SMT verified，错误计数为 0。
+- `v4-wiring-audit` 19/19，`engine_tests`、`kx_cook`、KPSO artifact check 和网络报告正负门禁通过。
 - Cook 已支持 KCM3 source digest、依赖闭包、材质和纹理变更传播。
 - Iris 已支持 64 连接、schema、sequence、baseline、field mask 和重复/乱序拒绝。
 
 以下项目仍是 GA 阻断项。
 
-- KX 锁文件仍指向 k-gfx 1.0.0，需要先发布 k-gfx v2 并重新生成锁文件。
-- Metal、D3D12、Vulkan 的原生队列、Fence、显存堆别名、Bindless、Mesh Shader 和 Ray Query 尚未取得实机证据。
+- KX 已锁定远程 k-gfx 2.0.0 的 `1f25c39`。Linux Lavapipe 已通过 Vulkan 原生场景和故障恢复，仍需实机验证 Metal、D3D12 和 Vulkan。保留能力门控。
+- Breach 的 RSS 检查通过，UDP 测试仍在单字段增量的 4 字节约束处失败。完整 V7 求解因超时待复验。
 - 真实四机性能、显存、零句柄和长时间 soak 报告尚未采集。
-- 当前沙箱禁止 loopback UDP bind，网络真实运行只能保留 pending，不能转成 measured。
 - 全量 AOT/PSO、HLOD、真实 Virtual Texture mip 驻留、USDC、Sleep Islands、压缩 Motion Matching 和完整 Studio dock 仍需进入主路径。
 
 为验证本地 k-gfx v2 的 K 契约，已使用 `/private/tmp` 临时项目将 `gfx` 指向本地工作树。该配置只用于开发期验证，发布候选仍必须使用 Git 依赖并重新生成正式 `k.lock`。

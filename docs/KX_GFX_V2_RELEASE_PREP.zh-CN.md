@@ -6,30 +6,17 @@
 
 - 包名 `gfx`
 - 包版本 `2.0.0`
-- 源码提交 `0bd989e5ca3bb416e1d8ae4a75eeb6874e704ed0`
-- `k publish --dry-run` 生成的本地包 SHA-256 `6138f2f494475192d21efb71bb7d08e3060545af766c75a9bfca12da08a3a1e9`
-- KX 当前正式 `k.lock` 仍锁定 `gfx 1.0.0`
+- 源码提交 `1f25c39f491389f32d41209788c357fe9bb88e02`
+- Git 依赖内容 SHA-256 `27a85a034152705d4112cb2148ac3e0320f02d272d2de865d018d01c7fcef863`
+- KX 已通过 `k update --deps` 锁定该提交，`k audit` 通过。Git main 同步不代表已发布注册表包或版本标签。
 
-## 网络恢复后的执行顺序
+## 锁定依赖验证
 
 ```sh
-cd /Volumes/GXF-Q-8T/kense/k-gfx
-k audit
-k verify test/rhi_v4_artifact_test.k --solver builtin --stats
-k publish
-git tag v2.0.0
-git push origin main --tags
-
 cd /Volumes/GXF-Q-8T/kense/kx
-k remove gfx
-k add --name gfx kense-labs/k-gfx --version '>=2.0.0'
-k lock
 k audit
+k check games/voyager/bin/kx_world.k --offline --locked --stdlib .
 git diff -- k.kcl k.lock
 ```
 
 锁定完成后必须确认 `k.lock` 同时记录 `2.0.0`、发布提交、包 digest 和 lock digest。随后在四台目标机器分别运行 host preflight，并重新生成 `kx.v4.ga.evidence.v1`。旧的 `1.0.0` 证据不能复用。
-
-## 当前阻断
-
-本环境无法解析 `github.com`，`k lock` 和 `git push` 均无法访问远程 refs。因此本地只保留 dry-run 身份和 fail-closed 证据，不把本地包标记为已发布，也不修改正式 `k.lock`。

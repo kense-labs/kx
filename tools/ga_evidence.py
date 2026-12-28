@@ -55,6 +55,10 @@ def locked_package_version(root: Path, package: str) -> str | None:
     return None
 
 
+def domain_module_count(root: Path) -> int:
+    return len(list((root / "engine" / "domain").glob("*.k")))
+
+
 def identity(root: Path, host: str, backend: str, scene: str, scene_file: str) -> dict[str, object]:
     gfx_root = root.parent / "k-gfx"
     return {
@@ -67,6 +71,7 @@ def identity(root: Path, host: str, backend: str, scene: str, scene_file: str) -
         "kx_lock_sha256": sha256_file(root / "k.lock"),
         "k_gfx_lock_sha256": sha256_file(gfx_root / "k.lock"),
         "k_gfx_locked_version": locked_package_version(root, "gfx"),
+        "engine_domain_module_count": domain_module_count(root),
         "kx_worktree_clean": git_worktree_clean(root),
         "k_gfx_worktree_clean": git_worktree_clean(gfx_root),
         "compiler": run_text(["k", "--version"]),
@@ -169,6 +174,9 @@ def validate_report(report: dict[str, object], root: Path, max_age_hours: float)
     for field in ("kx_commit", "k_gfx_commit", "kx_lock_sha256", "compiler"):
         if not isinstance(ident.get(field), str) or not ident.get(field):
             errors.append(f"identity.{field} is required")
+    module_count = ident.get("engine_domain_module_count")
+    if not isinstance(module_count, int) or module_count <= 0:
+        errors.append("identity.engine_domain_module_count is required")
     if ident.get("kx_worktree_clean") is not True or ident.get("k_gfx_worktree_clean") is not True:
         errors.append("both source worktrees must be clean")
     locked_version = ident.get("k_gfx_locked_version")
@@ -181,7 +189,7 @@ def validate_report(report: dict[str, object], root: Path, max_age_hours: float)
     if report.get("status") == "measured" and not isinstance(ident.get("scene_sha256"), str):
         errors.append("identity.scene_sha256 is required")
     current = identity(root, str(ident.get("host", "")), str(backend or ""), str(ident.get("scene", "")), "")
-    for field in ("kx_commit", "k_gfx_commit", "kx_lock_sha256", "k_gfx_lock_sha256"):
+    for field in ("kx_commit", "k_gfx_commit", "kx_lock_sha256", "k_gfx_lock_sha256", "engine_domain_module_count"):
         if ident.get(field) != current.get(field):
             errors.append(f"identity.{field} does not match current source")
 

@@ -13,6 +13,7 @@ import engine.domain.tween;
 import engine.domain.undo_redo;
 import engine.domain.snapshot;
 import engine.domain.profiler;
+import engine.domain.runtime_object;
 
 struct SessionConfig {
     fixed_dt:          f32 = 1.0 / 60.0,
@@ -27,10 +28,38 @@ struct SessionClock {
     paused:   bool = false,
 }
 
+// Runtime-owned identity registry. ECS and SceneTree remain caller-owned
+// storage layers, while this registry supplies a shared generation-checked
+// identity for gameplay, replication, save/restore, and resource references.
+struct ObjectRuntime {
+    registry: runtime_object::Registry = runtime_object::Registry { .. },
+}
+
+fn init_objects(objects: ObjectRuntime&) {
+    runtime_object::reset(objects.registry);
+}
+
+fn spawn_object(objects: ObjectRuntime&, type_id: i32, flags: i32 = 0) -> runtime_object::ObjectId {
+    return runtime_object::create(objects.registry, type_id, flags);
+}
+
+fn destroy_object(objects: ObjectRuntime&, id: runtime_object::ObjectId) -> bool {
+    return runtime_object::destroy(objects.registry, id);
+}
+
+fn object_is_alive(objects: const ObjectRuntime&, id: runtime_object::ObjectId) -> bool {
+    return runtime_object::validate_id(objects.registry, id);
+}
+
+fn audit_objects(objects: const ObjectRuntime&) -> bool {
+    return runtime_object::audit(objects.registry);
+}
+
 fn init(cfg: SessionConfig, clock: SessionClock&,
         w: ecs::World&, tree: scene_tree::Tree&, spatial: spatial_index::SpatialHash3D&,
         agents: nav3d::AgentPool&, tweens: tween::Runner&, history: undo_redo::History&,
-        branches: snapshot::BranchPool&, prof: profiler::Tracker&) {
+        branches: snapshot::BranchPool&, prof: profiler::Tracker&,
+        objects: ObjectRuntime&) {
     ecs::reset(w);
     scene_tree::reset(tree);
     spatial_index::hash_init(spatial, cfg.spatial_cell_size);
@@ -45,6 +74,7 @@ fn init(cfg: SessionConfig, clock: SessionClock&,
     branches.has_base = false;
     prof.cursor = 0;
     prof.count = 0;
+    init_objects(objects);
     clock = SessionClock { .. };
 }
 

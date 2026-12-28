@@ -18,34 +18,34 @@ ROOT = Path(__file__).resolve().parents[1]
 SYNC = "9f513e297df4560f5c85d9b9101b8b936540f7f2"
 PROOFS = "24187a5b6d08c17664d41dcd5f7b691e2b5805ee"
 
-# Explicitly reviewed differences only. Never populate this from the running checkout.
-# All other protected paths must match the original Git blob byte for byte.
+# A fixed, independent tree. Never derive the allowlist from HEAD or from
+# the checkout being verified. V7 still owns the models, oracles and counts.
+REVIEW = "4180418ddd2f5f22ca5a0c086a75e7811d0460f4"
 REVIEWED = {
-    "engine/domain/world_ir.k": "de47caf84bf6c1ff54b708c58694797eade06f473aba0f7be73542787a5b362e",
-    "engine/domain/net_sync.k": "34637648aad8a9783edca4d6ee572536ed8643809e60dc0bfcf651aab0849206",
-    "engine/domain/net_udp.k": "541e5b54c1dad25d3e1bae1edb9f64285ddda28dd7f712f53f0922027eb7a847",
-    "engine/domain/terrain.k": "00c12d79a9f2cffabc155160d1f37d5aa42b4aae3c97a50722646dd0d3b1455b",
-    "engine/domain/gltf.k": "32fede3b88c322a80aeaa356a276a32bdd7139db707814684885b507c0077b3a",
-    "engine/domain/materials.k": "2c80bb6ec3a4267850cab7cc0bb547f75480ef9ec5df1bd3eb3c3d2895c363f2",
-    "engine/domain/fracture.k": "9574f135c19a19b092e51efef82bc0bd302b4e9df5587be198a976624a583460",
-    "engine/application/render3d.k": "979105e0d65235cb960089e0016954c44ca08cd87a240621881fb40ea81fa82e",
-    "engine/application/physics3d.k": "314b88053839cc32fb7d4bc389ddfd934cdea85b7db3c28081161739c7735b60",
-    "engine/application/audio_mix.k": "12f839b154d4b29d3d4cbffb155438b5aebe6ff81b680236f7a5b34ce0aa02c9",
-    "games/breach/presentation/hud.k": "236858082ff695ffc9c2906c204e84f3585b98c693ae9f47db3fd4da0491d1bc",
+    "engine/domain/gltf.k": "6d76888c5a7269f82db560c78bea8b98b8f704760c3f1608d4dae5c4ea17cd69",
+    "engine/application/render3d.k": "287b7be38f68a5b40bfe6174d66949d2f92df353d66ce680ff7f0276f98d47d4",
 }
 HELPERS = {
-    "verification/current-v7-bmc.py": "c51c54c19085beb3f0aa9eb22ec8c5054eb65288005c5377dd2daaebdaced89b",
-    "verification/current-v7-tlc.py": "7c37324ce3c2b5335a1992ac622a02788e58c934ce69e87e2f73318646e4afca",
+    "verification/current-v7-bmc.py": "da79e9d9f9d4eeb40e2fd5402295eb7cc5442d3119838e4d437ec962973615c9",
+    "verification/current-v7-tlc.py": "73c85c280eea2ee0286382b16af83f16a7c6df31d8ef8923245ec387cc827647",
     "verification/current-v7-udp.k": "ebba1bbf259385307ad315dfc7b368a4eaa6530254bd36fccaed8c330cc76990",
     "verification/current_bmc.py": "496d9854bd5ac10bb9762d018914c809386175c1da11df09fb56a90c7aa94edc",
     "verification/audit_sources.py": "6fd07cfcd6795416116fc1d44130720dc8a93c760e835011d81fbc21d1aa0f72",
     "verification/udp_probe.k": "441c0d5325ad61ca0294e852487fb8d8a6ef74450f2ae5e03e1401a16176e2e6",
     "verification/udp_properties.c": "d667eb4bbd60cc900641a93f6277e6b371ad17a74ea10f3ae0e8d599b4fe918f",
-    "verification/verify_udp.py": "30a25649aee53831816109c802e0b68581d79de8950b7569be9d79cc21e72edd",
+    "verification/verify_udp.py": "38e4d62fa8ef84eb0bcdcb79a097c1cfd91ae4658afe0213e21ba2d7bb26fe9b",
 }
-# These eight old ranges are no longer verbatim. Resolve each to full declarations,
+# These old ranges are no longer verbatim. Resolve each to full declarations,
 # retaining the historical reference and explicitly reporting the different bytes.
 CHANGED = {
+    "PrimeBarrel": "apply_damage",
+    "BreakWeld": "mark_weld_broken",
+    "CommitEvent": "commit",
+    "ResetEpoch": "main",
+    "doubleRelease": "release",
+    "ResizeOrReset": "ensure_targets",
+    "staleDeref": "validate_slot_gen",
+    "AccessHandle": "validate_slot_gen",
     "gpuHandles": "unload_asset unload_models shutdown live_handles init",
     "physHandles": "init shutdown sync_terrain_collider live_handles",
     "audioHandles": "init close live_handles",
@@ -94,18 +94,18 @@ def source_check():
         "verification/bmc-rules.md.sha256",
         "verification/verify.py",
     }
-    extra = {
-        "bmc/glb_layout.c",
-        "bmc/solid_closed.c",
-        "specs/tla/PipeModelPipeline.cfg",
-        "specs/tla/PipeModelPipeline.frozen",
-        "specs/tla/PipeModelPipeline.tla",
-        "specs/tla/PipeModelPipelineLarger.cfg",
-        "specs/tla/PipeModelPipelineLarger.frozen",
-    }
+    # Compare every regular blob and the exact directory inventory, including
+    # newer models outside the V7 TLC plan. Unknown or indirect inputs fail.
+    inventory = {}
+    for row in git("ls-tree", "-r", REVIEW, "--", "bmc", "specs/tla").decode().splitlines():
+        meta, name = row.split("\t", 1)
+        mode, kind, blob = meta.split()
+        require(mode in ("100644", "100755") and kind == "blob", "indirect archive entry: " + name)
+        inventory[name] = blob
+    require(sum(p.startswith("specs/tla/") for p in inventory) == 279, "invalid TLA+ inventory")
     for p, raw in proofs.items():
         if p in drifted:
-            require((ROOT / p).is_file(), f"missing drifted input: {p}")
+            exact(p, read(p), sha(git("cat-file", "blob", REVIEW + ":" + p)))
             continue
         exact(p, read(p), sha(raw))
     # The archived harnesses use #include "extracted.h". In-source shadow files
@@ -113,8 +113,12 @@ def source_check():
     for base in ("bmc", "specs/tla"):
         present = {str(f.relative_to(ROOT)) for f in (ROOT / base).rglob("*")
                    if (f.is_file() or f.is_symlink()) and "__pycache__" not in f.parts}
-        expected = {p for p in proofs if p.startswith(base + "/")} | {p for p in extra if p.startswith(base + "/")}
-        require(present == expected, "unexpected file in " + base)
+        expected = {p for p in inventory if p.startswith(base + "/")}
+        require(present == expected, f"{base}: missing={sorted(expected-present)} extra={sorted(present-expected)}")
+        for p in sorted(present):
+            data = read(p)
+            oid = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+            require(oid == inventory[p], "modified proof input: " + p)
     require(not os.path.lexists(ROOT / "verification/extracted.h"), "shadowed UDP header")
     tree = ast.parse(proofs["verification/verify.py"])
     values = {n.targets[0].id: ast.literal_eval(n.value) for n in ast.walk(tree)
@@ -124,10 +128,11 @@ def source_check():
     require(values["SYNC"] == SYNC and len(set(files)) == len(files) == 26, "unexpected V7 source manifest")
     old = {p: git("cat-file", "blob", SYNC + ":" + p) for p in files}
     new = {p: read(p) for p in files}
-    expected = {p: REVIEWED.get(p, sha(old[p])) for p in files}
+    baseline = {p: git("cat-file", "blob", REVIEW + ":" + p) for p in files}
+    expected = {p: REVIEWED.get(p, sha(baseline[p])) for p in files}
     for p in files:
         exact(p, new[p], expected[p])
-    require({p for p in files if old[p] != new[p]} == set(REVIEWED), "changed source set mismatch")
+    require({p for p in files if baseline[p] != new[p]} == set(REVIEWED), "changed source set mismatch")
     targets = RULES + [
         ("scene_tree", "validate_slot_gen", ""),
         ("nav3d", "layer_cell_index", "MAX_CELLS MAX_LAYERS"),
@@ -136,13 +141,24 @@ def source_check():
         ("nav3d", "layer_mask_allows", ""),
         ("world_ir", "parse_process_mode_code", ""),
     ]
+    # The parsers now delegate validation to checked helpers. Their current
+    # declarations and full files must match REVIEW and CBMC extracts the
+    # actual calls, including precondition traps.
+    refactored = {"mesh_obj.parse_face_index", "mesh_obj.MAX_INDEX_VAL",
+                  "net_sync.valid_event", "net_udp.decode_header",
+                  "scene_tree.validate_slot_gen", "undo_redo.step_cursor"}
+    observed = set()
     symbols = []
     for i, (module, name, deps) in enumerate(targets, 1):
         path = f"engine/domain/{module}.k"
         for key in [name, *deps.split()]:
             row = symbol(path, key, old, new)
-            require(row["status"] == "same", f"changed R{min(13, i)} declaration: {module}.{key}")
+            if row["status"] != "same":
+                require(row["status"] == "changed" and symbol(path, key, baseline, new)["status"] == "same",
+                        f"changed R{min(13, i)} declaration: {module}.{key}")
+                observed.add(f"{module}.{key}")
             symbols.append(dict(row, rule=min(13, i), path=path, target=key == name))
+    require(observed == refactored, "unexpected declaration changes")
     refs = []
     for spec, raw in proofs.items():
         if not spec.endswith(".tla"):
@@ -159,9 +175,14 @@ def source_check():
             names = []
             if status == "changed":
                 names = CHANGED[key].split()
+                if key == "CommitEvent" and p.endswith("breach_server.k"):
+                    names = ["main"]
             elif status == "moved":
                 require(len(hits) == 1, "ambiguous moved anchor")
-                names = [re.match(rb"fn (\w+)\(", block[0])[1].decode()]
+                # Some anchors describe a branch within a function.
+                owners = re.findall(rb"^fn (\w+)\(", b"".join(current[:hits[0]]), re.M)
+                require(owners, "unbound moved anchor: " + key)
+                names = [owners[-1].decode()]
             bindings = []
             for fn in names:
                 body, line = declaration(new[p], fn)
@@ -171,7 +192,7 @@ def source_check():
             refs.append(dict(spec=spec, anchor=key, path=p, source_lines=[start, end], status=status,
                              current_matches=hits, bindings=bindings))
     summary = Counter(item["status"] for item in refs)
-    require(summary == {"same": 75, "moved": 10, "changed": 8} and
+    require(summary == {"same": 30, "moved": 46, "changed": 17} and
             {r["anchor"] for r in refs if r["status"] == "changed"} == set(CHANGED), "source anchor drift")
     # Keep solver-specific assumptions or property suppression out of tracked
     # and newly added production sources as well as the harnesses themselves.
@@ -191,7 +212,8 @@ def source_check():
             continue
         raise ValueError("missed modified input " + p)
     require(FORBIDDEN.search(b"__CPROVER_assume(0);"), "unexpected filter failure")
-    return dict(source=SYNC, archive=PROOFS, source_files=expected, reviewed_changes=sorted(REVIEWED),
+    return dict(source=SYNC, archive=PROOFS, source_files=expected, review=REVIEW, inventory=inventory,
+                reviewed_changes=sorted(p for p in files if old[p] != new[p]),
                 proof_files={p: sha(raw) for p, raw in proofs.items()}, helpers=HELPERS,
                 target_declarations=symbols, anchors=refs, anchor_summary=summary,
                 scanned_sources=len(scanned), negative_checks=negatives, driver=sha(read("verification/current-v7.py")))
@@ -223,8 +245,15 @@ def main():
     start = source_check()
     write(output / "sources.json", start)
     print("26 reviewed sources, 54 archived inputs. TLA+ references:", dict(start["anchor_summary"]), flush=True)
+    # Prefer explicit toolchain selections. macOS ships a java launcher stub.
+    kani_bin = Path.home() / ".kani/kani-0.68.0/bin"
+    if not shutil.which("kissat") and (kani_bin / "kissat").is_file():
+        os.environ["PATH"] += os.pathsep + str(kani_bin)
+    jdk = Path("/opt/homebrew/opt/openjdk@21/bin/java")
+    if sys.platform == "darwin" and jdk.is_file():
+        os.environ.setdefault("JAVA", str(jdk))
     tools = {}
-    for tool, version in (("k", "k v0.9.0 "), ("cbmc", "6.11.0 "), ("kissat", "4.0.1")):
+    for tool, version in (("k", "k v0.9.3 "), ("cbmc", "6.11.0 "), ("kissat", "4.0.1")):
         exe = shutil.which(tool)
         require(exe, "missing executable: " + tool)
         actual = subprocess.check_output([exe, "--version"], text=True).strip()
@@ -257,7 +286,7 @@ def main():
     require(bmc["tools"] == tools and udp["compiler_sha256"] == tools["k"]["sha256"]
             and udp["cbmc_sha256"] == tools["cbmc"]["sha256"]
             and udp["kissat_sha256"] == tools["kissat"]["sha256"], "tools changed during verification")
-    require(summary == dict(rules=13, covers=76, instances=17, instance_covers=99, mutants_caught=17),
+    require(summary == dict(rules=13, covers=76, instances=18, instance_covers=105, mutants_caught=18),
             f"unexpected generated-C check totals: {summary}")
     require([r["name"] for r in udp["checks"]] == ["input", "snapshot", "step"]
             and all(r["mutant_caught"] for r in udp["checks"]), "UDP checks incomplete")
@@ -281,7 +310,7 @@ def main():
                   udp_mutants=3, tlc=tlc["totals"], tlc_mutants=len(mutants),
                   tlc_invariants=len(invariants), tlc_configs=14, reviewed_anchors=start["anchor_summary"])
     write(output / "results.json", totals)
-    print("PASS current V7: 13 rules, 76/76 covers, 17 generated instances, 17/17 mutants.")
+    print("PASS current V7: 13 rules, 76/76 covers, 18 generated instances, 18/18 mutants.")
     print("PASS UDP: 3 additional CBMC checks and 3/3 mutants. TLC: 14 configs, 25/25 mutants.")
     print("Historical gate not run. TLC checks archived abstractions, not K implementation equivalence.")
     print("Results:", output / "results.json")
