@@ -176,6 +176,9 @@ Install the K compiler (`>= 0.8.5`), Make and [Zig](https://ziglang.org/download
 git clone https://github.com/kense-labs/kx.git
 cd kx
 k install --locked
+# On a cold machine, populate the CLI's native package cache before offline tests.
+mkdir -p build
+k build sim/robot/bin/kx.k --locked --stdlib . -o build/warm-kx
 make                # Build headless KRun engine_tests
 make test           # Architecture + engine_tests + relay + breach E2E, leak/anti-zombie & GPU smoke
 make native-test     # Run without a Linux guest runtime
@@ -220,7 +223,7 @@ k task dev -- --connect 127.0.0.1 18766  # Join live LAN room from 1-2 clients
 - **Native K SMT**. `make verify-k` now discovers every `engine/domain/*.k` module automatically. The current tree contains 176 modules. The v4 first-slice modules have been checked with the builtin solver and fail closed on counterexamples, vacuous proofs, weak specifications, unknown results and failed obligations.
 - **First-slice evidence**. `frame_pipeline.k` passes 6/6 builtin obligations, `rdg_graph.k` passes 10/10 and `pso_cache.k` passes 4/4. `FramePipeline.tla` covers double-context ownership, submission, reclamation and the two-context bound.
 - **Full-stack gates**. The existing v3 gates cover live RDG, Nanite, Lumen, VSM, cooking, the dedicated server and MCP. The v4 GPU benchmark adds a fixed 100,000-instance scene with P99 and frame-spike assertions. Native GPU execution and four-machine release evidence remain pending when the required dependency cache and hosts are available.
-- **V7 and CBMC**. The upstream [verification report](verification/README.md) covers the historical TLA+ specifications and CBMC rules. Run `make verify` for the current V7 checks and `make verify-frozen` for the frozen proof entry.
+- **V7 and CBMC**. The upstream [verification report](verification/README.md) covers the historical TLA+ specifications and CBMC rules. Run `make verify` for the current V7 checks followed by the [Iris delivery checks](docs/network.md#iris-cbmc). Run `make verify-iris` for Iris alone and `make verify-frozen` for the historical proof entry.
 
 ## First system
 

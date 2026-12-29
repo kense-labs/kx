@@ -1,5 +1,5 @@
-// Voyager V2 GPU-Baked Substance-Grade PBR Texture & Alpha-Cutout Foliage Compiler.
-// Synthesizes 24 mipmapped 512x512 RGBA8 layers once at Renderer3D init (<25ms on Metal/Vulkan):
+// GPU-baked material arrays. Renderer3D supplies the base level texel size.
+// Each group contains color, tangent normal, and surface parameters.
 //   Layers  0.. 2: Porous Conifer Pine Bough Frond (Albedo+AlphaCutout, Normal, AO/Rough/SSS)
 //   Layers  3.. 5: Porous Mediterranean Oak Leaf Spray (Albedo+AlphaCutout, Normal, AO/Rough/SSS)
 //   Layers  6.. 8: Pacific Northwest Sword-Fern Frond (Albedo+AlphaCutout, Normal, AO/Rough/SSS)
@@ -35,27 +35,92 @@ let TEX_ROOFTILE_ALB: i32 = 21;
 let TEX_ROOFTILE_NRM: i32 = 22;
 let TEX_ROOFTILE_ORM: i32 = 23;
 
+// Four stored UNORM8 values. Round half-way cases to the even code so a
+// long chain does not consistently tilt tangent normals toward one axis.
+fn mip_code(total: i64) -> i64
+    requires rgba_sum: total >= 0 && total <= 1020
+    ensures byte: result >= 0 && result <= 255
+    ensures nearest: result * 4 - 2 <= total && total <= result * 4 + 2
+    ensures even_tie: total % 4 != 2 || result % 2 == 0
+{
+    let even = 2 * (total / 8);
+    let offset = total - even * 4;
+    if offset <= 2 { return even; }
+    if offset >= 6 { return even + 2; }
+    return even + 1;
+}
+
+// Each group of layers writes disjoint tiles in a separate scratch image.
+// Source and destination never alias during a dispatch.
+let MATERIAL_MIP_CS = """
+    layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+    layout(set = 0, binding = 0) uniform sampler2DArray source_tex;
+    layout(rgba8, set = 1, binding = 0) writeonly uniform image2D tiles;
+    layout(set = 2, binding = 0) uniform MipUBO {
+        vec4 info; // destination edge, source mip, first layer, tile columns
+    };
+
+    uvec4 codes(ivec2 p, int layer, int mip) {
+        return uvec4(texelFetch(source_tex, ivec3(p, layer), mip) * 255.0 + 0.5);
+    }
+
+    void main() {
+        ivec3 id = ivec3(gl_GlobalInvocationID);
+        int edge = int(info.x);
+        if (id.x >= edge || id.y >= edge) return;
+        int mip = int(info.y);
+        int layer = int(info.z) + id.z;
+        int columns = int(info.w);
+        ivec2 p = id.xy * 2;
+        uvec4 sum = codes(p, layer, mip) + codes(p + ivec2(1, 0), layer, mip)
+                  + codes(p + ivec2(0, 1), layer, mip) + codes(p + ivec2(1, 1), layer, mip);
+        uvec4 q = (sum + 1u + ((sum >> 2u) & 1u)) >> 2u;
+        ivec2 dst = id.xy + ivec2(id.z % columns, id.z / columns) * edge;
+        imageStore(tiles, dst, vec4(q) * (1.0 / 255.0));
+    }
+""";
+
+// Callers use integer lattice cells or seeds in tenths, including negative
+// offsets for branches. Recover those integers before mixing so contracted
+// multiply-adds cannot change which leaf, stone or Voronoi feature is drawn.
+let BAKE_CELLS = """
+    float h12(vec2 p) {
+        ivec2 cell = ivec2(floor(p * 10.0 + 0.5));
+        return lattice_value(cell, 374761393u);
+    }
+
+    vec2 h22(vec2 p) {
+        ivec2 cell = ivec2(floor(p * 10.0 + 0.5));
+        return vec2(lattice_value(cell, 668265263u), lattice_value(cell, 1274126177u));
+    }
+""";
+
+// Both the baked material array and linear UNORM8 presentation use these
+// exact code centers. Leave float and sRGB attachments to their own transfer.
+let UNORM8_LIB = """
+    float nearest_code(float x) {
+        float lo = floor(x);
+        float fraction = x - lo;
+        if (fraction == 0.5) return lo + mod(lo, 2.0);
+        return (fraction > 0.5) ? lo + 1.0 : lo;
+    }
+
+    vec4 encode_unorm8(vec4 color) {
+        vec4 v = clamp(color, 0.0, 1.0) * 255.0;
+        vec4 codes = vec4(nearest_code(v.r), nearest_code(v.g), nearest_code(v.b), nearest_code(v.a));
+        return codes * (1.0 / 255.0);
+    }
+""";
+
 let TEXGEN_FS = """
     layout(location = 0) in vec2 v_uv;
     layout(location = 0) out vec4 out_col;
 
     layout(set = 3, binding = 0) uniform TexGenUBO {
-        vec4 info; // x: layer_id (0..23), y: texel_size (1/512), z: unused, w: unused
+        vec4 info; // x: layer_id (0..23), y: base texel size, z: unused, w: unused
     };
 
     const float PI = 3.14159265;
-
-    float h12(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-    }
-
-    vec2 h22(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.xx + p3.yz) * p3.zy);
-    }
 
     // Periodic tileable value noise (seamless at UV boundaries [0..1]!)
     float tile_noise(vec2 uv, float period) {
@@ -395,7 +460,9 @@ let TEXGEN_FS = """
         return eval_rooftile(wuv).x;
     }
 
-    void main() {
+    void bake(out vec4 material) {
+        // Sample every set and its height taps from the same texel center.
+        vec2 center_uv = (floor(v_uv / info.y) + 0.5) * info.y;
         int layer = int(info.x + 0.5);
         int set_id = layer / 3;
         int kind = layer - set_id * 3; // 0 = Albedo+(Alpha|Height), 1 = Tangent Normal, 2 = ORM (AO, Rough, SSS/Wear)
@@ -408,7 +475,7 @@ let TEXGEN_FS = """
             float gy = 0.0;
             for (int di = 0; di < n_tap; di++) {
                 vec2 ofs = (di == 0) ? vec2(-e, 0.0) : ((di == 1) ? vec2(e, 0.0) : ((di == 2) ? vec2(0.0, -e) : vec2(0.0, e)));
-                float hs = sample_set_height(set_id, v_uv + ofs);
+                float hs = sample_set_height(set_id, center_uv + ofs);
                 if (di == 0) gx += hs;
                 else if (di == 1) gx -= hs;
                 else if (di == 2) gy += hs;
@@ -416,12 +483,12 @@ let TEXGEN_FS = """
             }
             float scale = (set_id <= 2) ? 3.2 : ((set_id == 3) ? 7.4 : ((set_id == 6) ? 2.6 : 5.4));
             vec3 n = normalize(vec3(gx * scale, gy * scale, 1.0));
-            out_col = vec4(n * 0.5 + 0.5, 1.0);
+            material = vec4(n * 0.5 + 0.5, 1.0);
             return;
         }
 
         if (set_id == 0) {
-            vec4 d = eval_pine_frond(v_uv);
+            vec4 d = eval_pine_frond(center_uv);
             vec3 twig = vec3(0.085, 0.056, 0.036);
             // Deep cool Pacific Northwest Douglas-fir / boreal spruce emerald (dilate needle RGB into empty alpha -> ZERO brown/white mip halos!)
             vec3 deep_n = vec3(0.009, 0.042, 0.028);
@@ -430,57 +497,57 @@ let TEXGEN_FS = """
             float is_solid_twig = step(0.18, d.x) * (1.0 - d.z);
             vec3 col = mix(needle_c, twig, is_solid_twig);
             // Output sRGB-encoded color for RGBA8 storage (PBR_FS decodes pow 2.2!)
-            if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
+            if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
             float ao = clamp(0.42 + 0.58 * d.y, 0.0, 1.0);
             float rough = mix(0.88, 0.62 + (1.0 - d.w) * 0.22, d.z);
             float sss = d.z * (0.35 + 0.65 * d.w);
-            out_col = vec4(ao, rough, sss, d.y);
+            material = vec4(ao, rough, sss, d.y);
             return;
         }
         if (set_id == 1) {
-            vec4 d = eval_oak_spray(v_uv);
+            vec4 d = eval_oak_spray(center_uv);
             vec3 twig = vec3(0.095, 0.065, 0.042);
             // Authentic Tuscan Mediterranean olive canopy (dilate leaf RGB into empty alpha -> ZERO mip fringe!)
             vec3 deep_l = vec3(0.036, 0.088, 0.038);
             vec3 sun_l  = vec3(0.165, 0.245, 0.115);
             vec3 leaf_c = mix(deep_l, sun_l, d.w);
             vec3 col = mix(leaf_c, twig, step(0.18, d.x) * (1.0 - d.z));
-            if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
+            if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
             float ao = clamp(0.24 + 0.76 * d.y, 0.0, 1.0);
             float rough = mix(0.86, 0.54 + (1.0 - d.w) * 0.24, d.z);
             float sss = d.z * (0.48 + 0.52 * d.w);
-            out_col = vec4(ao, rough, sss, d.y);
+            material = vec4(ao, rough, sss, d.y);
             return;
         }
         if (set_id == 2) {
-            vec4 d = eval_fern_frond(v_uv);
+            vec4 d = eval_fern_frond(center_uv);
             vec3 stem = vec3(0.045, 0.088, 0.026);
             // Rich deep Pacific Northwest velvety sword-fern (botanical matte roughness, zero wet-plastic glare or mip halo!)
             vec3 base_f = vec3(0.015, 0.060, 0.017);
             vec3 tip_f  = vec3(0.048, 0.120, 0.032);
             vec3 fern_c = mix(base_f, tip_f, d.w);
             vec3 col = mix(fern_c, stem, step(0.18, d.x) * (1.0 - d.z));
-            if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
+            if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), clamp(d.x, 0.0, 1.0)); return; }
             float ao = clamp(0.32 + 0.68 * d.y, 0.0, 1.0);
             float rough = mix(0.80, 0.58 + (1.0 - d.w) * 0.22, d.z);
             float sss = d.z * (0.58 + 0.36 * d.w);
-            out_col = vec4(ao, rough, sss, d.y);
+            material = vec4(ao, rough, sss, d.y);
             return;
         }
         if (set_id == 3) {
-            vec4 d = eval_asphalt(v_uv);
+            vec4 d = eval_asphalt(center_uv);
             vec3 bitumen = vec3(0.055, 0.058, 0.064);
             vec3 granite = mix(vec3(0.12, 0.125, 0.13), vec3(0.20, 0.195, 0.185), d.w);
             vec3 col = mix(bitumen, granite, smoothstep(0.38, 0.78, d.y));
             col = mix(col, vec3(0.022, 0.022, 0.025), d.z * 0.85);
-            if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
+            if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
             float ao = clamp(0.48 + 0.52 * d.x - d.z * 0.35, 0.15, 1.0);
             float rough = mix(0.28, 0.56, smoothstep(0.40, 0.80, d.y));
-            out_col = vec4(ao, rough, d.z, d.x);
+            material = vec4(ao, rough, d.z, d.x);
             return;
         }
         if (set_id == 4) {
-            vec4 d = eval_cobble(v_uv);
+            vec4 d = eval_cobble(center_uv);
             vec3 mortar = vec3(0.11, 0.105, 0.095);
             vec3 cool_st = vec3(0.36, 0.37, 0.38);
             vec3 warm_st = vec3(0.48, 0.42, 0.36);
@@ -488,44 +555,52 @@ let TEXGEN_FS = """
             vec3 st = mix(cool_st, warm_st, smoothstep(0.2, 0.8, d.z));
             st = mix(st, slate_st, smoothstep(0.72, 0.95, d.w) * 0.65) * (0.82 + 0.34 * d.w);
             vec3 moss = vec3(0.09, 0.17, 0.06);
-            vec3 joint_c = mix(mortar, moss, smoothstep(0.55, 0.85, tile_fbm(v_uv, 6.0)) * 0.55);
+            vec3 joint_c = mix(mortar, moss, smoothstep(0.55, 0.85, tile_fbm(center_uv, 6.0)) * 0.55);
             vec3 col = mix(joint_c, st, d.y);
-            if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
+            if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
             float ao = clamp(0.32 + 0.68 * d.x, 0.25, 1.0);
             float rough = mix(0.94, 0.44 + d.w * 0.24, d.y);
-            out_col = vec4(ao, rough, 1.0 - d.y, d.x);
+            material = vec4(ao, rough, 1.0 - d.y, d.x);
             return;
         }
         if (set_id == 5) {
-            vec4 d = eval_bark(v_uv);
+            vec4 d = eval_bark(center_uv);
             vec3 dark_c = vec3(0.11, 0.080, 0.055);
             vec3 plate  = mix(vec3(0.25, 0.180, 0.120), vec3(0.35, 0.255, 0.175), d.z);
             vec3 col = mix(dark_c, plate, d.y);
             col = mix(col, vec3(0.09, 0.18, 0.060), d.w * 0.65);
-            if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
+            if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
             float ao = clamp(0.42 + 0.58 * d.x, 0.36, 1.0);
             float rough = mix(0.95, 0.82, d.y);
-            out_col = vec4(ao, rough, d.w, d.x);
+            material = vec4(ao, rough, d.w, d.x);
             return;
         }
         if (set_id == 6) {
-            vec4 d = eval_stucco(v_uv);
+            vec4 d = eval_stucco(center_uv);
             float shade = 0.84 + 0.22 * d.y + 0.08 * d.z - d.w * 0.32;
             vec3 col = vec3(shade, shade * 0.99, shade * 0.97);
-            if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
+            if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
             float ao = clamp(0.74 + 0.26 * d.x - d.w * 0.35, 0.35, 1.0);
             float rough = clamp(0.78 + (d.z - 0.5) * 0.18, 0.64, 0.96);
-            out_col = vec4(ao, rough, d.w, d.x);
+            material = vec4(ao, rough, d.w, d.x);
             return;
         }
-        vec4 d = eval_rooftile(v_uv);
+        vec4 d = eval_rooftile(center_uv);
         vec3 deep_t = vec3(0.46, 0.15, 0.075);
         vec3 sun_t  = vec3(0.76, 0.31, 0.15);
         vec3 col = mix(deep_t, sun_t, clamp(d.z * 0.75 + d.y * 0.25, 0.0, 1.0));
         col = mix(col, vec3(0.14, 0.20, 0.08), d.w * 0.45);
-        if (kind == 0) { out_col = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
+        if (kind == 0) { material = vec4(pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)), d.x); return; }
         float ao = clamp(0.32 + 0.68 * d.x, 0.25, 1.0);
         float rough = mix(0.88, 0.62 + d.z * 0.18, d.y);
-        out_col = vec4(ao, rough, d.w, d.x);
+        material = vec4(ao, rough, d.w, d.x);
+    }
+
+    void main() {
+        vec4 material;
+        bake(material);
+        // Give the UNORM attachment an exact code center. In particular
+        // neutral tangent components at 127.5 must map to 128 on both APIs.
+        out_col = encode_unorm8(material);
     }
 """;

@@ -4,7 +4,98 @@
 `1f25c39f491389f32d41209788c357fe9bb88e02`，内容摘要为
 `27a85a034152705d4112cb2148ac3e0320f02d272d2de865d018d01c7fcef863`。
 该提交包含原生绘制、图片上传和描述符表接口。常规验证直接使用锁定依赖。
-以下命令用于验证尚未推送的本地改动。
+
+## 使用正式锁定依赖
+
+在 KX 目录运行 `python3 tools/native_scene_e2e.py`。此命令默认离线，使用
+`--locked --stdlib .`，同时检查 JIT 索引绘制和 AOT 场景。两者可能使用不同的
+原生构建缓存，场景编译成功仍可能缺少 JIT 的 SDL 和 Nuklear 源码。
+
+首次运行或原生缓存变化时，在允许下载依赖的环境中显式预热，然后离线复测。
+
+```sh
+python3 -B tools/native_scene_e2e.py --warm
+python3 -B tools/native_scene_e2e.py
+```
+
+`--warm` 仅允许两次 K 调用使用网络。它们仍使用同一份锁文件，CMake 校验
+SDL 和 Nuklear 的固定版本与摘要。任一调用失败或缺少所选后端的成功标记时，
+脚本返回失败。此命令只为本次场景选择原生绘制，不改变引擎默认路径。
+
+### 在全量测试前检查默认构建
+
+场景入口的 AOT 使用 `-O0`。Hi-Z 和托管场景使用默认编译选项，可能需要第三份原生缓存。K 还会把编译器、构建工具和 `PATH` 等环境信息纳入缓存标识。即使 `k.lock` 没有变化，在另一终端中运行也可能选中未预热的目录。建议在同一终端中先用锁定依赖完成默认构建，再单独运行原有离线目标。
+
+```sh
+mkdir -p build
+k build engine/tests/gpu_hiz_e2e.k --locked --stdlib "$PWD" -o build/gpu_hiz_e2e
+make gpu-hiz-test
+```
+
+遇到离线 CMake 报告找不到 SDL 版本头或 Nuklear 的 `clib.json` 时，核对错误中的原生构建目录与本次编译选项。按缺失的模式重新执行上面的锁定构建或显式场景预热。不要在不同构建目录之间复制依赖或切换到本地 k-gfx 路径。只有正式验证需要的求解器路径可以单独限定在该命令的环境中。
+
+### 托管场景的跨设备材质回读
+
+在两台设备分别运行以下命令。macOS 用 Metal，Windows 用 D3D12。每次给场景和材质使用不同的输出路径。此测试只走 SDL_GPU，原生帧保持关闭。
+
+```sh
+make gpu-box-views-test CAPTURE=build/metal.kxview MATERIAL_CAPTURE=build/metal.kxmat
+```
+
+Windows 在已加载 MSVC 的 KX 目录中也可直接运行同一入口。
+
+```bat
+k build engine/tests/box_views_e2e.k --offline --locked --stdlib . -o build/box_views.exe
+build\box_views.exe --capture build\d3d.kxview --materials build\d3d.kxmat
+```
+
+把四份回读文件放在同一机器上，分别运行两条比较命令。输出文件和目录必须是新的。
+
+```sh
+python3 -B tools/compare_materials.py build/metal.kxmat build/d3d.kxmat --out build/materials.json
+python3 -B tools/compare_box_views.py build/metal.kxview build/d3d.kxview --out build/frames
+```
+
+- 场景沿用 KXVIEW4。材质文件由 7 字节的 `KXMATS1`、1 字节后端标记及 134,217,696 字节 RGBA8 组成。先按 0 至 23 层排列，每层按 1024×1024 至 1×1 共 11 级排列，行间没有填充。材质快照取自分组绘制的真实场景，在单层上传测试之前保存。省略 `MATERIAL_CAPTURE` 仍会执行单层上传与邻层隔离测试。
+- 每个子纹素取父级 2×2 的四个已存储值，按通道求平均，恰好一半时取偶数。比较器独立验证两端各 240 次降采样，同时比较全部 264 个面。即使两份读回字节相同，任一端生成了错误的子级也会失败。
+- 两个比较命令各自以 0 表示完全一致，1 表示发现差异，2 表示输入或输出路径无效。比较结果不能代替后端实机身份、设备恢复或原生场景证据。启用 `rhi_native_frame_path` 仍须满足完整实机门禁。
+- 程序化材质的格点混合方式有变化，旧的植被布局和纹理图案会改变。外部上传的 RGBA8 第 0 级保留原始字节。自定义材质若依赖旧的低级别舍入结果，需要重新核对远景。
+
+### 核对显示写回、遮蔽和时序噪声
+
+`gpu-box-views-test` 还会执行下列检查。诊断用的额外绘制不写入 KXVIEW4，仍逐帧比较原先的 12 帧，保留 KXMATS1 的全部层和级别。
+
+- 通过同一个后处理管线，把 0 至 1 内全部 15,361 个非负半精度码值送入显示转换。RGBA8 屏幕的输出按字节与 CPU 参考值比较。RGBA16F 子视图的参考值必须严格落在读回值的两个相邻半精度数之间，零点单独检查下界。每个目标检查 230,400 个通道。颜色附件决定是否需要对齐线性 UNORM8 码值，不能把屏幕的选择沿用到浮点目标。
+- 对无地形且所有盒体都未受损的五帧，检查 G-buffer 的遮蔽通道等于半精度 1。另画一张带顶点遮蔽的自定义网格，检查正面中心 21 点在 1/3 与 2/3 之间严格单调并跨过 1/2。材质遮蔽、损伤和地形调制仍按原公式计算。
+- 用生产着色器中的同一组函数生成 R32F 采样，与 CPU 格点结果逐字节比较。覆盖胶片颗粒的六个时间值和两层雨线。颗粒按一秒周期回绕，负时间也按有符号时间轴向下取整。旧的颗粒和雨线分布会改变，强度参数、周期与雨层数量保留。
+- 这些检查区分了单个步骤的正确性和最终图像的一致性。最终图像仍由两条比较命令独立判定。显式原生场景及其提交、故障恢复与回收须另行验证。
+
+逐帧报告和汇总的 `different_by_channel` 按附件通道给出数值不同的像素数。例如 `velocity_extra` 第四项只统计烘焙遮蔽。`storage_only` 统计所有分量数值都相等、存储字节却不同的像素，例如正零与负零。两种差异都会让严格比较失败。
+
+KXVIEW3 和 KXVIEW4 的 `resolved_hdr.screen_overlap` 记录两端同一位置四个 HDR 分量字节相等的像素数，以及其中屏幕输出不同的数量。后处理还会读相邻像素和其他纹理，不能单靠该计数归因。`screen_peaks` 可用于追踪每帧屏幕误差峰值处的深度、材质、直接光和间接光。
+
+### Windows 场景进程显存
+
+在 Windows 交互桌面运行以下命令。报告路径需位于已有目录，且文件尚不存在。
+
+```powershell
+python -B tools/native_scene_e2e.py --windows-memory .\scene-memory.json
+python -B tools/windows_scene_memory_test.py
+```
+
+`--windows-memory` 仅在 D3D12 场景中采样。程序通过 Windows PDH 读取
+`GPU Process Memory`，只保留 AOT 子进程 PID 对应的实例。每个时刻将各适配器
+同类字节数相加，再分别取专用和共享显存的最大值。两列峰值可能发生在不同时间。
+`peak_working_set_bytes` 是该进程的工作集峰值。原始时间戳使用高分辨率计时器，
+单位为纳秒。报告包含可执行文件和锁文件的 SHA-256。
+
+进程创建及退出附近可能没有计数器，报告用 `missing` 单独记录这些采样轮次。
+采样结果是观测下限。没有正的专用显存读数、时间倒退或重复、计数器不成对、
+场景执行失败或缺少恢复标志时命令失败。缺失读数不能作为零分配证明。
+常规性能复测请另外运行不带采样选项的命令。该选项不测 GPU 执行时间。
+
+
+## 单独验证未发布的 k-gfx 改动
 
 从 KX 目录运行以下命令。需要相邻的 k-gfx 检出目录，以及已经填充的 SDL 和 Nuklear 原生构建缓存。
 

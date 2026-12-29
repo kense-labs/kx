@@ -1,0 +1,4 @@
+# Preserve package checksums and reviewed source bytes on Windows.
+k.lock text eol=lf
+k.kcl text eol=lf
+*.k text eol=lf

@@ -11,6 +11,18 @@
 namespace shaders_post;
 
 // --- 1. Horizon-Based Ground-Truth Ambient Occlusion (GTAO, Half-Res RGBA16F) ---
+// The center of a half-size pixel can lie exactly between two source
+// texels. Use the higher index in that case, including odd target sizes.
+fn half_source_pixel(pixel: i64, extent: i64) -> i64
+    requires extent > 0 && extent <= 65536
+    requires pixel >= 0 && (pixel * 2 + 1 < extent || (extent == 1 && pixel == 0))
+    ensures result >= 0 && result < extent
+    ensures result == pixel * 2 + 1 || (extent == 1 && result == 0)
+{
+    if extent == 1 { return 0; }
+    return pixel * 2 + 1;
+}
+
 let GTAO_FS = """
     layout(location = 0) in vec2 v_uv;
     layout(location = 0) out vec4 out_ao;
@@ -43,13 +55,16 @@ let GTAO_FS = """
     }
 
     void main() {
-        float d0 = textureLod(depth_tex, v_uv, 0.0).r;
+        ivec2 size_full = textureSize(depth_tex, 0);
+        ivec2 center = min(ivec2(gl_FragCoord.xy) * 2 + 1, size_full - 1);
+        vec2 geom_uv = (vec2(center) + 0.5) / vec2(size_full);
+        float d0 = textureLod(depth_tex, geom_uv, 0.0).r;
         if (d0 >= 0.9996) { out_ao = vec4(1.0); return; }
         float z0 = lin_depth(d0);
         if (z0 > 130.0) { out_ao = vec4(1.0); return; }
 
-        vec3 P = recon_wpos(v_uv, z0);
-        vec3 N = normalize(textureLod(norm_rough_tex, v_uv, 0.0).xyz);
+        vec3 P = recon_wpos(geom_uv, z0);
+        vec3 N = normalize(textureLod(norm_rough_tex, geom_uv, 0.0).xyz);
         vec3 V = normalize(eye_pos.xyz - P);
 
         // Dual-scale Horizon GTAO: 1.65m architectural bounce + 0.26m tight micro-contact crease grounding (feet, tires, pots, benches!)
@@ -75,7 +90,7 @@ let GTAO_FS = """
                 float step_f = (float(st) - 0.30) / float(STEPS);
                 vec2 off = dir * (step_f * step_f * rad_px);
 
-                vec2 uv1 = clamp(v_uv + off, vec2(0.002), vec2(0.998));
+                vec2 uv1 = clamp(geom_uv + off, vec2(0.002), vec2(0.998));
                 float z1 = lin_depth(textureLod(depth_tex, uv1, 0.0).r);
                 vec3 d1 = recon_wpos(uv1, z1) - P;
                 float l1 = length(d1);
@@ -85,7 +100,7 @@ let GTAO_FS = """
                     if (h1 > max_h1) { max_h1 = h1; occ_dir1 = d1 / l1; }
                 }
 
-                vec2 uv2 = clamp(v_uv - off, vec2(0.002), vec2(0.998));
+                vec2 uv2 = clamp(geom_uv - off, vec2(0.002), vec2(0.998));
                 float z2 = lin_depth(textureLod(depth_tex, uv2, 0.0).r);
                 vec3 d2 = recon_wpos(uv2, z2) - P;
                 float l2 = length(d2);
@@ -98,13 +113,13 @@ let GTAO_FS = """
             // Tight 2-step micro-contact horizon probe for grounded feet, bench legs, pots, ferns & tires!
             for (int ms = 1; ms <= 2; ms++) {
                 vec2 moff = dir * ((float(ms) * 0.5) * micro_px);
-                vec2 mu1 = clamp(v_uv + moff, vec2(0.002), vec2(0.998));
+                vec2 mu1 = clamp(geom_uv + moff, vec2(0.002), vec2(0.998));
                 vec3 md1 = recon_wpos(mu1, lin_depth(textureLod(depth_tex, mu1, 0.0).r)) - P;
                 float ml1 = length(md1);
                 if (ml1 > 0.010 && ml1 < 0.45) {
                     mh1 = max(mh1, max(0.0, dot(md1 / ml1, N) - 0.06) * clamp(1.0 - ml1 / 0.45, 0.0, 1.0));
                 }
-                vec2 mu2 = clamp(v_uv - moff, vec2(0.002), vec2(0.998));
+                vec2 mu2 = clamp(geom_uv - moff, vec2(0.002), vec2(0.998));
                 vec3 md2 = recon_wpos(mu2, lin_depth(textureLod(depth_tex, mu2, 0.0).r)) - P;
                 float ml2 = length(md2);
                 if (ml2 > 0.010 && ml2 < 0.45) {
@@ -340,7 +355,7 @@ let BILATERAL_DENOISE_FS = """
 
     layout(set = 3, binding = 0) uniform DenoiseUBO {
         vec4 step_dir; // xy: step vector (dx, dy), z: temporal_alpha (0 = spatial only), w: near_z
-        vec4 params;   // x: far_z, y: normal_sigma, z: depth_sigma, w: unused
+        vec4 params;   // x: far_z, y: normal_sigma, z: depth_sigma, w: -1 half-size AO, 0 GI, 1 SSR
     };
 
     float lin_depth(float d) {
@@ -350,13 +365,21 @@ let BILATERAL_DENOISE_FS = """
     }
 
     void main() {
-        float d0 = textureLod(depth_tex, v_uv, 0.0).r;
+        // Keep the filter on its native grid. Only the geometry guides
+        // need the same full-resolution origin as the GTAO producer.
+        vec2 geom_uv = v_uv;
+        if (params.w < -0.5) {
+            ivec2 size_full = textureSize(depth_tex, 0);
+            ivec2 center = min(ivec2(gl_FragCoord.xy) * 2 + 1, size_full - 1);
+            geom_uv = (vec2(center) + 0.5) / vec2(size_full);
+        }
+        float d0 = textureLod(depth_tex, geom_uv, 0.0).r;
         if (d0 >= 0.9996) { out_col = textureLod(curr_tex, v_uv, 0.0); return; }
         float z0 = lin_depth(d0);
-        vec4 nr0 = textureLod(norm_rough_tex, v_uv, 0.0);
+        vec4 nr0 = textureLod(norm_rough_tex, geom_uv, 0.0);
         vec3 N0 = normalize(nr0.xyz);
         float rough0 = nr0.w;
-        float coat0 = textureLod(vel_extra_tex, v_uv, 0.0).z;
+        float coat0 = textureLod(vel_extra_tex, geom_uv, 0.0).z;
 
         // Roughness-aware step scaling + confidence-weighted stipple healing when filtering SSR (params.w > 0.5)!
         vec4 c0 = textureLod(curr_tex, v_uv, 0.0);
@@ -375,10 +398,11 @@ let BILATERAL_DENOISE_FS = """
         for (int i = 0; i < 7; i++) {
             vec2 suv = v_uv + step_dir.xy * (offs[i] * eff_step);
             if (suv.x < 0.002 || suv.x > 0.998 || suv.y < 0.002 || suv.y > 0.998) continue;
-            float ds = textureLod(depth_tex, suv, 0.0).r;
+            vec2 guide_uv = geom_uv + step_dir.xy * (offs[i] * eff_step);
+            float ds = textureLod(depth_tex, guide_uv, 0.0).r;
             if (ds >= 0.9996) continue;
             float zs = lin_depth(ds);
-            vec3 Ns = normalize(textureLod(norm_rough_tex, suv, 0.0).xyz);
+            vec3 Ns = normalize(textureLod(norm_rough_tex, guide_uv, 0.0).xyz);
             float wz = exp(-abs(zs - z0) / max(z0 * params.z, 0.06));
             float wn = pow(max(dot(N0, Ns), 0.0), params.y);
             vec4 sv = textureLod(curr_tex, suv, 0.0);
@@ -391,7 +415,7 @@ let BILATERAL_DENOISE_FS = """
 
         // Optional temporal accumulation pass using exact motion vectors!
         if (step_dir.z > 0.01) {
-            vec2 vel = textureLod(vel_extra_tex, v_uv, 0.0).xy;
+            vec2 vel = textureLod(vel_extra_tex, geom_uv, 0.0).xy;
             vec2 prev_uv = v_uv - vel;
             if (prev_uv.x > 0.004 && prev_uv.x < 0.996 && prev_uv.y > 0.004 && prev_uv.y < 0.996) {
                 vec4 hist = textureLod(hist_tex, prev_uv, 0.0);
@@ -407,6 +431,17 @@ let BILATERAL_DENOISE_FS = """
 """;
 
 // --- 4. Deferred Real PMREM IBL + Clearcoat IBL + SSGI + Universal SSR + Contact Shadows + 3D Froxel Fog ---
+// Match the depth fetch and receiver test in integer texel space. The
+// receiver's own depth is not an occluder, even if the ray has moved in z.
+let CONTACT_SHADOW_LIB = """
+    ivec2 contact_texel(vec2 uv, ivec2 extent) {
+        return clamp(ivec2(uv * vec2(extent)), ivec2(0), extent - 1);
+    }
+    bool contact_blocker(ivec2 receiver, ivec2 tap, float gap) {
+        return any(notEqual(receiver, tap)) && gap > 0.020 && gap < 0.34;
+    }
+""";
+
 let DEFERRED_LIT_FS = """
     layout(location = 0) in vec2 v_uv;
     layout(location = 0) out vec4 out_lit;
@@ -602,6 +637,8 @@ let DEFERRED_LIT_FS = """
         // 1. Tight 8-Tap Screen-Space Micro-Contact Shadows toward sun (grounds feet, benches, pots, tires & ferns!)
         float contact_sh = 1.0;
         if (z_lin < 42.0 && dot(N, L) > 0.24 && weather != 1 && cam_up.w >= 1.5) {
+            ivec2 extent = textureSize(depth_tex, 0);
+            ivec2 receiver = ivec2(gl_FragCoord.xy);
             float occ_c = 0.0;
             for (int ci = 1; ci <= 8; ci++) {
                 float fc = float(ci);
@@ -611,9 +648,9 @@ let DEFERRED_LIT_FS = """
                 if (sc.w > 0.05) {
                     vec2 suv = vec2(sc.x / sc.w * 0.5 + 0.5, 0.5 - sc.y / sc.w * 0.5);
                     if (suv.x > 0.008 && suv.x < 0.992 && suv.y > 0.008 && suv.y < 0.992) {
-                        float sz = lin_depth(textureLod(depth_tex, suv, 0.0).r);
-                        float diff = sc.w - sz;
-                        if (diff > 0.020 && diff < 0.34) {
+                        ivec2 tap = contact_texel(suv, extent);
+                        float sz = lin_depth(texelFetch(depth_tex, tap, 0).r);
+                        if (contact_blocker(receiver, tap, sc.w - sz)) {
                             occ_c = max(occ_c, 1.0 - fc / 9.5);
                         }
                     }
@@ -1101,6 +1138,22 @@ let BLOOM_UP_FS = """
 """;
 
 // --- 8. Cinema Filmic Grading: AgX Punchy (Blender 4.0+) / Khronos PBR Neutral / ACES + CAS ---
+// Hash discrete pixel and rain cell coordinates before applying the
+// continuous intensity controls. Keep the one-second grain cycle.
+let CAMERA_NOISE = """
+    float film_sample(ivec2 pixel, float time_sec) {
+        // Avoid folding fract(-t) to fract(t) on D3D. Round down in
+        // signed time, then wrap the phase into a 24-bit cycle.
+        float ticks = fract(abs(time_sec)) * 16777216.0;
+        uint phase = time_sec < 0.0 ? ((0u - uint(ceil(ticks))) & 16777215u) : uint(ticks);
+        return lattice_value(pixel, 1013904223u ^ phase);
+    }
+
+    float rain_sample(ivec2 cell, int layer) {
+        return lattice_value(cell + ivec2(layer * 37), 1664525u);
+    }
+""";
+
 let TONEMAP_FS = """
     layout(location = 0) in vec2 v_uv;
     layout(location = 0) out vec4 out_ldr;
@@ -1119,7 +1172,7 @@ let TONEMAP_FS = """
         vec4 grade_gain;  // xyz: gain_rgb (0.2..2.0), w: grade_enabled (>0.5 active, 0.0 bit-identical off) (Wave 13 Y1)
         vec4 cam_fwd;
         vec4 cam_right;
-        vec4 cam_up;
+        vec4 cam_up;    // xyz: camera up, w: linear UNORM8 destination
         vec4 eye_pos;
         vec4 glass_origin;
         vec4 glass_x;
@@ -1129,12 +1182,6 @@ let TONEMAP_FS = """
     };
 
     float luma_of(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-
-    float hash12(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-    }
 
     // Troy Sobotka / Blender 4.0+ AgX Filmic Tone Mapping (natural highlight desaturation & deep blacks!)
     vec3 agx_default_contrast(vec3 x) {
@@ -1195,6 +1242,11 @@ let TONEMAP_FS = """
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
 
+    vec4 display_color(vec3 rgb) {
+        vec4 color = vec4(rgb, 1.0);
+        return (cam_up.w > 0.5) ? encode_unorm8(color) : color;
+    }
+
     void main() {
         int dbg = int(params.w + 0.5);
         int weather = int(screen_info.z + 0.5);
@@ -1208,7 +1260,7 @@ let TONEMAP_FS = """
         vec3 cM = textureLod(hdr_tex, uv_s, 0.0).rgb;
         if (dbg >= 1) {
             // Pure diagnostic AOV display (sRGB gamma only, un-bloomed & un-graded!)
-            out_ldr = vec4(pow(clamp(cM, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+            out_ldr = display_color(pow(clamp(cM, 0.0, 1.0), vec3(1.0 / 2.2)));
             return;
         }
 
@@ -1239,20 +1291,38 @@ let TONEMAP_FS = """
 
         vec3 hdr = cM;
         float is_edge = 0.0;
-        if (lRange > max(0.032, lMax * 0.125)) {
-            vec2 dir;
-            dir.x = -((lNW + lNE) - (lSW + lSE));
-            dir.y =  ((lNW + lSW) - (lNE + lSE));
+        // Grow the filter continuously from the unfiltered center. A small
+        // change in HDR contrast must not switch the entire sampling footprint.
+        float edge_start = max(0.032, lMax * 0.125);
+        if (lRange > edge_start) {
+            float coverage = smoothstep(edge_start, 2.0 * edge_start, lRange);
+            // A thin highlight can reach a cardinal neighbor without
+            // reaching either diagonal. Estimate the tangent from the
+            // complete Sobel stencil so diagonal noise cannot steer both
+            // taps across that edge. Preserve the gain on linear ramps.
+            vec2 corners = vec2((lSW - lNW) + (lSE - lNE),
+                                (lNW - lNE) + (lSW - lSE));
+            vec2 dir = 0.5 * corners + vec2(lS - lN, lW - lE);
             float dir_red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
-            float rcp_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + dir_red);
-            dir = clamp(dir * rcp_min, vec2(-3.0), vec2(3.0)) * px;
+            // Limit the footprint with one scale. Clamping each component
+            // independently rotates nearly axial spans across the edge.
+            float minor = min(abs(dir.x), abs(dir.y));
+            float major = max(abs(dir.x), abs(dir.y));
+            // Around an isolated peak the contrast can be large while
+            // the gradient nearly cancels. Scale down the three-pixel
+            // span in proportion to the remaining directional signal.
+            dir = (dir / max(minor + dir_red, max(major, lRange) / 3.0)) * px;
             vec3 a1 = 0.5 * (textureLod(hdr_tex, clamp(v_uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999)), 0.0).rgb
                            + textureLod(hdr_tex, clamp(v_uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999)), 0.0).rgb);
             vec3 a2 = 0.5 * a1 + 0.25 * (textureLod(hdr_tex, clamp(v_uv + dir * -0.5, vec2(0.001), vec2(0.999)), 0.0).rgb
                                        + textureLod(hdr_tex, clamp(v_uv + dir *  0.5, vec2(0.001), vec2(0.999)), 0.0).rgb);
             float l2 = luma_of(a2 / (1.0 + a2));
-            hdr = (l2 < lMin || l2 > lMax) ? a1 : a2;
-            is_edge = smoothstep(0.04, 0.14, lRange);
+            // Reject out-of-envelope wide taps and fade them in as their
+            // luma moves into the interior of the neighborhood range.
+            float margin = min(l2 - lMin, lMax - l2);
+            float wide = smoothstep(0.0, 0.25 * lRange, margin);
+            hdr = mix(cM, mix(a1, a2, wide), coverage);
+            is_edge = coverage * smoothstep(0.04, 0.14, lRange);
         }
         if (grade_cfg.y > 0.01) {
             // Strictly neighborhood-clamped CAS: sharpens surface micro-detail while MATHEMATICALLY preventing bright sky halos on dark conifers!
@@ -1303,7 +1373,7 @@ let TONEMAP_FS = """
                 vec2 ruv = vec2(v_uv.x * 88.0 * sc + v_uv.y * 16.0 * sc, v_uv.y * 10.0 * sc - t * (14.0 + layer * 6.0));
                 vec2 cell = floor(ruv);
                 vec2 f = fract(ruv);
-                float h = hash12(cell + float(layer) * 37.0);
+                float h = rain_sample(ivec2(cell), layer);
                 if (h > 0.84) {
                     float x_d = abs(f.x - fract(h * 17.3));
                     float streak = (1.0 - smoothstep(0.0, 0.10, x_d)) * smoothstep(0.0, 0.25, f.y) * (1.0 - smoothstep(0.55, 1.0, f.y));
@@ -1332,8 +1402,12 @@ let TONEMAP_FS = """
         float ca_px = 0.36 + max(0.0, cine_cfg.x) * 8.0;
         float ca_mix = (cine_cfg.x > 0.001) ? clamp(0.45 + cine_cfg.x * 0.55, 0.45, 1.0) : 0.45;
         vec2 ca_off = centered * r2 * px * ca_px;
-        hdr.r = mix(hdr.r, textureLod(hdr_tex, clamp(uv_s + ca_off, vec2(0.001), vec2(0.999)), 0.0).r, ca_mix);
-        hdr.b = mix(hdr.b, textureLod(hdr_tex, clamp(uv_s - ca_off, vec2(0.001), vec2(0.999)), 0.0).b, ca_mix);
+        // Apply only the lens displacement to the filtered result. Blending
+        // in unfiltered radiance undoes AA and motion blur in red and blue
+        // even at the optical center, tinting neutral edges green.
+        vec2 displaced = vec2(textureLod(hdr_tex, clamp(uv_s + ca_off, vec2(0.001), vec2(0.999)), 0.0).r,
+                              textureLod(hdr_tex, clamp(uv_s - ca_off, vec2(0.001), vec2(0.999)), 0.0).b);
+        hdr.rb = mix(hdr.rb, max(vec2(0.0), hdr.rb + (displaced - cM.rb)), ca_mix);
         vec3 bloom = textureLod(bloom_tex, uv_s, 0.0).rgb;
         vec3 halation = bloom * vec3(1.18, 0.94, 0.78);
         vec3 lens_flare = vec3(0.0);
@@ -1385,7 +1459,7 @@ let TONEMAP_FS = """
         float vig = 1.0 - r2 * (grade_cfg.z + params.z * 0.10);
         col *= clamp(vig, 0.55, 1.0);
         float grain_amp = 0.0028 + max(0.0, cine_cfg.z) * 0.085;
-        float grain = (hash12(gl_FragCoord.xy + fract(screen_info.w) * 97.0) - 0.5) * grain_amp;
+        float grain = (film_sample(ivec2(gl_FragCoord.xy), screen_info.w) - 0.5) * grain_amp;
         col = clamp(pow(max(col, vec3(0.0)), vec3(1.0 / 2.2)) + grain, 0.0, 1.0);
 
         // Wave 18 AD1: Zero-handle Post-Process Depth Sobel Outline + Viénot/Machado CVD Colorblind Accessibility (0 when disabled!)
@@ -1411,7 +1485,7 @@ let TONEMAP_FS = """
             }
             col = clamp(mix(col, sim, access_cfg.y), 0.0, 1.0);
         }
-        out_ldr = vec4(col, 1.0);
+        out_ldr = display_color(col);
     }
 """;
 

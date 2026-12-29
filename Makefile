@@ -1,7 +1,11 @@
 # Each context owns its executables and checks. K resolves imports from
 # the workspace root, including for entry points under bin/ and tests/.
 ifneq ($(wildcard /opt/homebrew/bin),)
-export PATH := /opt/homebrew/bin:$(PATH)
+# PATH is part of K's native package cache key. Preserve the caller's
+# toolchain order and reuse the locked build cache across recursive make.
+ifeq ($(filter /opt/homebrew/bin,$(subst :, ,$(PATH))),)
+export PATH := $(PATH):/opt/homebrew/bin
+endif
 endif
 K ?= k
 ZIG ?= $(if $(wildcard /opt/homebrew/bin/zig),/opt/homebrew/bin/zig,zig)
@@ -21,7 +25,7 @@ CORE := $(wildcard engine/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
-.PHONY: all check boundaries engine-test test verify verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline v4-host-preflight v4-wiring-audit v4-ga-evidence v4-ga-verify v4-gate network-gate bench mcp-smoke mcp-daemon-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test kx-server-pressure-test net-ue5-test agent mcp mcp-test
+.PHONY: all check boundaries engine-test test verify verify-iris verify-frozen verify-k verify-k-legacy verify-tla-ai verify-tla-mutants v4-baseline v4-host-preflight v4-wiring-audit v4-ga-evidence v4-ga-verify v4-gate network-gate network-pressure-regression bench mcp-smoke mcp-daemon-test gpu-hiz-test gpu-box-views-test gpu-vnext-test gpu-bench ue5-parity-test ue5-production-test ue5-v2-slice-test ue5-v3-test kx-server-test kx-server-pressure-test net-ue5-test agent mcp mcp-test
 all: $(OUT)/engine_tests
 
 # Build a pure K simulation or test guest for KRun.
@@ -117,7 +121,7 @@ udp-game-test: build/breach
 native-gpu-test: asset-render-test robot-render-test udp-game-test build/breach
 	./build/breach --smoke --frames 100 --before build/breach_before.png --after build/breach_after.png
 
-test: mcp-test voyager-test check engine-test relay-test breach-test regression-test asset-render-test robot-test robot-render-test udp-game-test
+test: mcp-test voyager-test check engine-test relay-test breach-test regression-test asset-render-test robot-test robot-render-test udp-game-test gpu-hiz-test gpu-box-views-test network-pressure-regression
 
 # Build once for MCP clients. Reserve stdout for JSON-RPC, including on a fresh build.
 agent: build/kx build/kx_world
@@ -131,8 +135,15 @@ mcp-test: agent
 	python3 -B sim/robot/tests/mcp_test.py --kx "$(abspath build/kx)" --world "$(abspath build/kx_world)"
 	python3 -B sim/robot/tests/robot_world_test.py "$(abspath build/kx)" "$(abspath build/kx_world)"
 
+VERIFY_JOBS ?= 1
 verify:
-	python3 -B verification/current-v7.py --jobs 3
+	python3 -B verification/current-v7.py --jobs $(VERIFY_JOBS)
+	$(MAKE) --no-print-directory verify-iris
+
+# Verify the actual dedicated server's generated code after the frozen
+# inventory and current V7 checks. Never share a worker pool with V7.
+verify-iris:
+	python3 -B verification/verify_iris.py
 
 verify-frozen:
 	python3 verification/verify.py
@@ -171,16 +182,8 @@ v4-gate:
 	python3 -B tools/validate_v4_report.py --report "$(REPORT)" --release
 
 verify-k:
-	@set -e; \
-	files="$$(find engine/domain -type f -name '*.k' -print | LC_ALL=C sort)"; \
-	test -n "$$files"; \
-	count=0; \
-	for f in $$files; do \
-		echo "==> k verify $$f"; \
-		$(K) verify "$$f" $(KFLAGS) --solver builtin --stats; \
-		count=$$((count + 1)); \
-	done; \
-	echo "verified $$count engine/domain modules";
+	python3 -B tools/verify_domain_test.py
+	python3 -B tools/verify_domain.py --compiler "$(K)"
 
 verify-k-legacy:
 	@set -e; for f in \
@@ -545,6 +548,19 @@ bench:
 	$(K) build benchmarks/ai_native_bench.k $(KFLAGS) -O2 -o build/ai_native_bench
 	./build/ai_native_bench
 
+gpu-box-views-test:
+	@if test -n "$(MATERIAL_CAPTURE)" && test -z "$(CAPTURE)"; then echo "MATERIAL_CAPTURE requires CAPTURE" >&2; exit 1; fi
+	python3 -B tools/compare_box_views_test.py
+	python3 -B tools/compare_materials_test.py
+	mkdir -p build
+	$(K) build engine/tests/box_views_e2e.k $(KFLAGS) -o build/box_views
+	./build/box_views $(if $(CAPTURE),--capture "$(CAPTURE)") $(if $(MATERIAL_CAPTURE),--materials "$(MATERIAL_CAPTURE)")
+
+gpu-hiz-test:
+	@mkdir -p build
+	$(K) build engine/tests/gpu_hiz_e2e.k $(KFLAGS) -o build/gpu_hiz_e2e
+	./build/gpu_hiz_e2e
+
 gpu-vnext-test:
 	@mkdir -p build
 	$(K) build games/voyager/tests/gpu_vnext_e2e_tests.k $(KFLAGS) -o build/gpu_vnext_e2e_tests
@@ -583,6 +599,11 @@ kx-server-test:
 # Explicit release-gate alias. `kx_server --self-test` is a live 64-endpoint
 # UDP pressure run with deterministic loss, jitter, duplicate and reordering.
 kx-server-pressure-test: kx-server-test
+
+network-pressure-regression:
+	$(MAKE) --no-print-directory kx-server-pressure-test REPORT=build/network-pressure.json
+	$(MAKE) --no-print-directory network-gate REPORT=build/network-pressure.json
+	python3 -B tools/validate_network_report_test.py --report build/network-pressure.json
 
 network-gate:
 	@test -n "$(REPORT)" || (echo "REPORT=<network.json> is required" >&2; exit 2)

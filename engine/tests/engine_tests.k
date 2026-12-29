@@ -478,6 +478,9 @@ fn frost_domain() {
     assert(mesh_obj::parse_face_index("0", 4) == -1);
     assert(mesh_obj::parse_face_index("5", 4) == -1);
     assert(mesh_obj::parse_face_index("abc", 4) == -1);
+    assert(mesh_obj::parse_face_index("1000000", 1000000) == 999999);
+    assert(mesh_obj::parse_face_index("1000001", 1000000) == -1);
+    assert(mesh_obj::parse_face_index("-1000001/2", 1000000) == -1);
     var md = mesh_obj::MeshData { .. };
     let quad_obj = "# quad\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
     assert(mesh_obj::parse_obj(quad_obj, md));

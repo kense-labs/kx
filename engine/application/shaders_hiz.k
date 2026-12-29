@@ -64,7 +64,16 @@ let HIZ_DOWNSAMPLE_CS = """
 """;
 
 // Pass C: GPU-Driven Frustum + Previous-Frame Hi-Z Occlusion Culling + Compaction -> `IndexedIndirectDrawCmd`!
-// Zero CPU readback: atomically appends surviving 22-uint `MeshInstance` records and increments `cmd.num_instances`.
+// One rank per instance, then one count per 64-lane tile, after the draw commands.
+// The second pass uses these exclusive tile offsets without a CPU readback.
+fn cull_groups(count: i64) -> i64
+    requires batch_size: count > 0 && count <= 8192
+    ensures covers: result * 64 >= count && (result - 1) * 64 < count
+    ensures bounded: result > 0 && result <= 128
+{
+    (count + 63) / 64
+}
+
 let GPU_CULL_INDIRECT_CS = """
     layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -85,15 +94,12 @@ let GPU_CULL_INDIRECT_CS = """
         vec4 cull_info;  // x: mesh_radius, y: hiz_enabled, z: hiz_w, w: hiz_h
         vec4 aabb_min;   // xyz: local center offset, w: hiz_max_mip
         vec4 aabb_max;   // xyz: local half extents, w: near_z
+        vec4 scratch;    // x: rank word, y: tile-count word, z: phase
     };
 
-    void main() {
-        uint tid = gl_GlobalInvocationID.x;
-        uint inst_count = uint(batch_info.y + 0.5);
-        if (tid >= inst_count) return;
+    shared uint ranks[64];
 
-        uint src_idx = uint(batch_info.x + 0.5) + tid;
-        uint sbase = src_idx * 22u;
+    bool visible_instance(uint sbase) {
         vec3 pos = vec3(
             uintBitsToFloat(src_words[sbase + 0u]),
             uintBitsToFloat(src_words[sbase + 1u]),
@@ -113,7 +119,7 @@ let GPU_CULL_INDIRECT_CS = """
         for (int i = 0; i < 6; i++) {
             vec4 pl = planes[i];
             if (dot(pl.xyz, center) + pl.w < -radius) {
-                return;
+                return false;
             }
         }
 
@@ -153,18 +159,54 @@ let GPU_CULL_INDIRECT_CS = """
                 float h3 = textureLod(u_hiz, uv_max, mip).r;
                 float hiz_z = max(max(h0, h1), max(h2, h3));
                 if (z_min > hiz_z + 0.0025) {
-                    return;
+                    return false;
                 }
             }
         }
 
-        // 3. Survive: atomically allocate compacted instance slot & copy 22 uints (88B MeshInstance) verbatim
-        uint cmd_slot = uint(batch_info.z + 0.5);
-        uint local_dst = atomicAdd(cmd_words[cmd_slot * 5u + 1u], 1u);
-        uint dst_idx = uint(batch_info.w + 0.5) + local_dst;
-        uint dbase = dst_idx * 22u;
-        for (uint k = 0u; k < 22u; k++) {
-            dst_words[dbase + k] = src_words[sbase + k];
+        return true;
+    }
+
+    void main() {
+        uint tid = gl_GlobalInvocationID.x;
+        uint lane = gl_LocalInvocationID.x;
+        uint tile = gl_WorkGroupID.x;
+        uint count = uint(batch_info.y + 0.5);
+        uint sbase = (uint(batch_info.x + 0.5) + tid) * 22u;
+        uint rank_base = uint(scratch.x + 0.5);
+        uint tile_base = uint(scratch.y + 0.5);
+        if (scratch.z < 0.5) {
+            // No lane can exit before the last barrier, including the partial tile.
+            uint keep = 0u;
+            if (tid < count) {
+                if (visible_instance(sbase)) keep = 1u;
+            }
+            ranks[lane] = keep;
+            barrier();
+            for (uint step_size = 1u; step_size < 64u; step_size *= 2u) {
+                uint prior = 0u;
+                if (lane >= step_size) prior = ranks[lane - step_size];
+                barrier();
+                ranks[lane] += prior;
+                barrier();
+            }
+            if (tid < count) cmd_words[rank_base + tid] = keep * ranks[lane];
+            if (lane == 63u) cmd_words[tile_base + tile] = ranks[lane];
+        } else {
+            if (tid >= count) return;
+            uint rank = cmd_words[rank_base + tid];
+            if (rank == 0u && tid + 1u != count) return;
+            uint offset = 0u;
+            for (uint g = 0u; g < tile; g++) offset += cmd_words[tile_base + g];
+            if (tid + 1u == count) {
+                uint slot = uint(batch_info.z + 0.5);
+                cmd_words[slot * 5u + 1u] = offset + cmd_words[tile_base + tile];
+            }
+            if (rank == 0u) return;
+            uint dbase = (uint(batch_info.w + 0.5) + offset + rank - 1u) * 22u;
+            for (uint k = 0u; k < 22u; k++) {
+                dst_words[dbase + k] = src_words[sbase + k];
+            }
         }
     }
 """;

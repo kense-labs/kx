@@ -18,7 +18,16 @@ let BATCH: i64 = 8;
 let SILENCE_NS: i64 = 3000000000;
 let IRIS_MAGIC: u32 = 1230129491; // "IRIS" framed inside >=24B UDP envelope (keeps CBMC R6 KXU1 untouched!)
 
+let IRIS_CONTROL: u32 = 0x49524331;
+
 root struct Room {
+    // A room has one pinned peer. Keep one datagram until the peer ACKs it.
+    iris_offered: i64 = -1,
+    iris_conn: i64 = -1,
+    iris_sent_conn: i64 = -1,
+    iris_pending: u8[>..] = [],
+    iris_pending_count: i64 = 0,
+    iris_received: u8[>..] = [],
     log:           net_sync::Log&,
     remote:        net_udp::Predictor&,
     socket:        udp_transport::Socket = udp_transport::Socket { .. },
@@ -51,6 +60,12 @@ fn mirror(r: const Room&, c: sync_client::Client&) {
 fn begin_epoch(r: Room&, c: sync_client::Client&, epoch: i64, scenario: i64) {
     r.log.epoch = epoch - 1;
     net_sync::reset_epoch(r.log, scenario);
+    r.iris_offered = -1;
+    r.iris_conn = -1;
+    r.iris_sent_conn = -1;
+    r.iris_pending.clear();
+    r.iris_received.clear();
+    r.iris_pending_count = 0;
     r.requests.clear();
     r.accepted = 0;
     r.peer_ack = 0;
@@ -306,25 +321,108 @@ fn converged(r: const Room&) -> bool {
 
 // --- Production UE5 Iris Delta Replication + 64-Tick Server Lag-Comp Rewind on Live UDP Room ---
 
-// Pack dirty Iris replicated objects for `conn_id` into a framed `IRIS_MAGIC` UDP packet and transmit to peer!
-fn send_iris_delta(r: const Room&, iris: net_iris::ReplicationState&, conn_id: i64) -> i64 {
-    if !r.ready || r.peer_port <= 0 { return 0; }
+// Control packets never overlap the legacy delta magic. Sequence zero is
+// an offer, positive sequences acknowledge a successfully applied delta.
+fn send_iris_control(r: Room&, conn: i64, sequence: u32) -> bool {
+    if !r.ready || !net_iris::valid_conn_id(conn) { return false; }
+    if sequence == 0 && (r.iris_pending.len > 0 || (r.iris_conn >= 0 && r.iris_conn != conn)) { return false; }
+    var offer = net_bitstream::BitWriter { .. };
+    if !net_iris::pack_compact_hello(offer) { return false; }
+    var pkt: u8[>..] = [];
+    net_udp::push_u32_le(pkt, IRIS_CONTROL);
+    net_udp::push_u32_le(pkt, r.log.epoch as u32);
+    net_udp::push_u32_le(pkt, conn as u32);
+    net_udp::push_u32_le(pkt, sequence);
+    for i in 7 { pkt.push(offer.bytes[i]); }
+    pkt.push(0);
+    if !send(r, pkt[..]) { return false; }
+    if sequence == 0 { r.iris_offered = conn; }
+    return true;
+}
+
+fn accept_iris_control(r: Room&, iris: net_iris::ReplicationState&, pkt: const u8[:]) {
+    if pkt.len != 24 || pkt[23] != 0 || net_udp::read_u32_le(pkt, 4) != r.log.epoch { return; }
+    let conn = net_udp::read_u32_le(pkt, 8) as i64;
+    let seq = net_udp::read_u32_le(pkt, 12);
+    if !net_iris::valid_conn_id(conn) || (r.iris_conn >= 0 && conn != r.iris_conn) { return; }
+    var offer = net_bitstream::BitWriter { .. };
+    if !net_iris::pack_compact_hello(offer) { return; }
+    for i in 7 { if offer.bytes[i] != pkt[16 + i] { return; } }
+    if seq == 0 {
+        if r.iris_offered == conn && net_iris::accept_compact_hello(iris, conn, offer) {
+            r.iris_conn = conn;
+        }
+    } else if r.iris_sent_conn == conn &&
+              net_iris::ack_conn_sequence(iris, conn, seq) {
+        r.iris_sent_conn = -1;
+        r.iris_pending.clear();
+        r.iris_pending_count = 0;
+    }
+}
+
+fn send_iris_delta(r: Room&, iris: net_iris::ReplicationState&, conn_id: i64) -> i64 {
+    if !r.ready || r.peer_port <= 0 || !net_iris::valid_conn_id(conn_id) ||
+       (r.iris_conn >= 0 && conn_id != r.iris_conn) { return 0; }
+    if r.iris_pending.len > 0 {
+        return if send(r, r.iris_pending[..]) { r.iris_pending_count } else { 0 };
+    }
+    if r.iris_conn < 0 { iris.compact_v1[conn_id] = false; }
     var bw = net_bitstream::BitWriter { .. };
-    let n_obj = net_iris::pack_delta(iris, conn_id, bw);
+    let n_obj = net_iris::pack_delta(iris, conn_id, bw, 1100);
     if n_obj <= 0 { return 0; }
     let dbytes = net_bitstream::writer_bytes_used(bw);
     if dbytes <= 0 || dbytes > 1100 { return 0; }
     var pkt: u8[>..] = [];
     net_udp::push_u32_le(pkt, IRIS_MAGIC);
     net_udp::push_u32_le(pkt, dbytes as u32);
-    // Pad envelope header to net_udp::HEADER_BYTES (24B) so even 3-byte HP deltas satisfy transport framing!
+    if r.iris_conn >= 0 {
+        net_udp::push_u32_le(pkt, r.log.epoch as u32);
+        net_udp::push_u32_le(pkt, conn_id as u32);
+    }
     while pkt.len < net_udp::HEADER_BYTES { pkt.push(0); }
     for bi in dbytes { pkt.push(bw.bytes[bi]); }
-    if send(r, pkt[..]) {
-        net_iris::ack_conn(iris, conn_id);
-        return n_obj;
+    r.iris_sent_conn = conn_id;
+    if r.iris_conn >= 0 {
+        r.iris_pending.append(pkt[..]);
+        r.iris_pending_count = n_obj;
     }
-    return 0;
+    return if send(r, pkt[..]) { n_obj } else { 0 };
+}
+
+fn valid_iris_frame(size: i64, payload: i64) -> bool
+    ensures result == (payload > 0 && payload <= 1100 && size == payload + 24)
+{
+    return payload > 0 && payload <= 1100 && size == net_udp::HEADER_BYTES + payload;
+}
+
+fn receive_iris_delta(r: Room&, iris: net_iris::ReplicationState&, pkt: const u8[:]) -> i64 {
+    if pkt.len < net_udp::HEADER_BYTES { return 0; }
+    let n = net_udp::read_u32_le(pkt, 4) as i64;
+    if !valid_iris_frame(pkt.len, n) { return 0; }
+    let conn = if r.iris_conn >= 0 { r.iris_conn } else { 0 };
+    if r.iris_conn >= 0 {
+        if net_udp::read_u32_le(pkt, 8) != r.log.epoch || net_udp::read_u32_le(pkt, 12) != conn { return 0; }
+        if r.iris_received[..] == pkt {
+            // A lost ACK may trigger an exact retry. Never apply it twice.
+            let _ = send_iris_control(r, conn, iris.last_applied_sequence);
+            return 0;
+        }
+    } else if net_udp::read_u64_le(pkt, 8) != 0 || pkt[24] != net_iris::REPLICATION_SCHEMA_VERSION {
+        return 0;
+    }
+    if net_udp::read_u64_le(pkt, 16) != 0 { return 0; }
+    var bw = net_bitstream::BitWriter { .. };
+    for i in n { bw.bytes[i] = pkt[net_udp::HEADER_BYTES + i]; }
+    bw.bit_pos = n * 8;
+    let count = net_iris::apply_delta_for(iris, conn, bw);
+    if count > 0 {
+        if r.iris_conn >= 0 {
+            r.iris_received.clear();
+            r.iris_received.append(pkt);
+        }
+        let _ = send_iris_control(r, conn, iris.last_applied_sequence);
+    }
+    return count;
 }
 
 // Poll UDP socket demuxing BOTH standard KXU1 lockstep/epoch packets AND `IRIS_MAGIC` bit-packed deltas!
@@ -339,14 +437,11 @@ fn poll_with_iris(r: Room&, c: sync_client::Client&, iris: net_iris::Replication
     var port: i32 = 0;
     for _i in 64 {
         if !udp_transport::recv(r.socket, packet, host, port) { break; }
-        if packet.len >= net_udp::HEADER_BYTES && net_udp::read_u32_le(packet[..], 0) == IRIS_MAGIC {
-            let dbytes = net_udp::read_u32_le(packet[..], 4) as i64;
-            if dbytes > 0 && net_udp::HEADER_BYTES + dbytes <= packet.len {
-                var rbw = net_bitstream::BitWriter { .. };
-                for bi in min(dbytes, 1400) { rbw.bytes[bi] = packet[net_udp::HEADER_BYTES + bi]; }
-                rbw.bit_pos = dbytes * 8;
-                iris_applied += net_iris::apply_delta(iris, rbw);
-            }
+        let magic = net_udp::read_u32_le(packet[..], 0);
+        if magic == IRIS_MAGIC || magic == IRIS_CONTROL {
+            if !r.ready || host[..] != LOOPBACK || port != r.peer_port { continue; }
+            if magic == IRIS_CONTROL { accept_iris_control(r, iris, packet[..]); }
+            else { iris_applied += receive_iris_delta(r, iris, packet[..]); }
         } else {
             ingest(r, c, packet, host, port, events, changed);
         }

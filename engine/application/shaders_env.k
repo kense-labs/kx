@@ -74,13 +74,49 @@ let BRDF_LUT_FS = """
 """;
 
 // --- 2. Shared Physical Rayleigh + Mie + Ozone Atmosphere + Raymarched Volumetric Clouds ---
+// Reference for cross-driver tests. Take the upper 24 bits so both the
+// integer and its [0,1) binary fraction are exactly representable in f32.
+fn sky_mantissa(word: i64) -> i64
+    requires word >= 0 && word <= 4294967295
+    ensures result >= 0 && result < 16777216
+    ensures result * 256 <= word && word < (result + 1) * 256
+{
+    return word / 256;
+}
+
+fn lattice_value(x: i32, y: i32, seed: u32) -> f32 {
+    var v: u32 = ((x as u32) * 1597334677) ^ ((y as u32) * 3812015801);
+    v ^= seed;
+    v = (v ^ (v >> 16)) * 2246822519;
+    v = (v ^ (v >> 13)) * 3266489917;
+    v ^= v >> 16;
+    return (sky_mantissa(v) as f32) / 16777216.0;
+}
+
+fn sky_cell(x: i32, y: i32, secondary: bool) -> f32 {
+    return lattice_value(x, y, if secondary { 2246822519 } else { 2654435769 });
+}
+
+let LATTICE_LIB = """
+
+    // Mix signed lattice coordinates as wrapping u32. A float hash with
+    // fract(dot(...)) amplifies contraction differences into different clouds.
+    float lattice_value(ivec2 cell, uint seed) {
+        uvec2 p = uvec2(cell);
+        uint v = (p.x * 1597334677u) ^ (p.y * 3812015801u) ^ seed;
+        v = (v ^ (v >> 16u)) * 2246822519u;
+        v = (v ^ (v >> 13u)) * 3266489917u;
+        v ^= v >> 16u;
+        return float(v >> 8u) * (1.0 / 16777216.0);
+    }
+
+""";
+
 let ATMOSPHERE_LIB = """
     const float PI_ATM = 3.14159265;
 
     float atm_hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
+        return lattice_value(ivec2(p), 2654435769u);
     }
 
     float atm_noise2(vec2 p) {
@@ -110,7 +146,7 @@ let ATMOSPHERE_LIB = """
         for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -1; dx <= 1; dx++) {
                 vec2 g = vec2(float(dx), float(dy));
-                vec2 o = vec2(atm_hash21(i + g), atm_hash21(i + g + vec2(37.2, 17.9)));
+                vec2 o = vec2(atm_hash21(i + g), lattice_value(ivec2(i + g), 2246822519u));
                 vec2 r = g + o - f;
                 md = min(md, dot(r, r));
             }
@@ -477,17 +513,31 @@ let IRRADIANCE_FS = """
         vec3 right = normalize(cross(up, N));
         up = cross(N, right);
 
+        // Uniform angular cells over the full hemisphere. Floating loop
+        // endpoints can change the number of rings across shader compilers.
+        // The lighting pass expects diffuse irradiance divided by pi, so
+        // normalize the discrete cosine integral by its actual weight.
+        const int RINGS = 8;
+        const int SECTORS = 20;
+        // Sum differences from a real tap. Factoring out constant radiance
+        // keeps it exact even when the backend uses an approximate reciprocal.
+        vec3 reference = vec3(0.0);
         vec3 irr = vec3(0.0);
-        float samples = 0.0;
-        for (float phi = 0.0; phi < 6.283185; phi += 0.32) {
-            for (float theta = 0.06; theta < 1.50; theta += 0.24) {
-                vec3 ts = vec3(sin(theta) * cos(phi), sin(theta) * sin(phi), cos(theta));
-                vec3 sv = ts.x * right + ts.y * up + ts.z * N;
-                irr += textureLod(env_cube, sv, 2.0).rgb * cos(theta) * sin(theta);
-                samples += 1.0;
+        float weight_sum = 0.0;
+        for (int ring = 0; ring < RINGS; ++ring) {
+            float theta = (float(ring) + 0.5) * (0.5 * PI / float(RINGS));
+            float st = sin(theta), ct = cos(theta);
+            float weight = st * ct;
+            for (int sector = 0; sector < SECTORS; ++sector) {
+                float phi = (float(sector) + 0.5) * (2.0 * PI / float(SECTORS));
+                vec3 sv = (cos(phi) * right + sin(phi) * up) * st + ct * N;
+                vec3 radiance = textureLod(env_cube, sv, 2.0).rgb;
+                if (ring == 0 && sector == 0) reference = radiance;
+                irr += (radiance - reference) * weight;
+                weight_sum += weight;
             }
         }
-        out_irr = vec4(PI * irr / max(samples, 1.0), 1.0);
+        out_irr = vec4(max(reference + irr / weight_sum, vec3(0.0)), 1.0);
     }
 """;
 

@@ -61,6 +61,22 @@ fn writer_bytes_used(bw: const BitWriter&) -> i64 {
     return (bw.bit_pos + 7) / 8;
 }
 
+fn valid_packet_extent(bits: i64, octets: i64) -> bool
+    ensures exact: result == (octets > 0 && octets <= MAX_PACKET_BYTES &&
+                              bits > (octets - 1) * 8 && bits <= octets * 8)
+{
+    if octets <= 0 || octets > MAX_PACKET_BYTES { return false; }
+    return bits > (octets - 1) * 8 && bits <= octets * 8;
+}
+
+// Exact framing has only one representation. The writer fills the low bits
+// first, so any unused bits in the final octet must be zero on the wire.
+fn canonical_tail(last: u8, bits: i64) -> bool {
+    if !valid_packet_bits(bits) { return false; }
+    let used = (bits % 8) as u32;
+    return used == 0 || ((last as u32) >> used) == 0;
+}
+
 // Encode a bitstream as [little-endian bit length, packed bytes].
 // Empty, failed, and over-sized writers fail closed without emitting bytes.
 fn encode_packet_bytes(bw: const BitWriter&, out: u8[>..]&) -> bool
@@ -68,6 +84,7 @@ fn encode_packet_bytes(bw: const BitWriter&, out: u8[>..]&) -> bool
     out.clear();
     if bw.error || !valid_packet_bits(bw.bit_pos) { return false; }
     let bits = bw.bit_pos;
+    if !canonical_tail(bw.bytes[(bits-1)/8], bits) { return false; }
     out.push((bits & 255) as u8);
     out.push(((bits >> 8) & 255) as u8);
     out.push(((bits >> 16) & 255) as u8);
@@ -86,9 +103,9 @@ fn decode_packet_bytes(payload: const u8[:], out: BitWriter&) -> bool {
     if payload.len < 4 { return false; }
     let bits: i64 = payload[0] | ((payload[1] as i64) << 8) |
                    ((payload[2] as i64) << 16) | ((payload[3] as i64) << 24);
-    if !valid_packet_bits(bits) { return false; }
-    let n = (bits + 7) / 8;
-    if n <= 0 || n > MAX_PACKET_BYTES || payload.len != 4 + n { return false; }
+    let n = payload.len - 4;
+    if !valid_packet_extent(bits, n) { return false; }
+    if !canonical_tail(payload[3+n], bits) { return false; }
     out.bit_pos = bits;
     for i in n { out.bytes[i] = payload[4 + i]; }
     return true;

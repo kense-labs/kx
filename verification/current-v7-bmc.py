@@ -15,7 +15,7 @@ import shutil
 import subprocess
 
 from current_bmc import (CHECKS as FIRST_EIGHT, ROOT, check_output, common, digest,
-                         functions, header, require, unique)
+                         functions, header, require, run_solver, unique)
 
 ARCHIVE = "24187a5b6d08c17664d41dcd5f7b691e2b5805ee"
 ENTRY = "engine/tests/engine_tests.k"
@@ -121,8 +121,8 @@ def verify(job, work, cbmc, kissat):
             command += ["--external-sat-solver", kissat]
         log = path / "cbmc.log"
         with log.open("wb") as output:
-            rc = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, cwd=path, timeout=600,
-                                env=dict(os.environ, TMPDIR=str(path))).returncode
+            rc = run_solver(command, stdout=output, stderr=subprocess.STDOUT, cwd=path, timeout=600,
+                            env=dict(os.environ, TMPDIR=str(path)))
         checked = check_output(log.read_text(), rc, covers, oracles, rule, mutant)
         row[path.name + "_sha256"] = digest(source)
         if not mutant:

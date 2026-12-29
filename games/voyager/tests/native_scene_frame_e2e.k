@@ -5,6 +5,7 @@ import vec;
 import math;
 import gfx;
 import engine.domain.particles;
+import engine.domain.frame_pipeline;
 import engine.domain.terrain;
 import engine.domain.geometry;
 import engine.domain.gltf;
@@ -29,6 +30,8 @@ fn main() {
         }
         assert(r.rhi_native_frame_path);
         assert(r.native_scene_ready);
+        assert(render3d::create_subviewport(r, 64, 64) == -1);
+        assert(!render3d::compile_rdg_pool(r, 64, 64));
         assert(r.native_scene_pipeline != 0 && r.native_scene_compute_pipeline != 0);
         assert(r.native_scene_mesh_pipeline != 0 && r.native_scene_post_pipeline != 0);
         assert(r.native_scene_index_buffer != 0 && r.native_scene_material_buffer != 0);
@@ -40,7 +43,8 @@ fn main() {
         assert(gfx::native_resource_info(native, r.native_scene_texture, gfx::NATIVE_RESOURCE_INFO_SRGB) == 1);
         assert(gfx::native_resource_info(native, r.native_scene_linear_texture, gfx::NATIVE_RESOURCE_INFO_SRGB) == 0);
     } else {
-        assert(!r.rhi_native_frame_path && r.rhi_fallback_active);
+        assert(r.rhi_native_failure_code == gfx::NATIVE_FAILURE_INVALID);
+        assert(!r.ready && !r.rhi_native_frame_path && r.rhi_fallback_active);
     }
     var boxes: render3d::BoxInstance[1] = [render3d::BoxInstance {
         position: float3 { 0.0, 0.0, 0.0 },
@@ -157,14 +161,12 @@ fn main() {
         assert(render3d::native_scene_frame(r, boxes[..], empty_b[..], empty_b[..], empty_b[..],
                                             pines[..], empty_b[..], empty_b[..], mesh_insts[..], mesh_batches[..],
                                             tf, cfg, 800, 450));
-        if r.rhi_backend_kind == gfx::BACKEND_VULKAN {
-            assert(r.native_scene_serial > old_serial);
-            assert(render3d::live_handles(r) == 12);
-            assert(r.custom_meshes[cooked_mesh_id].vb.id == 0 && r.custom_meshes[cooked_mesh_id].ib.id == 0);
-            assert(r.native_scene_target != old_color && r.native_scene_depth_target != old_depth);
-            assert(gfx::native_resource_info(native, old_color, gfx::NATIVE_RESOURCE_INFO_WIDTH) == 0);
-            assert(gfx::native_resource_info(native, old_depth, gfx::NATIVE_RESOURCE_INFO_HEIGHT) == 0);
-        }
+        assert(r.native_scene_serial > old_serial);
+        assert(render3d::live_handles(r) == 12);
+        assert(r.custom_meshes[cooked_mesh_id].vb.id == 0 && r.custom_meshes[cooked_mesh_id].ib.id == 0);
+        assert(r.native_scene_target != old_color && r.native_scene_depth_target != old_depth);
+        assert(gfx::native_resource_info(native, old_color, gfx::NATIVE_RESOURCE_INFO_WIDTH) == 0);
+        assert(gfx::native_resource_info(native, old_depth, gfx::NATIVE_RESOURCE_INFO_HEIGHT) == 0);
         assert(r.native_scene_target_width == 800 && r.native_scene_target_height == 450);
         assert(r.native_scene_depth_target != 0 && r.rhi_native_frame_path);
         assert(r.native_scene_texture_width == 4 && r.native_scene_texture_height == 2 && r.native_scene_texture_mips == 3);
@@ -173,7 +175,7 @@ fn main() {
 
         print("native backend=", r.rhi_backend_kind, " draws=", r.last_draw_calls,
               " dispatches=", r.last_gpu_stats.compute_dispatches, " vertices=", r.native_scene_vertex_count,
-              " cpu_us=", r.last_frame_cpu_us, " upload_bytes=", r.last_gpu_stats.bytes_uploaded,
+              " cpu_us=", r.last_frame_cpu_us, " fence_wait_us=", r.last_gpu_finish_us, " upload_bytes=", r.last_gpu_stats.bytes_uploaded,
               " handles=", r.last_handle_count, " serial=", r.native_scene_serial);
         // A truncated cooked payload must fail closed, then a fresh native
         // lifecycle must recover through probe, ownership and Fence setup.
@@ -181,21 +183,40 @@ fn main() {
         broken_asset.images[3].byte_length = 69;
         assert(!render3d::native_scene_upload_asset_textures(r, broken_asset));
         render3d::native_scene_asset_failure(r);
-        assert(!r.rhi_native_frame_path && r.rhi_fallback_active);
+        assert(r.rhi_native_failure_code == gfx::NATIVE_FAILURE_INVALID);
+        assert(!r.ready && !r.rhi_native_frame_path && r.rhi_fallback_active);
         assert(!r.rhi_native_probe_ok && r.rhi_native_operation_mask == 0);
         assert(!r.rhi_caps.has_async_compute && !r.rhi_caps.has_heap_aliasing && !r.rhi_caps.has_bindless);
         render3d::shutdown(r);
+        assert(render3d::live_handles(r) == 0);
         var recovered = render3d::Renderer3D { .. };
         render3d::init(recovered);
         assert(recovered.rhi_native_swapchain_available);
         assert(recovered.rhi_native_frame_path && recovered.native_scene_ready);
+        assert(render3d::native_scene_frame(recovered, boxes[..], empty_b[..], empty_b[..], empty_b[..],
+                                            pines[..], empty_b[..], empty_b[..], mesh_insts[0..0],
+                                            mesh_batches[0..0], tf, cfg, 640, 360));
+        assert(recovered.native_scene_serial > old_serial && recovered.last_draw_calls > 0);
+        assert(render3d::live_handles(recovered) == 12);
         if recovered.rhi_backend_kind == gfx::BACKEND_VULKAN {
+            print("ok Vulkan recovered scene serial=", recovered.native_scene_serial);
+        } else {
+            print("ok native recovered scene serial=", recovered.native_scene_serial);
+        }
+        // Exercise both context slots repeatedly after recovery. A completed
+        // native frame must retire its own logical serial before slot reuse.
+        for i in 64 {
+            let previous = recovered.native_scene_serial;
             assert(render3d::native_scene_frame(recovered, boxes[..], empty_b[..], empty_b[..], empty_b[..],
                                                 pines[..], empty_b[..], empty_b[..], mesh_insts[0..0],
                                                 mesh_batches[0..0], tf, cfg, 640, 360));
-            assert(recovered.native_scene_serial > old_serial && recovered.last_draw_calls > 0);
-            print("ok Vulkan recovered scene serial=", recovered.native_scene_serial);
+            assert(recovered.native_scene_serial > previous);
+            assert(recovered.frame_pipeline.frames_submitted == i + 2);
+            assert(recovered.frame_pipeline.completed_serial == recovered.frame_pipeline.next_serial - 1);
+            assert(frame_pipeline::live_context_count(recovered.frame_pipeline) == 0);
+            assert(render3d::live_handles(recovered) == 12);
         }
+        print("ok native retirement serial=", recovered.native_scene_serial);
         render3d::shutdown(recovered);
         assert(render3d::live_handles(recovered) == 0);
         gfx::close();

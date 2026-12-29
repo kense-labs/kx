@@ -59,8 +59,8 @@ fn parse_face_index(token: const u8[:], vertex_count: i64) -> i64 {
         let c = token[i];
         if c == '/' { break; }
         if c < '0' || c > '9' { return -1; }
-        if val > MAX_INDEX_VAL { return -1; }
         val = val * 10 + (c - '0');
+        if val > MAX_INDEX_VAL { return -1; }
         digits += 1;
         i += 1;
     }

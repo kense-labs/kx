@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 
-from current_bmc import ROOT, common, digest, functions, require, unique
+from current_bmc import ROOT, common, digest, functions, require, run_solver, unique
 
 
 CASES = (
@@ -78,12 +78,12 @@ def main():
             output = directory / "cbmc.log"
             solver = ["--external-sat-solver", kissat] if fn == "step" and kissat else []
             with output.open("wb") as stream:
-                status = subprocess.run(
+                status = run_solver(
                     [cbmc, "-I.", harness, "--function", "check_" + fn,
                      "--unwinding-assertions", *solver],
                     cwd=directory, env=dict(os.environ, TMPDIR=str(directory)),
                     stdout=stream, stderr=subprocess.STDOUT, timeout=180,
-                ).returncode
+                )
             log = output.read_text()
             require(not re.search(r"warning:|error:|no body for", log, re.I), "diagnostic: " + fn)
             if mutant:

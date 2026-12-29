@@ -9,6 +9,26 @@ import engine.domain.net_iris;
 import engine.domain.net_prediction;
 import engine.infrastructure.udp_transport;
 
+fn transfer(src: const udp_transport::Socket&, dst: const udp_transport::Socket&,
+            tx: const net_bitstream::BitWriter&) -> net_bitstream::BitWriter {
+    var data: u8[>..] = [];
+    var peer: u8[>..] = [];
+    var port: i32 = 0;
+    let n = net_bitstream::writer_bytes_used(tx);
+    var frame: u8[>..] = [];
+    net_udp::encode_header(net_udp::Header { version: 1, kind: net_udp::PKT_EVENT,
+        epoch: 1, seq: 1, payload: n as u32, .. }, frame);
+    for i in n { frame.push(tx.bytes[i]); }
+    assert(udp_transport::send(src, frame[..], "127.0.0.1", dst.port));
+    assert(udp_transport::recv(dst, data, peer, port, 100));
+    let header, ok = net_udp::decode_header(data[..]);
+    assert(ok && port == src.port && header.payload == n && n <= 1400);
+    var packet = net_bitstream::BitWriter { .. };
+    for i in n { packet.bytes[i] = data[net_udp::HEADER_BYTES + i]; }
+    packet.bit_pos = n * 8;
+    return packet;
+}
+
 fn main() {
     var srv_sock = udp_transport::Socket { .. };
     var cli_sock = udp_transport::Socket { .. };
@@ -186,13 +206,30 @@ fn main() {
     cli_bw.bit_pos = rx.len * 8;
     assert(net_iris::apply_delta(cli_iris, cli_bw) == 2);
     assert(abs(cli_iris.objs[0].pos.x - 12.5) < 0.05 && cli_iris.objs[1].health == 85);
-    net_iris::ack_conn(srv_iris, 0);
+    var ack_frame: u8[>..] = [];
+    net_udp::encode_header(net_udp::Header { version: 1, kind: net_udp::PKT_ACK_ONLY,
+        epoch: 1, seq: 1, ack: cli_iris.last_applied_sequence, .. }, ack_frame);
+    assert(udp_transport::send(cli_sock, ack_frame[..], "127.0.0.1", srv_sock.port));
+    assert(udp_transport::recv(srv_sock, rx, peer, peer_port, 100));
+    let ack_header, ack_ok = net_udp::decode_header(rx[..]);
+    assert(ack_ok && peer_port == cli_sock.port && ack_header.kind == net_udp::PKT_ACK_ONLY);
+    assert(net_iris::ack_conn_sequence(srv_iris, 0, ack_header.ack));
+    // Exchange the optional extension only after establishing a v1 baseline.
+    var offer = net_bitstream::BitWriter { .. };
+    assert(net_iris::pack_compact_hello(offer));
+    var malformed = offer;
+    malformed.bytes[6] = 2;
+    assert(!net_iris::accept_compact_hello(srv_iris, 0, transfer(cli_sock, srv_sock, malformed)));
+    let peer_offer = transfer(cli_sock, srv_sock, offer);
+    assert(net_iris::accept_compact_hello(srv_iris, 0, peer_offer));
     // Single-field health mutation packs in <= 4 bytes; wrap in standard net_udp header envelope over live UDP!
     net_iris::set_health(srv_iris, 0, 42);
     assert(net_iris::pack_delta(srv_iris, 0, ibw) == 1);
     let dbytes = net_bitstream::writer_bytes_used(ibw);
     assert(dbytes <= 4);
     var framed: u8[>..] = [];
+    net_udp::encode_header(net_udp::Header { version: 1, kind: net_udp::PKT_EVENT,
+        epoch: 1, seq: 2, payload: dbytes as u32, .. }, framed);
     framed.resize(net_udp::HEADER_BYTES + dbytes, 0);
     for bi in dbytes { framed[net_udp::HEADER_BYTES + bi] = ibw.bytes[bi]; }
     assert(udp_transport::send(srv_sock, framed[..], "127.0.0.1", cli_sock.port));
@@ -201,7 +238,79 @@ fn main() {
     cli_bw = net_bitstream::BitWriter { .. };
     for bi in dbytes { cli_bw.bytes[bi] = rx[net_udp::HEADER_BYTES + bi]; }
     cli_bw.bit_pos = dbytes * 8;
+    assert(net_iris::apply_delta(cli_iris, cli_bw) == 0); // no local negotiation yet
+    let server_offer = transfer(srv_sock, cli_sock, offer);
+    assert(net_iris::accept_compact_hello(cli_iris, 0, server_offer));
+    var bad = ibw;
+    bad.bit_pos -= 8;
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, bad)) == 0);
+    bad = ibw;
+    bad.bytes[0] = 131; // sequence 3 requires baseline 2
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, bad)) == 0);
+    bad = ibw;
+    bad.bytes[2] = 0; // zero field mask
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, bad)) == 0);
+    // A second invalid record must not commit the valid first record.
+    bad = ibw;
+    bad.bit_pos -= 1;
+    assert(net_bitstream::write_bits(bad, 1, 1));
+    assert(net_bitstream::write_bits(bad, 1, 8));
+    assert(net_bitstream::write_bits(bad, 0, 4));
+    assert(net_bitstream::write_bits(bad, 0, 1));
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, bad)) == 0);
+    assert(cli_iris.last_applied_sequence == 1 && cli_iris.objs[0].health == 100);
     assert(net_iris::apply_delta(cli_iris, cli_bw) == 1 && cli_iris.objs[0].health == 42);
+
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, ibw)) == 0);
+    net_iris::set_health(srv_iris, 0, 43); // changed again before ACK
+    assert(net_iris::ack_conn_sequence(srv_iris, 0, 2));
+    assert(!net_iris::ack_conn_sequence(srv_iris, 0, 2));
+    assert(net_iris::pack_delta(srv_iris, 0, ibw) == 1);
+    let lost = ibw;
+    assert(net_iris::pack_delta(srv_iris, 0, ibw) == 1);
+    assert(net_bitstream::writer_bytes_used(ibw) == 12); // gap uses legacy header
+    bad = ibw;
+    bad.bytes[5] = 1;
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, bad)) == 0);
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, ibw)) == 1);
+    assert(cli_iris.objs[0].health == 43 && cli_iris.last_applied_sequence == 4);
+    assert(net_iris::apply_delta(cli_iris, transfer(srv_sock, cli_sock, lost)) == 0);
+    assert(!net_iris::ack_conn_sequence(srv_iris, 0, 3));
+    assert(net_iris::ack_conn_sequence(srv_iris, 0, 4));
+    for c in 1..64 {
+        assert(!srv_iris.compact_v1[c] && net_iris::pack_delta(srv_iris, c, ibw) == 2);
+        assert(net_iris::ack_conn_sequence(srv_iris, c, 1));
+        assert(net_iris::dirty_object_count(srv_iris, c) == 0);
+    }
+    net_iris::set_health(srv_iris, 0, 44);
+    assert(net_iris::pack_delta(srv_iris, 63, ibw) == 1);
+    assert(net_bitstream::writer_bytes_used(ibw) == 12);
+    assert(net_iris::apply_delta_for(cli_iris, 63, ibw) == 0);
+    assert(!net_iris::accept_compact_hello(srv_iris, 64, offer));
+    srv_iris.next_sequence[63] = 4294967295;
+    assert(net_iris::pack_delta(srv_iris, 63, ibw) == 1);
+    assert(net_iris::pack_delta(srv_iris, 63, ibw) == 0 && ibw.bit_pos == 0);
+    assert(net_iris::last_sent_sequence(srv_iris, 0) == 4);
+    // Exhaust the absolute compact range. No modulo alias with an old datagram.
+    for seq in 5..129 {
+        net_iris::set_health(srv_iris, 0, seq as i32);
+        assert(net_iris::pack_delta(srv_iris, 0, ibw) == 1);
+        let expected_bytes: i64 = if seq <= 127 { 4 } else { 12 };
+        assert(net_bitstream::writer_bytes_used(ibw) == expected_bytes);
+        assert(net_iris::apply_delta(cli_iris, ibw) == 1);
+        assert(net_iris::ack_conn_sequence(srv_iris, 0, seq as u32));
+    }
+    assert(net_iris::apply_delta(cli_iris, cli_bw) == 0);
+    assert(cli_iris.last_applied_sequence == 128 && cli_iris.objs[0].health == 128);
+    // Oversized packets are never partially published or acknowledged.
+    for slot in 2..100 {
+        assert(net_iris::spawn_obj(srv_iris, slot, slot as u32, float3 { 0.0, 0.0, 0.0 },
+            float4 { 0.0, 0.0, 0.0, 1.0 }, 100, 0));
+    }
+    let sent_fields = srv_iris.fields_sent;
+    assert(net_iris::pack_delta(srv_iris, 0, ibw) == 0 && ibw.bit_pos == 0);
+    assert(srv_iris.fields_sent == sent_fields && srv_iris.next_sequence[0] == 129);
+    assert(!net_iris::ack_conn_sequence(srv_iris, 0, 129));
 
     // Server Lag-Compensation 64-Tick Rewind + Client Prediction Reconciliation over live session
     var cpred = net_prediction::ClientPredictor { .. };

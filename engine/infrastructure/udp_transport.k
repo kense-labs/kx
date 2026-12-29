@@ -42,16 +42,31 @@ fn send(s: const Socket&, data: const u8[:], host: const u8[:], port: i32) -> bo
     return net::sendto(s.fd, data, host, port) == data.len;
 }
 
+fn valid_datagram_size(size: i64) -> bool
+    ensures result == (size >= 24 && size <= 1200)
+{
+    return size >= net_udp::HEADER_BYTES && size <= net_udp::MAX_PACKET;
+}
+
 // Non-blocking receive (timeout_ms == 0) or bounded poll (timeout_ms > 0).
 fn recv(s: const Socket&, out: u8[>..]&, peer_host: u8[>..]&, peer_port: i32&, timeout_ms: i32 = 0) -> bool {
-    if s.fd < 0 { return false; }
     out.clear();
     peer_host.clear();
     peer_port = 0;
+    if s.fd < 0 { return false; }
+    // Reserve one extra byte to distinguish a full packet from a truncated
+    // overlong datagram on platforms where recvfrom returns the prefix.
+    let limit = net_udp::MAX_PACKET + 1;
     let n = if timeout_ms <= 0 {
-        net::recvfrom_some(s.fd, out, net_udp::MAX_PACKET, peer_host, peer_port)
+        net::recvfrom_some(s.fd, out, limit, peer_host, peer_port)
     } else {
-        net::recvfrom(s.fd, out, net_udp::MAX_PACKET, peer_host, peer_port, timeout_ms)
+        net::recvfrom(s.fd, out, limit, peer_host, peer_port, timeout_ms)
     };
-    return n >= net_udp::HEADER_BYTES;
+    if !valid_datagram_size(n) || n != out.len {
+        out.clear();
+        peer_host.clear();
+        peer_port = 0;
+        return false;
+    }
+    return true;
 }

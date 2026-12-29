@@ -13,6 +13,8 @@ concurrency:
 
 env:
   KLANG_VERSION: "v0.9.4"
+  CMAKE_BUILD_PARALLEL_LEVEL: "2"
+  MAKEFLAGS: "-j1"
 
 jobs:
   macos-arm64-metal:
@@ -25,15 +27,23 @@ jobs:
       - name: Install klang & build dependencies
         run: |
           brew install zig cmake ninja
-          curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/klang-darwin-arm64.tar.gz" -o /tmp/klang.tar.gz
-          mkdir -p "$HOME/.local/bin"
+          release="klang-${KLANG_VERSION}-macos-arm64"
+          curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/$release.tar.gz" -o /tmp/klang.tar.gz
+          echo "6bbd0eade0bf5cf513ddb6998f658817b0050dfb12dbe7e848f8e3669e0fad84  /tmp/klang.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$HOME/.local"
           tar -xzf /tmp/klang.tar.gz -C "$HOME/.local"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          test -x "$HOME/.local/$release/k"
+          echo "$HOME/.local/$release" >> "$GITHUB_PATH"
+          curl -fsSL https://github.com/kense-labs/krun/releases/download/v2.2.0/krun-v2.2.0-darwin-arm64.tar.gz -o /tmp/krun.tar.gz
+          echo "2206ea58cbdac04b4b5b707a6631f036fa79b03a183507205609e43158a109bc  /tmp/krun.tar.gz" | shasum -a 256 -c -
+          tar -xzf /tmp/krun.tar.gz -C "$HOME/.local"
+          echo "$HOME/.local/krun-v2.2.0-darwin-arm64/bin" >> "$GITHUB_PATH"
 
       - name: Verify compiler & fetch locked packages
         run: |
           k --version
           k install --locked
+          k build games/breach/bin/breach.k --locked --stdlib . -o breach-warm
 
       - name: Static checks, architecture boundaries & native K SMT
         run: |
@@ -45,9 +55,13 @@ jobs:
           make engine-test
           make mcp-smoke
           make mcp-daemon-test
+          make network-pressure-regression
+          k run games/breach/tests/udp_sync_e2e_tests.k --offline --locked --stdlib .
           make udp-game-test
           make ue5-production-test
           make ue5-parity-test
+          make gpu-hiz-test
+          make gpu-box-views-test
           make gpu-vnext-test
           make robot-render-test
 
@@ -67,6 +81,7 @@ jobs:
           $release = "klang-$env:KLANG_VERSION-windows-x64"
           $url = "https://github.com/kense-labs/klang/releases/download/$env:KLANG_VERSION/$release.zip"
           Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\klang.zip"
+          if ((Get-FileHash "$env:TEMP\klang.zip").Hash -ne "9ec8441dde6c4be70d85a348ff85b7bcb71a88b3b96beaa595d1f586dfa8d750") { throw "klang digest mismatch" }
           Expand-Archive -Path "$env:TEMP\klang.zip" -DestinationPath "$env:USERPROFILE\.local" -Force
           $dir = "$env:USERPROFILE\.local\$release"
           if (!(Test-Path "$dir\k.exe")) { throw "Missing compiler in $release" }
@@ -77,30 +92,17 @@ jobs:
         run: |
           k --version
           k install --locked
+          k build games/breach/bin/breach.k --locked --stdlib . -o breach-warm
           k audit
           k check --offline --locked --stdlib $PWD
 
       - name: Verify all K SMT contracts (builtin solver)
         shell: pwsh
         run: |
-          python -c "
-          import glob, subprocess, sys
-          mods = sorted(glob.glob('engine/domain/*.k'))
-          verified = 0
-          expected = 0
-          for m in mods:
-              txt = open(m, encoding='utf-8').read()
-              if 'requires ' not in txt and 'ensures ' not in txt: continue
-              expected += 1
-              r = subprocess.run(['k', 'verify', m, '--solver', 'builtin', '--offline', '--locked', '--stdlib', '.'], capture_output=True, text=True)
-              if r.returncode != 0:
-                  print(f'FAIL {m}:\n{r.stdout}\n{r.stderr}', file=sys.stderr)
-                  sys.exit(1)
-              verified += 1
-          assert expected > 0, 'No domain SMT modules were discovered'
-          assert verified == expected, f'Expected {expected} domain SMT modules, got {verified}'
-          print(f'OK Windows SMT verified {verified}/{expected} modules')
-          "
+          python -B tools/verify_domain_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/verify_domain.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build & run core engine, Winsock2 UDP, and 50-tool MCP tests
         shell: pwsh
@@ -130,11 +132,28 @@ jobs:
           k build games/voyager/tests/net_ue5_udp_e2e_tests.k --offline --locked --stdlib $PWD -o build/net_ue5_udp_e2e_tests.exe
           .\build\net_ue5_udp_e2e_tests.exe
 
-      - name: Build UE5 production binary & audit embedded HLSL via FXC
+      - name: Live 64-peer UDP, Iris delivery and report rejection
+        shell: pwsh
+        run: |
+          k build tools/kx_server.k --offline --locked --stdlib $PWD -o build/kx_server.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\kx_server.exe --self-test --report build/network-pressure.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/validate_network_report.py --report build/network-pressure.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/validate_network_report_test.py --report build/network-pressure.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build production, Breach and Hi-Z binaries (compile only)
         shell: pwsh
         run: |
           k build games/voyager/tests/ue5_production_e2e_tests.k --offline --locked --stdlib $PWD -o build/ue5_production_e2e_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           k build games/breach/bin/breach.k --offline --locked --stdlib $PWD -o build/breach.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          k build engine/tests/gpu_hiz_e2e.k --offline --locked --stdlib $PWD -o build/gpu_hiz_e2e.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          k build engine/tests/box_views_e2e.k --offline --locked --stdlib $PWD -o build/box_views.exe
 
   linux-vulkan:
     name: Linux x64 (Clang + SMT + Mesa Lavapipe Vulkan)
@@ -154,15 +173,19 @@ jobs:
 
       - name: Install klang
         run: |
-          curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/klang-linux-x86_64.tar.gz" -o /tmp/klang.tar.gz
-          mkdir -p "$HOME/.local/bin"
+          release="klang-${KLANG_VERSION}-linux-x64"
+          curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/$release.tar.gz" -o /tmp/klang.tar.gz
+          echo "1e4e132832d4c3d4bc80427f99d8ab068359e007e63669317e5737a6cc504eab  /tmp/klang.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$HOME/.local"
           tar -xzf /tmp/klang.tar.gz -C "$HOME/.local"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          test -x "$HOME/.local/$release/k"
+          echo "$HOME/.local/$release" >> "$GITHUB_PATH"
 
       - name: Static checks, SMT & POSIX engine/MCP/UDP suite
         run: |
           k --version
           k install --locked
+          k build games/breach/bin/breach.k --locked --stdlib . -o breach-warm
           k audit
           k check --offline --locked --stdlib "$PWD"
           make verify-k
@@ -172,6 +195,7 @@ jobs:
           k build engine/tests/mcp_smoke_tests.k --offline --locked --stdlib "$PWD" -o build/mcp_smoke_tests
           ./build/mcp_smoke_tests
           make mcp-daemon-test
+          make network-pressure-regression
           k build games/voyager/tests/net_ue5_udp_e2e_tests.k --offline --locked --stdlib "$PWD" -o build/net_ue5_udp_e2e_tests
           ./build/net_ue5_udp_e2e_tests
 

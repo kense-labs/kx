@@ -22,18 +22,34 @@ PROOFS = "24187a5b6d08c17664d41dcd5f7b691e2b5805ee"
 # the checkout being verified. V7 still owns the models, oracles and counts.
 REVIEW = "4180418ddd2f5f22ca5a0c086a75e7811d0460f4"
 REVIEWED = {
+    "engine/domain/mesh_obj.k": "11c6b34516f8a1ae285fd0f66698a4d4b31416a0b138ede8c0c4999b75174608",
     "engine/domain/gltf.k": "6d76888c5a7269f82db560c78bea8b98b8f704760c3f1608d4dae5c4ea17cd69",
-    "engine/application/render3d.k": "287b7be38f68a5b40bfe6174d66949d2f92df353d66ce680ff7f0276f98d47d4",
+    # recv reserves one byte past MAX_PACKET in both OS receive modes,
+    # rejects lengths outside 24..1200 and clears all outputs on failure.
+    "engine/infrastructure/udp_transport.k": "bc000fee56e859392b581f4c4a4fd2e2be5eb0c5eb6661228936688722f2d697",
+    # init embeds surface gradients in the PBR pipeline and contact-shadow
+    # functions in the deferred pipeline. The managed front-to-back order
+    # is confined to the visible box upload after the shadow draws.
+    # Managed material init and single-layer upload reduce stored RGBA8
+    # codes into a separate scratch texture before copying each mip.
+    "engine/application/render3d.k": "cb416194233fbcdb6beef312a26a1a84d8513aa5bd288b1ef303695cdc4d3db7",
 }
 HELPERS = {
-    "verification/current-v7-bmc.py": "da79e9d9f9d4eeb40e2fd5402295eb7cc5442d3119838e4d437ec962973615c9",
+    # Pin shader modules in addition to the 26 historical source files.
+    # GPU tests cover material mips, vertex AO, camera noise and the
+    # format-dependent output transfer. These are outside the models.
+    "engine/application/shaders_texgen.k": "f805d8858368da4dc0794d367fe1a32adb5241833b6a15ae20ed0999451d69f0",
+    "engine/application/shaders_env.k": "d31ea10e26ff8986a3a02392da6190fa22835724eaef5f0c41224d8b817fa51e",
+    "engine/application/shaders_post.k": "5341df9e4d72038a35c597b2bdac3e17b5acf6f1f04b5e60102478f131a1d679",
+    "engine/application/shaders_pbr.k": "0634adb249f5565bd47798e19a3f2d6b6d2e9e80fe6717120c11b0bc52853b1e",
+    "verification/current-v7-bmc.py": "77214edbd138875e4381f360dd6564adb5988c27263a1d4a9ab5c8d63e4572df",
     "verification/current-v7-tlc.py": "73c85c280eea2ee0286382b16af83f16a7c6df31d8ef8923245ec387cc827647",
     "verification/current-v7-udp.k": "ebba1bbf259385307ad315dfc7b368a4eaa6530254bd36fccaed8c330cc76990",
-    "verification/current_bmc.py": "496d9854bd5ac10bb9762d018914c809386175c1da11df09fb56a90c7aa94edc",
+    "verification/current_bmc.py": "84ee36147cf31b9d54a5aea278d8a889ca383aeff40d2c85ba6cdf917b6e9e2c",
     "verification/audit_sources.py": "6fd07cfcd6795416116fc1d44130720dc8a93c760e835011d81fbc21d1aa0f72",
     "verification/udp_probe.k": "441c0d5325ad61ca0294e852487fb8d8a6ef74450f2ae5e03e1401a16176e2e6",
     "verification/udp_properties.c": "d667eb4bbd60cc900641a93f6277e6b371ad17a74ea10f3ae0e8d599b4fe918f",
-    "verification/verify_udp.py": "38e4d62fa8ef84eb0bcdcb79a097c1cfd91ae4658afe0213e21ba2d7bb26fe9b",
+    "verification/verify_udp.py": "da385549a41baadab42b7931027c65a326f48d6bc1064a3af443bc69043c3489",
 }
 # These old ranges are no longer verbatim. Resolve each to full declarations,
 # retaining the historical reference and explicitly reporting the different bytes.
@@ -141,6 +157,15 @@ def source_check():
         ("nav3d", "layer_mask_allows", ""),
         ("world_ir", "parse_process_mode_code", ""),
     ]
+    # R2: the sole approved change to the archived parser is checking the
+    # accumulated value after each digit, including the final one. Verify it
+    # independently of the file digest and keep all other declarations pinned.
+    obj = "engine/domain/mesh_obj.k"
+    guard = b"        if val > MAX_INDEX_VAL { return -1; }\n"
+    digit = b"        val = val * 10 + (c - '0');\n"
+    require(baseline[obj].count(guard + digit) == 1, "missing reviewed R2 guard")
+    baseline[obj] = baseline[obj].replace(guard + digit, digit + guard)
+    require(new[obj] == baseline[obj], "unexpected R2 parser change")
     # The parsers now delegate validation to checked helpers. Their current
     # declarations and full files must match REVIEW and CBMC extracts the
     # actual calls, including precondition traps.

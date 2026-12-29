@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     ("engine/domain/world_ir.k", b"s.len == 11 && s[0] == 'w'", b"s.len == 10 && s[0] == 'w'", "unreviewed input"),
     ("engine/domain/terrain.k", b"fn cell_index", b"fn cell_index2", "unreviewed input"),
+    ("engine/infrastructure/udp_transport.k", b"let limit = net_udp::MAX_PACKET + 1;",
+     b"let limit = net_udp::MAX_PACKET;", "unreviewed input"),
+    ("engine/application/render3d.k", b"shaders_pbr::SURFACE_GRADIENTS, ", b"", "unreviewed input"),
+    ("engine/application/render3d.k", b"build_material_mips(r, 0, TEX_ARRAY_LAYERS)",
+     b"build_material_mips(r, 0, 1)", "unreviewed input"),
+    ("engine/application/shaders_texgen.k", b"sum + 1u + ((sum >> 2u) & 1u)", b"sum + 2u", "unreviewed input"),
+    ("engine/application/shaders_env.k", b"1597334677u", b"0u", "unreviewed input"),
+    ("engine/application/shaders_post.k", b"? encode_unorm8(color) : color", b"? color : color", "unreviewed input"),
+    ("engine/application/shaders_post.k", b"1013904223u ^ phase", b"1013904223u", "unreviewed input"),
+    ("engine/application/shaders_pbr.k", b"is_custom ? v_color.a : 1.0", b"1.0", "unreviewed input"),
     ("games/breach/presentation/hud.k", b"fn shutdown", b"fn shutdown2", "unreviewed input"),
     ("specs/tla/UdpReconciliation.cfg", b"MonotonicAck", b"TypeOK", "unreviewed input"),
     ("specs/tla/DestructionSync.frozen", b"deadlock on", b"deadlock off", "unreviewed input"),
@@ -82,8 +92,14 @@ def main():
     build.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="v7-rejection.", dir=build) as folder:
         root = Path(folder) / "copy"
-        subprocess.run(["git", "clone", "--quiet", "--local", "--shared", "--no-checkout",
+        # Shallow sources ignore --local/--shared and may have the three pinned
+        # commits only in FETCH_HEAD. Fetch those exact objects into the copy.
+        subprocess.run(["git", "clone", "--quiet", "--no-checkout",
                         str(ROOT), str(root)], check=True)
+        if subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT).strip() == b"true":
+            pins = runpy.run_path(str(ROOT / driver))
+            subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--depth=1", "origin",
+                            pins["SYNC"], pins["PROOFS"], pins["REVIEW"]], cwd=root, check=True)
         for name in [driver, *inputs["source_files"], *inputs["proof_files"], *inputs["inventory"], *inputs["helpers"]]:
             dest = root / name
             dest.parent.mkdir(parents=True, exist_ok=True)

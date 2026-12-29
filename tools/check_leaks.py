@@ -16,9 +16,12 @@ def run_checked(cmd):
 def measure_smoke_rss(breach_bin: str, frames: int) -> int:
     cmd = ["/usr/bin/time", "-l", breach_bin, "--smoke", "--frames", str(frames)]
     proc = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if proc.returncode != 0:
+    if proc.returncode != 0 or f"ok breach smoke: frames={frames} " not in proc.stdout:
         print(proc.stdout)
         raise SystemExit(f"breach --smoke --frames {frames} failed ({proc.returncode})")
+    footprint = re.search(r"(\d+)\s+peak memory footprint", proc.stdout)
+    if footprint:
+        print(f"breach {frames}f peak footprint={footprint.group(1)} bytes")
     m = re.search(r"(\d+)\s+maximum resident set size", proc.stdout)
     if not m:
         raise SystemExit(f"Could not parse RSS from /usr/bin/time -l:\n{proc.stdout}")
@@ -87,6 +90,12 @@ def main():
               f"350f={rss_350 // (1024 * 1024)}MB (delta={growth * 100:+.2f}%)")
         if growth > 0.12:
             raise SystemExit(f"RSS grew by {growth * 100:.1f}% (> 12% threshold): potential native leak")
+
+        rss_long = measure_smoke_rss(breach_bin, 1500)
+        long_growth = (rss_long - rss_150) / max(1, rss_150)
+        print(f"RSS 150f={rss_150} 1500f={rss_long} bytes (delta={long_growth:+.2%})")
+        if long_growth > 0.12:
+            raise SystemExit(f"Long run RSS grew by {long_growth:.2%} (> 12% threshold)")
 
     strays_after = scan_kx_zombies()
     if strays_after:

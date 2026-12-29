@@ -7,6 +7,7 @@ import std;
 import vec;
 import math;
 import engine.domain.net_secure_session;
+import engine.domain.net_iris;
 
 let MIN_TICK_HZ:      i64 = 10;
 let MAX_TICK_HZ:      i64 = 128;
@@ -63,6 +64,9 @@ struct ReplicatedActor {
 }
 
 struct ClientView {
+    admitted:       bool   = false,
+    online:         bool   = false,
+    generation:     u32    = 0,
     pos:            float3 = float3 { 0.0, 0.0, 0.0 },
     relevancy_dist: f32    = 120.0,
     last_rx_tick:   i64    = 0,
@@ -86,6 +90,7 @@ fn init(sw: ServerWorld&, tick_hz: i64 = 60, max_clients: i64 = 64) {
     sw.tick_hz = if valid_tick_hz(tick_hz) { tick_hz } else { 60 };
     sw.max_clients = if valid_max_clients(max_clients) { max_clients } else { 64 };
     sw.actor_count = 0;
+    sw.views = [ClientView { .. }; 64];
     sw.packets_rx = 0;
     sw.packets_tx = 0;
     sw.rejected_rx = 0;
@@ -104,8 +109,58 @@ fn add_actor(sw: ServerWorld&, pos: float3, owner_cid: i32 = -1) -> i32 {
 fn join_client(sw: ServerWorld&, sessions: net_secure_session::ServerSessions&,
                cid: i64, token: u64, key0: u64, key1: u64, spawn_pos: float3) -> bool {
     if !valid_max_clients(sw.max_clients) || !client_slot_valid(cid, sw.max_clients) { return false; }
-    if !net_secure_session::connect_client(sessions, cid, token, key0, key1) { return false; }
-    sw.views[cid] = ClientView { pos: spawn_pos, relevancy_dist: 120.0, last_rx_tick: sw.tick, bytes_sent: 0 };
+    if sw.views[cid].admitted || sessions.clients[cid].state != net_secure_session::SESS_DISCONNECTED ||
+       !net_secure_session::connect_client(sessions, cid, token, key0, key1) { return false; }
+    sw.views[cid] = ClientView { admitted: true, online: true, pos: spawn_pos, last_rx_tick: sw.tick, .. };
+    return true;
+}
+
+fn reusable_view(admitted: bool, online: bool, generation: u32, expected: u32) -> bool
+    ensures result == (admitted && !online && generation == expected && expected < 4294967295)
+{
+    return admitted && !online && generation == expected && generation != 4294967295;
+}
+
+// An explicit disconnect and a timed-out retry share one retirement path.
+// Validate every owner before changing the admission count or the view.
+fn leave_client(sw: ServerWorld&, sessions: net_secure_session::ServerSessions&,
+                iris: net_iris::ReplicationState&, cid: i64, generation: u32,
+                pending: net_iris::Delivery&) -> bool {
+    if !valid_max_clients(sw.max_clients) || !client_slot_valid(cid,sw.max_clients) ||
+       !sw.views[cid].online || sw.views[cid].generation != generation ||
+       sessions.clients[cid].state != net_secure_session::SESS_ACTIVE ||
+       sessions.clients[cid].client_id != cid || sessions.clients[cid].epoch != sessions.world_epoch ||
+       sessions.active_count <= 0 || !net_iris::owns_delivery(iris,cid,generation,pending) { return false; }
+    if !net_secure_session::disconnect_client(sessions,cid) { return false; }
+    if !net_iris::close_link(iris,cid,generation,pending) { return false; }
+    sw.views[cid] = ClientView { admitted: true, generation: generation, .. };
+    return true;
+}
+
+fn retire_exhausted(sw: ServerWorld&, sessions: net_secure_session::ServerSessions&,
+                    iris: net_iris::ReplicationState&, cid: i64, generation: u32,
+                    pending: net_iris::Delivery&) -> bool {
+    return net_iris::exhausted(iris,cid,generation,pending,sw.tick) &&
+           leave_client(sw,sessions,iris,cid,generation,pending);
+}
+
+// Called by the admission owner after authorizing a fresh session. A stale
+// completion cannot replace a live view or shift another client's baseline.
+fn rejoin_client(sw: ServerWorld&, sessions: net_secure_session::ServerSessions&,
+                 iris: net_iris::ReplicationState&, cid: i64, expected: u32,
+                 token: u64, key0: u64, key1: u64, spawn_pos: float3) -> bool {
+    if !valid_max_clients(sw.max_clients) || !client_slot_valid(cid,sw.max_clients) ||
+       !reusable_view(sw.views[cid].admitted,sw.views[cid].online,sw.views[cid].generation,expected) ||
+       !iris.closed[cid] || iris.generation[cid] != expected ||
+       sessions.clients[cid].state != net_secure_session::SESS_DISCONNECTED { return false; }
+    let next = expected+1;
+    if !net_secure_session::connect_client(sessions,cid,token,key0,key1) { return false; }
+    if !net_iris::reopen_link(iris,cid,next) {
+        let _ = net_secure_session::disconnect_client(sessions,cid);
+        return false;
+    }
+    sw.views[cid] = ClientView { admitted: true, online: true, generation: next,
+                                pos: spawn_pos, last_rx_tick: sw.tick, .. };
     return true;
 }
 
@@ -113,6 +168,7 @@ fn join_client(sw: ServerWorld&, sessions: net_secure_session::ServerSessions&,
 fn build_client_delta(sw: ServerWorld&, cid: i64, byte_budget: i64, out_payload: u8[>..]&) -> i64 {
     out_payload.clear();
     if !valid_max_clients(sw.max_clients) || !client_slot_valid(cid, sw.max_clients) { return 0; }
+    if !sw.views[cid].online { return 0; }
     let bud = clamp(byte_budget, 0, MAX_CLIENT_BYTES);
     let view = sw.views[cid];
     let r2 = view.relevancy_dist * view.relevancy_dist;

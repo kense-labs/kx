@@ -10,7 +10,26 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
+
+
+def run_solver(command, *, timeout, **options):
+    """Keep CBMC and its external SAT solver in one private process group."""
+    if os.name != "posix":
+        return subprocess.run(command, timeout=timeout, **options).returncode
+    with subprocess.Popen(command, start_new_session=True, **options) as child:
+        try:
+            return child.wait(timeout=timeout)
+        except BaseException:
+            # A timeout is still an error. Never signal the caller's group.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait()
+            raise
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = "0bbeacdc6b9cfc3951bf492d428aba8340ecdf21"
@@ -157,10 +176,10 @@ def run_one(job):
             cmd += ["--external-sat-solver", kissat]
         output = directory / "cbmc.log"
         with output.open("wb") as f:
-            status = subprocess.run(
+            status = run_solver(
                 cmd, stdout=f, stderr=subprocess.STDOUT, cwd=directory,
                 env=dict(os.environ, TMPDIR=str(directory)), timeout=600,
-            ).returncode
+            )
         checked = check_output(output.read_text(), status, covers, rules, rule, mutant)
         row[directory.name + "_sha256"] = digest(source)
         if not mutant:

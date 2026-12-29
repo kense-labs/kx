@@ -106,6 +106,28 @@ fn main() {
     // Live UE5 Iris Bit-Packed Delta + 64-Tick Server Lag-Comp Rewind inside Production `udp_room`!
     var h_iris = net_iris::ReplicationState { .. };
     var g_iris = net_iris::ReplicationState { .. };
+    assert(udp_room::send_iris_control(host, 0, 0));
+    assert(udp_room::send_iris_control(guest, 0, 0));
+    for _t in 8 {
+        let _ = udp_room::poll_with_iris(host, hc, h_iris, events, changed);
+        let _ = udp_room::poll_with_iris(guest, gc, g_iris, events, changed);
+        if host.iris_conn == 0 && guest.iris_conn == 0 { break; }
+        sleep_ms(1);
+    }
+    assert(h_iris.compact_v1[0] && g_iris.compact_v1[0]);
+    // Fits the general bitstream but exceeds this room's 1100-byte payload.
+    // Reject before reserving a sequence or changing delivery accounting.
+    var oversized = net_iris::ReplicationState { .. };
+    for i in 66 {
+        assert(net_iris::spawn_obj(oversized, i, (i+1) as u32, float3 { 0,0,0 },
+                                   float4 { 0,0,0,1 }, 1, 0));
+    }
+    assert(udp_room::send_iris_delta(host, oversized, 0) == 0);
+    assert(oversized.next_sequence[0] == 1 && oversized.last_sent_sequence[0] == 0 &&
+           oversized.last_ack_sequence[0] == 0 && oversized.bytes_sent == 0 && oversized.fields_sent == 0);
+    assert(net_iris::dirty_object_count(oversized,0) == 66 && host.iris_pending.len == 0 &&
+           host.iris_pending_count == 0 && host.iris_sent_conn == -1);
+
     assert(net_iris::spawn_obj(h_iris, 0, 777, float3 { 6.5, 1.0, -3.25 }, float4 { 0.0, 0.0, 0.0, 1.0 }, 100, 1));
     assert(udp_room::send_iris_delta(host, h_iris, 0) == 1);
     var iris_rx: i64 = 0;
@@ -115,13 +137,36 @@ fn main() {
         sleep_ms(1);
     }
     assert(iris_rx == 1 && abs(g_iris.objs[0].pos.x - 6.5) < 0.05 && g_iris.objs[0].health == 100);
+    assert(net_iris::last_ack_sequence(h_iris, 0) == 0);
+    assert(net_iris::dirty_object_count(h_iris, 0) == 1);
+    // A normal room poll drops the first Iris ACK. Retry the identical packet.
+    assert(udp_room::poll(host, hc, events, changed));
+    assert(net_iris::last_ack_sequence(h_iris, 0) == 0);
     net_iris::set_health(h_iris, 0, 33);
+    assert(udp_room::send_iris_delta(host, h_iris, 0) == 1);
+    assert(net_iris::last_sent_sequence(h_iris, 0) == 1);
+    for _t in 8 {
+        assert(udp_room::poll_with_iris(guest, gc, g_iris, events, changed) == 0);
+        let _ = udp_room::poll_with_iris(host, hc, h_iris, events, changed);
+        if net_iris::last_ack_sequence(h_iris, 0) == 1 { break; }
+        sleep_ms(1);
+    }
+    assert(net_iris::last_ack_sequence(h_iris, 0) == 1 && g_iris.objs[0].health == 100);
+    let before_delta = h_iris.bytes_sent;
     assert(udp_room::send_iris_delta(host, h_iris, 0) == 1);
     for _t in 8 {
         if udp_room::poll_with_iris(guest, gc, g_iris, events, changed) >= 1 { break; }
         sleep_ms(1);
     }
     assert(g_iris.objs[0].health == 33);
+    assert(h_iris.bytes_sent - before_delta == 4);
+    assert(udp_room::send_iris_delta(host, h_iris, 1) == 0);
+    for _t in 8 {
+        let _ = udp_room::poll_with_iris(host, hc, h_iris, events, changed);
+        if net_iris::last_ack_sequence(h_iris, 0) == 2 { break; }
+        sleep_ms(1);
+    }
+    assert(net_iris::last_ack_sequence(h_iris, 0) == 2 && host.iris_pending.len == 0);
     var lag_srv = net_prediction::LagCompServer { .. };
     for tk in 1..20 {
         let ps: float3[1] = [float3 { tk * 0.25, 1.0, -6.0 }];

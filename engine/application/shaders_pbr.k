@@ -474,6 +474,50 @@ let TERRAIN_PBR_VS = """
 """;
 
 // --- 3. Unified 4-MRT Principled BSDF Fragment Shader (3-CSM PCSS + Spot Shadow + POM + Clearcoat + SSS + Sheen) ---
+// Bias a signed slice into [0, 2^32) without losing any coordinate bits.
+fn material_slice(z: i64) -> i64
+    requires z >= -2147483648 && z <= 2147483647
+    ensures result >= 0 && result < 4294967296
+    ensures result - 2147483648 == z
+{
+    return z + 2147483648;
+}
+
+let MATERIAL_CELLS = """
+    float material_cell2(vec2 xy) {
+        return lattice_value(ivec2(xy), 3266489917u);
+    }
+
+    float hash31(vec3 p) {
+        ivec3 cell = ivec3(p);
+        uint slice = uint(cell.z) ^ 0x80000000u;
+        return lattice_value(cell.xy, slice * 277803737u);
+    }
+""";
+
+// Squared screen-space gradients for specular AA. Both geometry and
+// procedural relief use the affine numerator of the perspective interpolant.
+let SURFACE_GRADIENTS = """
+    vec4 surface_gradients(vec3 vertex_normal, vec3 p, float clip_w) {
+        // All four PBR vertex shaders pass through gl_Position as v_curr_clip.
+        // Its perspective-interpolated w is 1 / sum(barycentric_i / w_i).
+        // Use this explicit varying because translated fragment-position w
+        // has opposite reciprocal conventions on the two hardware paths.
+        // Preserve the sign of extrapolated w in uncovered helper lanes.
+        float inv_w = 1.0 / (abs(clip_w) > 1e-10 ? clip_w : 1e-10);
+        vec3 numerator = vertex_normal * inv_w;
+        float inv_len = inversesqrt(max(dot(numerator, numerator), 1e-20));
+        vec3 geo_n = numerator * inv_len;
+        vec3 dx = dFdx(numerator);
+        vec3 dy = dFdy(numerator);
+        vec3 dndu = (dx - geo_n * dot(geo_n, dx)) * inv_len;
+        vec3 dndv = (dy - geo_n * dot(geo_n, dy)) * inv_len;
+        vec3 dpdx = (dFdx(p * inv_w) - p * dFdx(inv_w)) * clip_w;
+        vec3 dpdy = (dFdy(p * inv_w) - p * dFdy(inv_w)) * clip_w;
+        return vec4(dot(dndu, dndu), dot(dndv, dndv), dot(dpdx, dpdx), dot(dpdy, dpdy));
+    }
+""";
+
 let PBR_FS = """
     layout(location = 0) in vec3 v_world;
     layout(location = 1) in vec3 v_normal;
@@ -534,18 +578,12 @@ let PBR_FS = """
         return fract(p.x * p.y);
     }
 
-    float hash31(vec3 p) {
-        p = fract(p * 0.1031);
-        p += dot(p, p.yzx + 33.33);
-        return fract((p.x + p.y) * p.z);
-    }
-
     float noise2(vec2 p) {
         vec2 i = floor(p);
         vec2 f = fract(p);
         f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x),
-                   mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y);
+        return mix(mix(material_cell2(i), material_cell2(i + vec2(1, 0)), f.x),
+                   mix(material_cell2(i + vec2(0, 1)), material_cell2(i + vec2(1, 1)), f.x), f.y);
     }
 
     float fbm2(vec2 p) {
@@ -972,7 +1010,10 @@ let PBR_FS = """
         vec2 uv_tex = v_uv_matid.xy * max(m_mb.z, 0.05);
 
         vec3 base = pow(clamp(v_color.rgb, vec3(0.0), vec3(1.0)), vec3(2.2));
-        float baked_ao = clamp(v_color.a, 0.22, 1.0);
+        // Only mesh vertices carry authored AO. Perspective interpolation
+        // of a constant one can land below one before the FP16 store.
+        float vertex_ao = is_custom ? v_color.a : 1.0;
+        float baked_ao = clamp(vertex_ao, 0.22, 1.0);
         float rough = (v_mat.x >= 0.0) ? v_mat.x : m_ar.w;
         float metal = (v_mat.y >= 0.0) ? v_mat.y : m_mb.x;
         float clearcoat = m_cs.x;
@@ -1278,7 +1319,7 @@ let PBR_FS = """
             albedo = pow(alb_a.rgb, vec3(2.2)) * tint_m;
             if (proc_id == 34) {
                 // Grounded root-contact moss shading on sword-ferns (deep velvety PNW emerald, zero glossy plastic or lime!)
-                albedo *= mix(0.32, 0.94, clamp(v_color.a, 0.0, 1.0));
+                albedo *= mix(0.32, 0.94, clamp(vertex_ao, 0.0, 1.0));
             }
             // Lift minimum inner-canopy AO & soften sub-pixel pine needle normal chatter (eliminates black foliage holes & normal noise!)
             baked_ao = max(baked_ao * orm.r, (proc_id == 33) ? 0.44 : 0.36);
@@ -2050,10 +2091,23 @@ let PBR_FS = """
             N = normalize(mix(N, flat_n, clamp(puddle_mask * 0.74, 0.0, 0.82)));
         }
 
-        // Kaplanyan Geometric Specular AA: prevents high-frequency specular firefly shimmering!
-        vec3 dndu = dFdx(N);
-        vec3 dndv = dFdy(N);
-        float n_var = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 0.45);
+        // Evaluate derivatives before selecting the material's AA model.
+        vec4 grad_sq = surface_gradients(v_normal, sample_p, v_curr_clip.w);
+        vec3 map_dx = dFdx(N);
+        vec3 map_dy = dFdy(N);
+        float n_var = dot(map_dx, map_dx) + dot(map_dy, map_dy);
+        if (m_tex.y < 0.0 && !use_baked_nrm && proc_id != 23 && puddle_mask <= 0.03) {
+            // Procedural relief is sampled in object/world units. Estimate
+            // its angular variance locally, avoiding derivatives of divergent
+            // heightfield branches in uncovered helper lanes. Independent
+            // neighboring slopes contribute twice their variance per axis.
+            float eps = (proc_id == 14) ? 0.042 : 0.014;
+            vec3 slope = N - N0;
+            float footprint = min(1.0, grad_sq.z / (eps * eps))
+                            + min(1.0, grad_sq.w / (eps * eps));
+            n_var = grad_sq.x + grad_sq.y + 2.0 * dot(slope, slope) * footprint;
+        }
+        n_var = clamp(n_var, 0.0, 0.45);
         float min_r = (proc_id == 7 || proc_id == 17 || proc_id == 23 || proc_id == 28 || proc_id == 29 || proc_id == 30 || puddle_mask > 0.25) ? 0.02 : 0.14;
         float aa_k  = (proc_id == 7 || proc_id == 17 || proc_id == 29 || proc_id == 30) ? 0.14 : 0.48;
         rough = clamp(sqrt(rough * rough + n_var * aa_k), min_r, 0.98);
