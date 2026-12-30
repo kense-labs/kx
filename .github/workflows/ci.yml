@@ -48,6 +48,9 @@ jobs:
       - name: Static checks, architecture boundaries & native K SMT
         run: |
           make check
+          mkdir -p build
+          (cd games/flagship && k build --locked --stdlib ../.. -o ../../build/flagship)
+          (cd games/flagship && k check bin/rain.k --locked --stdlib ../..)
           make verify-k
 
       - name: Core engine, MCP daemon, UDP & Apple Metal GPU E2E
@@ -95,6 +98,13 @@ jobs:
           k build games/breach/bin/breach.k --locked --stdlib . -o breach-warm
           k audit
           k check --offline --locked --stdlib $PWD
+
+      - name: Build standalone flagship client
+        working-directory: games/flagship
+        run: |
+          k build --locked --stdlib ../.. -o ../../flagship.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          k check bin/rain.k --locked --stdlib ../..
 
       - name: Verify all K SMT contracts (builtin solver)
         shell: pwsh
@@ -166,7 +176,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang cmake ninja-build pkg-config \
-            mesa-vulkan-drivers vulkan-tools libvulkan-dev \
+            mesa-vulkan-drivers vulkan-tools libvulkan-dev glslang-tools spirv-tools \
+            python3-pil python3-numpy fonts-noto-cjk \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
             libxss-dev libxtst-dev libxinerama-dev libdrm-dev libgbm-dev libudev-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libdbus-1-dev libasound2-dev
@@ -185,6 +196,7 @@ jobs:
         run: |
           k --version
           k install --locked
+          make sdk-test SDK_FLAGS=
           k build games/breach/bin/breach.k --locked --stdlib . -o breach-warm
           k audit
           k check --offline --locked --stdlib "$PWD"
@@ -205,6 +217,7 @@ jobs:
           K_GFX_HEADLESS: "1"
           SDL_AUDIODRIVER: dummy
         run: |
+          make rain-check RAIN_WIDTH=480 RAIN_HEIGHT=270 RAIN_PYTHON=/usr/bin/python3 SDK_FLAGS=
           k build engine/tests/sphere_tests.k --offline --locked --stdlib "$PWD" -o build/sphere_tests
           ./build/sphere_tests
           k build games/breach/tests/resource_leak_tests.k --offline --locked --stdlib "$PWD" -o build/resource_leak_tests

@@ -14,7 +14,7 @@ dependencies {
 }
 dev_dependencies {}
 
-build { entry = "games/breach/bin/breach.k" output = "build" }
+build { entry = "engine/tests/engine_tests.k" output = "build" }
 
 tasks {
     dev = {

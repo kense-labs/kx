@@ -2773,7 +2773,11 @@ fn ue5_parity_domain_tests() {
     var cold_graph = asset_cooker::CookGraph { .. };
     let cold = asset_cooker::compute_dirty_closure(cg, cold_graph, false);
     assert(cold.valid && cold.cold_start && cold.dirty_count == 6 && cold.cache_hit_count == 0);
+}
 
+// Keep the two suites in disjoint stack lifetimes. One combined K function
+// reserves more data regions than the Linux Knix guest can map.
+fn ue5_parity_later_waves() {
     // Wave 9 Domain Checks: Two-Level TLAS/BLAS (T1), CameraShake (T2), Smart Objects & ZoneGraph (T3),
     // Gerstner Water Buoyancy (T4), 3D Catmull-Rom Spline Mesh (T5), Replay Killcam & PSO Cache (T6)!
     var unit_blas = bvh_gpu::BvhScene { .. };
@@ -3812,6 +3816,7 @@ fn main() {
     wave_b_deep_soak_tests();
     wave_c_production_tests();
     ue5_parity_domain_tests();
+    ue5_parity_later_waves();
     audit_adversarial_regression_tests();
     ue5_v2_domain_tests();
     ue5_v3_domain_tests();

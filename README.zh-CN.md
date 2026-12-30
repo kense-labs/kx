@@ -6,6 +6,16 @@ KX 是用纯 [K](https://github.com/kense-labs/klang) 编写的确定性 2D 与�
 
 [机器人仿真](#robot-use-机器人仿真) · [构建与测试](#构建引擎) · [KX v4 企业 GA 执行计划](docs/KX_ENTERPRISE_GA_EXECUTION_PLAN.zh-CN.md) · [k-gfx v2 发布准备](docs/KX_GFX_V2_RELEASE_PREP.zh-CN.md) · [KX Breach 3D 展示](#kx-breach-3d-展示) · [形式化验证](#形式化验证) · [引擎架构](#引擎架构) · [AI 与回放](#ai-与回放) · [架构图集](docs/architecture/README.zh-CN.md)
 
+## M1 旗舰项目雨巷
+
+`make rain-preview` 打开实时运镜，空格暂停，R 切换干湿，Esc 退出。
+参见[雨巷渲染、4K 实测与采样对照](docs/rain.zh-CN.md)。当前场景已通过 Linux Vulkan 离屏验证，照片级真实感与稳定 120 FPS 仍待验收。
+
+## M0 独立引擎与旗舰项目
+
+引擎包位于 `engine/`，旗舰项目位于 `games/flagship/`，通过 `import kx;` 调用公开接口。
+从 [M0 构建、4K 采集与验收说明](docs/m0.zh-CN.md) 开始。当前样板用于校验材质和帧采集，照片级实时画质仍待验证。
+
 ## KX v4.0 第一垂直切片
 
 当前工作树已把版本化 Shader/PSO artifact、带 SHA-256 的 KPS2 PSO envelope、KCM3 增量依赖 manifest、实时 G-buffer PSO 预热、双上下文帧流水线、确定性 chunk 工作和 100,000 实例基准接入生产渲染器。`kx_cook` 会在 cooked pak 中写入两类带版本 digest 的 manifest，并在 `--verify` 路径回读校验。

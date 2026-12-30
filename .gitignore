@@ -1,6 +1,6 @@
 /build/
 /.bmc/
-/.k-state/
+.k-state/
 /feedback/
 
 __pycache__/

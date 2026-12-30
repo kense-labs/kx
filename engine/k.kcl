@@ -1,0 +1,16 @@
+package {
+    name = "kx"
+    version = "0.2.0"
+    license = "MIT"
+    description = "KX engine SDK"
+    edition = "2026"
+}
+toolchain { version = ">=0.8.5" }
+
+dependencies {
+    gfx     = { git = "kense-labs/k-gfx" ref = "main" }
+    ui      = { git = "kense-labs/k-ui" ref = "main" }
+    physics = { git = "kense-labs/k-physics" ref = "main" }
+}
+
+build { entry = "tests/engine_tests.k" output = "build" }

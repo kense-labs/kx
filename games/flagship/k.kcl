@@ -1,0 +1,10 @@
+package {
+    name = "flagship"
+    version = "0.1.0"
+    edition = "2026"
+}
+toolchain { version = ">=0.8.5" }
+dependencies {
+    kx = { path = "../../engine" }
+}
+build { entry = "bin/flagship.k" output = "build" }

@@ -17,12 +17,16 @@ fn context(name: const u8[:]) -> const u8[:] {
     if starts(name, "engine.") { return "engine."; }
     if starts(name, "fixtures.relay.") { return "fixtures.relay."; }
     if starts(name, "sim.robot.") { return "sim.robot."; }
-    if starts(name, "games.breach.") { return "games.breach."; }
-    if starts(name, "games.voyager.") { return "games.voyager."; }
+    if starts(name, "games.") {
+        var i: i64 = 6;
+        while i < name.len && name[i] != '.' { i += 1; }
+        if i > 6 && i < name.len { return name[..i + 1]; }
+    }
     return "";
 }
 
 fn layer(name: const u8[:]) -> i64 {
+    if name == "engine.kx" { return INTERFACES; }
     let offset = context(name).len;
     if offset == 0 { return 0; }
     let s = name[offset..];
@@ -39,12 +43,23 @@ fn allowed(source: const u8[:], target: const u8[:]) -> bool {
     let a = layer(source);
     if a == 0 { return false; }
     if target == "std" || target == "math" || target == "vec" { return true; }
+    // The existing samples predate the public package. New games must pass
+    // through kx.k, including bin/ and tests/ (normally privileged entries).
+    if starts(source, "games.") && !starts(source, "games.breach.") && !starts(source, "games.voyager.") {
+        if target == "kx" { return true; }
+        if starts(target, "engine.") || starts(target, "kx.") ||
+           target == "gfx" || starts(target, "gfx.") || target == "physics" || target == "ui" {
+            return false;
+        }
+    }
+    if source == "engine.kx" && target == "gfx" { return true; }
     if source == "engine.domain.gltf" && (target == "json" || target == "binary") { return true; }
     if target == "json" && (a == ENTRY || starts(source, "sim.robot.interfaces.")) { return true; }
     if target == "gfx" || target == "ui" || target == "gfx.ui" || target == "gfx.audio" || target == "physics" {
         // Pure domain layers stay strictly native-free for KRun determinism.
         if a == DOMAIN { return false; }
         if a == PRESENTATION || a == ENTRY || a == INFRASTRUCTURE { return true; }
+        if source == "engine.application.wet_scene" { return target == "gfx"; }
         if source == "engine.application.render3d" || source == "engine.application.ue5_gpu" || source == "engine.application.rdg_runtime" { return target == "gfx"; }
         if source == "engine.application.ui_renderer" { return target == "ui" || target == "gfx"; }
         if source == "engine.application.physics3d" || source == "engine.application.ragdoll" || source == "engine.application.robotics" || source == "sim.robot.interfaces.protocol" { return target == "physics"; }
@@ -218,6 +233,7 @@ fn check_file(files: const u8[:][:], index: i64, edges: Edge[>..]&) -> bool {
         if status == 0 { break; }
         if status < 0 { print("invalid import or token in ", path, " at byte ", i); return false; }
         if !allowed(name, target) { print("forbidden import: ", path, " -> ", target); return false; }
+        if target == "kx" { target.clear(); target.append("engine.kx"); }
         if context(target).len == 0 { continue; }
         let dest = find_file(files, target);
         if dest < 0 { print("missing module: ", path, " -> ", target); return false; }
@@ -240,6 +256,12 @@ recursive fn visit(index: i64, edges: const Edge[:], state: i64[:]) -> i64 {
 }
 
 fn self_test() {
+    assert(allowed("games.flagship.bin.flagship", "kx"));
+    assert(!allowed("games.flagship.bin.flagship", "engine.application.render3d"));
+    assert(!allowed("games.other.tests.frame", "kx.application.render3d"));
+    assert(!allowed("games.other.bin.start", "gfx"));
+    assert(!allowed("engine.kx", "games.flagship.domain.slate"));
+    assert(!allowed("games.flagship.bin.flagship", "games.other.domain.slate"));
     assert(layer(module_name("./engine/tests/engine_tests.k")) == ENTRY);
     assert(layer(module_name("fixtures/relay/unknown/name.k")) == 0);
     assert(layer(module_name("engine/domain/../bin/a.k")) == 0);

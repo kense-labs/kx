@@ -22,6 +22,8 @@ GUEST_ARCH_FLAGS := $(if $(filter aarch64,$(ARCH)),-mcpu=generic+reserve_x18,)
 OUT := build/$(ARCH)
 KFLAGS := --offline --locked --stdlib $(CURDIR)
 CORE := $(wildcard engine/*/*.k)
+SDK_API := engine/kx.k
+GAME_FILES := $(wildcard games/*/*/*.k)
 ENGINE_MODULES := $(filter-out engine/tests/%,$(CORE))
 .DEFAULT_GOAL := all
 
@@ -42,10 +44,18 @@ endef
 $(OUT)/engine_tests: engine/tests/engine_tests.k $(ENGINE_MODULES) Makefile
 	$(guest)
 
-engine-test: $(OUT)/engine_tests
+.PHONY: engine-native-test engine-knix-test
+engine-native-test:
 	$(K) run engine/tests/engine_tests.k $(KFLAGS) --debug
-	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE)
+	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE) $(SDK_API)
+
+engine-test: $(OUT)/engine_tests engine-native-test
 	$(KRUN) run -- $(abspath $<)
+
+# On Linux the suite reserves 151 guarded 8 MiB stacks. KRun 2.2's
+# run command has no memory option. Offer a separate Knix test.
+engine-knix-test: $(OUT)/engine_tests engine-native-test
+	$(or $(KRUN_KNIX_BIN),knix) run --mem-limit 1536 -- $(abspath $<)
 
 # An engine checkout does not need a training fixture or showcase game.
 -include fixtures/relay/relay.mk
@@ -55,10 +65,76 @@ engine-test: $(OUT)/engine_tests
 
 boundaries:
 	$(K) audit
-	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE) $(RELAY_FILES) $(BREACH_FILES) $(VOYAGER_FILES) $(ROBOT_FILES)
+	python3 -B tools/sdk.py
+	$(K) run tools/architecture.k $(KFLAGS) -- $(CORE) $(SDK_API) $(RELAY_FILES) $(GAME_FILES) $(ROBOT_FILES)
+
+SDK_FLAGS ?= --offline
+.PHONY: sdk-test sdk-native-test flagship flagship-preview m0-check m0-color m0-profile m0-trace
+sdk-test: boundaries
+	python3 -B tools/m0_frames_test.py
+	python3 -B tools/m0_capture_test.py
+	python3 -B games/flagship/tools/measure_rain_test.py
+	K="$(K)" python3 -B tools/sdk_test.py $(if $(SDK_FLAGS),,--warm)
+
+sdk-native-test: boundaries
+	K="$(K)" K_GFX_NATIVE_SWAPCHAIN=1 python3 -B tools/sdk_test.py --native $(if $(SDK_FLAGS),,--warm)
+
+flagship: boundaries
+	mkdir -p build
+	cd games/flagship && $(K) build $(SDK_FLAGS) --locked --stdlib ../.. -O2 -o ../../build/flagship
+
+flagship-preview: flagship
+	K_GFX_NATIVE_SWAPCHAIN=1 build/flagship 1280 720 3600 show
+
+M0_WIDTH ?= 3840
+M0_HEIGHT ?= 2160
+M0_FRAMES ?= 240
+M0_BACKEND ?= 3
+M0_SETTINGS = --width $(M0_WIDTH) --height $(M0_HEIGHT) --backend $(M0_BACKEND)
+m0-check: flagship
+	python3 -B tools/m0_capture.py $(M0_SETTINGS) --frames 5 --mode check
+
+m0-color: flagship
+	python3 -B tools/m0_capture.py $(M0_SETTINGS) --frames 3 --mode check --replay
+
+m0-profile: flagship
+	python3 -B tools/m0_capture.py $(M0_SETTINGS) --frames $(M0_FRAMES) --mode profile
+
+m0-trace: flagship
+	python3 -B tools/m0_capture.py $(M0_SETTINGS) --frames $(M0_FRAMES) --mode profile --trace
+
+# The programmable SDL_GPU path owns its swapchain. The M0 fixed native
+# pipeline and its tracing contract remain independent.
+RAIN_WIDTH ?= 3840
+RAIN_HEIGHT ?= 2160
+RAIN_FRAMES ?= 240
+RAIN_PYTHON ?= python3
+RAIN_RUN = K_GFX_NATIVE_SWAPCHAIN=0 $(RAIN_PYTHON) -B games/flagship/tools/measure_rain.py
+.PHONY: rain rain-preview rain-check rain-profile rain-video rain-reference
+rain: boundaries
+	mkdir -p build/rain
+	$(RAIN_PYTHON) -B games/flagship/tools/cook_rain.py --out build/rain/scene
+	cd games/flagship && $(K) build bin/rain.k $(SDK_FLAGS) --locked --stdlib ../.. -O2 -o ../../build/rain/kx-rain
+
+rain-preview: rain
+	K_GFX_NATIVE_SWAPCHAIN=0 build/rain/kx-rain 1600 900 1800 show 0 100 build/rain/scene build/rain/view
+
+rain-check: rain
+	$(RAIN_RUN) check --width $(RAIN_WIDTH) --height $(RAIN_HEIGHT)
+
+rain-reference: rain
+	$(RAIN_RUN) reference --width $(RAIN_WIDTH) --height $(RAIN_HEIGHT)
+
+rain-profile: rain
+	$(RAIN_RUN) profile --width $(RAIN_WIDTH) --height $(RAIN_HEIGHT) --frames $(RAIN_FRAMES)
+
+rain-video: rain
+	$(RAIN_RUN) video --width 1920 --height 1080 --frames 180
 
 check: boundaries
 	$(K) check $(KFLAGS)
+	cd games/flagship && $(K) check --offline --locked --stdlib ../..
+	cd games/flagship && $(K) check bin/rain.k --offline --locked --stdlib ../..
 	@set -e; for file in engine/tests/*.k $(RELAY_ENTRY) $(BREACH_ENTRY) $(VOYAGER_ENTRY) $(ROBOT_ENTRY); do $(K) check "$$file" $(KFLAGS); done
 
 .PHONY: native-test native-gpu-test regression-test asset-render-test udp-game-test crossing-test scene-test

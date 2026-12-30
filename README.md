@@ -6,6 +6,20 @@ KX is a deterministic 2D & Voyager-class 3D world/game engine written in pure [K
 
 [Robot Use](#robot-use) · [KX Voyager](docs/voyager.md) · [KX v4.0 深度优化计划](docs/KX_V4_PLAN.zh-CN.md) · [Enterprise GA execution plan](docs/KX_ENTERPRISE_GA_EXECUTION_PLAN.zh-CN.md) · [k-gfx v2 release prep](docs/KX_GFX_V2_RELEASE_PREP.zh-CN.md) · [Enterprise GA Matrix](docs/ENTERPRISE_GA.md) · [Changelog](CHANGELOG.md) · [Build & test](#build-the-engine) · [KX Breach MVP](#kx-breach-3d-showcase) · [Formal verification](#formal-verification) · [Engine architecture](#engine-architecture) · [AI and replay](#ai-and-replay) · [Diagram atlas](docs/architecture/README.md)
 
+## M1 rain lane
+
+`make rain-preview` runs the real-time camera path. Space pauses playback,
+R toggles wet surfaces and Esc closes the preview. The [rendering guide
+(Chinese)](docs/rain.zh-CN.md) covers dependencies, HDR and motion checks,
+the sampling comparison and offscreen timings.
+
+## M0 standalone engine and flagship client
+
+`make sdk-test SDK_FLAGS=` builds the engine, a minimal external client and
+the new `games/flagship` package outside the workspace. See the
+[M0 guide (Chinese)](docs/m0.zh-CN.md) for native Vulkan checks and timing
+limitations. The static material preview is a calibration fixture.
+
 ## KX v4.0 first vertical slice
 
 The current worktree contains the first KX v4.0 implementation slice. It
