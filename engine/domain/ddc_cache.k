@@ -40,6 +40,17 @@ fn hit_rate_pct(hits: i64, misses: i64) -> i64
     return pct;
 }
 
+// Per-frame DDC LRU eviction cap (prevents cache trim IO spikes).
+fn ddc_evict_budget(over_entries: i64, max_evict: i64) -> i64
+    ensures result >= 0 && result <= MAX_DDC_ENTRIES
+{
+    if over_entries <= 0 || max_evict <= 0 { return 0; }
+    let o = if over_entries > MAX_DDC_ENTRIES { MAX_DDC_ENTRIES } else { over_entries };
+    let m = if max_evict > MAX_DDC_ENTRIES { MAX_DDC_ENTRIES } else { max_evict };
+    if o <= m { return o; }
+    return m;
+}
+
 struct DdcKey {
     h1: u64 = 0,
     h2: u64 = 0,

@@ -50,6 +50,17 @@ fn hit_t_within_max(t_mm: i64, max_mm: i64) -> bool
     return t_mm >= 0 && t_mm <= max_mm;
 }
 
+// Per-frame deformable TriMesh BVH node refit budget.
+fn trimesh_refit_budget(dirty_nodes: i64, max_refits: i64) -> i64
+    ensures result >= 0 && result <= MAX_TM_NODES
+{
+    if dirty_nodes <= 0 || max_refits <= 0 { return 0; }
+    let d = if dirty_nodes > MAX_TM_NODES { MAX_TM_NODES } else { dirty_nodes };
+    let m = if max_refits > MAX_TM_NODES { MAX_TM_NODES } else { max_refits };
+    if d <= m { return d; }
+    return m;
+}
+
 struct TmNode {
     bmin:  float3 = float3 { 0.0, 0.0, 0.0 },
     bmax:  float3 = float3 { 0.0, 0.0, 0.0 },

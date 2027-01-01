@@ -16,7 +16,7 @@ let OFPA_FIELD_SCALE: i64 = 4;  // bit 2
 let OFPA_FIELD_MAT: i64   = 8;  // bit 3
 let OFPA_FIELD_LAYER: i64 = 16; // bit 4
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
 
 fn valid_ofpa_actor_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_OFPA_ACTORS
@@ -48,6 +48,17 @@ fn valid_override_count(count: i64) -> bool
     ensures result == (count >= 0 && count <= MAX_OFPA_OVERRIDES)
 {
     return count >= 0 && count <= MAX_OFPA_OVERRIDES;
+}
+
+// Per-frame OFPA dirty-actor flush batch cap (prevents editor autosave/merge IO spikes).
+fn ofpa_flush_batch(dirty_actors: i64, max_flush: i64) -> i64
+    ensures result >= 0 && result <= MAX_OFPA_ACTORS
+{
+    if dirty_actors <= 0 || max_flush <= 0 { return 0; }
+    let d = if dirty_actors > MAX_OFPA_ACTORS { MAX_OFPA_ACTORS } else { dirty_actors };
+    let m = if max_flush > MAX_OFPA_ACTORS { MAX_OFPA_ACTORS } else { max_flush };
+    if d <= m { return d; }
+    return m;
 }
 
 struct OfpaActor {

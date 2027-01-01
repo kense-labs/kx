@@ -211,7 +211,8 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
         vs_hash: br.digest, fs_hash: digest_lz, mrt_mask: 15, ..
     });
     var pso_bytes: u8[>..] = [];
-    assert(pso_manifest::encode(pso_c, pso_bytes));
+    let pso_id = pso_manifest::default_identity();
+    assert(pso_manifest::encode_v3(pso_c, pso_id, pso_bytes));
     assert(pak_archive::builder_add(pak_b, "cooked/pso_manifest.bin", pso_bytes[..]));
     // Persist the complete dependency graph and source identity next to the
     // PSO cache. Runtime tools can reject stale graph data before loading an
@@ -268,11 +269,14 @@ fn cook_run(world_path: const u8[:], out_dir: const u8[:], ddc_dir: const u8[:],
         var ext_pso: u8[>..] = [];
         assert(pak_archive::extract(disk_pak[..], arc, "cooked/pso_manifest.bin", ext_pso));
         var pso_check = pso_cache::Cache { .. };
-        assert(pso_manifest::decode(ext_pso[..], pso_check) && pso_check.count == 1);
+        assert(pso_manifest::decode_verified(ext_pso[..], pso_id, pso_check) && pso_check.count == 1);
+        var wrong_backend_pso = pso_cache::Cache { .. };
+        let wrong_id = pso_manifest::backend_identity(gfx::BACKEND_VULKAN, pso_manifest::PASS_MASK_GBUFFER);
+        assert(!pso_manifest::decode_verified(ext_pso[..], wrong_id, wrong_backend_pso));
         var corrupt_pso = ext_pso;
-        if corrupt_pso.len > 72 { corrupt_pso[72] ^= 1; }
+        if corrupt_pso.len > pso_manifest::HEADER_BYTES_V3 { corrupt_pso[pso_manifest::HEADER_BYTES_V3] ^= 1; }
         var rejected_pso = pso_cache::Cache { .. };
-        assert(!pso_manifest::decode(corrupt_pso[..], rejected_pso));
+        assert(!pso_manifest::decode_verified(corrupt_pso[..], pso_id, rejected_pso));
         var ext_cook: u8[>..] = [];
         assert(pak_archive::extract(disk_pak[..], arc, "cooked/cook_manifest.kxcook", ext_cook));
         assert(cook_manifest::validate(ext_cook[..], plat_id));

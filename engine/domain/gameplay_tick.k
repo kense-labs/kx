@@ -54,6 +54,20 @@ fn tick_order_monotonic(prev_stage: i32, cur_stage: i32) -> bool
     return cur_stage >= prev_stage;
 }
 
+// Adaptive physics substep count from frame delta time (1 at 120Hz, 2 at 60Hz, up to 4 on hitches).
+fn adaptive_physics_substeps(dt_us: i64, max_substeps: i64) -> i64
+    requires max_substeps >= 1 && max_substeps <= MAX_SUBSTEPS
+    ensures result >= 1 && result <= max_substeps
+{
+    if dt_us <= 8333 { return 1; }
+    if dt_us <= 16667 {
+        if max_substeps < 2 { return max_substeps; }
+        return 2;
+    }
+    if max_substeps < 4 { return max_substeps; }
+    return 4;
+}
+
 struct TickFrame {
     frame_id:       i64  = 0,
     stage:          i32  = TG_COMMITTED,

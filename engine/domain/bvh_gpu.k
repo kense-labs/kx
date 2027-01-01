@@ -15,7 +15,7 @@ let MAX_BLAS_COUNT: i64     = 32;
 let MAX_TLAS_INSTANCES: i64 = 128;
 let MAX_OCT_GRID: i64       = 32;
 
-// --- Native K Formal Verification Contracts (11 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (12 LIA SMT obligations) ---
 
 fn valid_bvh_node_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_BVH_NODES
@@ -88,6 +88,17 @@ fn valid_tlas_rot_deg(deg: i64) -> bool
     ensures result == (deg >= -360 && deg <= 360)
 {
     return deg >= -360 && deg <= 360;
+}
+
+// Per-frame BLAS refit budget clamp (prevents dynamic skinning/destruction from breaching 8.33ms).
+fn clamp_refit_budget(dirty_blas: i64, max_refits: i64) -> i64
+    ensures result >= 0 && result <= MAX_BLAS_COUNT
+{
+    if dirty_blas <= 0 || max_refits <= 0 { return 0; }
+    let d = if dirty_blas > MAX_BLAS_COUNT { MAX_BLAS_COUNT } else { dirty_blas };
+    let lim = if max_refits > MAX_BLAS_COUNT { MAX_BLAS_COUNT } else { max_refits };
+    if d <= lim { return d; }
+    return lim;
 }
 
 // --- Octahedral Impostor Atlas Codec (Far-Distance HLOD Foliage & Props, Wave 10 U1) ---
@@ -677,4 +688,22 @@ fn cpu_raycast_tlas(ts: const TlasScene&, ro: float3, rd_in: float3, t_max: f32 
         }
     }
     return best_inst >= 0, best_t, best_inst, best_tri;
+}
+
+// Per-frame BLAS refit schedule for dynamic ray-traced geometry under 4K 120 FPS budget.
+struct RefitSchedule {
+    dirty_count:         i64 = 0,
+    refitted_this_frame: i64 = 0,
+    deferred_count:      i64 = 0,
+}
+
+fn plan_blas_refit_budget(dirty_count: i64, max_per_frame: i64) -> RefitSchedule {
+    let d = if dirty_count < 0 { 0 } else if dirty_count > MAX_BLAS_COUNT { MAX_BLAS_COUNT } else { dirty_count };
+    let refit = clamp_refit_budget(d, max_per_frame);
+    let deferred = if d > refit { d - refit } else { 0 };
+    return RefitSchedule {
+        dirty_count: d,
+        refitted_this_frame: refit,
+        deferred_count: deferred,
+    };
 }

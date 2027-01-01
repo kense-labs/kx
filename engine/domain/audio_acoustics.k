@@ -13,8 +13,9 @@ let MIN_RT60_MS: i64        = 50;
 let MAX_RT60_MS: i64        = 6000;
 let MIN_LPF_HZ: i64         = 400;
 let MAX_LPF_HZ: i64         = 20000;
+let MAX_ACOUSTIC_PROBES_FRAME: i64 = 64;
 
-// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (7 LIA SMT obligations) ---
 
 fn valid_acoustic_ray(idx: i64) -> bool
     ensures result == (idx >= 0 && idx < ACOUSTIC_RAY_COUNT)
@@ -58,6 +59,17 @@ fn valid_refl_tap(idx: i64, count: i64) -> bool
     ensures result == (idx >= 0 && idx < count)
 {
     return idx >= 0 && idx < count;
+}
+
+// Per-frame 3D acoustic ray-trace probe budget across active emitters.
+fn acoustic_probe_budget(active_sources: i64, max_probes: i64) -> i64
+    ensures result >= 0 && result <= MAX_ACOUSTIC_PROBES_FRAME
+{
+    if active_sources <= 0 || max_probes <= 0 { return 0; }
+    let s = if active_sources > MAX_ACOUSTIC_PROBES_FRAME { MAX_ACOUSTIC_PROBES_FRAME } else { active_sources };
+    let m = if max_probes > MAX_ACOUSTIC_PROBES_FRAME { MAX_ACOUSTIC_PROBES_FRAME } else { max_probes };
+    if s <= m { return s; }
+    return m;
 }
 
 struct AcousticBox {

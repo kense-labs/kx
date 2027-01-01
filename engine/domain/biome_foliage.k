@@ -10,7 +10,7 @@ import math;
 let MAX_SPECIES: i64        = 8;
 let MAX_FOLIAGE_INSTS: i64  = 256;
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
 
 fn valid_species_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_SPECIES
@@ -44,6 +44,15 @@ fn clamp_moisture_pct(pct: i64) -> i64
     if pct < 0 { return 0; }
     if pct > 100 { return 100; }
     return pct;
+}
+
+// Distance-based foliage wind animation LOD: 2=full skeletal/vertex wind, 1=simple bend, 0=static impostor.
+fn foliage_wind_lod(dist_m: i64) -> i64
+    ensures result >= 0 && result <= 2
+{
+    if dist_m >= 60 { return 0; }
+    if dist_m >= 25 { return 1; }
+    return 2;
 }
 
 struct SpeciesRule {

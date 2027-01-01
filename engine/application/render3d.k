@@ -44,6 +44,8 @@ import engine.application.shaders_cluster;
 import engine.application.shaders_hiz;
 import engine.application.ue5_gpu;
 import engine.application.rdg_runtime;
+import engine.application.render_telemetry;
+import engine.application.render_cull_plan;
 import engine.domain.rdg_graph;
 import engine.domain.frame_pipeline;
 import engine.domain.pso_cache;
@@ -230,19 +232,8 @@ struct DeformSlot {
     used:    bool                   = false,
 }
 
-// Live UE5 Insights GPU/CPU Pass Timing & Frame Telemetry (`gfx::ticks_us()` + `gfx::frame_stats()`)
-struct PassTimings {
-    nanite_us:    i64 = 0,
-    vsm_us:       i64 = 0,
-    svt_us:       i64 = 0,
-    lumen_us:     i64 = 0,
-    deferred_us:  i64 = 0,
-    niagara_us:   i64 = 0,
-    tsr_us:       i64 = 0,
-    total_us:     i64 = 0,
-    gpu_draws:    i64 = 0,
-    gpu_computes: i64 = 0,
-}
+// Live UE5 Insights GPU/CPU Pass Timing & Frame Telemetry (`render_telemetry`)
+type PassTimings = render_telemetry::PassTimings;
 
 struct GpuLight {
     pos_rad:    float4 = float4 { 0.0, 0.0, 0.0, 1.0 },
@@ -2969,23 +2960,34 @@ fn live_handles(r: const Renderer3D&) -> i64 {
     return n;
 }
 
+fn telemetry_snapshot(r: const Renderer3D&) -> render_telemetry::FrameTelemetrySnapshot {
+    render_telemetry::FrameTelemetrySnapshot {
+        backend_kind:          r.rhi_backend_kind,
+        native_frame_path:     r.rhi_native_frame_path,
+        fallback_active:       r.rhi_fallback_active,
+        pso_warm_ok:           r.pso_warm_ok,
+        pso_warm_count:        r.pso_warm_count,
+        pso_warm_us:           r.pso_warm_us,
+        pso_manifest_loaded:   r.pso_manifest_loaded,
+        pso_manifest_rejected: r.pso_manifest_rejected,
+        pso_manifest_hits:     r.pso_manifest_hits,
+        pso_manifest_misses:   r.pso_manifest_misses,
+        frame_cpu_us:          r.last_frame_cpu_us,
+        gpu_finish_us:         r.last_gpu_finish_us,
+        vram_bytes:            r.last_vram_bytes,
+        live_handles:          live_handles(r),
+        svt_cache_evictions:   r.svt_cache_evictions,
+        pass_timings:          r.pass_timings,
+    }
+}
+
 // Bake Real 6-Face 3D Scene Reflection Probe (Sky + Live 3D Trees/Buildings/Props/Terrain -> env_cube)
 // + Diffuse Irradiance Cubemap + 5-Mip GGX PMREM Specular Prefilter Cubemap!
 // Conservative bounds for consecutive instance records. These runs address
 // the original upload for probes and for any shadow set that cannot fit together.
-let BOX_GROUP_SIZE: i64 = 16;
-
-struct BoxGroup {
-    center: float3,
-    half: float3,
-    wind: f32,
-    common_shape: bool,
-}
-
-struct ShadowSpan {
-    end: i64,
-    kind: i32,
-}
+let BOX_GROUP_SIZE: i64 = render_cull_plan::BOX_GROUP_SIZE;
+type BoxGroup = render_cull_plan::BoxGroup;
+type ShadowSpan = render_cull_plan::ShadowSpan;
 
 // Both the group bounds and the fine test must enclose the same vertex motion.
 fn box_cast_radius(b: const BoxInstance&, wind: f32) -> f32 {
@@ -2995,50 +2997,23 @@ fn box_cast_radius(b: const BoxInstance&, wind: f32) -> f32 {
     length(b.half) * stretch * 1.001 + 0.001 + sway
 }
 
-// Outside (-1), intersecting (0), inside (1). Only a straddling group
-// needs per-instance tests, and the two cascades classify independently.
 fn shadow_group_side(f: const culling::Frustum&, g: BoxGroup) -> i32 {
-    var side: i32 = 1;
-    for p in f.planes {
-        let reach = abs(p.n.x)*g.half.x + abs(p.n.y)*g.half.y + abs(p.n.z)*g.half.z;
-        let distance = dot(p.n, g.center) + p.d;
-        if distance < -reach { return -1; }
-        if distance <= reach { side = 0; }
-    }
-    side
+    render_cull_plan::shadow_group_side(f, g)
 }
 
-fn shadow_class(near: bool, mid: bool, interior: bool) -> i32
-    ensures near_range: near == (result >= 0 && result <= 2)
-    ensures mid_range: mid == (result >= 1 && result <= 4)
-    ensures compact_range: (mid && interior) == (result == 2 || result == 3)
-{
-    if near { if !mid { 0 } else if interior { 2 } else { 1 } }
-    else { if !mid { 5 } else if interior { 3 } else { 4 } }
+fn shadow_class(near: bool, mid: bool, interior: bool) -> i32 {
+    render_cull_plan::shadow_class(near, mid, interior)
 }
 
 fn shadow_span(spans: ShadowSpan[>..]&, end: i64, kind: i32) {
-    let last = spans.len - 1;
-    if last >= 0 && spans[last].kind == kind {
-        spans[last].end = end;
-    } else {
-        spans.push(ShadowSpan { end: end, kind: kind });
-    }
+    render_cull_plan::shadow_span(spans, end, kind);
 }
 
 // A directional shadow sees the same projected edge vectors for every
 // translated copy of one shape. Keep a static index range for each possible
 // facing mask, sharing the original vertex buffer and preserving triangle order.
-struct ShadowFaces {
-    first: i64 = 0,
-    count: i64 = 0,
-}
-
-struct ShadowSubset {
-    faces: ShadowFaces = ShadowFaces { .. },
-    begin: i64 = 0,
-    end: i64 = 0,
-}
+type ShadowFaces = render_cull_plan::ShadowFaces;
+type ShadowSubset = render_cull_plan::ShadowSubset;
 
 fn init_shadow_faces(r: Renderer3D&, vertices: const Vertex[:], ids: u16[>..]&) {
     r.shadow_positions.clear();
@@ -3069,11 +3044,7 @@ fn shadow_pixel(v: float3, b: BoxInstance, vp: gfx::mat4) -> float2 {
 // face must stay clockwise even after rounding both projected edges.
 // Allow 1/16 pixel per vertex component for FP32 and subpixel snapping.
 fn shadow_backface(a: float2, b: float2, c: float2) -> bool {
-    let u = b - a;
-    let v = c - a;
-    let error: f32 = 0.125;
-    let bound = error * (abs(u.x)+abs(u.y)+abs(v.x)+abs(v.y)+2.0*error);
-    return u.x*v.y - u.y*v.x < -bound;
+    render_cull_plan::shadow_backface(a, b, c)
 }
 
 fn shadow_face_range(r: const Renderer3D&, b: BoxInstance, vp: gfx::mat4) -> ShadowFaces {
@@ -3265,7 +3236,7 @@ fn draw_box_groups(r: Renderer3D&, vp: gfx::mat4, count: i64, slot: i64) -> i64 
     } else {
         for i in view.runs {
             let cmd = r.box_commands[view.first + i];
-            gfx::draw_indexed(r.cube_indices, cmd.num_instances as i64, 0, 0, cmd.first_instance as i64);
+            gfx::draw_indexed(r.cube_indices, cmd.num_instances, 0, 0, cmd.first_instance);
         }
     }
     return view.culled;
@@ -4457,7 +4428,12 @@ fn load_pso_manifest_file(r: Renderer3D&, path: const u8[:]) -> bool {
         manifest.append(raw[..]);
     }
     var cooked = pso_cache::Cache { .. };
-    if !pso_manifest::decode(manifest[..], cooked) || cooked.count <= 0 {
+    let expected_id = if r.rhi_native_frame_path {
+        pso_manifest::backend_identity(r.rhi_backend_kind, pso_manifest::PASS_MASK_GBUFFER)
+    } else {
+        pso_manifest::default_identity()
+    };
+    if !pso_manifest::decode_verified(manifest[..], expected_id, cooked) || cooked.count <= 0 {
         r.pso_manifest_rejected = true;
         return false;
     }
@@ -4871,11 +4847,15 @@ fn native_scene_push_triangle(vertices: NativeSceneVertex[>..]&, indices: u32[>.
 }
 
 fn native_scene_color(bytes: u8[4], tint: float4) -> float4 {
+    let b0: f32 = bytes[0];
+    let b1: f32 = bytes[1];
+    let b2: f32 = bytes[2];
+    let b3: f32 = bytes[3];
     float4 {
-        clamp((bytes[0] as f32) / 255.0 * tint.x, 0.0, 1.0),
-        clamp((bytes[1] as f32) / 255.0 * tint.y, 0.0, 1.0),
-        clamp((bytes[2] as f32) / 255.0 * tint.z, 0.0, 1.0),
-        clamp((bytes[3] as f32) / 255.0 * tint.w, 0.0, 1.0),
+        clamp(b0 / 255.0 * tint.x, 0.0, 1.0),
+        clamp(b1 / 255.0 * tint.y, 0.0, 1.0),
+        clamp(b2 / 255.0 * tint.z, 0.0, 1.0),
+        clamp(b3 / 255.0 * tint.w, 0.0, 1.0),
     }
 }
 
@@ -4957,10 +4937,11 @@ fn native_scene_emit_indexed_instance(vertices: NativeSceneVertex[>..]&, indices
 
 fn native_scene_read_u32(bytes: const u8[:], offset: i64) -> u32 {
     if offset < 0 || offset > bytes.len - 4 { return 0; }
-    (bytes[offset] as u32) |
-    ((bytes[offset + 1] as u32) << 8) |
-    ((bytes[offset + 2] as u32) << 16) |
-    ((bytes[offset + 3] as u32) << 24)
+    let b0: u32 = bytes[offset];
+    let b1: u32 = bytes[offset + 1];
+    let b2: u32 = bytes[offset + 2];
+    let b3: u32 = bytes[offset + 3];
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
 fn native_scene_read_f32(bytes: const u8[:], offset: i64) -> f32 {
@@ -5039,10 +5020,10 @@ fn native_scene_emit_cooked_meshes(r: const Renderer3D&, vertices: NativeSceneVe
             let slot = materials.len;
             materials.push(NativeSceneMaterial {
                 base_color: tint,
-                params: float4 { 0.0, 0.0, layer as f32, 0.0 },
-                texture_layers0: float4 { normal_layer as f32, roughness_layer as f32,
-                                         metallic_layer as f32, ao_layer as f32 },
-                texture_layers1: float4 { emissive_layer as f32, 0.0, 0.0, 0.0 },
+                params: float4 { 0.0, 0.0, layer, 0.0 },
+                texture_layers0: float4 { normal_layer, roughness_layer,
+                                         metallic_layer, ao_layer },
+                texture_layers1: float4 { emissive_layer, 0.0, 0.0, 0.0 },
             });
             ranges.push(NativeSceneRange {
                 index_start: start,
@@ -5283,7 +5264,8 @@ fn work_range_checksum(r: Renderer3D&, draw: i64, cull: i64, sort: i64, uniform:
             if counts[j] == counts[i] { first = j; break; }
         }
         if first == i {
-            hashes[i] = task_graph::parallel_hash_range(counts[i], 4);
+            let batch = task_graph::run_chunked_work(counts[i], 4);
+            hashes[i] = batch.checksum;
             unique += 1;
         } else {
             hashes[i] = hashes[first];
@@ -6484,13 +6466,10 @@ fn render_frame(r: Renderer3D&,
     gfx::end_pass();
     deferred_us += gfx::ticks_us() - td0;
     let fstats = gfx::frame_stats();
-    r.pass_timings = PassTimings {
-        nanite_us:  nanite_us, vsm_us: vsm_us, svt_us: svt_us,
-        lumen_us:   lumen_us, deferred_us: deferred_us,
-        niagara_us: r.pass_timings.niagara_us, tsr_us: r.pass_timings.tsr_us,
-        total_us:   gfx::ticks_us() - frame_t0,
-        gpu_draws:  fstats.draw_calls, gpu_computes: fstats.compute_dispatches,
-    };
+    r.pass_timings = render_telemetry::make_pass_timings(
+        nanite_us, vsm_us, svt_us, lumen_us, deferred_us,
+        r.pass_timings.niagara_us, r.pass_timings.tsr_us,
+        gfx::ticks_us() - frame_t0, fstats.draw_calls, fstats.compute_dispatches);
 
     // Pass 5.5: Refractive Water/Glass + Volumetric Particles & 16k GPU Compute Sparks!
     if cfg.debug_mode == DEBUG_PBR {

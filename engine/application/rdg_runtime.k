@@ -221,6 +221,85 @@ fn build_standard_frame_graph(g: rdg_graph::RdgGraph&, w: i32, h: i32,
     return r_swap;
 }
 
+// Unified UE5.5-aligned AAA frame graph combining Async Compute passes
+// (Instance Hi-Z, Nanite Cluster DAG Cull, Lumen Surface Cache Dirty Update,
+// SVT Feedback) with Graphics passes (VSM 16k, G-Buffer, Deferred Lit, Post).
+// Emits explicit cross-queue fences verified by `validate_sync_plan`.
+fn build_ue5_aaa_frame_graph(g: rdg_graph::RdgGraph&, w: i32, h: i32,
+                             enable_nanite: bool = true,
+                             enable_lumen: bool = true,
+                             enable_vsm: bool = true,
+                             enable_svt: bool = true) -> i32 {
+    rdg_graph::clear(g);
+    let hw = max(1, w / 2);
+    let hh = max(1, h / 2);
+    let rt_u = gfx::SAMPLED | gfx::COLOR_TARGET;
+    let cs_u = gfx::SAMPLED | gfx::COLOR_TARGET | gfx::COMPUTE_WRITE;
+
+    let r_depth    = rdg_graph::add_resource(g, "scene_depth", w, h, gfx::R32F, rt_u, 4, true);
+    let r_hiz      = rdg_graph::add_resource(g, "hiz_pyramid", hw, hh, gfx::R32F, cs_u, 4, false);
+    let r_visbuf   = rdg_graph::add_resource(g, "nanite_visbuf", w, h, gfx::RGBA16F, cs_u, 8, false);
+    let r_vsm_mask = rdg_graph::add_resource(g, "vsm_shadow_mask", w, h, gfx::R8, cs_u, 1, false);
+    let r_lumen_gi = rdg_graph::add_resource(g, "lumen_radiance", hw, hh, gfx::RGBA16F, cs_u, 8, false);
+    let r_svt_fb   = rdg_graph::add_resource(g, "svt_feedback", hw, hh, gfx::RGBA8, cs_u, 4, false);
+    let r_gbuf     = rdg_graph::add_resource(g, "gbuffer", w, h, gfx::RGBA16F, rt_u, 8, false);
+    let r_lit_hdr  = rdg_graph::add_resource(g, "lit_hdr", w, h, gfx::RGBA16F, rt_u, 8, false);
+    let r_bloom    = rdg_graph::add_resource(g, "bloom_scratch", hw, hh, gfx::RGBA16F, cs_u, 8, false);
+    let r_swap     = rdg_graph::add_resource(g, "swapchain", w, h, gfx::RGBA8, rt_u, 4, true);
+
+    // Async Compute: Instance Hi-Z pyramid from previous/current depth.
+    let p_hiz = rdg_graph::add_pass(g, "hiz_build", rdg_graph::QUALITY_ALL, false, rdg_graph::QUEUE_ASYNC_COMPUTE);
+    let _ = rdg_graph::pass_read(g, p_hiz, r_depth);
+    let _ = rdg_graph::pass_write(g, p_hiz, r_hiz);
+
+    // Async Compute: Nanite Cluster DAG Cull + Visibility Buffer.
+    let p_nanite = rdg_graph::add_pass(g, "nanite_cluster_cull", rdg_graph::QUALITY_DESKTOP, false, rdg_graph::QUEUE_ASYNC_COMPUTE);
+    let _ = rdg_graph::pass_read(g, p_nanite, r_hiz);
+    let _ = rdg_graph::pass_write(g, p_nanite, r_visbuf);
+
+    // Graphics: G-Buffer resolve (consumes Nanite VisBuffer across queue fence when enabled).
+    let p_gbuf = rdg_graph::add_pass(g, "gbuffer", rdg_graph::QUALITY_ALL, false, rdg_graph::QUEUE_GRAPHICS);
+    let _ = rdg_graph::pass_read(g, p_gbuf, r_depth);
+    if enable_nanite { let _ = rdg_graph::pass_read(g, p_gbuf, r_visbuf); }
+    let _ = rdg_graph::pass_write(g, p_gbuf, r_gbuf);
+
+    // Graphics: 16k VSM Shadow Mask.
+    let p_vsm = rdg_graph::add_pass(g, "vsm_shade", rdg_graph::QUALITY_DESKTOP, false, rdg_graph::QUEUE_GRAPHICS);
+    let _ = rdg_graph::pass_read(g, p_vsm, r_depth);
+    let _ = rdg_graph::pass_write(g, p_vsm, r_vsm_mask);
+
+    // Async Compute: Lumen Surface Cache Dirty Update + Multi-Bounce Radiance.
+    let p_lumen = rdg_graph::add_pass(g, "lumen_radiance", rdg_graph::QUALITY_DESKTOP, false, rdg_graph::QUEUE_ASYNC_COMPUTE);
+    let _ = rdg_graph::pass_read(g, p_lumen, r_gbuf);
+    let _ = rdg_graph::pass_read(g, p_lumen, r_hiz);
+    let _ = rdg_graph::pass_write(g, p_lumen, r_lumen_gi);
+
+    // Async Compute: SVT Feedback Tile Residency.
+    let p_svt = rdg_graph::add_pass(g, "svt_feedback", rdg_graph::QUALITY_DESKTOP, false, rdg_graph::QUEUE_ASYNC_COMPUTE);
+    let _ = rdg_graph::pass_read(g, p_svt, r_gbuf);
+    let _ = rdg_graph::pass_write(g, p_svt, r_svt_fb);
+
+    // Graphics: Deferred Lighting (joins GBuffer + VSM + Lumen + SVT across queue fences).
+    let p_lit = rdg_graph::add_pass(g, "deferred_lit", rdg_graph::QUALITY_ALL, false, rdg_graph::QUEUE_GRAPHICS);
+    let _ = rdg_graph::pass_read(g, p_lit, r_gbuf);
+    if enable_vsm { let _ = rdg_graph::pass_read(g, p_lit, r_vsm_mask); }
+    if enable_lumen { let _ = rdg_graph::pass_read(g, p_lit, r_lumen_gi); }
+    if enable_svt { let _ = rdg_graph::pass_read(g, p_lit, r_svt_fb); }
+    let _ = rdg_graph::pass_write(g, p_lit, r_lit_hdr);
+
+    // Graphics: Bloom + Tonemap to Swapchain.
+    let p_bloom = rdg_graph::add_pass(g, "bloom", rdg_graph::QUALITY_ALL, false, rdg_graph::QUEUE_GRAPHICS);
+    let _ = rdg_graph::pass_read(g, p_bloom, r_lit_hdr);
+    let _ = rdg_graph::pass_write(g, p_bloom, r_bloom);
+
+    let p_tone = rdg_graph::add_pass(g, "tonemap", rdg_graph::QUALITY_ALL, false, rdg_graph::QUEUE_GRAPHICS);
+    let _ = rdg_graph::pass_read(g, p_tone, r_lit_hdr);
+    let _ = rdg_graph::pass_read(g, p_tone, r_bloom);
+    let _ = rdg_graph::pass_write(g, p_tone, r_swap);
+
+    return r_swap;
+}
+
 // Resource IDs for the live `render3d.k` transient target pool (single-source-of-truth RDG VRAM aliasing!).
 struct LiveRender3dIds {
     gtao_tex:   i32 = -1,

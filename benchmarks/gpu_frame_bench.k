@@ -198,7 +198,7 @@ fn main() {
         assert(r.last_work_ranges == 1 && r.last_work_reused == (fi > 0));
         assert(r.frame_pipeline.frames_started == fi + 1);
         assert(r.frame_pipeline.frames_submitted == fi + 1);
-        assert(frame_pipeline::live_context_count(r.frame_pipeline) <= 2);
+        assert(frame_pipeline::live_context_count(r.frame_pipeline) <= frame_pipeline::FRAME_CONTEXT_COUNT);
         let before_flush = gfx::ticks_us();
         gfx::flush();
         let end = gfx::ticks_us();

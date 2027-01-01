@@ -38,6 +38,20 @@ fn cubic_blend_remain_pm(elapsed_ms: i64, dur_ms: i64) -> i64
     return lin;
 }
 
+// Distance-adaptive FABRIK IK solver iteration budget.
+fn ik_lod_iters(dist_m: i64, base_iters: i64) -> i64
+    requires base_iters >= 1 && base_iters <= 16
+    ensures result >= 1 && result <= base_iters
+{
+    if dist_m < 15 { return base_iters; }
+    if dist_m < 40 {
+        let half = base_iters / 2;
+        if half < 1 { return 1; }
+        return half;
+    }
+    return 1;
+}
+
 struct JointDelta {
     pos_off: float3 = float3 { 0.0, 0.0, 0.0 },
     pos_vel: float3 = float3 { 0.0, 0.0, 0.0 },

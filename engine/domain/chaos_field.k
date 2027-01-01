@@ -13,7 +13,7 @@ let FIELD_DIRECTIONAL_WIND: i32 = 2;
 let FIELD_STRAIN_DAMAGE:    i32 = 3;
 let FIELD_ANCHOR_DISABLE:   i32 = 4;
 
-// --- Native K Formal Verification Contracts (5/5 LIA SMT-Verified) ---
+// --- Native K Formal Verification Contracts (6/6 LIA SMT-Verified) ---
 
 fn valid_field_kind(kind: i32) -> bool
     ensures result == (kind >= 1 && kind <= 4)
@@ -45,6 +45,17 @@ fn strain_exceeds_thresh(strain_x100: i64, thresh_x100: i64) -> bool
     ensures result == (strain_x100 >= thresh_x100)
 {
     return strain_x100 >= thresh_x100;
+}
+
+// Per-frame active Chaos field evaluation budget across rigid/cloth/hair/particle solvers.
+fn field_eval_budget(active_fields: i64, max_evals: i64) -> i64
+    ensures result >= 0 && result <= MAX_FIELDS
+{
+    if active_fields <= 0 || max_evals <= 0 { return 0; }
+    let a = if active_fields > MAX_FIELDS { MAX_FIELDS } else { active_fields };
+    let m = if max_evals > MAX_FIELDS { MAX_FIELDS } else { max_evals };
+    if a <= m { return a; }
+    return m;
 }
 
 struct FieldDesc {

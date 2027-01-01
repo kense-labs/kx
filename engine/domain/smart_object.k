@@ -15,7 +15,7 @@ let SLOT_FREE: i64     = 0;
 let SLOT_CLAIMED: i64  = 1;
 let SLOT_OCCUPIED: i64 = 2;
 
-// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (7 LIA SMT obligations) ---
 
 fn valid_so_slot(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_SO_SLOTS
@@ -55,6 +55,17 @@ fn valid_zone_wp(idx: i64, count: i64) -> bool
     ensures result == (idx >= 0 && idx < count)
 {
     return idx >= 0 && idx < count;
+}
+
+// Per-frame Smart Object atomic slot reservation budget across competing AI agents.
+fn so_claim_budget(requests: i64, max_claims: i64) -> i64
+    ensures result >= 0 && result <= MAX_SO_SLOTS
+{
+    if requests <= 0 || max_claims <= 0 { return 0; }
+    let r = if requests > MAX_SO_SLOTS { MAX_SO_SLOTS } else { requests };
+    let m = if max_claims > MAX_SO_SLOTS { MAX_SO_SLOTS } else { max_claims };
+    if r <= m { return r; }
+    return m;
 }
 
 struct SmartSlot {

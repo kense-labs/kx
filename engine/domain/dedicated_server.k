@@ -209,3 +209,45 @@ fn step_tick(sw: ServerWorld&, dt: f32) {
         sw.actors[i].dirty = true;
     }
 }
+
+// --- External Admission Token & Per-Client Sliding-Window Rate Limit ---
+
+let MAX_RATE_LIMIT: i64 = 1024;
+
+fn rate_within_limit(rx_count: i64, limit: i64) -> bool
+    requires rx_count >= 0 && limit >= 1 && limit <= MAX_RATE_LIMIT
+    ensures result == (rx_count < limit)
+{
+    return rx_count < limit;
+}
+
+struct AdmissionPolicy {
+    required_token_hash:   u64 = 0,
+    max_packets_per_window: i64 = 120,
+    window_ticks:          i64 = 60,
+}
+
+struct RateWindow {
+    window_start_tick:  i64 = 0,
+    rx_count:           i64 = 0,
+    rate_limited_drops: i64 = 0,
+}
+
+fn verify_admission_token(token_hash: u64, policy: const AdmissionPolicy&) -> bool {
+    policy.required_token_hash != 0 && token_hash == policy.required_token_hash
+}
+
+fn allow_client_packet(win: RateWindow&, cur_tick: i64, policy: const AdmissionPolicy&) -> bool {
+    let w_ticks = max(1, policy.window_ticks);
+    let lim = clamp(policy.max_packets_per_window, 1, MAX_RATE_LIMIT);
+    if cur_tick < win.window_start_tick || (cur_tick - win.window_start_tick) >= w_ticks {
+        win.window_start_tick = cur_tick;
+        win.rx_count = 0;
+    }
+    if !rate_within_limit(win.rx_count, lim) {
+        win.rate_limited_drops += 1;
+        return false;
+    }
+    win.rx_count += 1;
+    return true;
+}

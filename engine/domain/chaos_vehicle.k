@@ -169,3 +169,17 @@ fn step_vehicle(v: VehicleState&, cfg: const VehicleConfig&,
     v.yaw_rad += v.yaw_rate * d;
     v.speed_mps = length(v.vel);
 }
+
+// --- Wet-Road Traction Control System (TCS) Torque Scaling (Permille [100..1000]) ---
+
+fn tcs_torque_scale_pm(slip_milli: i64, wet_milli: i64) -> i64
+    requires slip_milli >= 0 && slip_milli <= 2000
+    requires wet_milli >= 0 && wet_milli <= 1000
+    ensures result >= 100 && result <= 1000
+{
+    let penalty = (slip_milli / 2) + (wet_milli / 4);
+    let raw = 1000 - penalty;
+    if raw < 100 { return 100; }
+    if raw > 1000 { return 1000; }
+    return raw;
+}

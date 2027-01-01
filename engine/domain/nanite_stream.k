@@ -53,6 +53,20 @@ fn clamp_upload_budget(req: i64, max_budget: i64) -> i64
     return req;
 }
 
+// Adaptive per-frame Nanite page upload budget under VRAM pressure (preserves >= 1 root/fallback upload).
+fn stream_budget_under_pressure(base_budget: i64, vram_pressure_pct: i64) -> i64
+    requires base_budget >= 1 && base_budget <= 16
+    ensures result >= 1 && result <= base_budget
+{
+    if vram_pressure_pct >= 90 { return 1; }
+    if vram_pressure_pct >= 75 {
+        let half = base_budget / 2;
+        if half < 1 { return 1; }
+        return half;
+    }
+    return base_budget;
+}
+
 struct ClusterPageMeta {
     page_id:          i32    = -1,
     parent_page:      i32    = -1, // -1 for root page

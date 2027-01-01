@@ -9,7 +9,7 @@ import vec;
 let MAX_QA_VERTS: i64 = 128;
 let MAX_QA_TRIS:  i64 = 128;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_qa_vert(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_QA_VERTS
@@ -52,6 +52,17 @@ fn edge_use_boundary(uses: i64) -> bool
     ensures result == (uses == 1)
 {
     return uses == 1;
+}
+
+// Per-batch AI 3D asset QA triangle inspection budget [0..MAX_QA_TRIS].
+fn qa_tri_budget(tri_cnt: i64, max_tris: i64) -> i64
+    ensures result >= 0 && result <= MAX_QA_TRIS
+{
+    if tri_cnt <= 0 || max_tris <= 0 { return 0; }
+    let t = if tri_cnt > MAX_QA_TRIS { MAX_QA_TRIS } else { tri_cnt };
+    let m = if max_tris > MAX_QA_TRIS { MAX_QA_TRIS } else { max_tris };
+    if t <= m { return t; }
+    return m;
 }
 
 // Scalar-only struct (ClassDB / MCP reflection-ready!).

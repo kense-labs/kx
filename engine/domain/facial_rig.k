@@ -74,6 +74,16 @@ fn blend_lerp_bounded(cur_m: i64, tgt_m: i64, max_step_m: i64) -> i64
     return if nxt < tgt_m { tgt_m } else { nxt };
 }
 
+// Distance-based FACS facial rig channel LOD budget (culls completely at >= 40m).
+fn facs_lod_channels(dist_m: i64) -> i64
+    ensures result >= 0 && result <= MAX_FACS_CH
+{
+    if dist_m >= 40 { return 0; }
+    if dist_m >= 20 { return 4; }
+    if dist_m >= 8 { return 16; }
+    return MAX_FACS_CH;
+}
+
 struct FacialRigState {
     weights:       f32[52] = [0.0; 52],
     active_viseme: i64     = 0, // 0=silent, 1=AA, 2=EE, 3=OO, 4=MM

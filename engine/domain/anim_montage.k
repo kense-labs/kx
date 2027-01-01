@@ -12,7 +12,7 @@ let MAX_NOTIFIES: i64   = 16;
 let MAX_MASK_BONES: i64 = 64;
 let MAX_DURATION_MS: i64 = 60000;
 
-// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (7 LIA SMT obligations) ---
 
 fn valid_section_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_SECTIONS
@@ -54,6 +54,17 @@ fn montage_time_valid(t_ms: i64, dur_ms: i64) -> bool
     ensures result == (t_ms >= 0 && t_ms <= dur_ms)
 {
     return t_ms >= 0 && t_ms <= dur_ms;
+}
+
+// Per-frame AnimMontage AnimNotify dispatch budget.
+fn notify_dispatch_budget(pending: i64, max_notifies: i64) -> i64
+    ensures result >= 0 && result <= MAX_NOTIFIES
+{
+    if pending <= 0 || max_notifies <= 0 { return 0; }
+    let p = if pending > MAX_NOTIFIES { MAX_NOTIFIES } else { pending };
+    let m = if max_notifies > MAX_NOTIFIES { MAX_NOTIFIES } else { max_notifies };
+    if p <= m { return p; }
+    return m;
 }
 
 struct MontageSection {

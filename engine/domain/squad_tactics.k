@@ -23,7 +23,7 @@ let ROLE_FLANK_RIGHT: i64 = 3;
 let ROLE_MEDIC:       i64 = 4;
 let ROLE_MAX:         i64 = 4;
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
 
 fn valid_squad_member(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_SQUAD_MEMBERS
@@ -57,6 +57,17 @@ fn clamp_cover_score(s: i64) -> i64
     if s < 0 { return 0; }
     if s > 100 { return 100; }
     return s;
+}
+
+// Per-frame tactical squad cover-node evaluation budget.
+fn cover_eval_budget(cover_cnt: i64, max_evals: i64) -> i64
+    ensures result >= 0 && result <= MAX_COVER_POINTS
+{
+    if cover_cnt <= 0 || max_evals <= 0 { return 0; }
+    let c = if cover_cnt > MAX_COVER_POINTS { MAX_COVER_POINTS } else { cover_cnt };
+    let m = if max_evals > MAX_COVER_POINTS { MAX_COVER_POINTS } else { max_evals };
+    if c <= m { return c; }
+    return m;
 }
 
 struct CoverPoint {

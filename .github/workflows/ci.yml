@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KLANG_VERSION: "v0.9.4"
+  KLANG_VERSION: "v0.9.6"
   CMAKE_BUILD_PARALLEL_LEVEL: "2"
   MAKEFLAGS: "-j1"
 
@@ -29,7 +29,7 @@ jobs:
           brew install zig cmake ninja
           release="klang-${KLANG_VERSION}-macos-arm64"
           curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/$release.tar.gz" -o /tmp/klang.tar.gz
-          echo "6bbd0eade0bf5cf513ddb6998f658817b0050dfb12dbe7e848f8e3669e0fad84  /tmp/klang.tar.gz" | shasum -a 256 -c -
+          echo "63ff91075a1d04320c1ba8ae1beee3eb0095727fec4380ebde91385199a027cf  /tmp/klang.tar.gz" | shasum -a 256 -c -
           mkdir -p "$HOME/.local"
           tar -xzf /tmp/klang.tar.gz -C "$HOME/.local"
           test -x "$HOME/.local/$release/k"
@@ -84,7 +84,7 @@ jobs:
           $release = "klang-$env:KLANG_VERSION-windows-x64"
           $url = "https://github.com/kense-labs/klang/releases/download/$env:KLANG_VERSION/$release.zip"
           Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\klang.zip"
-          if ((Get-FileHash "$env:TEMP\klang.zip").Hash -ne "9ec8441dde6c4be70d85a348ff85b7bcb71a88b3b96beaa595d1f586dfa8d750") { throw "klang digest mismatch" }
+          if ((Get-FileHash "$env:TEMP\klang.zip").Hash -ne "af6b450d590e22d43e0a15b197097bcd94c60555e166f7cbfb8f6a96f2a901e7") { throw "klang digest mismatch" }
           Expand-Archive -Path "$env:TEMP\klang.zip" -DestinationPath "$env:USERPROFILE\.local" -Force
           $dir = "$env:USERPROFILE\.local\$release"
           if (!(Test-Path "$dir\k.exe")) { throw "Missing compiler in $release" }
@@ -186,7 +186,7 @@ jobs:
         run: |
           release="klang-${KLANG_VERSION}-linux-x64"
           curl -fsSL "https://github.com/kense-labs/klang/releases/download/${KLANG_VERSION}/$release.tar.gz" -o /tmp/klang.tar.gz
-          echo "1e4e132832d4c3d4bc80427f99d8ab068359e007e63669317e5737a6cc504eab  /tmp/klang.tar.gz" | shasum -a 256 -c -
+          echo "2d93ec2cc17c3bf90510a8f1ac0303ed7117f48df97fc981243c8ec098cbf82b  /tmp/klang.tar.gz" | shasum -a 256 -c -
           mkdir -p "$HOME/.local"
           tar -xzf /tmp/klang.tar.gz -C "$HOME/.local"
           test -x "$HOME/.local/$release/k"

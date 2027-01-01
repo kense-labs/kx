@@ -14,7 +14,7 @@ let ASSET_AUDIO: i64 = 3;
 let ASSET_WORLD: i64 = 4;
 let ASSET_ANIM:  i64 = 5;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_asset_idx(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_REG_ASSETS
@@ -55,6 +55,17 @@ fn valid_bundle_id(bid: i64) -> bool
     ensures result == (bid >= 0 && bid < 32)
 {
     return bid >= 0 && bid < 32;
+}
+
+// Incremental AssetRegistry metadata scan batch size per frame (avoids main-thread stalls).
+fn incremental_scan_batch(remaining: i64, max_batch: i64) -> i64
+    ensures result >= 0 && result <= MAX_REG_ASSETS
+{
+    if remaining <= 0 || max_batch <= 0 { return 0; }
+    let r = if remaining > MAX_REG_ASSETS { MAX_REG_ASSETS } else { remaining };
+    let m = if max_batch > MAX_REG_ASSETS { MAX_REG_ASSETS } else { max_batch };
+    if r <= m { return r; }
+    return m;
 }
 
 // Scalar-only struct (ClassDB / MCP reflection-ready!).

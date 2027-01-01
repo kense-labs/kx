@@ -13,7 +13,7 @@ let MAX_REPLAY_ACTORS: i64    = 16;
 let MIN_PLAYBACK_PCT: i64     = 25;   // 0.25x slow-motion killcam
 let MAX_PLAYBACK_PCT: i64     = 400;  // 4.0x fast-forward
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
 
 fn valid_replay_kf(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_REPLAY_KEYFRAMES
@@ -48,6 +48,16 @@ fn replay_window_valid(t_ms: i64, min_ms: i64, max_ms: i64) -> bool
     ensures result == (t_ms >= min_ms && t_ms <= max_ms)
 {
     return t_ms >= min_ms && t_ms <= max_ms;
+}
+
+// Safe replay/killcam timeline scrub clamp into [min_ms..max_ms].
+fn clamp_scrub_ms(target_ms: i64, min_ms: i64, max_ms: i64) -> i64
+    requires min_ms >= 0 && max_ms >= min_ms
+    ensures result >= min_ms && result <= max_ms
+{
+    if target_ms < min_ms { return min_ms; }
+    if target_ms > max_ms { return max_ms; }
+    return target_ms;
 }
 
 struct ActorFrame {

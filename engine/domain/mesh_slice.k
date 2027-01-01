@@ -53,6 +53,17 @@ fn slice_total_nonneg(pos_n: i64, neg_n: i64, cap_n: i64) -> i64
     return pos_n + neg_n + cap_n * 2;
 }
 
+// Per-frame real-time procedural mesh slicing budget [0..16].
+fn slice_ops_budget(pending_cuts: i64, max_cuts: i64) -> i64
+    ensures result >= 0 && result <= 16
+{
+    if pending_cuts <= 0 || max_cuts <= 0 { return 0; }
+    let p = if pending_cuts > 16 { 16 } else { pending_cuts };
+    let m = if max_cuts > 16 { 16 } else { max_cuts };
+    if p <= m { return p; }
+    return m;
+}
+
 struct SliceTri {
     a: float3 = float3 { 0.0, 0.0, 0.0 },
     b: float3 = float3 { 0.0, 0.0, 0.0 },

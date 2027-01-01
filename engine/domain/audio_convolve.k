@@ -42,6 +42,22 @@ fn ir_energy_nonneg(sum_milli: i64) -> i64
     return sum_milli;
 }
 
+// Distance-adaptive FIR convolution reverb tap budget [4..base_taps].
+fn ir_lod_taps(dist_m: i64, base_taps: i64) -> i64
+    requires base_taps >= 4 && base_taps <= MAX_IR_TAPS
+    ensures result >= 4 && result <= base_taps
+{
+    if dist_m < 15 { return base_taps; }
+    if dist_m < 40 {
+        let half = base_taps / 2;
+        if half < 4 { return 4; }
+        return half;
+    }
+    let quarter = base_taps / 4;
+    if quarter < 4 { return 4; }
+    return quarter;
+}
+
 struct IrKernel {
     taps: f32[64] = [0.0; 64],
     len:  i64     = 16,

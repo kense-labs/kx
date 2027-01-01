@@ -11,7 +11,7 @@ let LANDSCAPE_GRID_CHUNKS: i64 = 8; // 8x8 = 64 terrain chunks
 let MAX_LOD_LEVEL:         i64 = 4; // LOD 0 (highest) .. LOD 4 (coarsest)
 let SPLAT_LAYERS:          i64 = 4; // 0=Grass, 1=Rock, 2=Mud, 3=Snow
 
-// --- Native K Formal Verification Contracts (6/6 LIA SMT-Verified) ---
+// --- Native K Formal Verification Contracts (7/7 LIA SMT-Verified) ---
 
 fn valid_lod_level(lod: i64) -> bool
     ensures result == (lod >= 0 && lod <= 4)
@@ -52,6 +52,17 @@ fn cdlod_morph_pct(pct: i64) -> i64
     if pct < 0 { return 0; }
     if pct > 100 { return 100; }
     return pct;
+}
+
+// Per-frame Landscape CDLOD heightmap/splat chunk upload budget [0..64].
+fn landscape_chunk_upload_budget(dirty_chunks: i64, max_uploads: i64) -> i64
+    ensures result >= 0 && result <= 64
+{
+    if dirty_chunks <= 0 || max_uploads <= 0 { return 0; }
+    let d = if dirty_chunks > 64 { 64 } else { dirty_chunks };
+    let m = if max_uploads > 64 { 64 } else { max_uploads };
+    if d <= m { return d; }
+    return m;
 }
 
 struct ChunkLod {

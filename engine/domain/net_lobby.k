@@ -10,7 +10,7 @@ let LOBBY_LOCKED:      i64 = 1;
 let LOBBY_IN_GAME:     i64 = 2;
 let LOBBY_STATE_MAX:   i64 = 2;
 
-// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (7 LIA SMT obligations) ---
 
 fn valid_lobby_slot(idx: i64) -> bool
     ensures result == (idx >= 0 && idx < MAX_LOBBY_PLAYERS)
@@ -48,6 +48,17 @@ fn lobby_can_launch(player_count: i64, ready_count: i64, state: i64) -> bool
     ensures result == (state == LOBBY_OPEN && player_count >= 2 && ready_count == player_count)
 {
     return state == LOBBY_OPEN && player_count >= 2 && ready_count == player_count;
+}
+
+// Available backfill slots for matchmaking (locked lobbies admit 0 backfill players).
+fn lobby_backfill_slots(cur_players: i64, max_players: i64, state: i64) -> i64
+    requires cur_players >= 0 && cur_players <= MAX_LOBBY_PLAYERS
+    requires max_players >= 0 && max_players <= MAX_LOBBY_PLAYERS
+    requires state >= LOBBY_OPEN && state <= LOBBY_STATE_MAX
+    ensures result >= 0 && result <= MAX_LOBBY_PLAYERS
+{
+    if state == LOBBY_LOCKED || cur_players >= max_players { return 0; }
+    return max_players - cur_players;
 }
 
 struct LobbyMember {

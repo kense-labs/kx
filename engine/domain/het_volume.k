@@ -54,6 +54,22 @@ fn clamp_scatter_g_pct(g: i64) -> i64
     return g;
 }
 
+// Distance-adaptive raymarch step budget for heterogeneous volumes under 4K 120 FPS budget.
+fn volumetric_ray_steps(dist_m: i64, max_steps: i64) -> i64
+    requires max_steps >= 8 && max_steps <= 64
+    ensures result >= 4 && result <= max_steps
+{
+    if dist_m < 15 { return max_steps; }
+    if dist_m < 40 {
+        let half = max_steps / 2;
+        if half < 4 { return 4; }
+        return half;
+    }
+    let quarter = max_steps / 4;
+    if quarter < 4 { return 4; }
+    return quarter;
+}
+
 struct HetVolumeSpec {
     center:    float3 = float3 { 0.0, 2.0, -2.5 },
     radius:    f32    = 0.0, // 0.0 = off

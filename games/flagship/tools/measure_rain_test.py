@@ -27,6 +27,10 @@ class CaptureTests(unittest.TestCase):
             rain.summarize(times),
             dict(count=3, first_us=39000, max_us=39000, p50_us=7200, p95_us=39000, p99_us=39000),
         )
+        self.assertEqual(
+            rain.budget_summary(times, 8333),
+            dict(budget_us=8333, over_budget_frames=1, p99_within_budget=False),
+        )
 
     @patch("platform.system", return_value="Linux")
     def test_reject_mismatch(self, _):

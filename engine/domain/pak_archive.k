@@ -15,7 +15,7 @@ let PAK_HEADER_BYTES: i64 = 12; // 4B magic + 4B version + 4B entry_count
 let PAK_TOC_STRIDE:   i64 = 20; // 8B name_hash + 4B offset + 4B size + 4B checksum
 let MAX_PAK_ENTRIES:  i64 = 512;
 
-// --- Native K Formal Verification Contracts (6/6 LIA SMT-Verified) ---
+// --- Native K Formal Verification Contracts (7/7 LIA SMT-Verified) ---
 
 fn valid_pak_count(n: i64) -> bool
     ensures result == (n >= 0 && n <= 512)
@@ -55,6 +55,17 @@ fn pak_toc_offset(entry_idx: i64) -> i64
     ensures result == 12 + entry_idx * 20 && result >= 12 && result < 10252
 {
     return 12 + entry_idx * 20;
+}
+
+// Per-frame Pak/IoStore sequential read-ahead chunk budget [0..32].
+fn pak_readahead_chunks(pending_entries: i64, max_chunks: i64) -> i64
+    ensures result >= 0 && result <= 32
+{
+    if pending_entries <= 0 || max_chunks <= 0 { return 0; }
+    let p = if pending_entries > 32 { 32 } else { pending_entries };
+    let m = if max_chunks > 32 { 32 } else { max_chunks };
+    if p <= m { return p; }
+    return m;
 }
 
 struct Entry {

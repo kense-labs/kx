@@ -114,3 +114,21 @@ fn step_crowd(cw: CrowdWorld&, camera_xz: float2, goal_xz: float2, dt: f32) -> i
     cw.last_ticked = ticked;
     return ticked;
 }
+
+// --- Per-Frame Mass Crowd CPU Budget Hard Cap ---
+
+fn clamp_tick_budget(budget: i64) -> i64
+    ensures result >= 64 && result <= MAX_MASS_AGENTS
+{
+    if budget < 64 { return 64; }
+    if budget > MAX_MASS_AGENTS { return MAX_MASS_AGENTS; }
+    return budget;
+}
+
+fn effective_tick_cap(count: i64, budget: i64) -> i64
+    requires count >= 0 && count <= MAX_MASS_AGENTS
+    ensures result >= 0 && result <= MAX_MASS_AGENTS
+{
+    let b = clamp_tick_budget(budget);
+    return if count < b { count } else { b };
+}

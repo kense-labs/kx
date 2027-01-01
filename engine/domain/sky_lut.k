@@ -56,6 +56,16 @@ fn clamp_raymarch_steps(steps: i64) -> i64
     return steps;
 }
 
+// Adaptive Sky 4-LUT rebake cadence stride based on sun-angle delta in millidegrees.
+fn sky_lut_update_stride(sun_delta_mdeg: i64) -> i64
+    ensures result >= 1 && result <= 8
+{
+    if sun_delta_mdeg >= 50 || sun_delta_mdeg <= -50 { return 1; }
+    if sun_delta_mdeg >= 10 || sun_delta_mdeg <= -10 { return 2; }
+    if sun_delta_mdeg >= 2 || sun_delta_mdeg <= -2 { return 4; }
+    return 8;
+}
+
 struct AtmosphereParams {
     rayleigh_scatter: float3 = float3 { 0.005802, 0.013558, 0.033100 }, // 1/km at sea level
     rayleigh_scale_h: f32    = 8.0,                                     // km

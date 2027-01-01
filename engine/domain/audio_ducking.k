@@ -7,7 +7,7 @@ import std;
 
 let MAX_VOICES: i64 = 32;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_voice_idx(idx: i64, cap: i64) -> bool
     requires cap >= 0 && cap <= MAX_VOICES
@@ -59,6 +59,15 @@ fn duck_step_bounded(cur_g: i64, target_g: i64, step_g: i64) -> i64
         return if nxt > target_g { target_g } else { nxt };
     }
     return cur_g;
+}
+
+// Monotonic sidechain ducking attenuation floor in milli-gain [0..base_gain].
+fn ducking_floor_milli(base_gain: i64, duck_milli: i64) -> i64
+    requires base_gain >= 0 && base_gain <= 1000 && duck_milli >= 0 && duck_milli <= 1000
+    ensures result >= 0 && result <= base_gain
+{
+    if duck_milli >= base_gain { return 0; }
+    return base_gain - duck_milli;
 }
 
 // Scalar-only struct (ClassDB / MCP reflection-ready!).

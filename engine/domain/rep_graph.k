@@ -13,7 +13,7 @@ let REP_ALWAYS:  i64 = 0;
 let REP_SPATIAL: i64 = 1;
 let REP_DORMANT: i64 = 2;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_rep_actor(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_REP_ACTORS
@@ -55,6 +55,17 @@ fn grid_neighbor_within_radius(dx: i64, dz: i64, rad: i64) -> bool
     ensures result == (dx <= rad && dz <= rad)
 {
     return dx <= rad && dz <= rad;
+}
+
+// Per-connection actor replication budget with congestion throttling (preserves >= 1 high-priority slot).
+fn connection_rep_budget(base_budget: i64, congested: bool) -> i64
+    requires base_budget >= 1 && base_budget <= MAX_REP_ACTORS
+    ensures result >= 1 && result <= base_budget
+{
+    if !congested { return base_budget; }
+    let half = base_budget / 2;
+    if half < 1 { return 1; }
+    return half;
 }
 
 struct RepActor {

@@ -54,6 +54,17 @@ fn clamp_blend_milli(w: i64) -> i64
     return w;
 }
 
+// Per-frame spatial post-process volume blend evaluation cap.
+fn post_volume_blend_budget(active_vols: i64, max_blends: i64) -> i64
+    ensures result >= 0 && result <= MAX_POST_VOLUMES
+{
+    if active_vols <= 0 || max_blends <= 0 { return 0; }
+    let a = if active_vols > MAX_POST_VOLUMES { MAX_POST_VOLUMES } else { active_vols };
+    let m = if max_blends > MAX_POST_VOLUMES { MAX_POST_VOLUMES } else { max_blends };
+    if a <= m { return a; }
+    return m;
+}
+
 struct ColorGradeParams {
     enabled:          bool   = false,
     temperature:      f32    = 0.0, // -1.0 (cool) .. +1.0 (warm)

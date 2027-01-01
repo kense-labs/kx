@@ -12,7 +12,7 @@ let MOD_ADD:       i64 = 0; // value in milli-units added to base
 let MOD_MUL_MILLI: i64 = 1; // signed delta to 1000-based multiplier (e.g. +250 = +25%)
 let MOD_OVERRIDE:  i64 = 2; // highest-priority override in milli-units
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_attr_id(id: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_ATTRS
@@ -55,6 +55,17 @@ fn override_wins_priority(cur_p: i64, new_p: i64) -> bool
     ensures result == (new_p >= cur_p)
 {
     return new_p >= cur_p;
+}
+
+// Per-attribute modifier evaluation budget clamp [0..MAX_MODS].
+fn attr_mod_budget(mod_cnt: i64, max_mods: i64) -> i64
+    ensures result >= 0 && result <= MAX_MODS
+{
+    if mod_cnt <= 0 || max_mods <= 0 { return 0; }
+    let c = if mod_cnt > MAX_MODS { MAX_MODS } else { mod_cnt };
+    let m = if max_mods > MAX_MODS { MAX_MODS } else { max_mods };
+    if c <= m { return c; }
+    return m;
 }
 
 struct AttrSlot {

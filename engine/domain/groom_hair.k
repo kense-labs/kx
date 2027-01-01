@@ -11,7 +11,7 @@ let MAX_STRANDS:       i64 = 128;
 let SEGS_PER_STRAND:   i64 = 8;
 let MAX_GROOM_VERTS:   i64 = 1024; // 128 * 8
 
-// --- Native K Formal Verification Contracts (5/5 LIA SMT-Verified) ---
+// --- Native K Formal Verification Contracts (6/6 LIA SMT-Verified) ---
 
 fn valid_strand_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= 128
@@ -45,6 +45,18 @@ fn clamp_hair_stiffness_pct(pct: i64) -> i64
     if pct < 10 { return 10; }
     if pct > 100 { return 100; }
     return pct;
+}
+
+// Distance-based Groom guide-strand LOD decimation (culls completely at >= 60m).
+fn groom_lod_strands(total_strands: i64, dist_m: i64) -> i64
+    requires total_strands >= 0 && total_strands <= MAX_STRANDS
+    ensures result >= 0 && result <= total_strands
+{
+    if total_strands <= 0 || dist_m >= 60 { return 0; }
+    if dist_m < 10 { return total_strands; }
+    if dist_m < 25 { return total_strands / 2; }
+    if dist_m < 50 { return total_strands / 4; }
+    return total_strands / 8;
 }
 
 struct GroomAsset {

@@ -13,6 +13,7 @@ import engine.domain.geometry;
 import engine.domain.fracture;
 import engine.domain.char_body;
 import engine.domain.semantic_layers;
+import engine.domain.debris_sleep;
 
 struct BlockMeta {
     body:         physics::Body = physics::Body { 0 },
@@ -135,6 +136,15 @@ root struct World3D {
     workers:       i64                     = 4,
     last_step_ms:  f32                     = 0.0,
     terrain_ver:   i64                     = -1,
+    debris_pool:   debris_sleep::DebrisPool = debris_sleep::DebrisPool { .. },
+}
+
+fn debris_awake_count(pw: const World3D&) -> i64 {
+    return pw.debris_pool.awake_count;
+}
+
+fn debris_sleeping_count(pw: const World3D&) -> i64 {
+    return pw.debris_pool.sleep_count;
 }
 
 fn init(pw: World3D&, max_bodies: i32 = 4096, workers: i32 = 4) {
@@ -182,6 +192,7 @@ fn shutdown(pw: World3D&) {
     pw.terrain_body = physics::Body { 0 };
     pw.terrain_shape = physics::Shape { 0 };
     pw.vehicle = Vehicle { .. };
+    pw.debris_pool = debris_sleep::DebrisPool { .. };
     pw.blocks.clear();
     pw.bodies.clear();
     pw.transforms.clear();
@@ -325,6 +336,7 @@ fn spawn_hull_shard(pw: World3D&, pos: float3, vel: float3, scale: f32, color: u
         color: color,
         age: 0.0, ..
     });
+    let _ = debris_sleep::spawn_debris(pw.debris_pool, pos, vel);
 }
 
 // Spawn a drivable 4-wheel armored vehicle built on Box3D JOINT_WHEEL suspension.
@@ -1077,6 +1089,7 @@ fn split_block(pw: World3D&, ds: destruction::State&, id: i64, impact: float3, s
 fn detonate(pw: World3D&, ds: destruction::State&, center: float3, power: f32, radius: f32,
             projectile: bool = false) {
     let r = max(2.0, radius);
+    let _ = debris_sleep::wake_in_blast_radius(pw.debris_pool, center, r, max(1.0, power * 0.08));
     let core_r = r * 0.72;
     for i in pw.welds.len {
         if !pw.welds[i].alive { continue; }
@@ -1154,6 +1167,7 @@ fn step(pw: World3D&, ds: destruction::State&, elapsed: f32) {
 fn step_tick(pw: World3D&, ds: destruction::State&) {
     let dt = TICK_DT;
     pw.ticks += 1;
+    let _ = debris_sleep::step_debris_pool(pw.debris_pool, dt);
 
     var w_idx: i64 = 0;
     for i in pw.projectiles.len {

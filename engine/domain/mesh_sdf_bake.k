@@ -44,6 +44,17 @@ fn atlas_byte_size(brick_count: i64) -> i64
     return brick_count * 512;
 }
 
+// Per-frame Lumen Mesh Distance Field brick baking budget (prevents dynamic mesh bake hitches).
+fn mdf_bake_budget(dirty_bricks: i64, max_per_frame: i64) -> i64
+    ensures result >= 0 && result <= MAX_MDF_BRICKS
+{
+    if dirty_bricks <= 0 || max_per_frame <= 0 { return 0; }
+    let d = if dirty_bricks > MAX_MDF_BRICKS { MAX_MDF_BRICKS } else { dirty_bricks };
+    let m = if max_per_frame > MAX_MDF_BRICKS { MAX_MDF_BRICKS } else { max_per_frame };
+    if d <= m { return d; }
+    return m;
+}
+
 struct MdfBrick {
     aabb_min:   float3  = float3 { -1.0, -1.0, -1.0 },
     aabb_max:   float3  = float3 {  1.0,  1.0,  1.0 },

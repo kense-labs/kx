@@ -586,3 +586,38 @@ fn audit_layout(t: const Tree&, viewport_w: f32, viewport_h: f32) -> AuditReport
     }
     return rep;
 }
+
+// --- High-DPI Scaling Bounds & Non-Overlap Audit ---
+
+fn valid_dpi_scale_pct(pct: i64) -> bool
+    ensures result == (pct >= 100 && pct <= 400)
+{
+    return pct >= 100 && pct <= 400;
+}
+
+struct DpiAuditReport {
+    dpi_scale_pct:   i64  = 100,
+    total_visible:   i64  = 0,
+    out_of_bounds:   i64  = 0,
+    sibling_overlap: i64  = 0,
+    clean:           bool = false,
+}
+
+fn audit_high_dpi_layout(t: const Tree&, viewport_w: f32, viewport_h: f32,
+                         dpi_scale_pct: i64, out: DpiAuditReport&) -> bool {
+    out = DpiAuditReport { .. };
+    if !valid_dpi_scale_pct(dpi_scale_pct) || viewport_w <= 0.0 || viewport_h <= 0.0 {
+        return false;
+    }
+    let scale = (dpi_scale_pct as f32) * 0.01;
+    let base = audit_layout(t, viewport_w * scale, viewport_h * scale);
+    let ok = base.out_of_bounds == 0 && base.sibling_overlap == 0 && base.zero_area == 0;
+    out = DpiAuditReport {
+        dpi_scale_pct:   dpi_scale_pct,
+        total_visible:   base.total_visible,
+        out_of_bounds:   base.out_of_bounds,
+        sibling_overlap: base.sibling_overlap,
+        clean:           ok,
+    };
+    return ok;
+}

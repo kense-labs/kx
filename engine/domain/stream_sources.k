@@ -13,7 +13,7 @@ let CELL_UNLOADED: i64 = 0;
 let CELL_HLOD:     i64 = 1;
 let CELL_FULL:     i64 = 2;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_source_idx(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_STREAM_SOURCES
@@ -55,6 +55,17 @@ fn cell_covered_never_unloaded(st: i64) -> bool
     ensures result == (st != CELL_UNLOADED)
 {
     return st != CELL_UNLOADED;
+}
+
+// Per-frame World Partition multi-observer cell promotion budget.
+fn cell_promote_budget(pending_cells: i64, max_promotes: i64) -> i64
+    ensures result >= 0 && result <= MAX_STREAM_CELLS
+{
+    if pending_cells <= 0 || max_promotes <= 0 { return 0; }
+    let p = if pending_cells > MAX_STREAM_CELLS { MAX_STREAM_CELLS } else { pending_cells };
+    let m = if max_promotes > MAX_STREAM_CELLS { MAX_STREAM_CELLS } else { max_promotes };
+    if p <= m { return p; }
+    return m;
 }
 
 struct StreamSource {

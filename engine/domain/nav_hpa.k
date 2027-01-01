@@ -16,7 +16,7 @@ let LINK_CLIMB:    i64 = 2;
 let LINK_ZIPLINE:  i64 = 3;
 let LINK_TELEPORT: i64 = 4;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_region_idx(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_HPA_REGIONS
@@ -57,6 +57,17 @@ fn relax_improves_dist(cur_d: i64, alt_d: i64) -> bool
     ensures result == (alt_d < cur_d)
 {
     return alt_d < cur_d;
+}
+
+// Per-frame HPA* navigation query dispatch budget across pending AI agents.
+fn nav_query_budget(pending_agents: i64, max_queries: i64) -> i64
+    ensures result >= 0 && result <= MAX_HPA_REGIONS
+{
+    if pending_agents <= 0 || max_queries <= 0 { return 0; }
+    let p = if pending_agents > MAX_HPA_REGIONS { MAX_HPA_REGIONS } else { pending_agents };
+    let m = if max_queries > MAX_HPA_REGIONS { MAX_HPA_REGIONS } else { max_queries };
+    if p <= m { return p; }
+    return m;
 }
 
 struct HpaRegion {

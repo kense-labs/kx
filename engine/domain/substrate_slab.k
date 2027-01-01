@@ -125,3 +125,35 @@ fn eval_substrate_layered(top: const SlabSpec&, base: const SlabSpec&, ndotv: f3
     let total_e: f32 = te_f * 0.001;
     return out_rgb, total_e;
 }
+
+// --- Substrate Incremental PSO Permutation Key ---
+
+let SUBSTRATE_FEAT_THIN_FILM:    i64 = 1;
+let SUBSTRATE_FEAT_ANISO:        i64 = 2;
+let SUBSTRATE_FEAT_LOCAL_FOG:    i64 = 4;
+let SUBSTRATE_FEAT_TRANSMISSION: i64 = 8;
+
+fn valid_perm_feature_bits(bits: i64) -> bool
+    ensures result == (bits >= 0 && bits <= 15)
+{
+    return bits >= 0 && bits <= 15;
+}
+
+struct SubstratePermKey {
+    slab_count:   i64 = 1,
+    feature_bits: i64 = 0,
+    perm_hash:    u64 = 0,
+}
+
+fn compute_permutation_key(spec: const SlabSpec&, slab_count: i64) -> SubstratePermKey {
+    let sc = clamp(slab_count, 1, MAX_SLABS);
+    var bits: i64 = 0;
+    if spec.film_nm > 100 { bits |= SUBSTRATE_FEAT_THIN_FILM; }
+    if spec.aniso_milli != 0 { bits |= SUBSTRATE_FEAT_ANISO; }
+    if spec.fog_density > 0.0 { bits |= SUBSTRATE_FEAT_LOCAL_FOG; }
+    if spec.trans_milli > 0 { bits |= SUBSTRATE_FEAT_TRANSMISSION; }
+    var h: u64 = 14695981039346656037;
+    h = (h ^ (sc as u64)) * 1099511628211;
+    h = (h ^ (bits as u64)) * 1099511628211;
+    return SubstratePermKey { slab_count: sc, feature_bits: bits, perm_hash: h };
+}

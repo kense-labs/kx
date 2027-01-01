@@ -55,6 +55,19 @@ fn clamp_ev_milli(ev_m: i64) -> i64
     return ev_m;
 }
 
+// Smooth bounded AI Director pacing intensity transition in [0..100].
+fn step_intensity_bounded(cur_pct: i64, target_pct: i64, max_delta: i64) -> i64
+    requires cur_pct >= 0 && cur_pct <= 100 && target_pct >= 0 && target_pct <= 100 && max_delta >= 0 && max_delta <= 100
+    ensures result >= 0 && result <= 100
+{
+    if target_pct > cur_pct {
+        let nxt = cur_pct + max_delta;
+        return if nxt > target_pct { target_pct } else { nxt };
+    }
+    let nxt = cur_pct - max_delta;
+    return if nxt < target_pct { target_pct } else { nxt };
+}
+
 struct DirectorState {
     phase:          i64 = PHASE_BUILD_UP,
     intensity_pct:  i64 = 20,

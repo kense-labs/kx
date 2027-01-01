@@ -11,6 +11,7 @@ let VT_PHYS_SLOTS:    i64 = 1024; // 32 * 32
 let VT_TILE_PX:       i64 = 128;
 let VT_ATLAS_PX:      i64 = 4096;
 let VT_MAX_UPLOAD_PER_FRAME: i64 = 8;
+let VT_MAX_MIP:       i64 = 12;
 
 // Formal physical tile slot validator (native K SMT target).
 fn valid_phys_slot(slot: i64) -> bool
@@ -48,9 +49,11 @@ fn key_eq(a: TileKey, b: TileKey) -> bool {
 }
 
 struct PhysTile {
-    resident:   bool    = false,
-    key:        TileKey = TileKey { .. },
-    last_frame: i64     = 0,
+    resident:      bool    = false,
+    key:           TileKey = TileKey { .. },
+    last_frame:    i64     = 0,
+    fence_serial:  i64     = 0,
+    source_digest: u64     = 0,
 }
 
 struct UploadTask {
@@ -63,9 +66,10 @@ struct PageCache {
     frame_idx:      i64            = 0,
     uploads_budget: i64            = VT_MAX_UPLOAD_PER_FRAME,
     uploads_used:   i64            = 0,
-    hits:           i64            = 0,
-    misses:         i64            = 0,
-    evictions:      i64            = 0,
+    hits:              i64            = 0,
+    misses:            i64            = 0,
+    evictions:         i64            = 0,
+    corrupt_fallbacks: i64            = 0,
 }
 
 fn reset(c: PageCache&) {
@@ -224,4 +228,43 @@ fn build_indirection_rgba8(c: const PageCache&, tex_id: i32, grid_dim: i64, out_
         out_rgba[p + 2] = 0;
         out_rgba[p + 3] = 255; // Exact mip-0 tile resident
     }
+}
+
+// --- Tile Manifest Admission with Digest, Fence Owner, and Corrupt-Tile Coarser-Mip Fallback ---
+
+fn valid_vt_mip(mip: i64) -> bool
+    ensures result == (mip >= 0 && mip <= VT_MAX_MIP)
+{
+    return mip >= 0 && mip <= VT_MAX_MIP;
+}
+
+struct TileManifestEntry {
+    key:           TileKey = TileKey { .. },
+    source_digest: u64     = 0,
+    fence_serial:  i64     = 0,
+    corrupt:       bool    = false,
+}
+
+// Admit a tile with digest/corruption checks. Corrupt or zero-digest tiles fail closed
+// and fall back to a coarser mip level while recording `corrupt_fallbacks`.
+fn admit_tile_checked(c: PageCache&, entry: TileManifestEntry) -> i64, bool {
+    let mip_i64: i64 = entry.key.mip;
+    if !valid_vt_mip(mip_i64) || entry.key.tex_id < 0 { return -1, false; }
+    if entry.corrupt || entry.source_digest == 0 {
+        c.corrupt_fallbacks += 1;
+        let fb_mip = min(VT_MAX_MIP, mip_i64 + 1) as i32;
+        let fb_key = TileKey {
+            tex_id: entry.key.tex_id,
+            mip:    fb_mip,
+            tx:     entry.key.tx / 2,
+            ty:     entry.key.ty / 2,
+        };
+        return request_tile(c, fb_key);
+    }
+    let slot, needs_copy = request_tile(c, entry.key);
+    if valid_phys_slot(slot) {
+        c.slots[slot].source_digest = entry.source_digest;
+        c.slots[slot].fence_serial = entry.fence_serial;
+    }
+    return slot, needs_copy;
 }

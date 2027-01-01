@@ -51,6 +51,17 @@ fn can_dispatch_more(in_flight: i64, max_budget: i64) -> bool
     return in_flight < max_budget;
 }
 
+// Per-frame main-thread IO completion drain budget (prevents deserialization hitches).
+fn drain_completions_budget(ready_cnt: i64, max_drain: i64) -> i64
+    ensures result >= 0 && result <= MAX_IO_SLOTS
+{
+    if ready_cnt <= 0 || max_drain <= 0 { return 0; }
+    let r = if ready_cnt > MAX_IO_SLOTS { MAX_IO_SLOTS } else { ready_cnt };
+    let m = if max_drain > MAX_IO_SLOTS { MAX_IO_SLOTS } else { max_drain };
+    if r <= m { return r; }
+    return m;
+}
+
 struct IoHandle {
     slot: i32 = -1,
     gen:  i32 = 0,

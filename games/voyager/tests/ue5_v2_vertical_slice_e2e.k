@@ -185,7 +185,11 @@ fn main() {
     assert(frame_pipeline::begin_frame(retire_probe, 4, 2));
     let retire_s1 = frame_pipeline::submit_frame(retire_probe);
     assert(retire_s1 > retire_s0);
+    assert(frame_pipeline::begin_frame(retire_probe, 4, 2));
+    let retire_s2 = frame_pipeline::submit_frame(retire_probe);
+    assert(retire_s2 > retire_s1);
     assert(!frame_pipeline::begin_frame(retire_probe, 4, 2));
+    assert(frame_pipeline::can_retire(retire_probe, retire_s0));
     assert(frame_pipeline::retire_completed(retire_probe, retire_s0));
     assert(frame_pipeline::begin_frame(retire_probe, 4, 2));
     assert(retire_probe.retire_count == 1 && retire_probe.retire_rejects == 0);

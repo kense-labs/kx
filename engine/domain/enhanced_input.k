@@ -65,10 +65,13 @@ struct Context {
 }
 
 struct Subsystem {
-    ctxs:       Context[8]  = [Context { .. }; 8],
-    binds:      Binding[32] = [Binding { .. }; 32],
-    bind_count: i64         = 0,
-    key_down:   bool[128]   = [false; 128],
+    ctxs:                 Context[8]  = [Context { .. }; 8],
+    binds:                Binding[32] = [Binding { .. }; 32],
+    bind_count:           i64         = 0,
+    key_down:             bool[128]   = [false; 128],
+    controller_connected: bool        = true,
+    controller_epoch:     i64         = 1,
+    remap_count:          i64         = 0,
 }
 
 fn set_context(s: Subsystem&, ctx_id: i64, active: bool, priority: i64) -> bool {
@@ -147,4 +150,43 @@ fn is_action_triggered(s: const Subsystem&, action_id: i32) -> bool {
         if s.binds[bi].action_id == action_id && s.binds[bi].triggered { return true; }
     }
     return false;
+}
+
+// --- Controller Hotplug Recovery & Runtime Key Remapping ---
+
+fn valid_key_code(key: i64) -> bool
+    ensures result == (key >= 0 && key < 128)
+{
+    return key >= 0 && key < 128;
+}
+
+// Clear all transient input state on controller disconnect to prevent stuck keys;
+// bump `controller_epoch` on reconnect.
+fn on_controller_hotplug(s: Subsystem&, connected: bool) -> i64 {
+    if !connected {
+        for k in 128 { s.key_down[k] = false; }
+        for bi in min(s.bind_count, MAX_BINDINGS) {
+            s.binds[bi].held_acc_ms = 0;
+            s.binds[bi].triggered = false;
+        }
+        s.controller_connected = false;
+        return s.controller_epoch;
+    }
+    if !s.controller_connected {
+        s.controller_epoch += 1;
+    }
+    s.controller_connected = true;
+    return s.controller_epoch;
+}
+
+fn remap_binding_key(s: Subsystem&, bind_idx: i64, new_key: i32) -> bool {
+    let nk: i64 = new_key;
+    if !valid_bind_idx(bind_idx, min(s.bind_count, MAX_BINDINGS)) || !valid_key_code(nk) {
+        return false;
+    }
+    s.binds[bind_idx].key_code = new_key;
+    s.binds[bind_idx].held_acc_ms = 0;
+    s.binds[bind_idx].triggered = false;
+    s.remap_count += 1;
+    return true;
 }

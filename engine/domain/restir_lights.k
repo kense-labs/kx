@@ -170,3 +170,23 @@ fn merge_reservoirs(pool: const LightPool&, dst: Reservoir&, src: const Reservoi
     let _ = finalize_reservoir_weight(dst, 16.0);
     return reservoir_valid_selection(dst.selected, dst.m, lc);
 }
+
+// --- Temporal Disocclusion & Moving-Light Reservoir Invalidation ---
+
+fn valid_reservoir_m(m: i64) -> bool
+    ensures result == (m >= 0 && m <= MAX_HIST_M)
+{
+    return m >= 0 && m <= MAX_HIST_M;
+}
+
+// Reset temporal reservoir when a pixel is disoccluded or its light moved,
+// preventing multi-light GI/DI ghosting and firefly divergence.
+fn invalidate_temporal_reservoir(r: Reservoir&, disoccluded: bool, light_moved: bool) -> bool {
+    if !disoccluded && !light_moved { return false; }
+    r.selected = -1;
+    r.weight_sum = 0.0;
+    r.target_pdf = 0.0;
+    r.m = 0;
+    r.unbiased_w = 0.0;
+    return true;
+}

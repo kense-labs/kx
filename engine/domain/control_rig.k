@@ -15,7 +15,7 @@ let RIG_OP_GROUND_CLAMP: i64 = 2;
 let RIG_OP_TWIST_DIST:   i64 = 3;
 let RIG_OP_CLAMP_POS:    i64 = 4;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_rig_bone(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_RIG_BONES
@@ -58,6 +58,17 @@ fn twist_share_bounded(total_milli: i64, share_milli: i64) -> i64
 {
     if share_milli > total_milli { return total_milli; }
     return share_milli;
+}
+
+// Per-frame Control Rig procedural constraint instruction budget.
+fn rig_op_budget(op_count: i64, max_ops: i64) -> i64
+    ensures result >= 0 && result <= MAX_RIG_OPS
+{
+    if op_count <= 0 || max_ops <= 0 { return 0; }
+    let o = if op_count > MAX_RIG_OPS { MAX_RIG_OPS } else { op_count };
+    let m = if max_ops > MAX_RIG_OPS { MAX_RIG_OPS } else { max_ops };
+    if o <= m { return o; }
+    return m;
 }
 
 // Scalar/vec-only struct (ClassDB / MCP reflection-ready!).

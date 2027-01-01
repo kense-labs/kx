@@ -71,6 +71,17 @@ fn valid_pcg_jitter_pct(pct: i64) -> bool
     return pct >= 0 && pct <= 48;
 }
 
+// Per-frame PCG instance spawn budget clamp (prevents open-world tile streaming spikes).
+fn clamp_pcg_spawn_budget(candidate_pts: i64, max_per_frame: i64) -> i64
+    ensures result >= 0 && result <= MAX_PCG_POINTS
+{
+    if candidate_pts <= 0 || max_per_frame <= 0 { return 0; }
+    let c = if candidate_pts > MAX_PCG_POINTS { MAX_PCG_POINTS } else { candidate_pts };
+    let m = if max_per_frame > MAX_PCG_POINTS { MAX_PCG_POINTS } else { max_per_frame };
+    if c <= m { return c; }
+    return m;
+}
+
 struct Point {
     pos:      float3 = float3 { 0.0, 0.0, 0.0 },
     normal:   float3 = float3 { 0.0, 1.0, 0.0 },

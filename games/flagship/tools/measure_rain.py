@@ -65,6 +65,16 @@ def summarize(times):
     )
 
 
+def budget_summary(times, budget_us=8333):
+    stats = summarize(times)
+    over = sum(1 for t in times if t > budget_us)
+    return dict(
+        budget_us=budget_us,
+        over_budget_frames=over,
+        p99_within_budget=stats["p99_us"] <= budget_us,
+    )
+
+
 def camera(index):
     # Independent double precision reference for the game's 30 Hz dolly.
     t = index / 30

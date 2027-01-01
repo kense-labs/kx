@@ -58,6 +58,17 @@ fn can_penetrate_slab(pen_power: i64, slab_resist: i64) -> bool
     return pen_power > slab_resist;
 }
 
+// Per-frame ballistic projectile integration step budget [0..512].
+fn ballistic_step_budget(active_proj: i64, max_steps: i64) -> i64
+    ensures result >= 0 && result <= 512
+{
+    if active_proj <= 0 || max_steps <= 0 { return 0; }
+    let a = if active_proj > 512 { 512 } else { active_proj };
+    let m = if max_steps > 512 { 512 } else { max_steps };
+    if a <= m { return a; }
+    return m;
+}
+
 struct BallisticEnv {
     gravity:    float3 = float3 { 0.0, -9.81, 0.0 },
     wind:       float3 = float3 { 0.0, 0.0, 0.0 },

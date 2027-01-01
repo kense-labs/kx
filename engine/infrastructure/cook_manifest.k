@@ -25,12 +25,17 @@ fn push_u64(out: u8[>..]&, v: u64) {
 }
 
 fn read_u32(buf: const u8[:], off: i64) -> u32 {
-    (buf[off] as u32) | ((buf[off + 1] as u32) << 8) |
-    ((buf[off + 2] as u32) << 16) | ((buf[off + 3] as u32) << 24)
+    let b0: u32 = buf[off];
+    let b1: u32 = buf[off + 1];
+    let b2: u32 = buf[off + 2];
+    let b3: u32 = buf[off + 3];
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
 fn read_u64(buf: const u8[:], off: i64) -> u64 {
-    read_u32(buf, off) as u64 | ((read_u32(buf, off + 4) as u64) << 32)
+    let lo: u64 = read_u32(buf, off);
+    let hi: u64 = read_u32(buf, off + 4);
+    lo | (hi << 32)
 }
 
 fn push_digest(out: u8[>..]&, d: gfx::ArtifactDigest256) {

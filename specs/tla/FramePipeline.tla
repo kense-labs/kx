@@ -2,8 +2,8 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS MaxFrames, MaxInstances, MaxSerial
-Ctx == 0..1
-NoActive == 2
+Ctx == 0..2
+NoActive == 3
 States == {"free", "recording", "submitted"}
 
 VARIABLES state, active, started, submitted, completed, checksum,
@@ -82,8 +82,8 @@ TypeOK ==
 NoDoubleRecording ==
     Cardinality({c \in Ctx : state[c] = "recording"}) <= 1
 
-NoMoreThanTwoLive ==
-    Cardinality({c \in Ctx : state[c] # "free"}) <= 2
+NoMoreThanMaxLive ==
+    Cardinality({c \in Ctx : state[c] # "free"}) <= 3
 
 StartedConservation ==
     started = submitted + completed + Cardinality({c \in Ctx : state[c] = "recording"})

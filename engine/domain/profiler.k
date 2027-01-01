@@ -216,3 +216,51 @@ fn export_chrome_trace_json(tl: const TraceLog&, out: u8[>..]&) -> i64 {
     out.append("]}");
     return n;
 }
+
+// --- Frame Budget Overrun Attribution & Direct Rolling Tracker Perfetto Export ---
+
+let BLAME_NONE:   i32 = 0;
+let BLAME_PHYS:   i32 = 1;
+let BLAME_SHADOW: i32 = 2;
+let BLAME_GBUF:   i32 = 3;
+let BLAME_POST:   i32 = 4;
+let BLAME_AUDIO:  i32 = 5;
+let BLAME_NET:    i32 = 6;
+
+fn valid_pass_blame(id: i32) -> bool
+    ensures result == (id >= BLAME_NONE && id <= BLAME_NET)
+{
+    return id >= BLAME_NONE && id <= BLAME_NET;
+}
+
+fn dominant_overrun_pass(s: const FrameSample&, budget_ms: f32) -> i32 {
+    if budget_ms <= 0.0 || s.total_ms <= budget_ms { return BLAME_NONE; }
+    var best_id: i32 = BLAME_PHYS;
+    var best_ms: f32 = s.phys_ms;
+    if s.shadow_ms > best_ms { best_ms = s.shadow_ms; best_id = BLAME_SHADOW; }
+    if s.gbuf_ms > best_ms   { best_ms = s.gbuf_ms;   best_id = BLAME_GBUF; }
+    if s.post_ms > best_ms   { best_ms = s.post_ms;   best_id = BLAME_POST; }
+    if s.audio_ms > best_ms  { best_ms = s.audio_ms;  best_id = BLAME_AUDIO; }
+    if s.net_ms > best_ms    { best_ms = s.net_ms;    best_id = BLAME_NET; }
+    return best_id;
+}
+
+// Export rolling frame tracker pass timings directly to Perfetto-compatible Trace JSON.
+fn export_perfetto_json(t: const Tracker&, out: u8[>..]&) -> i64 {
+    var tl = TraceLog { .. };
+    var ts: i64 = 0;
+    let frames = min(t.count, 16);
+    for i in frames {
+        let s = t.ring[i];
+        let p_us = max(0, round(s.phys_ms * 1000.0) as i64);
+        let sh_us = max(0, round(s.shadow_ms * 1000.0) as i64);
+        let gb_us = max(0, round(s.gbuf_ms * 1000.0) as i64);
+        let po_us = max(0, round(s.post_ms * 1000.0) as i64);
+        let _ = record_span(tl, "physics", ts, p_us, 1);
+        let _ = record_span(tl, "shadow", ts + p_us, sh_us, 2);
+        let _ = record_span(tl, "gbuffer", ts + p_us + sh_us, gb_us, 2);
+        let _ = record_span(tl, "post", ts + p_us + sh_us + gb_us, po_us, 2);
+        ts += max(1000, round(s.total_ms * 1000.0) as i64);
+    }
+    return export_chrome_trace_json(tl, out);
+}

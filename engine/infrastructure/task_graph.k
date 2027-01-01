@@ -55,3 +55,38 @@ fn parallel_hash_range(total: i64, workers: i64) -> u64 {
     }
     return combined;
 }
+
+// Deterministic chunked work summary for parallel culling, bucketing, and
+// shadow/indirect encoding. Avoids spawning OS threads for tiny workloads
+// (< MIN_PARALLEL_ITEMS) while guaranteeing bit-exact reduction across workers.
+let MIN_PARALLEL_ITEMS: i64 = 2048;
+
+struct WorkBatchSummary {
+    total_items:  i64 = 0,
+    chunk_count:  i64 = 0,
+    used_threads: bool = false,
+    checksum:     u64 = 0,
+}
+
+fn run_chunked_work(total: i64, workers: i64) -> WorkBatchSummary {
+    if total <= 0 {
+        return WorkBatchSummary { .. };
+    }
+    if workers <= 1 || total < MIN_PARALLEL_ITEMS {
+        return WorkBatchSummary {
+            total_items:  total,
+            chunk_count:  1,
+            used_threads: false,
+            checksum:     hash_chunk_range(0, total),
+        };
+    }
+    var ranges: task_plan::WorkRange[>..] = [];
+    let n = task_plan::split_work(total, workers, ranges);
+    let acc = parallel_hash_range(total, workers);
+    WorkBatchSummary {
+        total_items:  total,
+        chunk_count:  n,
+        used_threads: n > 1,
+        checksum:     acc,
+    }
+}

@@ -57,6 +57,17 @@ fn swept_hit_within_step(hit: bool, toi_m: i64) -> bool
     return hit && toi_m >= 0 && toi_m <= 1000;
 }
 
+// Per-frame swept CCD body budget (prevents dense projectile/debris bursts from stalling physics).
+fn ccd_sweep_budget(fast_bodies: i64, max_sweeps: i64) -> i64
+    ensures result >= 0 && result <= MAX_CCD_BODIES
+{
+    if fast_bodies <= 0 || max_sweeps <= 0 { return 0; }
+    let f = if fast_bodies > MAX_CCD_BODIES { MAX_CCD_BODIES } else { fast_bodies };
+    let m = if max_sweeps > MAX_CCD_BODIES { MAX_CCD_BODIES } else { max_sweeps };
+    if f <= m { return f; }
+    return m;
+}
+
 struct SweepHit {
     hit:    bool   = false,
     toi:    f32    = 1.0,

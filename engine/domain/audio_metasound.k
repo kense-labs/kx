@@ -114,3 +114,59 @@ fn eval_patch(b: Bank&, patch_id: i64, src_pos: float3,
         distance_m: dist,
     };
 }
+
+// --- Audio Device Hotplug & Reconnect State Machine ---
+
+let AUDIO_DEV_DISCONNECTED: i64 = 0;
+let AUDIO_DEV_READY:        i64 = 1;
+let AUDIO_DEV_RECONNECTING: i64 = 2;
+
+fn valid_audio_dev_state(st: i64) -> bool
+    ensures result == (st >= AUDIO_DEV_DISCONNECTED && st <= AUDIO_DEV_RECONNECTING)
+{
+    return st >= AUDIO_DEV_DISCONNECTED && st <= AUDIO_DEV_RECONNECTING;
+}
+
+fn can_emit_audio(st: i64, device_epoch: i64) -> bool
+    ensures result == (st == AUDIO_DEV_READY && device_epoch > 0)
+{
+    return st == AUDIO_DEV_READY && device_epoch > 0;
+}
+
+struct DeviceSession {
+    state:         i64 = AUDIO_DEV_READY,
+    device_epoch:  i64 = 1,
+    lost_count:    i64 = 0,
+    reconnects:    i64 = 0,
+    muted_drops:   i64 = 0,
+}
+
+fn mark_device_lost(dev: DeviceSession&) {
+    dev.state = AUDIO_DEV_DISCONNECTED;
+    dev.lost_count += 1;
+}
+
+fn begin_reconnect(dev: DeviceSession&) -> bool {
+    if dev.state != AUDIO_DEV_DISCONNECTED { return false; }
+    dev.state = AUDIO_DEV_RECONNECTING;
+    return true;
+}
+
+fn complete_reconnect(dev: DeviceSession&) -> bool {
+    if dev.state != AUDIO_DEV_RECONNECTING { return false; }
+    dev.state = AUDIO_DEV_READY;
+    dev.device_epoch += 1;
+    dev.reconnects += 1;
+    return true;
+}
+
+fn eval_patch_guarded(b: Bank&, dev: DeviceSession&, patch_id: i64, src_pos: float3,
+                      listener_pos: float3, listener_fwd: float3, listener_right: float3, listener_up: float3,
+                      mod_val: f32, occlusion_db: f32) -> EvalCmd {
+    if !can_emit_audio(dev.state, dev.device_epoch) {
+        dev.muted_drops += 1;
+        return EvalCmd { .. };
+    }
+    return eval_patch(b, patch_id, src_pos, listener_pos, listener_fwd, listener_right, listener_up,
+                      mod_val, occlusion_db);
+}

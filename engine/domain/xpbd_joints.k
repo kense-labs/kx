@@ -15,7 +15,7 @@ let JOINT_SPRING:      i64 = 1;
 let JOINT_HINGE_LIMIT: i64 = 2;
 let JOINT_KIND_MAX:    i64 = 2;
 
-// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (7 LIA SMT obligations) ---
 
 fn valid_xpbd_body(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_XPBD_BODIES
@@ -58,6 +58,20 @@ fn clamp_hinge_limit_deg(deg: i64) -> i64
     if deg < 5 { return 5; }
     if deg > 175 { return 175; }
     return deg;
+}
+
+// Distance-adaptive XPBD constraint solver iteration budget.
+fn lod_xpbd_iters(dist_m: i64, base_iters: i64) -> i64
+    requires base_iters >= 1 && base_iters <= MAX_XPBD_ITERS
+    ensures result >= 1 && result <= base_iters
+{
+    if dist_m < 20 { return base_iters; }
+    if dist_m < 50 {
+        let half = base_iters / 2;
+        if half < 1 { return 1; }
+        return half;
+    }
+    return 1;
 }
 
 struct XpbdBody {

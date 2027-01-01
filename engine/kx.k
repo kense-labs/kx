@@ -11,7 +11,32 @@ import engine.domain.geometry;
 import engine.domain.pcg_graph;
 import engine.domain.terrain;
 import engine.application.render3d;
+import engine.application.render_telemetry;
 import engine.application.wet_scene;
+
+let SDK_API_VERSION: i32 = 2;
+
+struct SdkInfo {
+    api_version:        i32 = SDK_API_VERSION,
+    max_frame_contexts: i64 = 3,
+    supports_kps3_pso:  bool = true,
+    supports_usdc:      bool = true,
+}
+
+struct FrameBudget {
+    target_fps: i32 = 120,
+    budget_us:  i64 = 8333,
+}
+
+type TelemetrySnapshot = render_telemetry::FrameTelemetrySnapshot;
+
+fn sdk_info() -> SdkInfo {
+    SdkInfo { .. }
+}
+
+fn native_4k_120_budget() -> FrameBudget {
+    FrameBudget { target_fps: 120, budget_us: 8333 }
+}
 
 struct Preview {
     width:  i32 = 1280,

@@ -12,7 +12,7 @@ let MIN_WATER_DENSITY: i64  = 500;  // kg/m^3
 let MAX_WATER_DENSITY: i64  = 2000; // kg/m^3
 let MAX_WAVE_AMP_MM: i64    = 350;  // matches clamp(amp, 0.0, 0.35) in WATER_VS
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
 
 fn valid_pontoon_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_PONTOONS
@@ -49,6 +49,20 @@ fn clamp_wave_amp_mm(mm: i64) -> i64
     if mm < 0 { return 0; }
     if mm > MAX_WAVE_AMP_MM { return MAX_WAVE_AMP_MM; }
     return mm;
+}
+
+// Adaptive fluid buoyancy sub-step budget based on Gerstner wave amplitude.
+fn buoyancy_substeps(wave_amp_mm: i64, max_substeps: i64) -> i64
+    requires max_substeps >= 1 && max_substeps <= 8
+    ensures result >= 1 && result <= max_substeps
+{
+    if wave_amp_mm < 80 { return 1; }
+    if wave_amp_mm < 200 {
+        if max_substeps < 2 { return max_substeps; }
+        return 2;
+    }
+    if max_substeps < 4 { return max_substeps; }
+    return 4;
 }
 
 struct Pontoon {

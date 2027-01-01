@@ -160,3 +160,96 @@ fn stream_actors_in_radius(world_root: const u8[:], guids: const u64[:],
     }
     return out_loaded.len;
 }
+
+// --- World Partition HLOD Proxy Metadata & Fault-Tolerant Cell Streaming ---
+
+struct HlodProxyRecord {
+    cell_x:         i64 = 0,
+    cell_z:         i64 = 0,
+    proxy_tris:     i64 = 0,
+    source_digest:  u64 = 0,
+    lod_distance_m: f32 = 250.0,
+}
+
+struct StreamFaultStats {
+    loaded_actors:   i64 = 0,
+    hlod_only:       i64 = 0,
+    corrupt_skipped: i64 = 0,
+}
+
+fn hlod_disk_paths(world_root: const u8[:], cell_x: i64, cell_z: i64,
+                   out_dir: u8[>..]&, out_file: u8[>..]&) {
+    out_dir.clear();
+    out_dir.append(world_root);
+    if world_root.len > 0 && world_root[world_root.len - 1] != '/' { out_dir.push('/'); }
+    out_dir.append("__HLOD__");
+    out_file.clear();
+    out_file.append(out_dir[..]);
+    format(out_file, "/cell_", cell_x, "_", cell_z, ".kxhlod");
+}
+
+fn save_hlod_proxy(world_root: const u8[:], rec: const HlodProxyRecord&) -> bool {
+    if rec.proxy_tris <= 0 || rec.source_digest == 0 || !is_finite(rec.lod_distance_m) || rec.lod_distance_m <= 0.0 {
+        return false;
+    }
+    var dp: u8[>..] = [];
+    var fp: u8[>..] = [];
+    hlod_disk_paths(world_root, rec.cell_x, rec.cell_z, dp, fp);
+    if !asset_io::ensure_dir(dp[..]) { return false; }
+    var text: u8[>..] = [];
+    format(text, "KXHLOD1\n", rec.cell_x, " ", rec.cell_z, " ",
+           rec.proxy_tris, " ", rec.source_digest, " ", rec.lod_distance_m, "\n");
+    return asset_stream::save_atomic_async(fp[..], text[..]);
+}
+
+fn load_hlod_proxy(world_root: const u8[:], cell_x: i64, cell_z: i64, out: HlodProxyRecord&) -> bool {
+    out = HlodProxyRecord { .. };
+    var dp: u8[>..] = [];
+    var fp: u8[>..] = [];
+    hlod_disk_paths(world_root, cell_x, cell_z, dp, fp);
+    var raw: u8[>..] = [];
+    if !asset_io::load_bytes(fp[..], raw) { return false; }
+    var pos: i64 = 0; var a: i64 = 0; var b: i64 = 0;
+    if !next_token_slice(raw[..], pos, a, b) || raw[a..b] != "KXHLOD1" { return false; }
+    if !next_token_slice(raw[..], pos, a, b) { return false; }
+    let cx, ok_x = parse_i64_tok(raw[a..b]); if !ok_x { return false; }
+    if !next_token_slice(raw[..], pos, a, b) { return false; }
+    let cz, ok_z = parse_i64_tok(raw[a..b]); if !ok_z { return false; }
+    if !next_token_slice(raw[..], pos, a, b) { return false; }
+    let tris, ok_t = parse_i64_tok(raw[a..b]); if !ok_t || tris <= 0 { return false; }
+    if !next_token_slice(raw[..], pos, a, b) { return false; }
+    let dig, ok_d = parse_u64_tok(raw[a..b]); if !ok_d || dig == 0 { return false; }
+    if !next_token_slice(raw[..], pos, a, b) { return false; }
+    let dist, ok_m = parse_f32_tok(raw[a..b]); if !ok_m || dist <= 0.0 { return false; }
+    if cx != cell_x || cz != cell_z { return false; }
+    out = HlodProxyRecord {
+        cell_x: cx, cell_z: cz, proxy_tris: tris, source_digest: dig, lod_distance_m: dist,
+    };
+    return true;
+}
+
+// Stream actors within `radius_m` while isolating missing/corrupt shard files without aborting valid cells.
+fn stream_actors_fault_tolerant(world_root: const u8[:], guids: const u64[:],
+                                cam_pos: float3, radius_m: f32,
+                                out_loaded: world_ofpa::OfpaActor[>..]&,
+                                stats: StreamFaultStats&) -> i64 {
+    out_loaded.clear();
+    stats = StreamFaultStats { .. };
+    let r2 = radius_m * radius_m;
+    for g in guids {
+        var a = world_ofpa::OfpaActor { .. };
+        if !load_actor_shard(world_root, g, a) {
+            stats.corrupt_skipped += 1;
+            continue;
+        }
+        if a.deleted { continue; }
+        let d = a.pos - cam_pos;
+        if dot(d, d) <= r2 {
+            out_loaded.push(a);
+            stats.loaded_actors += 1;
+        } else {
+            stats.hlod_only += 1;
+        }
+    }
+    return out_loaded.len;
+}

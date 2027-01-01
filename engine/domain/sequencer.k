@@ -155,3 +155,37 @@ fn step(tl: Timeline&, dt: f32) -> i64 {
     }
     return tl.fired_count;
 }
+
+// --- Audio-Visual Sample Synchronization & Deterministic Scrub Jump ---
+
+let AUDIO_SAMPLE_RATE_48K: i64 = 48000;
+
+fn valid_sample_rate(hz: i64) -> bool
+    ensures result == (hz >= 8000 && hz <= 192000)
+{
+    return hz >= 8000 && hz <= 192000;
+}
+
+struct AudioSyncAnchor {
+    sample_rate:      i64 = AUDIO_SAMPLE_RATE_48K,
+    cursor_sec:       f32 = 0.0,
+    audio_sample_pos: i64 = 0,
+    scrub_jumps:      i64 = 0,
+}
+
+// Deterministically jump the timeline cursor, clear stale marker firings,
+// and compute the exact synchronized audio sample offset (zero drift).
+fn scrub_with_audio_sync(tl: Timeline&, target_sec: f32, sample_rate: i64,
+                         anchor: AudioSyncAnchor&) -> i64 {
+    let hz = if valid_sample_rate(sample_rate) { sample_rate } else { AUDIO_SAMPLE_RATE_48K };
+    let clamped = clamp(target_sec, 0.0, max(0.0, tl.duration));
+    tl.cursor = clamped;
+    tl.fired_count = 0;
+    let hz_f: f32 = hz;
+    let sample_pos = round(clamped * hz_f) as i64;
+    anchor.sample_rate = hz;
+    anchor.cursor_sec = clamped;
+    anchor.audio_sample_pos = max(0, sample_pos);
+    anchor.scrub_jumps += 1;
+    return anchor.audio_sample_pos;
+}

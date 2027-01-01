@@ -52,6 +52,16 @@ fn verify_progress_bounded(verified: i64, needed: i64) -> bool
     return verified >= 0 && verified <= needed;
 }
 
+// Per-tick background hot-patch bandwidth cap in KiB (protects live gameplay networking).
+fn allow_patch_download_kb(chunk_kb: i64, budget_kb: i64) -> i64
+    requires budget_kb >= 0 && budget_kb <= 65536
+    ensures result >= 0 && result <= budget_kb
+{
+    if chunk_kb <= 0 || budget_kb <= 0 { return 0; }
+    if chunk_kb <= budget_kb { return chunk_kb; }
+    return budget_kb;
+}
+
 // 64-bit FNV-1a chunk integrity digest (deterministic across platforms).
 fn fnv1a_64(data: const u8[:]) -> u64 {
     var h: u64 = 14695981039346656037;

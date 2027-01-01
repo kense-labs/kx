@@ -13,7 +13,7 @@ let PROBE_NY: i64      = 2;
 let PROBE_NZ: i64      = 4;
 let MAX_PROBES: i64    = 32; // 4 * 2 * 4
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
 
 fn valid_sh_band(band: i64) -> bool
     ensures result == (band >= 0 && band < SH_BANDS)
@@ -46,6 +46,17 @@ fn clamp_sh_luma_pct(pct: i64) -> i64
     if pct < 0 { return 0; }
     if pct > 1000 { return 1000; }
     return pct;
+}
+
+// Per-frame SH9 volumetric lightmap probe relight budget during time-of-day updates.
+fn probe_relight_budget(dirty_probes: i64, max_per_frame: i64) -> i64
+    ensures result >= 0 && result <= MAX_PROBES
+{
+    if dirty_probes <= 0 || max_per_frame <= 0 { return 0; }
+    let d = if dirty_probes > MAX_PROBES { MAX_PROBES } else { dirty_probes };
+    let m = if max_per_frame > MAX_PROBES { MAX_PROBES } else { max_per_frame };
+    if d <= m { return d; }
+    return m;
 }
 
 // L2 9-coefficient RGB Spherical Harmonics Probe

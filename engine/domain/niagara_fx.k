@@ -217,3 +217,23 @@ fn inject_fluid(s: System&, gx: i64, gy: i64, amount: f32, vel_x: f32, vel_y: f3
     s.vx[idx] = clamp(s.vx[idx] + vel_x, -10.0, 10.0);
     s.vy[idx] = clamp(s.vy[idx] + vel_y, -10.0, 10.0);
 }
+
+// --- Distance-Based LOD Spawn Throttling (Permille [0..1000]) ---
+
+fn lod_spawn_scale_pm(dist_m: i64, cull_dist_m: i64) -> i64
+    requires dist_m >= 0 && cull_dist_m >= 1 && cull_dist_m <= 10000
+    ensures result >= 0 && result <= 1000
+{
+    if dist_m >= cull_dist_m { return 0; }
+    let rem = cull_dist_m - dist_m;
+    let pm = (rem * 1000) / cull_dist_m;
+    return if pm < 0 { 0 } else if pm > 1000 { 1000 } else { pm };
+}
+
+fn effective_spawn_rate(base_rate: f32, emitter_pos: float3, cam_pos: float3, cull_dist_m: i64) -> f32 {
+    if base_rate <= 0.0 || cull_dist_m <= 0 { return 0.0; }
+    let cd = clamp(cull_dist_m, 1, 10000);
+    let dist_i = clamp(floor(length(emitter_pos - cam_pos)) as i64, 0, 100000);
+    let scale_f: f32 = lod_spawn_scale_pm(dist_i, cd);
+    return base_rate * (scale_f * 0.001);
+}

@@ -18,7 +18,7 @@ let MAX_SAVE_ATTRS:  i64 = 8;
 let SAVE_V1_BYTES:   i64 = 48; // 4B magic + 4B ver + 4B slot + 12B pos + 4B yaw + 4B health + 4B score + 8B tags + 4B checksum = 44..48B
 let SAVE_V2_BYTES:   i64 = 64; // V1 + 4B stamina + 4B chapter + 4B flags + 4B checksum
 
-// --- Native K Formal Verification Contracts (6/6 LIA SMT-Verified) ---
+// --- Native K Formal Verification Contracts (7/7 LIA SMT-Verified) ---
 
 fn valid_save_slot(slot: i64) -> bool
     ensures result == (slot >= 0 && slot < 16)
@@ -58,6 +58,16 @@ fn clamp_save_health_pct(hp: i64) -> i64
     if hp < 0 { return 0; }
     if hp > 100 { return 100; }
     return hp;
+}
+
+// Safe autosave ring-slot rotation strictly within [0..ring_slots-1].
+fn next_autosave_slot(cur_slot: i64, ring_slots: i64) -> i64
+    requires cur_slot >= 0 && cur_slot < MAX_SAVE_SLOTS && ring_slots >= 1 && ring_slots <= MAX_SAVE_SLOTS
+    ensures result >= 0 && result < ring_slots
+{
+    let nxt = cur_slot + 1;
+    if nxt >= ring_slots { return 0; }
+    return nxt;
 }
 
 struct SaveData {

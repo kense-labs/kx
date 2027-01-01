@@ -5,7 +5,8 @@ import std;
 import math;
 import vec;
 
-const JITTER_CAP:       i64 = 16;
+const JITTER_CAP:          i64 = 16;
+const MAX_ACTIVE_SPEAKERS: i64 = 16;
 const CHAN_PROXIMITY:   i64 = 0;
 const CHAN_SQUAD:       i64 = 1;
 const CHAN_GLOBAL:      i64 = 2;
@@ -47,6 +48,17 @@ fn clamp_gain_milli(g: i64) -> i64
     if g < 0 { return 0; }
     if g > 1000 { return 1000; }
     return g;
+}
+
+// Per-frame active decoded/mixed spatial voice speaker cap (protects 64p audio thread).
+fn active_speaker_cap(talking_cnt: i64, max_mix: i64) -> i64
+    ensures result >= 0 && result <= MAX_ACTIVE_SPEAKERS
+{
+    if talking_cnt <= 0 || max_mix <= 0 { return 0; }
+    let t = if talking_cnt > MAX_ACTIVE_SPEAKERS { MAX_ACTIVE_SPEAKERS } else { talking_cnt };
+    let m = if max_mix > MAX_ACTIVE_SPEAKERS { MAX_ACTIVE_SPEAKERS } else { max_mix };
+    if t <= m { return t; }
+    return m;
 }
 
 struct VadState {

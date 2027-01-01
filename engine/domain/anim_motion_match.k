@@ -235,3 +235,96 @@ fn update_accelerated(db: const Database&, acc: AccelIndex&, st: MatcherState&,
     st.last_cost = best_cost;
     return best_idx;
 }
+
+// --- Compressed Pose Chunk Prefetch & Single-Tick Full-Body Physics Blend Ownership ---
+
+let MAX_COMPRESSED_CHUNKS: i64 = 64;
+let OWNER_ANIMATION:       i32 = 0;
+let OWNER_BLEND:           i32 = 1;
+let OWNER_PHYSICS_RAGDOLL: i32 = 2;
+
+fn valid_chunk_resident_budget(resident: i64, budget: i64) -> bool
+    requires resident >= 0 && budget >= 1 && budget <= MAX_COMPRESSED_CHUNKS
+    ensures result == (resident <= budget)
+{
+    return resident <= budget;
+}
+
+fn valid_blend_weight_pm(weight_pm: i64) -> bool
+    ensures result == (weight_pm >= 0 && weight_pm <= 1000)
+{
+    return weight_pm >= 0 && weight_pm <= 1000;
+}
+
+struct CompressedPoseChunk {
+    chunk_id:         i32  = 0,
+    frame_start:      i32  = 0,
+    frame_count:      i32  = 0,
+    compressed_bytes: i64  = 0,
+    last_used_tick:   i64  = 0,
+    resident:         bool = false,
+}
+
+struct ChunkPrefetchCache {
+    chunks:          CompressedPoseChunk[64] = [CompressedPoseChunk { .. }; 64],
+    count:           i64 = 0,
+    resident_count:  i64 = 0,
+    resident_budget: i64 = 8,
+    prefetches:      i64 = 0,
+    evictions:       i64 = 0,
+}
+
+fn prefetch_chunk(cache: ChunkPrefetchCache&, idx: i64, tick: i64) -> bool {
+    if idx < 0 || idx >= cache.count || idx >= MAX_COMPRESSED_CHUNKS { return false; }
+    let budget = clamp(cache.resident_budget, 1, MAX_COMPRESSED_CHUNKS);
+    if cache.chunks[idx].resident {
+        cache.chunks[idx].last_used_tick = tick;
+        return true;
+    }
+    while !valid_chunk_resident_budget(cache.resident_count + 1, budget) {
+        var victim: i64 = -1;
+        var oldest_tick: i64 = tick + 1;
+        for i in min(cache.count, MAX_COMPRESSED_CHUNKS) {
+            if cache.chunks[i].resident && cache.chunks[i].last_used_tick < oldest_tick {
+                oldest_tick = cache.chunks[i].last_used_tick;
+                victim = i;
+            }
+        }
+        if victim < 0 { return false; }
+        cache.chunks[victim].resident = false;
+        cache.resident_count = max(0, cache.resident_count - 1);
+        cache.evictions += 1;
+    }
+    cache.chunks[idx].resident = true;
+    cache.chunks[idx].last_used_tick = tick;
+    cache.resident_count += 1;
+    cache.prefetches += 1;
+    return true;
+}
+
+struct PhysicsBlendOwnership {
+    owner:            i32 = OWNER_ANIMATION,
+    physics_weight_pm: i64 = 0,
+    last_tick:        i64 = -1,
+    transitions:      i64 = 0,
+}
+
+// Record and advance full-body animation/physics bone ownership inside a single animation tick.
+fn step_physics_blend_ownership(own: PhysicsBlendOwnership&, tick: i64, target_weight_pm: i64) -> i32 {
+    let w = clamp(target_weight_pm, 0, 1000);
+    if !valid_blend_weight_pm(w) { return own.owner; }
+    let next_owner = if w == 0 {
+        OWNER_ANIMATION
+    } else if w >= 1000 {
+        OWNER_PHYSICS_RAGDOLL
+    } else {
+        OWNER_BLEND
+    };
+    if next_owner != own.owner {
+        own.transitions += 1;
+    }
+    own.owner = next_owner;
+    own.physics_weight_pm = w;
+    own.last_tick = tick;
+    return own.owner;
+}

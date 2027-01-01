@@ -189,3 +189,67 @@ fn tick_abilities(sys: AbilitySystem&, dt_ms: i64) -> i64 {
     rebuild_tags(sys);
     return periodic_fires;
 }
+
+// --- Client Prediction & Authoritative Server Rollback ---
+
+fn valid_prediction_key(key: i64) -> bool
+    ensures result == (key > 0)
+{
+    return key > 0;
+}
+
+struct PredictionSnapshot {
+    prediction_key:    i64  = 0,
+    ability_idx:       i64  = -1,
+    saved_resource:    i64  = 0,
+    saved_hp:          i64  = 0,
+    saved_cooldown_ms: i64  = 0,
+    saved_activations: i64  = 0,
+    pending:           bool = false,
+}
+
+fn predict_activate(sys: AbilitySystem&, ability_idx: i64, pred_key: i64, snap: PredictionSnapshot&) -> bool {
+    snap = PredictionSnapshot { .. };
+    if !valid_prediction_key(pred_key) || !valid_ability_idx(ability_idx, min(sys.ability_count, MAX_ABILITIES)) {
+        return false;
+    }
+    let saved_res = sys.resource;
+    let saved_hp = sys.hp;
+    let saved_cd = sys.abilities[ability_idx].cooldown_rem_ms;
+    let saved_act = sys.activations;
+    if !try_activate(sys, ability_idx) { return false; }
+    snap = PredictionSnapshot {
+        prediction_key:    pred_key,
+        ability_idx:       ability_idx,
+        saved_resource:    saved_res,
+        saved_hp:          saved_hp,
+        saved_cooldown_ms: saved_cd,
+        saved_activations: saved_act,
+        pending:           true,
+    };
+    return true;
+}
+
+fn confirm_prediction(snap: PredictionSnapshot&) -> bool {
+    if !snap.pending { return false; }
+    snap.pending = false;
+    return true;
+}
+
+fn rollback_prediction(sys: AbilitySystem&, snap: PredictionSnapshot&) -> bool {
+    if !snap.pending || !valid_ability_idx(snap.ability_idx, min(sys.ability_count, MAX_ABILITIES)) {
+        return false;
+    }
+    sys.resource = clamp_resource_val(snap.saved_resource, min(sys.max_resource, MAX_RESOURCE_VAL));
+    sys.hp = clamp_resource_val(snap.saved_hp, min(sys.max_hp, MAX_RESOURCE_VAL));
+    sys.abilities[snap.ability_idx].cooldown_rem_ms = max(0, snap.saved_cooldown_ms);
+    sys.activations = max(0, snap.saved_activations);
+    for i in MAX_ACTIVE_EFFECTS {
+        if sys.effects[i].active && sys.effects[i].source_ability == snap.ability_idx {
+            sys.effects[i].active = false;
+        }
+    }
+    rebuild_tags(sys);
+    snap.pending = false;
+    return true;
+}

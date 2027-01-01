@@ -123,3 +123,47 @@ fn format_text(t: const Table&, key: const u8[:], arg0: const u8[:], arg1: const
     }
     return true;
 }
+
+// --- Audited UTF-8 Localization Lookup (Exact / Fallback / Missing Counters) ---
+
+fn valid_audit_counts(hits: i64, fb: i64, miss: i64) -> bool
+    ensures result == (hits >= 0 && fb >= 0 && miss >= 0)
+{
+    return hits >= 0 && fb >= 0 && miss >= 0;
+}
+
+struct LocaleAuditStats {
+    exact_hits:    i64 = 0,
+    fallback_hits: i64 = 0,
+    missing_keys:  i64 = 0,
+}
+
+fn lookup_audited(t: const Table&, key: const u8[:], out: u8[>..]&, stats: LocaleAuditStats&) -> bool {
+    out.clear();
+    if !valid_locale_id(t.active) {
+        stats.missing_keys += 1;
+        return false;
+    }
+    let kh = hash_key(key);
+    let exact = lookup_exact(t, t.active, kh);
+    if valid_loc_entry_idx(exact, t.count) {
+        let e = t.entries[exact];
+        if valid_loc_len(e.text_len) {
+            out.append(e.text[..e.text_len]);
+            stats.exact_hits += 1;
+            return true;
+        }
+    }
+    let fb_loc = fallback_locale_id(t.active);
+    let fb = lookup_exact(t, fb_loc, kh);
+    if valid_loc_entry_idx(fb, t.count) {
+        let e = t.entries[fb];
+        if valid_loc_len(e.text_len) {
+            out.append(e.text[..e.text_len]);
+            stats.fallback_hits += 1;
+            return true;
+        }
+    }
+    stats.missing_keys += 1;
+    return false;
+}

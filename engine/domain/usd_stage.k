@@ -7,6 +7,7 @@ import std;
 import vec;
 import math;
 import engine.domain.usd_ascii;
+import engine.domain.usdc_reader;
 
 let MAX_LAYERS:   i64 = 8;
 let MAX_PRIMS:    i64 = 128;
@@ -170,4 +171,13 @@ fn export_composed_usda(st: const Stage&, out: u8[>..]&) {
     format(out, "        float focalLength = ", st.camera.fov_deg, "\n");
     format(out, "        double3 xformOp:translate = (", st.camera.pos.x, ", ", st.camera.pos.y, ", ", st.camera.pos.z, ")\n");
     out.append("    }\n}\n");
+}
+
+// Validate a binary OpenUSD Crate (`.usdc`) header before staging composition.
+fn import_usdc_header(st: Stage&, buf: const u8[:], out_hdr: usdc_reader::UsdcHeader&) -> bool {
+    if !usdc_reader::parse_header(buf, out_hdr) { return false; }
+    if st.layer_count == 0 {
+        let _ = add_layer(st);
+    }
+    return true;
 }

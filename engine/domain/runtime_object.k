@@ -146,3 +146,34 @@ fn audit(reg: const Registry&) -> bool {
     if counted_live != reg.live_count { return false; }
     return counted_live == reg.live_count;
 }
+
+// --- World Hot-Unload (Generation-Preserving Anti-ABA Invalidation) ---
+
+fn can_hot_unload_count(live_cnt: i64, slot_len: i64) -> bool
+    requires slot_len >= 0 && slot_len <= MAX_OBJECT_SLOTS
+    ensures result == (live_cnt >= 0 && live_cnt <= slot_len)
+{
+    return live_cnt >= 0 && live_cnt <= slot_len;
+}
+
+// Destroy every live object while preserving slot generation counters so stale
+// handles held across a world hot-unload are strictly rejected on reuse.
+fn hot_unload_world(reg: Registry&) -> i64 {
+    if !can_hot_unload_count(reg.live_count, reg.slots.len) { return 0; }
+    var unloaded: i64 = 0;
+    for i in reg.slots.len {
+        if reg.slots[i].alive {
+            reg.slots[i].alive = false;
+            reg.slots[i].type_id = -1;
+            reg.slots[i].flags = 0;
+            unloaded += 1;
+        }
+    }
+    reg.live_count = 0;
+    reg.destroyed_count += unloaded;
+    return unloaded;
+}
+
+fn validate_id_typed(reg: const Registry&, id: ObjectId, expected_type: i32) -> bool {
+    id.type_id == expected_type && validate_id(reg, id)
+}

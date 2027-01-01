@@ -52,11 +52,13 @@ fn dominant_axis_face(axis: i64, is_neg: i64) -> i64
 }
 
 struct MeshCardSet {
-    bmin:    float3     = float3 { -1.0, -1.0, -1.0 },
-    bmax:    float3     = float3 {  1.0,  1.0,  1.0 },
-    albedo:  float3     = float3 { 0.75, 0.75, 0.75 },
-    rad:     float3[96] = [float3 { 0.0, 0.0, 0.0 }; 96], // 6 faces * 16 texels
-    baked:   bool       = false,
+    bmin:            float3     = float3 { -1.0, -1.0, -1.0 },
+    bmax:            float3     = float3 {  1.0,  1.0,  1.0 },
+    albedo:          float3     = float3 { 0.75, 0.75, 0.75 },
+    rad:             float3[96] = [float3 { 0.0, 0.0, 0.0 }; 96], // 6 faces * 16 texels
+    dirty_face_mask: i64        = 63,
+    version:         i64        = 0,
+    baked:           bool       = false,
 }
 
 fn face_normal(face: i64) -> float3 {
@@ -116,4 +118,70 @@ fn sample_surface_card(cs: const MeshCardSet&, pos: float3, normal_in: float3) -
     let ui = clamp(floor(uu * 4.0) as i64, 0, CARD_RES - 1);
     let vi = clamp(floor(vv * 4.0) as i64, 0, CARD_RES - 1);
     return cs.rad[card_texel_idx(f, ui, vi)];
+}
+
+// --- Dynamic Surface Cache Dirty-Face Incremental Update & History Reset ---
+
+fn valid_dirty_face_mask(mask: i64) -> bool
+    ensures result == (mask >= 0 && mask <= 63)
+{
+    return mask >= 0 && mask <= 63;
+}
+
+fn next_history_epoch(epoch: i64) -> i64
+    requires epoch >= 0 && epoch < 1000000000
+    ensures result == epoch + 1
+{
+    return epoch + 1;
+}
+
+fn mark_card_faces_dirty(cs: MeshCardSet&, face_mask: i64) {
+    let m = clamp(face_mask, 0, 63);
+    cs.dirty_face_mask = clamp(cs.dirty_face_mask | m, 0, 63);
+}
+
+// Re-inject direct irradiance only on dirty faces, clearing their mask bits and bumping version.
+fn update_dirty_card_faces(cs: MeshCardSet&, sun_dir: float3, sun_rgb: float3, sky_rgb: float3) -> i64 {
+    let mask = clamp(cs.dirty_face_mask, 0, 63);
+    if mask == 0 { return 0; }
+    let sd = normalize(sun_dir);
+    var updated_faces: i64 = 0;
+    for f in CARD_FACES {
+        if !valid_card_face(f) { continue; }
+        let bit: i64 = 1 << f;
+        if (mask & bit) == 0 { continue; }
+        let fn_v = face_normal(f);
+        let ndl = max(0.0, dot(fn_v, sd));
+        let sky_w = clamp(fn_v.y * 0.5 + 0.5, 0.15, 1.0);
+        for v in CARD_RES {
+            for u in CARD_RES {
+                if !valid_card_texel(u, v) { continue; }
+                let idx = card_texel_idx(f, u, v);
+                let irr = sun_rgb * float3 { ndl, ndl, ndl } + sky_rgb * float3 { sky_w, sky_w, sky_w };
+                cs.rad[idx] = cs.albedo * irr;
+            }
+        }
+        updated_faces += 1;
+    }
+    cs.dirty_face_mask = 0;
+    cs.version += 1;
+    cs.baked = true;
+    return updated_faces;
+}
+
+struct LumenHistoryState {
+    history_epoch:       i64  = 0,
+    reset_count:         i64  = 0,
+    teleport_thresh_m:   f32  = 4.0,
+    needs_history_reset: bool = false,
+}
+
+fn evaluate_history_reset(st: LumenHistoryState&, cam_delta_m: f32, material_changed: bool) -> bool {
+    let trigger = material_changed || cam_delta_m >= st.teleport_thresh_m;
+    st.needs_history_reset = trigger;
+    if trigger && st.history_epoch >= 0 && st.history_epoch < 1000000000 {
+        st.history_epoch = next_history_epoch(st.history_epoch);
+        st.reset_count += 1;
+    }
+    return trigger;
 }

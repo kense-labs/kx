@@ -100,6 +100,8 @@ import engine.domain.compress_lz;
 import engine.domain.ddc_cache;
 import engine.domain.hdr_exr;
 import engine.domain.usd_stage;
+import engine.domain.usdc_reader;
+import engine.domain.frame_pipeline;
 import engine.domain.anim_inertial;
 import engine.domain.net_secure_session;
 import engine.domain.crash_report;
@@ -3798,6 +3800,522 @@ fn runtime_object_domain_tests() {
     print("ok runtime object registry (generation, anti-ABA, audit, clean shutdown)");
 }
 
+fn ue5_aaa_roadmap_domain_tests() {
+    // 1. Bounded binary OpenUSD Crate (.usdc) reader positive + fail-closed negative paths.
+    var crate_bytes: u8[>..] = [];
+    assert(usdc_reader::encode_minimal_crate(0, 8, 0, 4, crate_bytes));
+    var hdr = usdc_reader::UsdcHeader { .. };
+    assert(usdc_reader::parse_header(crate_bytes[..], hdr));
+    assert(hdr.valid && hdr.major == 0 && hdr.minor == 8 && hdr.section_cnt == 4);
+
+    var stage = usd_stage::Stage { .. };
+    var st_hdr = usdc_reader::UsdcHeader { .. };
+    assert(usd_stage::import_usdc_header(stage, crate_bytes[..], st_hdr));
+    assert(st_hdr.valid && stage.layer_count == 1);
+
+    // Negative: bad magic, zero version, truncated payload, OOB TOC offset.
+    var bad_magic = crate_bytes;
+    bad_magic[0] = 'X';
+    assert(!usdc_reader::parse_header(bad_magic[..], hdr));
+
+    var zero_ver = crate_bytes;
+    zero_ver[8] = 0; zero_ver[9] = 0; zero_ver[10] = 0;
+    assert(!usdc_reader::parse_header(zero_ver[..], hdr));
+
+    assert(!usdc_reader::parse_header(crate_bytes[..40], hdr));
+
+    var bad_toc = crate_bytes;
+    bad_toc[16] = 255; bad_toc[17] = 255;
+    assert(!usdc_reader::parse_header(bad_toc[..], hdr));
+
+    // 2. Motion Matching compressed chunk LRU prefetch + single-tick physics blend ownership.
+    var pcache = anim_motion_match::ChunkPrefetchCache { count: 12, resident_budget: 4, .. };
+    for i in 12 {
+        pcache.chunks[i] = anim_motion_match::CompressedPoseChunk {
+            chunk_id: i as i32, frame_start: (i * 16) as i32, frame_count: 16, compressed_bytes: 1024, ..
+        };
+    }
+    for i in 10 {
+        assert(anim_motion_match::prefetch_chunk(pcache, i, i + 1));
+        assert(pcache.resident_count <= 4);
+    }
+    assert(pcache.evictions == 6 && pcache.prefetches == 10);
+
+    var own = anim_motion_match::PhysicsBlendOwnership { .. };
+    assert(anim_motion_match::step_physics_blend_ownership(own, 1, 0) == anim_motion_match::OWNER_ANIMATION);
+    assert(anim_motion_match::step_physics_blend_ownership(own, 2, 500) == anim_motion_match::OWNER_BLEND);
+    assert(anim_motion_match::step_physics_blend_ownership(own, 3, 1000) == anim_motion_match::OWNER_PHYSICS_RAGDOLL);
+    assert(anim_motion_match::step_physics_blend_ownership(own, 4, 0) == anim_motion_match::OWNER_ANIMATION);
+    assert(own.transitions == 3 && own.last_tick == 4);
+
+    // 3. 3-in-flight FramePipeline full capacity rejection & fence retirement recovery.
+    var fp = frame_pipeline::FramePipeline { .. };
+    assert(frame_pipeline::begin_frame(fp, 1024, 256));
+    let s1 = frame_pipeline::submit_frame(fp);
+    assert(frame_pipeline::begin_frame(fp, 1024, 256));
+    let s2 = frame_pipeline::submit_frame(fp);
+    assert(frame_pipeline::begin_frame(fp, 1024, 256));
+    let s3 = frame_pipeline::submit_frame(fp);
+    assert(s1 > 0 && s2 > s1 && s3 > s2 && frame_pipeline::in_flight_count(fp) == 3);
+    assert(!frame_pipeline::begin_frame(fp, 1024, 256));
+    assert(frame_pipeline::can_retire(fp, s1));
+    assert(frame_pipeline::retire_completed(fp, s1));
+    assert(frame_pipeline::in_flight_count(fp) == 2);
+    assert(frame_pipeline::begin_frame(fp, 1024, 256));
+    print("ok UE5 AAA roadmap domain (USDC binary, MotionMatch prefetch/ownership, 3-in-flight FramePipeline)");
+}
+
+fn ue5_wave5_g6_g8_tests() {
+    // 1. Lumen dynamic surface cache dirty-face update + teleport/material history reset.
+    var cards = surface_cards::MeshCardSet { .. };
+    surface_cards::build_mesh_cards(cards, float3 { -1.0, 0.0, -1.0 }, float3 { 1.0, 2.0, 1.0 }, float3 { 0.8, 0.8, 0.8 });
+    assert(surface_cards::update_dirty_card_faces(cards, float3 { 0.2, 1.0, 0.1 }, float3 { 2.0, 2.0, 2.0 }, float3 { 0.2, 0.2, 0.3 }) == 6);
+    assert(cards.dirty_face_mask == 0 && cards.version == 1);
+    surface_cards::mark_card_faces_dirty(cards, 5); // faces 0 and 2
+    assert(surface_cards::update_dirty_card_faces(cards, float3 { 0.2, 1.0, 0.1 }, float3 { 2.0, 2.0, 2.0 }, float3 { 0.2, 0.2, 0.3 }) == 2);
+    assert(cards.version == 2 && cards.dirty_face_mask == 0);
+
+    var lhist = surface_cards::LumenHistoryState { .. };
+    assert(!surface_cards::evaluate_history_reset(lhist, 0.5, false));
+    assert(lhist.history_epoch == 0 && lhist.reset_count == 0);
+    assert(surface_cards::evaluate_history_reset(lhist, 5.0, false));
+    assert(surface_cards::evaluate_history_reset(lhist, 0.1, true));
+    assert(lhist.history_epoch == 2 && lhist.reset_count == 2);
+
+    // 2. VSM 16k static/dynamic page pool separation & dynamic-only invalidation.
+    assert(vsm_pages::valid_static_dynamic_split(768, 256));
+    var vp = vsm_pages::Pool { .. };
+    vsm_pages::begin_frame(vp);
+    let spid, sneed = vsm_pages::request_typed_page(vp, 0, 1, 1, vsm_pages::PAGE_KIND_STATIC);
+    let dpid, dneed = vsm_pages::request_typed_page(vp, 0, 2, 2, vsm_pages::PAGE_KIND_DYNAMIC);
+    assert(spid >= 0 && sneed && dpid >= 0 && dneed);
+    vp.pages[spid].dirty = false;
+    vp.pages[dpid].dirty = false;
+    let inv = vsm_pages::invalidate_dynamic_pages(vp, 0);
+    assert(inv == 1 && !vp.pages[spid].dirty && vp.pages[dpid].dirty);
+
+    // 3. MetaSound audio device hotplug disconnect -> fail-closed mute -> reconnect recovery.
+    var ab = audio_metasound::Bank { .. };
+    let pid = audio_metasound::register_patch(ab, audio_metasound::PatchDef { .. });
+    var dev = audio_metasound::DeviceSession { .. };
+    let c0 = audio_metasound::eval_patch_guarded(ab, dev, pid, float3 { 2.0, 0.0, 0.0 },
+        float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 1.0 }, float3 { 1.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 0.0, 0.0);
+    assert(c0.valid);
+    audio_metasound::mark_device_lost(dev);
+    let c1 = audio_metasound::eval_patch_guarded(ab, dev, pid, float3 { 2.0, 0.0, 0.0 },
+        float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 1.0 }, float3 { 1.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 0.0, 0.0);
+    assert(!c1.valid && dev.muted_drops == 1);
+    assert(audio_metasound::begin_reconnect(dev) && audio_metasound::complete_reconnect(dev));
+    assert(dev.device_epoch == 2 && dev.reconnects == 1);
+    let c2 = audio_metasound::eval_patch_guarded(ab, dev, pid, float3 { 2.0, 0.0, 0.0 },
+        float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 1.0 }, float3 { 1.0, 0.0, 0.0 }, float3 { 0.0, 1.0, 0.0 }, 0.0, 0.0);
+    assert(c2.valid);
+    print("ok UE5 Wave 5 G6/G8 (Lumen dirty/history, VSM static/dynamic split, MetaSound reconnect)");
+}
+
+fn ue5_wave6_g6_g7_g8_tests() {
+    // 1. SVT tile manifest digest/fence admission + corrupt tile coarser-mip fallback.
+    var vt = virtual_tex::PageCache { .. };
+    virtual_tex::begin_frame(vt, 8);
+    let ok_slot, ok_copy = virtual_tex::admit_tile_checked(vt, virtual_tex::TileManifestEntry {
+        key: virtual_tex::TileKey { tex_id: 1, mip: 0, tx: 2, ty: 2 },
+        source_digest: 0xABCDEF123456, fence_serial: 7, corrupt: false,
+    });
+    assert(ok_slot >= 0 && ok_copy && vt.slots[ok_slot].fence_serial == 7);
+    let fb_slot, fb_copy = virtual_tex::admit_tile_checked(vt, virtual_tex::TileManifestEntry {
+        key: virtual_tex::TileKey { tex_id: 1, mip: 0, tx: 4, ty: 4 },
+        source_digest: 0, fence_serial: 8, corrupt: true,
+    });
+    assert(fb_slot >= 0 && fb_copy && vt.slots[fb_slot].key.mip == 1 && vt.corrupt_fallbacks == 1);
+
+    // 2. Substrate multi-layer BSDF incremental PSO permutation key.
+    let s1 = substrate_slab::SlabSpec { film_nm: 450, aniso_milli: 250, fog_density: 0.0, trans_milli: 800, .. };
+    let s2 = substrate_slab::SlabSpec { film_nm: 100, aniso_milli: 0, fog_density: 0.2, trans_milli: 0, .. };
+    let pk1 = substrate_slab::compute_permutation_key(s1, 2);
+    let pk2 = substrate_slab::compute_permutation_key(s2, 2);
+    assert(substrate_slab::valid_perm_feature_bits(pk1.feature_bits) && pk1.perm_hash != pk2.perm_hash);
+
+    // 3. GAS client prediction & authoritative rollback.
+    var gas = gas_abilities::AbilitySystem { hp: 100, max_hp: 100, resource: 80, max_resource: 100, .. };
+    let ab_i = gas_abilities::grant_ability(gas, gas_abilities::AbilitySpec {
+        ability_id: 1, cost_resource: 30, cooldown_ms: 2000, effect_duration_ms: 1000, grant_tags: 4, ..
+    });
+    var snap = gas_abilities::PredictionSnapshot { .. };
+    assert(gas_abilities::predict_activate(gas, ab_i, 42, snap));
+    assert(gas.resource == 50 && gas.abilities[ab_i].cooldown_rem_ms == 2000 && snap.pending);
+    assert(gas_abilities::rollback_prediction(gas, snap));
+    assert(gas.resource == 80 && gas.abilities[ab_i].cooldown_rem_ms == 0 && !snap.pending && gas.activations == 0);
+
+    // 4. Enhanced Input controller hotplug & runtime key remapping.
+    var inp = enhanced_input::Subsystem { .. };
+    assert(enhanced_input::set_context(inp, 0, true, 10));
+    let bi = enhanced_input::add_binding(inp, 0, 1, 32, enhanced_input::TRIG_PRESSED);
+    inp.key_down[32] = true;
+    assert(enhanced_input::evaluate(inp, 16) == 1 && enhanced_input::is_action_triggered(inp, 1));
+    let _ = enhanced_input::on_controller_hotplug(inp, false);
+    assert(!inp.controller_connected && !inp.key_down[32] && !enhanced_input::is_action_triggered(inp, 1));
+    assert(enhanced_input::on_controller_hotplug(inp, true) == 2 && inp.controller_connected);
+    assert(enhanced_input::remap_binding_key(inp, bi, 65) && inp.binds[bi].key_code == 65 && inp.remap_count == 1);
+    print("ok UE5 Wave 6 G6/G7/G8 (SVT fallback, Substrate perm key, GAS rollback, Input hotplug/remap)");
+}
+
+fn ue5_wave7_g7_g8_g9_tests() {
+    // 1. Sequencer deterministic scrub + 48kHz audio sample sync.
+    var tl = sequencer::Timeline { duration: 4.0, .. };
+    let tid = sequencer::add_track(tl, 1, 0);
+    assert(sequencer::add_key(tl, tid, sequencer::Keyframe { time: 0.0, value: 0.0, .. }));
+    assert(sequencer::add_key(tl, tid, sequencer::Keyframe { time: 4.0, value: 100.0, .. }));
+    var anchor = sequencer::AudioSyncAnchor { .. };
+    let sp = sequencer::scrub_with_audio_sync(tl, 1.5, sequencer::AUDIO_SAMPLE_RATE_48K, anchor);
+    assert(sp == 72000 && anchor.audio_sample_pos == 72000 && anchor.scrub_jumps == 1);
+
+    // 2. High-DPI UI layout non-overlap audit (clean + overlap negative test).
+    var ui = ui_control::Tree { .. };
+    let root = ui_control::reset(ui);
+    let p1 = ui_control::add_control(ui, root, "p1", ui_control::Control { kind: ui_control::CTRL_PANEL, .. });
+    let p2 = ui_control::add_control(ui, root, "p2", ui_control::Control { kind: ui_control::CTRL_PANEL, .. });
+    ui.nodes[p1].rect = ui_control::Rect { x: 10.0, y: 10.0, w: 200.0, h: 80.0 };
+    ui.nodes[p2].rect = ui_control::Rect { x: 240.0, y: 10.0, w: 200.0, h: 80.0 };
+    var drep = ui_control::DpiAuditReport { .. };
+    assert(ui_control::audit_high_dpi_layout(ui, 1280.0, 720.0, 200, drep) && drep.clean && drep.sibling_overlap == 0);
+    ui.nodes[p2].rect = ui_control::Rect { x: 50.0, y: 20.0, w: 200.0, h: 80.0 };
+    assert(!ui_control::audit_high_dpi_layout(ui, 1280.0, 720.0, 200, drep) && !drep.clean && drep.sibling_overlap == 1);
+
+    // 3. Dedicated Server external admission token + per-client sliding-window rate limit.
+    let pol = dedicated_server::AdmissionPolicy {
+        required_token_hash: 0x1122334455667788, max_packets_per_window: 2, window_ticks: 10,
+    };
+    assert(!dedicated_server::verify_admission_token(0, pol));
+    assert(!dedicated_server::verify_admission_token(0x9999, pol));
+    assert(dedicated_server::verify_admission_token(0x1122334455667788, pol));
+    var rw = dedicated_server::RateWindow { .. };
+    assert(dedicated_server::allow_client_packet(rw, 1, pol));
+    assert(dedicated_server::allow_client_packet(rw, 2, pol));
+    assert(!dedicated_server::allow_client_packet(rw, 3, pol) && rw.rate_limited_drops == 1);
+    assert(dedicated_server::allow_client_packet(rw, 12, pol) && rw.rx_count == 1);
+    print("ok UE5 Wave 7 G7/G8/G9 (Sequencer audio sync, High-DPI UI audit, Server admission/rate-limit)");
+}
+
+fn ue5_wave8_g8_g10_tests() {
+    // 1. Crash report v2 with GPU marker, deterministic replay anchor, and lock digest.
+    var crep = crash_report::Report { .. };
+    crash_report::set_context(crep, "Metal", "rain_lane", 1048576, 0);
+    crash_report::set_forensics_anchor(crep, 420, 0xCAFEBABE, 17, 0x123456789ABCDEF0);
+    crash_report::record_breadcrumb(crep, 420, 1, "rdg_gbuffer");
+    var cjson: u8[>..] = [];
+    crash_report::export_json_v2(crep, "device_lost", cjson);
+    assert(cjson.len > 100 && crep.gpu_marker_id == 17 && crep.replay_tick == 420);
+
+    // 2. Profiler Perfetto JSON export + budget overrun pass attribution.
+    var prof = profiler::Tracker { .. };
+    let over_sample = profiler::FrameSample {
+        total_ms: 11.2, phys_ms: 1.1, shadow_ms: 4.8, gbuf_ms: 3.2, post_ms: 1.5, audio_ms: 0.3, net_ms: 0.3, ..
+    };
+    profiler::record(prof, over_sample);
+    assert(profiler::dominant_overrun_pass(over_sample, 8.33) == profiler::BLAME_SHADOW);
+    assert(profiler::dominant_overrun_pass(over_sample, 16.67) == profiler::BLAME_NONE);
+    var pjson: u8[>..] = [];
+    assert(profiler::export_perfetto_json(prof, pjson) == 4 && pjson.len > 80);
+
+    // 3. Niagara distance LOD spawn throttling & beyond-cull zero rate.
+    assert(niagara_fx::lod_spawn_scale_pm(0, 100) == 1000);
+    assert(niagara_fx::lod_spawn_scale_pm(50, 100) == 500);
+    assert(niagara_fx::lod_spawn_scale_pm(100, 100) == 0);
+    let r_near = niagara_fx::effective_spawn_rate(40.0, float3 { 0.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 100);
+    let r_far = niagara_fx::effective_spawn_rate(40.0, float3 { 150.0, 0.0, 0.0 }, float3 { 0.0, 0.0, 0.0 }, 100);
+    assert(r_near > 39.0 && r_far == 0.0);
+    print("ok UE5 Wave 8 G8/G10 (Crash forensics v2, Perfetto export/blame, Niagara LOD budget)");
+}
+
+fn ue5_wave9_world_vehicle_loc_tests() {
+    // 1. World hot-unload preserves slot generations and rejects stale handles across reload.
+    var reg = runtime_object::Registry { .. };
+    let old_a = runtime_object::create(reg, 10, 1);
+    let old_b = runtime_object::create(reg, 11, 2);
+    assert(runtime_object::validate_id_typed(reg, old_a, 10));
+    assert(runtime_object::hot_unload_world(reg) == 2 && runtime_object::is_clean(reg));
+    assert(!runtime_object::validate_id(reg, old_a) && !runtime_object::validate_id(reg, old_b));
+    let new_a = runtime_object::create(reg, 10, 0);
+    assert(new_a.slot == old_a.slot && new_a.generation > old_a.generation);
+    assert(!runtime_object::validate_id(reg, old_a) && runtime_object::validate_id_typed(reg, new_a, 10));
+
+    // 2. Chaos Vehicle wet-road TCS torque scaling.
+    let dry_tcs = chaos_vehicle::tcs_torque_scale_pm(0, 0);
+    let wet_slip_tcs = chaos_vehicle::tcs_torque_scale_pm(800, 1000);
+    let extreme_tcs = chaos_vehicle::tcs_torque_scale_pm(2000, 1000);
+    assert(dry_tcs == 1000 && wet_slip_tcs == 350 && extreme_tcs == 100);
+
+    // 3. Audited UTF-8 localization lookup (exact zh-CN, fallback en-US, missing key).
+    var lt = loc_table::Table { .. };
+    assert(loc_table::put(lt, loc_table::LOC_EN_US, "play", "Play"));
+    assert(loc_table::put(lt, loc_table::LOC_ZH_CN, "play", "开始游戏"));
+    assert(loc_table::put(lt, loc_table::LOC_EN_US, "quit", "Quit"));
+    assert(loc_table::set_locale(lt, loc_table::LOC_ZH_CN));
+    var lstats = loc_table::LocaleAuditStats { .. };
+    var lout: u8[>..] = [];
+    assert(loc_table::lookup_audited(lt, "play", lout, lstats) && lout[..] == "开始游戏");
+    assert(loc_table::lookup_audited(lt, "quit", lout, lstats) && lout[..] == "Quit");
+    assert(!loc_table::lookup_audited(lt, "missing", lout, lstats));
+    assert(lstats.exact_hits == 1 && lstats.fallback_hits == 1 && lstats.missing_keys == 1);
+    print("ok UE5 Wave 9 (World hot-unload anti-ABA, Vehicle wet TCS, UTF-8 Loc audit)");
+}
+
+fn ue5_wave10_restir_tests() {
+    var r = restir_lights::Reservoir { selected: 3, weight_sum: 12.5, target_pdf: 1.5, m: 16, unbiased_w: 2.0 };
+    assert(restir_lights::valid_reservoir_m(r.m));
+    assert(!restir_lights::invalidate_temporal_reservoir(r, false, false) && r.selected == 3 && r.m == 16);
+    assert(restir_lights::invalidate_temporal_reservoir(r, true, false));
+    assert(r.selected == -1 && r.m == 0 && r.weight_sum == 0.0 && r.unbiased_w == 0.0);
+    print("ok UE5 Wave 10 (ReSTIR temporal disocclusion/light-move invalidation)");
+}
+
+fn ue5_wave12_ai_crowd_tests() {
+    var tb = state_tree::TransitionBudgetState { .. };
+    state_tree::begin_frame_budget(tb);
+    assert(state_tree::record_transition_checked(tb, 2));
+    assert(state_tree::record_transition_checked(tb, 2));
+    assert(!state_tree::record_transition_checked(tb, 2) && tb.throttled_total == 1);
+    assert(mass_crowd::clamp_tick_budget(10) == 64);
+    assert(mass_crowd::effective_tick_cap(10000, 2048) == 2048);
+    assert(mass_crowd::effective_tick_cap(500, 2048) == 500);
+    print("ok UE5 Wave 12 (StateTree transition budget, Mass Crowd per-frame cap)");
+}
+
+fn ue5_wave13_rt_groom_tests() {
+    let sched_over = bvh_gpu::plan_blas_refit_budget(20, 6);
+    assert(sched_over.dirty_count == 20 && sched_over.refitted_this_frame == 6 && sched_over.deferred_count == 14);
+    let sched_under = bvh_gpu::plan_blas_refit_budget(4, 8);
+    assert(sched_under.dirty_count == 4 && sched_under.refitted_this_frame == 4 && sched_under.deferred_count == 0);
+    let sched_clamped = bvh_gpu::plan_blas_refit_budget(99, 99);
+    assert(sched_clamped.dirty_count == bvh_gpu::MAX_BLAS_COUNT && sched_clamped.refitted_this_frame == bvh_gpu::MAX_BLAS_COUNT && sched_clamped.deferred_count == 0);
+
+    assert(groom_hair::groom_lod_strands(128, 5) == 128);
+    assert(groom_hair::groom_lod_strands(128, 15) == 64);
+    assert(groom_hair::groom_lod_strands(128, 35) == 32);
+    assert(groom_hair::groom_lod_strands(128, 55) == 16);
+    assert(groom_hair::groom_lod_strands(128, 60) == 0);
+    print("ok UE5 Wave 13 (RT BLAS refit budget, Groom distance LOD decimation)");
+}
+
+fn ue5_wave14_nanite_acoustics_tests() {
+    assert(nanite_stream::stream_budget_under_pressure(8, 50) == 8);
+    assert(nanite_stream::stream_budget_under_pressure(8, 80) == 4);
+    assert(nanite_stream::stream_budget_under_pressure(1, 80) == 1);
+    assert(nanite_stream::stream_budget_under_pressure(8, 95) == 1);
+
+    assert(audio_acoustics::acoustic_probe_budget(0, 16) == 0);
+    assert(audio_acoustics::acoustic_probe_budget(12, 16) == 12);
+    assert(audio_acoustics::acoustic_probe_budget(40, 16) == 16);
+    assert(audio_acoustics::acoustic_probe_budget(120, 120) == audio_acoustics::MAX_ACOUSTIC_PROBES_FRAME);
+    print("ok UE5 Wave 14 (Nanite VRAM pressure budget, Audio acoustics probe budget)");
+}
+
+fn ue5_wave15_pcg_bp_patch_tests() {
+    assert(pcg_graph::clamp_pcg_spawn_budget(0, 256) == 0);
+    assert(pcg_graph::clamp_pcg_spawn_budget(120, 256) == 120);
+    assert(pcg_graph::clamp_pcg_spawn_budget(900, 256) == 256);
+    assert(pcg_graph::clamp_pcg_spawn_budget(5000, 5000) == pcg_graph::MAX_PCG_POINTS);
+
+    assert(blueprint_vm::frame_bp_exec_budget(0, 32) == 0);
+    assert(blueprint_vm::frame_bp_exec_budget(16, 32) == 16);
+    assert(blueprint_vm::frame_bp_exec_budget(64, 32) == 32);
+    assert(blueprint_vm::frame_bp_exec_budget(500, 500) == blueprint_vm::MAX_BP_GRAPHS_FRAME);
+
+    assert(patch_manifest::allow_patch_download_kb(0, 2048) == 0);
+    assert(patch_manifest::allow_patch_download_kb(512, 2048) == 512);
+    assert(patch_manifest::allow_patch_download_kb(4096, 2048) == 2048);
+    print("ok UE5 Wave 15 (PCG spawn budget, Blueprint frame budget, Patch bandwidth cap)");
+}
+
+fn ue5_wave16_vol_water_nav_replay_xpbd_tests() {
+    assert(het_volume::volumetric_ray_steps(10, 32) == 32);
+    assert(het_volume::volumetric_ray_steps(25, 32) == 16);
+    assert(het_volume::volumetric_ray_steps(80, 32) == 8);
+    assert(het_volume::volumetric_ray_steps(80, 8) == 4);
+
+    assert(water_buoyancy::buoyancy_substeps(40, 4) == 1);
+    assert(water_buoyancy::buoyancy_substeps(150, 4) == 2);
+    assert(water_buoyancy::buoyancy_substeps(300, 4) == 4);
+    assert(water_buoyancy::buoyancy_substeps(300, 2) == 2);
+
+    assert(nav_hpa::nav_query_budget(0, 16) == 0);
+    assert(nav_hpa::nav_query_budget(10, 16) == 10);
+    assert(nav_hpa::nav_query_budget(40, 16) == 16);
+    assert(nav_hpa::nav_query_budget(200, 200) == nav_hpa::MAX_HPA_REGIONS);
+
+    assert(replay_stream::clamp_scrub_ms(100, 500, 5000) == 500);
+    assert(replay_stream::clamp_scrub_ms(2500, 500, 5000) == 2500);
+    assert(replay_stream::clamp_scrub_ms(9999, 500, 5000) == 5000);
+
+    assert(xpbd_joints::lod_xpbd_iters(10, 8) == 8);
+    assert(xpbd_joints::lod_xpbd_iters(35, 8) == 4);
+    assert(xpbd_joints::lod_xpbd_iters(80, 8) == 1);
+    print("ok UE5 Wave 16 (HetVolume steps, Buoyancy substeps, HPA* nav, Replay scrub, XPBD LOD)");
+}
+
+fn ue5_wave17_sky_io_tick_rep_asset_tests() {
+    assert(sky_lut::sky_lut_update_stride(60) == 1);
+    assert(sky_lut::sky_lut_update_stride(-20) == 2);
+    assert(sky_lut::sky_lut_update_stride(3) == 4);
+    assert(sky_lut::sky_lut_update_stride(0) == 8);
+
+    assert(async_io_ring::drain_completions_budget(0, 8) == 0);
+    assert(async_io_ring::drain_completions_budget(5, 8) == 5);
+    assert(async_io_ring::drain_completions_budget(20, 8) == 8);
+    assert(async_io_ring::drain_completions_budget(99, 99) == async_io_ring::MAX_IO_SLOTS);
+
+    assert(gameplay_tick::adaptive_physics_substeps(8333, 4) == 1);
+    assert(gameplay_tick::adaptive_physics_substeps(16667, 4) == 2);
+    assert(gameplay_tick::adaptive_physics_substeps(33333, 4) == 4);
+    assert(gameplay_tick::adaptive_physics_substeps(33333, 2) == 2);
+
+    assert(rep_graph::connection_rep_budget(32, false) == 32);
+    assert(rep_graph::connection_rep_budget(32, true) == 16);
+    assert(rep_graph::connection_rep_budget(1, true) == 1);
+
+    assert(asset_registry::incremental_scan_batch(0, 16) == 0);
+    assert(asset_registry::incremental_scan_batch(10, 16) == 10);
+    assert(asset_registry::incremental_scan_batch(64, 16) == 16);
+    assert(asset_registry::incremental_scan_batch(300, 300) == asset_registry::MAX_REG_ASSETS);
+    print("ok UE5 Wave 17 (Sky LUT stride, AsyncIO drain, Tick substeps, RepGraph throttle, Asset scan)");
+}
+
+fn ue5_wave18_facs_rig_mrq_so_voice_tests() {
+    assert(facial_rig::facs_lod_channels(5) == facial_rig::MAX_FACS_CH);
+    assert(facial_rig::facs_lod_channels(12) == 16);
+    assert(facial_rig::facs_lod_channels(25) == 4);
+    assert(facial_rig::facs_lod_channels(40) == 0);
+
+    assert(control_rig::rig_op_budget(0, 16) == 0);
+    assert(control_rig::rig_op_budget(12, 16) == 12);
+    assert(control_rig::rig_op_budget(40, 16) == 16);
+    assert(control_rig::rig_op_budget(200, 200) == control_rig::MAX_RIG_OPS);
+
+    assert(movie_queue::mrq_subframe_budget(4, 1) == 4);
+    assert(movie_queue::mrq_subframe_budget(4, 3) == 12);
+    assert(movie_queue::mrq_subframe_budget(16, 5) == 80);
+
+    assert(smart_object::so_claim_budget(0, 32) == 0);
+    assert(smart_object::so_claim_budget(18, 32) == 18);
+    assert(smart_object::so_claim_budget(60, 32) == 32);
+    assert(smart_object::so_claim_budget(999, 999) == smart_object::MAX_SO_SLOTS);
+
+    assert(voice_chat::active_speaker_cap(0, 8) == 0);
+    assert(voice_chat::active_speaker_cap(5, 8) == 5);
+    assert(voice_chat::active_speaker_cap(12, 8) == 8);
+    assert(voice_chat::active_speaker_cap(64, 64) == voice_chat::MAX_ACTIVE_SPEAKERS);
+    print("ok UE5 Wave 18 (FACS LOD, ControlRig budget, MRQ AOV budget, SmartObject cap, Voice mix cap)");
+}
+
+fn ue5_wave19_ofpa_ddc_pak_save_access_tests() {
+    assert(world_ofpa::ofpa_flush_batch(0, 16) == 0);
+    assert(world_ofpa::ofpa_flush_batch(10, 16) == 10);
+    assert(world_ofpa::ofpa_flush_batch(50, 16) == 16);
+    assert(world_ofpa::ofpa_flush_batch(999, 999) == world_ofpa::MAX_OFPA_ACTORS);
+
+    assert(ddc_cache::ddc_evict_budget(0, 8) == 0);
+    assert(ddc_cache::ddc_evict_budget(5, 8) == 5);
+    assert(ddc_cache::ddc_evict_budget(20, 8) == 8);
+
+    assert(pak_archive::pak_readahead_chunks(0, 8) == 0);
+    assert(pak_archive::pak_readahead_chunks(6, 8) == 6);
+    assert(pak_archive::pak_readahead_chunks(50, 50) == 32);
+
+    assert(save_game::next_autosave_slot(0, 4) == 1);
+    assert(save_game::next_autosave_slot(3, 4) == 0);
+    assert(save_game::next_autosave_slot(5, 4) == 0);
+
+    assert(post_accessibility::accessible_motion_milli(800, false) == 800);
+    assert(post_accessibility::accessible_motion_milli(800, true) == 150);
+    assert(post_accessibility::accessible_motion_milli(100, true) == 100);
+    assert(post_accessibility::accessible_motion_milli(-20, true) == 0);
+    print("ok UE5 Wave 19 (OFPA flush, DDC evict, Pak readahead, Save ring, Accessibility motion cap)");
+}
+
+fn ue5_wave20_ccd_duck_foliage_squad_lobby_tests() {
+    assert(physics_ccd::ccd_sweep_budget(0, 16) == 0);
+    assert(physics_ccd::ccd_sweep_budget(10, 16) == 10);
+    assert(physics_ccd::ccd_sweep_budget(40, 16) == 16);
+    assert(physics_ccd::ccd_sweep_budget(200, 200) == physics_ccd::MAX_CCD_BODIES);
+
+    assert(audio_ducking::ducking_floor_milli(800, 250) == 550);
+    assert(audio_ducking::ducking_floor_milli(800, 900) == 0);
+
+    assert(biome_foliage::foliage_wind_lod(10) == 2);
+    assert(biome_foliage::foliage_wind_lod(40) == 1);
+    assert(biome_foliage::foliage_wind_lod(70) == 0);
+
+    assert(squad_tactics::cover_eval_budget(0, 12) == 0);
+    assert(squad_tactics::cover_eval_budget(8, 12) == 8);
+    assert(squad_tactics::cover_eval_budget(24, 12) == 12);
+
+    assert(net_lobby::lobby_backfill_slots(6, 12, net_lobby::LOBBY_OPEN) == 6);
+    assert(net_lobby::lobby_backfill_slots(6, 12, net_lobby::LOBBY_LOCKED) == 0);
+    assert(net_lobby::lobby_backfill_slots(12, 12, net_lobby::LOBBY_IN_GAME) == 0);
+    print("ok UE5 Wave 20 (CCD sweep budget, Audio duck floor, Foliage wind LOD, Squad cover, Lobby backfill)");
+}
+
+fn ue5_wave21_ik_warp_field_sdf_probe_tests() {
+    assert(anim_inertial::ik_lod_iters(10, 8) == 8);
+    assert(anim_inertial::ik_lod_iters(25, 8) == 4);
+    assert(anim_inertial::ik_lod_iters(60, 8) == 1);
+
+    assert(!pose_warp::foot_lock_release_mm(120, 150));
+    assert(pose_warp::foot_lock_release_mm(180, 150));
+
+    assert(chaos_field::field_eval_budget(0, 8) == 0);
+    assert(chaos_field::field_eval_budget(6, 8) == 6);
+    assert(chaos_field::field_eval_budget(20, 8) == 8);
+
+    assert(mesh_sdf_bake::mdf_bake_budget(0, 4) == 0);
+    assert(mesh_sdf_bake::mdf_bake_budget(3, 4) == 3);
+    assert(mesh_sdf_bake::mdf_bake_budget(20, 4) == 4);
+
+    assert(irradiance_probe::probe_relight_budget(0, 8) == 0);
+    assert(irradiance_probe::probe_relight_budget(5, 8) == 5);
+    assert(irradiance_probe::probe_relight_budget(32, 8) == 8);
+    print("ok UE5 Wave 21 (IK LOD, FootLock release, ChaosField budget, MDF bake, SH9 probe relight)");
+}
+
+fn ue5_wave22_dyn_ballistics_slice_spline_land_tests() {
+    assert(anim_dynamics::dynamics_lod_substeps(10, 4) == 4);
+    assert(anim_dynamics::dynamics_lod_substeps(30, 4) == 2);
+    assert(anim_dynamics::dynamics_lod_substeps(50, 4) == 0);
+
+    assert(ballistics::ballistic_step_budget(0, 64) == 0);
+    assert(ballistics::ballistic_step_budget(40, 64) == 40);
+    assert(ballistics::ballistic_step_budget(200, 64) == 64);
+
+    assert(mesh_slice::slice_ops_budget(0, 4) == 0);
+    assert(mesh_slice::slice_ops_budget(3, 4) == 3);
+    assert(mesh_slice::slice_ops_budget(20, 4) == 4);
+
+    assert(spline_mesh::spline_lod_samples(10, 32) == 32);
+    assert(spline_mesh::spline_lod_samples(40, 32) == 16);
+    assert(spline_mesh::spline_lod_samples(90, 32) == 8);
+    assert(spline_mesh::spline_lod_samples(90, 4) == 2);
+
+    assert(landscape_lod::landscape_chunk_upload_budget(0, 8) == 0);
+    assert(landscape_lod::landscape_chunk_upload_budget(5, 8) == 5);
+    assert(landscape_lod::landscape_chunk_upload_budget(20, 8) == 8);
+    print("ok UE5 Wave 22 (AnimDynamics LOD, Ballistics cap, MeshSlice cap, Spline LOD, Landscape upload)");
+}
+
+fn ue5_wave23_century_100_tests() {
+    assert(post_volume::post_volume_blend_budget(10, 4) == 4);
+    assert(anim_montage::notify_dispatch_budget(12, 6) == 6);
+    assert(trimesh_bvh::trimesh_refit_budget(100, 32) == 32);
+    assert(ai_director::step_intensity_bounded(20, 80, 15) == 35);
+    assert(ai_director::step_intensity_bounded(80, 20, 15) == 65);
+    assert(audio_convolve::ir_lod_taps(10, 32) == 32 && audio_convolve::ir_lod_taps(25, 32) == 16 && audio_convolve::ir_lod_taps(60, 32) == 8);
+    assert(stream_sources::cell_promote_budget(20, 8) == 8);
+    assert(gameplay_cues::cue_burst_budget(24, 12) == 12);
+    assert(celestial_sky::celestial_quality_tier(1200) == 2 && celestial_sky::celestial_quality_tier(600) == 1 && celestial_sky::celestial_quality_tier(300) == 0);
+    assert(attr_aggregator::attr_mod_budget(30, 16) == 16);
+    assert(mesh_uv_check::qa_tri_budget(200, 64) == 64);
+    print("ok UE5 Wave 23 (100/100 Century Milestone: PostVol, Montage, TriMeshBVH, Director, Convolve, Stream, Cues, Sky, Attr, UV-QA)");
+}
+
 fn main() {
     let pause = timing::Hold { at: 105, duration: 35 };
     assert(timing::local(pause, 100) == 100 && timing::local(pause, 121) == 105);
@@ -3821,6 +4339,25 @@ fn main() {
     ue5_v2_domain_tests();
     ue5_v3_domain_tests();
     runtime_object_domain_tests();
+    ue5_aaa_roadmap_domain_tests();
+    ue5_wave5_g6_g8_tests();
+    ue5_wave6_g6_g7_g8_tests();
+    ue5_wave7_g7_g8_g9_tests();
+    ue5_wave8_g8_g10_tests();
+    ue5_wave9_world_vehicle_loc_tests();
+    ue5_wave10_restir_tests();
+    ue5_wave12_ai_crowd_tests();
+    ue5_wave13_rt_groom_tests();
+    ue5_wave14_nanite_acoustics_tests();
+    ue5_wave15_pcg_bp_patch_tests();
+    ue5_wave16_vol_water_nav_replay_xpbd_tests();
+    ue5_wave17_sky_io_tick_rep_asset_tests();
+    ue5_wave18_facs_rig_mrq_so_voice_tests();
+    ue5_wave19_ofpa_ddc_pak_save_access_tests();
+    ue5_wave20_ccd_duck_foliage_squad_lobby_tests();
+    ue5_wave21_ik_warp_field_sdf_probe_tests();
+    ue5_wave22_dyn_ballistics_slice_spline_land_tests();
+    ue5_wave23_century_100_tests();
     engine_pipeline();
     sessions();
     graphics();

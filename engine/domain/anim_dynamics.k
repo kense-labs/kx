@@ -10,7 +10,7 @@ import math;
 let MAX_DYN_BONES:     i64 = 32;
 let MAX_DYN_COLLIDERS: i64 = 8;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_bone_idx(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_DYN_BONES
@@ -55,6 +55,20 @@ fn chain_energy_damped(v_sq_milli: i64, drag_milli: i64) -> i64
     ensures result >= 0 && result <= v_sq_milli
 {
     return v_sq_milli - drag_milli;
+}
+
+// Distance-based AnimDynamics secondary bone chain substep LOD (sleeps at >= 45m).
+fn dynamics_lod_substeps(dist_m: i64, base_steps: i64) -> i64
+    requires base_steps >= 1 && base_steps <= 8
+    ensures result >= 0 && result <= base_steps
+{
+    if dist_m >= 45 { return 0; }
+    if dist_m >= 20 {
+        let half = base_steps / 2;
+        if half < 1 { return 1; }
+        return half;
+    }
+    return base_steps;
 }
 
 // Scalar/vec-only struct (ClassDB / MCP reflection-ready!).

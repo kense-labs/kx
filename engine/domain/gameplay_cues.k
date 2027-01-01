@@ -13,7 +13,7 @@ let CUE_EV_BURST:  i64 = 1;
 let CUE_EV_ACTIVE: i64 = 2; // Fired strictly on 0 -> 1 transition
 let CUE_EV_REMOVE: i64 = 3; // Fired strictly on 1 -> 0 transition
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_cue_slot(idx: i64, cnt: i64) -> bool
     requires cnt >= 0 && cnt <= MAX_CUE_SLOTS
@@ -56,6 +56,17 @@ fn cooldown_elapsed(now_ms: i64, last_ms: i64, cd_ms: i64) -> bool
     ensures result == (now_ms - last_ms >= cd_ms)
 {
     return now_ms - last_ms >= cd_ms;
+}
+
+// Per-frame GameplayCue instant burst VFX/audio spawn budget.
+fn cue_burst_budget(queued: i64, max_bursts: i64) -> i64
+    ensures result >= 0 && result <= MAX_CUE_SLOTS
+{
+    if queued <= 0 || max_bursts <= 0 { return 0; }
+    let q = if queued > MAX_CUE_SLOTS { MAX_CUE_SLOTS } else { queued };
+    let m = if max_bursts > MAX_CUE_SLOTS { MAX_CUE_SLOTS } else { max_bursts };
+    if q <= m { return q; }
+    return m;
 }
 
 // Scalar-only struct (ClassDB / MCP reflection-ready!).

@@ -14,6 +14,9 @@ let VSM_ATLAS_PX:     i64 = 4096;
 let VSM_MAX_LIGHTS:   i64 = 64;
 let VSM_VIRT_DIM:     i64 = 16;   // 16 x 16 virtual pages per light
 let VSM_VIRT_SLOTS:   i64 = 16384; // 64 * 16 * 16
+let VSM_CLIPMAP_16K_PX: i64 = 16384;
+let PAGE_KIND_STATIC:   i64 = 0;
+let PAGE_KIND_DYNAMIC:  i64 = 1;
 
 // Formal physical page index validator (native K SMT target).
 fn valid_phys_page(page_id: i64) -> bool
@@ -50,18 +53,22 @@ fn virtual_key(light_id: i64, vx: i64, vy: i64) -> i64
 struct PhysPage {
     allocated:      bool = false,
     dirty:          bool = true,
+    kind:           i64  = PAGE_KIND_STATIC,
     virt_key:       i32  = -1,
     last_frame:     i64  = 0,
     rendered_frame: i64  = 0,
 }
 
 struct Pool {
-    pages:       PhysPage[1024] = [PhysPage { .. }; 1024],
-    virt_to_phys: i32[16384]    = [-1; 16384],
-    frame_idx:   i64            = 0,
-    cache_hits:  i64            = 0,
-    cache_miss:  i64            = 0,
-    evictions:   i64            = 0,
+    pages:                 PhysPage[1024] = [PhysPage { .. }; 1024],
+    virt_to_phys:          i32[16384]     = [-1; 16384],
+    frame_idx:             i64            = 0,
+    cache_hits:            i64            = 0,
+    cache_miss:            i64            = 0,
+    evictions:             i64            = 0,
+    static_budget:         i64            = 768,
+    dynamic_budget:        i64            = 256,
+    dynamic_invalidations: i64            = 0,
 }
 
 fn reset(p: Pool&) {
@@ -269,4 +276,45 @@ fn process_gpu_request_bitset(p: Pool&, bitset: const u32[:], out_jobs: VsmRende
         }
     }
     return out_jobs.len;
+}
+
+// --- 16k VSM Static / Dynamic Page Pool Separation ---
+
+fn valid_page_kind(kind: i64) -> bool
+    ensures result == (kind == PAGE_KIND_STATIC || kind == PAGE_KIND_DYNAMIC)
+{
+    return kind == PAGE_KIND_STATIC || kind == PAGE_KIND_DYNAMIC;
+}
+
+fn valid_static_dynamic_split(static_cap: i64, dyn_cap: i64) -> bool
+    requires static_cap >= 0 && static_cap <= VSM_PHYS_PAGES
+    requires dyn_cap >= 0 && dyn_cap <= VSM_PHYS_PAGES
+    ensures result == (static_cap + dyn_cap == VSM_PHYS_PAGES)
+{
+    return static_cap + dyn_cap == VSM_PHYS_PAGES;
+}
+
+fn request_typed_page(p: Pool&, light_id: i64, vx: i64, vy: i64, kind: i64) -> i64, bool {
+    let k = if valid_page_kind(kind) { kind } else { PAGE_KIND_STATIC };
+    let pid, need = request_page(p, light_id, vx, vy);
+    if valid_phys_page(pid) {
+        p.pages[pid].kind = k;
+    }
+    return pid, need;
+}
+
+// Invalidate only dynamic shadow pages for `light_id`, preserving untouched static cached pages.
+fn invalidate_dynamic_pages(p: Pool&, light_id: i64) -> i64 {
+    if light_id < 0 || light_id >= VSM_MAX_LIGHTS { return 0; }
+    var invalidated: i64 = 0;
+    let base_vk = light_id * 256;
+    for off in 256 {
+        let pid = p.virt_to_phys[base_vk + off] as i64;
+        if valid_phys_page(pid) && p.pages[pid].allocated && p.pages[pid].kind == PAGE_KIND_DYNAMIC {
+            p.pages[pid].dirty = true;
+            invalidated += 1;
+        }
+    }
+    p.dynamic_invalidations += invalidated;
+    return invalidated;
 }

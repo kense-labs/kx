@@ -10,7 +10,7 @@ import engine.domain.geometry;
 let MAX_SPLINE_POINTS: i64  = 64;
 let MAX_SPLINE_SAMPLES: i64 = 128;
 
-// --- Native K Formal Verification Contracts (5 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
 
 fn valid_spline_pt(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_SPLINE_POINTS
@@ -45,6 +45,22 @@ fn spline_range_valid(start_pct: i64, end_pct: i64) -> bool
     ensures result == (start_pct < end_pct)
 {
     return start_pct < end_pct;
+}
+
+// Distance-adaptive spline mesh tessellation sample budget [2..base_samples].
+fn spline_lod_samples(dist_m: i64, base_samples: i64) -> i64
+    requires base_samples >= 4 && base_samples <= MAX_SPLINE_SAMPLES
+    ensures result >= 2 && result <= base_samples
+{
+    if dist_m < 25 { return base_samples; }
+    if dist_m < 60 {
+        let half = base_samples / 2;
+        if half < 2 { return 2; }
+        return half;
+    }
+    let quarter = base_samples / 4;
+    if quarter < 2 { return 2; }
+    return quarter;
 }
 
 struct Spline3D {

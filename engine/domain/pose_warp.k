@@ -14,7 +14,7 @@ let MAX_ORIENT_DEG: i64  = 65;
 let MAX_SLOPE_DEG: i64   = 45;
 let MAX_REACH_MM: i64    = 2500;
 
-// --- Native K Formal Verification Contracts (6 LIA SMT obligations) ---
+// --- Native K Formal Verification Contracts (7 LIA SMT obligations) ---
 
 fn valid_foot_idx(idx: i64, count: i64) -> bool
     requires count >= 0 && count <= MAX_FEET
@@ -58,6 +58,14 @@ fn valid_lock_blend_pct(pct: i64) -> bool
     ensures result == (pct >= 0 && pct <= 100)
 {
     return pct >= 0 && pct <= 100;
+}
+
+// Foot-lock hysteresis release check (prevents over-stretching planted feet on rapid stops).
+fn foot_lock_release_mm(err_mm: i64, thresh_mm: i64) -> bool
+    requires err_mm >= 0 && thresh_mm >= 50 && thresh_mm <= MAX_REACH_MM
+    ensures result == (err_mm > thresh_mm)
+{
+    return err_mm > thresh_mm;
 }
 
 struct FootLockState {

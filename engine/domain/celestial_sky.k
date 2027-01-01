@@ -7,7 +7,7 @@ import std;
 import vec;
 import math;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn clamp_moon_phase_milli(p: i64) -> i64
     ensures result >= 0 && result <= 1000
@@ -54,6 +54,15 @@ fn night_sky_active(sun_elev_milli: i64) -> bool
     ensures result == (sun_elev_milli <= 50)
 {
     return sun_elev_milli <= 50;
+}
+
+// Frame-rate adaptive night-sky/aurora shader quality tier: 2=high (>=90fps), 1=medium (>=55fps), 0=low.
+fn celestial_quality_tier(fps_x10: i64) -> i64
+    ensures result >= 0 && result <= 2
+{
+    if fps_x10 >= 900 { return 2; }
+    if fps_x10 >= 550 { return 1; }
+    return 0;
 }
 
 // Scalar/vec-only struct (ClassDB / MCP reflection-ready!).

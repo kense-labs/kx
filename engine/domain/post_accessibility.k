@@ -11,7 +11,7 @@ let CVD_DEUTERANOPIA: i64 = 1;
 let CVD_PROTANOPIA:   i64 = 2;
 let CVD_TRITANOPIA:   i64 = 3;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_cvd_mode(m: i64) -> bool
     ensures result == (m >= CVD_NONE && m <= CVD_TRITANOPIA)
@@ -55,6 +55,17 @@ fn outline_edge_triggered(grad_milli: i64, thresh_milli: i64) -> bool
     ensures result == (grad_milli >= thresh_milli)
 {
     return grad_milli >= thresh_milli;
+}
+
+// Accessibility motion-sickness cap: clamps camera shake/blur to <= 15% when reduce_motion is enabled.
+fn accessible_motion_milli(requested_milli: i64, reduce_motion: bool) -> i64
+    ensures result >= 0 && result <= 1000
+{
+    var m = requested_milli;
+    if m < 0 { m = 0; }
+    if m > 1000 { m = 1000; }
+    if reduce_motion && m > 150 { return 150; }
+    return m;
 }
 
 // Scalar-only struct (ClassDB / MCP reflection-ready!).

@@ -118,3 +118,24 @@ fn tick(t: const Tree&, r: Runner&, cond_flags: i64) -> i32 {
     }
     return -1;
 }
+
+// --- Per-Frame Transition Anti-Thrashing Budget Guard ---
+
+struct TransitionBudgetState {
+    used_this_frame: i64 = 0,
+    throttled_total: i64 = 0,
+}
+
+fn begin_frame_budget(st: TransitionBudgetState&) {
+    st.used_this_frame = 0;
+}
+
+fn record_transition_checked(st: TransitionBudgetState&, max_budget: i64) -> bool {
+    let bud = clamp(max_budget, 1, 16);
+    if !valid_st_trans_budget(st.used_this_frame + 1, bud) {
+        st.throttled_total += 1;
+        return false;
+    }
+    st.used_this_frame += 1;
+    return true;
+}

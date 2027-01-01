@@ -19,7 +19,7 @@ let JOB_RENDERING: i64 = 2;
 let JOB_DONE:      i64 = 3;
 let JOB_CANCELLED: i64 = 4;
 
-// --- Formally Verified Contracts (Native K Built-In SMT Prover: 6 Obligations) ---
+// --- Formally Verified Contracts (Native K Built-In SMT Prover: 7 Obligations) ---
 
 fn valid_job_state(st: i64) -> bool
     ensures result == (st >= JOB_QUEUED && st <= JOB_CANCELLED)
@@ -61,6 +61,19 @@ fn can_emit_output_frame(warmup_done: i64, warmup_req: i64) -> bool
     ensures result == (warmup_done >= warmup_req)
 {
     return warmup_done >= warmup_req;
+}
+
+// Bounded Movie Render Queue per-output-frame subframe * AOV render pass cost (pure LIA).
+fn mrq_subframe_budget(temporal_samples: i64, aov_count: i64) -> i64
+    requires temporal_samples >= 1 && temporal_samples <= 16
+    requires aov_count >= 1 && aov_count <= 5
+    ensures result >= 1 && result <= 80
+{
+    if aov_count == 1 { return temporal_samples; }
+    if aov_count == 2 { return temporal_samples * 2; }
+    if aov_count == 3 { return temporal_samples * 3; }
+    if aov_count == 4 { return temporal_samples * 4; }
+    return temporal_samples * 5;
 }
 
 // Scalar-only struct (ClassDB / MCP reflection-ready!).

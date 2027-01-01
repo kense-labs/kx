@@ -11,6 +11,7 @@ let MAX_BP_INSTS:   i64 = 64;
 let MAX_BP_REGS:    i64 = 16;
 let MAX_BP_FUEL:    i64 = 64;
 let MAX_BP_ACTIONS: i64 = 16;
+let MAX_BP_GRAPHS_FRAME: i64 = 128;
 
 // Event entry kinds
 let EVENT_ON_TICK:     i32 = 0;
@@ -39,7 +40,7 @@ let ACT_SET_NODE_Y:    i32 = 1;
 let ACT_FRACTURE_NODE: i32 = 2;
 let ACT_EMIT_SIGNAL:   i32 = 3;
 
-// --- Native K Formal Verification Contracts (6/6 LIA SMT-Verified) ---
+// --- Native K Formal Verification Contracts (7/7 LIA SMT-Verified) ---
 
 fn valid_bp_pc(pc: i64, count: i64) -> bool
     requires count >= 0 && count <= 64
@@ -79,6 +80,17 @@ fn consume_fuel(rem: i64) -> i64
     ensures result == rem - 1 && result >= 0 && result < rem
 {
     return rem - 1;
+}
+
+// Per-frame Blueprint event-graph dispatch cap (bounds scripted gameplay tick spikes).
+fn frame_bp_exec_budget(active_graphs: i64, max_graphs: i64) -> i64
+    ensures result >= 0 && result <= MAX_BP_GRAPHS_FRAME
+{
+    if active_graphs <= 0 || max_graphs <= 0 { return 0; }
+    let a = if active_graphs > MAX_BP_GRAPHS_FRAME { MAX_BP_GRAPHS_FRAME } else { active_graphs };
+    let m = if max_graphs > MAX_BP_GRAPHS_FRAME { MAX_BP_GRAPHS_FRAME } else { max_graphs };
+    if a <= m { return a; }
+    return m;
 }
 
 struct Inst {
